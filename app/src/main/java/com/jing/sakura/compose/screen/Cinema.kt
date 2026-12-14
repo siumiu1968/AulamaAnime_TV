@@ -105,7 +105,7 @@ internal val InPanel = staticCompositionLocalOf { false }
     val fg = if (focus) Ink else if (selected) Rose else Color.White
     Row(modifier.onFocusChanged { focus = it.isFocused; if (focus) onFocus() }
         .graphicsLayer { scaleX = 1f + .035f * progress; scaleY = scaleX }
-        .clip(shape).background(if (focus) Color.White else if (compact && icon in listOf(Icons.Rounded.Search, Icons.Rounded.Settings)) Color.Black.copy(.29f) else if (compact) Color.Transparent else if (InPanel.current) Color.White.copy(.09f) else Color(0xe62c2c32))
+        .clip(shape).background(if (focus) Color.White else if (compact) Color.Transparent else if (InPanel.current) Color.White.copy(.09f) else Color(0xe62c2c32))
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClick)
         .height(if (compact) 34.dp else 40.dp).padding(horizontal = if (compact) 12.dp else 17.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {

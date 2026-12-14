@@ -8,13 +8,13 @@
 
 用遙控器搵動畫、睇每日時間表同預覽，仲可以由上次停低嘅位置繼續睇。支援 Android TV 同 Google TV，最低系統版本係 Android 5.0。
 
-[下載 3.4.0 正式版 APK](https://github.com/siumiu1968/AulamaAnime_TV/releases/latest) · [所有版本](https://github.com/siumiu1968/AulamaAnime_TV/releases)
+[下載最新正式版 APK](https://github.com/siumiu1968/AulamaAnime_TV/releases/latest) · [所有版本](https://github.com/siumiu1968/AulamaAnime_TV/releases)
 
 <a href="https://github.com/siumiu1968/AulamaAnime_TV/releases/latest"><img alt="最新正式版" src="https://img.shields.io/github/v/release/siumiu1968/AulamaAnime_TV?display_name=tag&sort=semver&label=%E6%AD%A3%E5%BC%8F%E7%89%88&color=16a085"></a>
   <img alt="支援 Android 5.0 或以上" src="https://img.shields.io/badge/Android-5.0%2B-3DDC84?logo=android&logoColor=white">
   <img alt="GitHub 累計下載次數" src="https://img.shields.io/github/downloads/siumiu1968/AulamaAnime_TV/total?label=%E7%B4%AF%E8%A8%88%E4%B8%8B%E8%BC%89&color=4f8ad9">
 
-## 開始睇
+## 3.4.0 功能預覽（測試中）
 
 將 APK 傳去電視，再開啟安裝。第一次入 App 可以揀訪客或者登入 Aulama ID。訪客由第一次安裝起試用一個月，更新唔會重新計時。登入後可以跨裝置同步進度同收藏。
 

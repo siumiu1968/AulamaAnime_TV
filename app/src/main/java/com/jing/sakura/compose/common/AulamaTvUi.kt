@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,7 +45,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import com.jing.sakura.R
 import com.jing.sakura.auth.AulamaAccount
 
@@ -299,25 +300,30 @@ fun AulamaAccountAvatar(
     modifier: Modifier = Modifier
 ) {
     val photoModel = remember(account.photoUrl) { accountPhotoModel(account.photoUrl) }
-    androidx.compose.foundation.layout.Box(
+    val initial = remember(account.name) {
+        val name = account.name.trim().ifEmpty { "A" }
+        name.substring(0, name.offsetByCodePoints(0, 1)).uppercase()
+    }
+    val placeholder: @Composable () -> Unit = {
+        Text(initial, Modifier.wrapContentSize(), color = AulamaTvColors.TextPrimary,
+            fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+    Box(
         modifier = modifier
             .clip(CircleShape)
-            .background(AulamaTvColors.Cyan.copy(alpha = 0.16f)),
+            .background(AulamaTvColors.BackgroundTeal),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = account.name.trim().firstOrNull()?.uppercase() ?: "A",
-            color = AulamaTvColors.TextPrimary,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-        )
-        if (photoModel != null) {
-            AsyncImage(
+        if (photoModel == null) {
+            placeholder()
+        } else {
+            SubcomposeAsyncImage(
                 model = photoModel,
                 contentDescription = account.name,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .matchParentSize()
-                    .clip(CircleShape)
+                modifier = Modifier.matchParentSize(),
+                loading = { placeholder() },
+                error = { placeholder() }
             )
         }
     }

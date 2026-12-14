@@ -8,6 +8,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -24,6 +25,8 @@ import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -33,6 +36,7 @@ import coil.compose.AsyncImage
 import com.jing.sakura.R
 import com.jing.sakura.TvOptions
 import com.jing.sakura.TvSession
+import com.jing.sakura.compose.common.AulamaAccountAvatar
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.localizedText
@@ -287,8 +291,9 @@ private val ShelfAlignment = object : BringIntoViewSpec {
                 HistoryActivity.startActivity(context)
             }
             Spacer(Modifier.weight(1f))
-            Action(words("搜尋"), icon = Icons.Rounded.Search, compact = true) { SearchActivity.startActivity(context, viewModel.currentSourceId) }
-            Action(words("設定"), icon = Icons.Rounded.Settings, compact = true) { settings = true }
+            HomeTools(account, navigation,
+                onSearch = { SearchActivity.startActivity(context, viewModel.currentSourceId) },
+                onSettings = { settings = true })
         }
         if (item != null) TakeFocus(heroButton)
     }
@@ -368,6 +373,40 @@ private val ShelfAlignment = object : BringIntoViewSpec {
     Action(words("彈幕字體") + "    ${TvOptions.size}", full) { TvOptions.size = when (TvOptions.size) { 14 -> 18; 18 -> 22; else -> 14 }; changed() }
     Action(words("不透明度") + "    ${TvOptions.opacity}%", full) { TvOptions.opacity = when (TvOptions.opacity) { 60 -> 85; 85 -> 100; else -> 60 }; changed() }
     Action(words("彈幕行數") + "    ${TvOptions.lanes}", full) { TvOptions.lanes = when (TvOptions.lanes) { 3 -> 5; 5 -> 8; else -> 3 }; changed() }
+}
+
+@Composable internal fun HomeTools(
+    account: AulamaAccount?, modifier: Modifier = Modifier, onSearch: () -> Unit, onSettings: () -> Unit
+) {
+    HomeTool(words("搜尋"), modifier, onSearch) { tint ->
+        Icon(Icons.Rounded.Search, null, Modifier.size(22.dp), tint = tint)
+    }
+    HomeTool(words("設定"), modifier, onSettings) { tint ->
+        if (account == null) {
+            Icon(Icons.Rounded.Person, null, Modifier.size(22.dp), tint = tint)
+        } else {
+            AulamaAccountAvatar(account, Modifier.size(32.dp).clearAndSetSemantics {})
+        }
+    }
+}
+
+@Composable private fun HomeTool(
+    label: String, modifier: Modifier, onClick: () -> Unit, content: @Composable (Color) -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val amount by animateFloatAsState(if (focused) 1f else 0f, tween(motion(130)), label = "tool focus")
+    Box(modifier.size(38.dp)
+        .onFocusChanged { focused = it.isFocused }
+        .graphicsLayer { scaleX = 1f + .08f * amount; scaleY = scaleX }
+        .clip(CircleShape)
+        .background(lerp(Color.Black.copy(.32f), Color.White, amount))
+        .border(1.dp, Ink.copy(.5f * amount), CircleShape)
+        .semantics { contentDescription = label }
+        .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        content(lerp(Color.White, Ink, amount))
+    }
 }
 
 @Composable private fun NavDestination(
