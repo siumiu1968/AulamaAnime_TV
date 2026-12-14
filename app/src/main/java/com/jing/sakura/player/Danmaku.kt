@@ -1,10 +1,13 @@
 package com.jing.sakura.player
 
+import com.github.houbb.opencc4j.util.ZhConverterUtil
 import com.google.gson.JsonParser
+import com.jing.sakura.compose.common.TvLanguage
 
 internal data class Cue(val ms: Long, val text: String, val type: String, val rgb: Int)
-internal fun parseDanmaku(json: String): List<Cue> {
+internal fun parseDanmaku(json: String, language: TvLanguage): List<Cue> {
     val rows = JsonParser.parseString(json).asJsonObject.getAsJsonArray("items") ?: return emptyList()
+    val cache = HashMap<String, String>()
     return rows.asSequence().take(12000).mapNotNull { row ->
         if (!row.isJsonObject) return@mapNotNull null
         val obj = row.asJsonObject
@@ -13,8 +16,41 @@ internal fun parseDanmaku(json: String): List<Cue> {
         val body = field("content").trim().replace('\n',' ').replace('\r',' ').take(80)
         if (body.isBlank()) return@mapNotNull null
         val color = field("color").removePrefix("#").takeIf { it.length == 6 }?.toIntOrNull(16)
-        Cue((time*1000).toLong(), body, field("type"), color ?: 0xffffff)
+        val text = if (language == TvLanguage.Simplified) body else cache.getOrPut(body) {
+            localizeDanmaku(body, language)
+        }
+        Cue((time*1000).toLong(), text, field("type"), color ?: 0xffffff)
     }.sortedBy { it.ms }.toList()
+}
+
+// Run on the episode loader, never inside the player's drawing loop. Match the web
+// reader's kana exclusion so a Japanese message keeps its spelling.
+internal fun localizeDanmaku(text: String, language: TvLanguage): String {
+    if (language == TvLanguage.Simplified || text.none { it in '\u3400'..'\u9fff' } ||
+        text.any { it in '\u3040'..'\u30ff' || it in '\u31f0'..'\u31ff' }) return text
+    val variants = if (language == TvLanguage.Cantonese) hongKong else taiwan
+    val traditional = ZhConverterUtil.toTraditional(text)
+    return buildString(traditional.length) {
+        var i = 0
+        while (i < traditional.length) {
+            val c = traditional[i]
+            val match = variants[c]?.firstOrNull { traditional.startsWith(it.first, i) }
+            append(match?.second ?: c)
+            i += match?.first?.length ?: 1
+        }
+    }
+}
+
+private val hongKong by lazy { regionalVariants("HK") }
+private val taiwan by lazy { regionalVariants("TW") }
+
+private fun regionalVariants(region: String): Map<Char, List<Pair<String, String>>> {
+    val stream = Cue::class.java.getResourceAsStream("/opencc/$region.txt") ?: return emptyMap()
+    return stream.bufferedReader().useLines { rows ->
+        rows.map { it.substringBefore(' ') to it.substringAfter(' ') }
+            .sortedByDescending { it.first.length }
+            .groupBy { it.first.first() }
+    }
 }
 
 internal fun firstCue(rows: List<Cue>, start: Long): Int {

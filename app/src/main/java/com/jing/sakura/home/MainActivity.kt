@@ -7,7 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
+import com.jing.sakura.extend.showShortToast
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -28,11 +28,13 @@ import com.jing.sakura.auth.AuthViewModel
 import com.jing.sakura.auth.AulamaAuthRepository
 import com.jing.sakura.auth.RegionAccessProbeResult
 import com.jing.sakura.compose.screen.DeviceLoginScreen
-import com.jing.sakura.compose.screen.FirstLaunchSupportDialog
+import com.jing.sakura.compose.screen.FirstLaunchSetup
+import com.jing.sakura.compose.screen.FitWelcomeType
 import com.jing.sakura.compose.screen.HomeScreen
 import com.jing.sakura.compose.screen.RegionBlockedScreen
 import com.jing.sakura.compose.theme.setAulamaTvContent
-import com.jing.sakura.data.Resource
+import com.jing.sakura.compose.screen.SetupSoundtrack
+import com.jing.sakura.data.AnimeData
 import com.jing.sakura.update.TvUpdate
 import com.jing.sakura.update.TvUpdateDialog
 import com.jing.sakura.update.TvUpdateDownloadState
@@ -51,7 +53,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
     private val availableUpdate = mutableStateOf<TvUpdate?>(null)
     private val isCheckingForUpdate = mutableStateOf(false)
     private val automaticUpdateCheckFinished = mutableStateOf(false)
-    private val showFirstLaunchSupport = mutableStateOf(false)
+    private val supportAudience = mutableStateOf<SupportAudience?>(null)
     private var receiverRegistered = false
     private var automaticUpdateCheck: Job? = null
     private lateinit var firstLaunchSupportStore: FirstLaunchSupportStore
@@ -69,7 +71,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
         super.onCreate(savedInstanceState)
         updateManager = TvUpdateManager(this)
         firstLaunchSupportStore = FirstLaunchSupportStore(this)
-        showFirstLaunchSupport.value = firstLaunchSupportStore.shouldShow()
+        supportAudience.value = firstLaunchSupportStore.pending()
         runCatching { registerDownloadReceiver() }
         val viewModel: HomeViewModel by viewModel()
         val authViewModel: AuthViewModel by viewModel()
@@ -78,32 +80,38 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             val top = com.jing.sakura.TvSession.foreground.collectAsState().value === this@MainActivity
             val active = awake && top
             val downloadState = updateManager.downloadState.collectAsState().value
-            val homePageData = viewModel.homePageData.collectAsState().value
             val authState = authViewModel.state.collectAsState().value
             val regionBlock = authRepository.regionBlock.collectAsState().value
-            val regionRetrying = remember { mutableStateOf(false) }
-            val composeScope = rememberCoroutineScope()
-            val welcomeRefreshSeed = remember {
-                mutableStateOf(welcomeContentSeed(System.currentTimeMillis()))
-            }
-            val welcomeAnime = remember(homePageData, welcomeRefreshSeed.value) {
-                val pageData = (homePageData as? Resource.Success)?.data
-                    ?: viewModel.lastHomePageData
-                val rows = pageData
-                    ?.seriesList
-                    .orEmpty()
-                    .map { it.value }
-                welcomeBackdropAnime(rows = rows, randomSeed = welcomeRefreshSeed.value)
-            }
-            LaunchedEffect(authState is AuthUiState.Welcome, active) {
-                if (!active) return@LaunchedEffect
-                if (authState !is AuthUiState.Welcome) return@LaunchedEffect
+            val audience = supportAudience.value
+            val unobstructed = regionBlock == null && downloadState is TvUpdateDownloadState.Idle
+            val signingIn = authState !is AuthUiState.Guest && authState !is AuthUiState.Authenticated &&
+                authState !is AuthUiState.Checking
+            SetupSoundtrack(
+                enabled = unobstructed && (audience == SupportAudience.NewInstall || (audience == null && signingIn)),
+                active = active, introduction = audience == SupportAudience.NewInstall
+            )
+            val welcomeAnime = remember { mutableStateOf(emptyList<AnimeData>()) }
+            val nowShowing = authState is AuthUiState.Welcome && unobstructed && audience != SupportAudience.Upgrade
+            LaunchedEffect(nowShowing, active) {
+                if (!active || !nowShowing) return@LaunchedEffect
                 while (true) {
-                    delay(WELCOME_CONTENT_REFRESH_INTERVAL_MS)
-                    welcomeRefreshSeed.value = welcomeContentSeed(System.currentTimeMillis())
-                    viewModel.loadData(silent = true)
+                    try {
+                        val rows = authRepository.fetchPublicSchedule().timeline.map { it.second }
+                        welcomeAnime.value = welcomeBackdropAnime(rows, kotlin.random.Random.nextInt())
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        // Keep the last good schedule on a transient outage.
+                    }
+                    delay(if (welcomeAnime.value.isEmpty()) 60_000L else WELCOME_CONTENT_REFRESH_INTERVAL_MS)
                 }
             }
+            if (audience != null && unobstructed) {
+                FirstLaunchSetup(audience, onExit = ::finish, onDismiss = ::dismissFirstLaunchSupport)
+                return@setAulamaTvContent
+            }
+            val regionRetrying = remember { mutableStateOf(false) }
+            val composeScope = rememberCoroutineScope()
             LaunchedEffect(downloadState) {
                 if (downloadState is TvUpdateDownloadState.Installing) {
                     availableUpdate.value = null
@@ -122,7 +130,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                         is AuthUiState.Authenticated -> HomeScreen(
                             viewModel = viewModel,
                             account = authState.account,
-                            overlaysAllowed = regionBlock == null && availableUpdate.value == null && !showFirstLaunchSupport.value,
+                            overlaysAllowed = regionBlock == null && availableUpdate.value == null && audience == null,
                             onLogin = authViewModel::startLogin,
                             onLogout = authViewModel::logout,
                             isCheckingForUpdate = isCheckingForUpdate.value,
@@ -131,20 +139,22 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                         AuthUiState.Guest -> HomeScreen(
                             viewModel = viewModel,
                             account = null,
-                            overlaysAllowed = regionBlock == null && availableUpdate.value == null && !showFirstLaunchSupport.value,
+                            overlaysAllowed = regionBlock == null && availableUpdate.value == null && audience == null,
                             onLogin = authViewModel::startLogin,
                             onLogout = authViewModel::logout,
                             isCheckingForUpdate = isCheckingForUpdate.value,
                             onCheckForUpdate = ::checkForUpdateManually
                         )
-                        else -> DeviceLoginScreen(
-                            state = authState,
-                            onLogin = authViewModel::startLogin,
-                            onGuest = authViewModel::continueAsGuest,
-                            onCancel = authViewModel::cancelLogin,
-                            onRetry = authViewModel::retryLogin,
-                            welcomeAnime = welcomeAnime
-                        )
+                        else -> FitWelcomeType(1.26f) {
+                            DeviceLoginScreen(
+                                state = authState,
+                                onLogin = authViewModel::startLogin,
+                                onGuest = authViewModel::continueAsGuest,
+                                onCancel = authViewModel::cancelLogin,
+                                onRetry = authViewModel::retryLogin,
+                                welcomeAnime = welcomeAnime.value
+                            )
+                        }
                     }
                 }
                 when {
@@ -183,13 +193,6 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                                 runCatching { updateManager.download(update) }
                             },
                             onLater = { availableUpdate.value = null }
-                        )
-                    }
-
-                    showFirstLaunchSupport.value &&
-                        downloadState is TvUpdateDownloadState.Idle -> {
-                        FirstLaunchSupportDialog(
-                            onDismiss = ::dismissFirstLaunchSupport
                         )
                     }
                 }
@@ -235,20 +238,12 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 if (update != null) {
                     availableUpdate.value = update
                 } else {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "目前已是最新版本",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    showShortToast("目前已是最新版本")
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                Toast.makeText(
-                    this@MainActivity,
-                    "檢查更新失敗，請稍後再試",
-                    Toast.LENGTH_SHORT
-                ).show()
+                showShortToast("檢查更新失敗，請稍後再試")
             } finally {
                 isCheckingForUpdate.value = false
             }
@@ -270,7 +265,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
 
     private fun dismissFirstLaunchSupport() {
         firstLaunchSupportStore.markSeen()
-        showFirstLaunchSupport.value = false
+        supportAudience.value = null
     }
 
     private companion object {

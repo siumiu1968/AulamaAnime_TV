@@ -20,6 +20,15 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     }
+    // Keep debug installs and test APKs single-file. Release builds opt in with -PtvSplitApks.
+    splits {
+        abi {
+            isEnable = providers.gradleProperty("tvSplitApks").isPresent
+            reset()
+            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            isUniversalApk = true
+        }
+    }
     packaging {
         jniLibs {
             excludes.add("META-INF/*")

@@ -1,46 +1,22 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 package com.jing.sakura.compose.screen
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.*
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.*
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
-import com.jing.sakura.R
-import com.jing.sakura.TvOptions
-import com.jing.sakura.TvSession
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
-import com.jing.sakura.compose.common.localizedText
-import com.jing.sakura.compose.common.rememberPosterImageRequest
-import com.jing.sakura.compose.common.rememberReducedMotion
 import com.jing.sakura.data.*
-import com.jing.sakura.detail.DetailActivity
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 import android.graphics.Bitmap
 import com.google.zxing.BarcodeFormat
@@ -83,24 +59,17 @@ fun DeviceLoginScreen(state: AuthUiState, onLogin: () -> Unit, onGuest: () -> Un
                       onRetry: () -> Unit, welcomeAnime: List<AnimeData>) {
     if (state is AuthUiState.Checking) { ProgressScreen(); return }
     val welcome = state is AuthUiState.Welcome || state is AuthUiState.Guest
-    BackHandler(!welcome && state !is AuthUiState.Checking, onCancel)
+    val cancel = { com.jing.sakura.TvAudio.effect(); onCancel() }
+    BackHandler(!welcome, cancel)
     val copy = welcomeCopy(LocalTvLanguage.current)
     val context = LocalContext.current
     val store = remember { GuestModeStorage(context) }
     var eligible by remember { mutableStateOf(store.eligible()) }
-    var index by remember { mutableIntStateOf(0) }
     val active = interactive()
-    val animate = motion() > 0
-    LaunchedEffect(welcome, active, welcomeAnime.size, animate) {
+    LaunchedEffect(welcome, active) {
         if (!welcome || !active) return@LaunchedEffect
         eligible = store.eligible()
-        if (animate && welcomeAnime.size > 1) while (true) {
-            delay(9500)
-            index = (index + 1) % welcomeAnime.size
-        }
-    }
-    LaunchedEffect(welcome, active) {
-        if (welcome && active && eligible) {
+        if (eligible) {
             delay((store.endsAt - System.currentTimeMillis()).coerceAtLeast(0L))
             eligible = false
         }
@@ -111,55 +80,65 @@ fun DeviceLoginScreen(state: AuthUiState, onLogin: () -> Unit, onGuest: () -> Un
         is AuthUiState.RateLimited -> state.code
         else -> null
     }
-    Box(Modifier.fillMaxSize().background(Ink)) {
-        val anime = welcomeAnime.getOrNull(index) ?: welcomeAnime.firstOrNull()
-        if (welcome) {
-            CinematicArt(anime?.imageUrl.orEmpty(), Modifier.fillMaxSize())
-            anime?.let {
-                val layout = welcomeTitleLayout(it.title)
-                Box(Modifier.align(Alignment.BottomEnd).padding(38.dp).widthIn(max = 375.dp)) {
-                    Caption(it.title, lines = layout.maxLines, size = layout.fontSizeSp - 6, color = Color.White)
-                }
-            }
-        }
-        Column(Modifier.padding(start = 60.dp, top = 29.dp)) { Logo(115) }
-        Column(Modifier.align(Alignment.CenterStart).padding(start = 60.dp, top = 22.dp).width(462.dp)) {
-            Heading(if (welcome) copy.slogan else copy.loginButton, 35)
-            Spacer(Modifier.height(13.dp))
-            Caption(copy.loginDescription, size = 17)
-            Spacer(Modifier.height(28.dp))
-            if (welcome) {
-                Action(copy.loginButton, Modifier.width(254.dp).focusRequester(focus), Icons.Rounded.Person, onClick = onLogin)
-                Spacer(Modifier.height(10.dp))
-                if (eligible) Action(copy.guestButton, Modifier.width(254.dp), Icons.Rounded.PlayArrow, onClick = onGuest)
-                Spacer(Modifier.height(16.dp))
-                Caption(if (eligible) copy.guestDescription else words("訪客試用已結束，請登入繼續觀看。","試用期已過，登入就可以繼續睇。"))
-                TakeFocus(focus)
-            } else {
-                when (state) {
-                    is AuthUiState.Waiting -> {
-                        Caption(words("用手機掃描右方 QR Code，或開啟以下網址輸入配對碼。","用手機掃右邊嘅 QR Code，或者到以下網址輸入配對碼。"), lines = 2)
-                        Caption(state.code.verificationUri, size = 16, color = Color.White)
-                        Heading(state.code.userCode, 36)
-                        Caption("${state.remainingSeconds / 60}:${(state.remainingSeconds % 60).toString().padStart(2,'0')} " + words("後失效","後過期"))
+    // Replace one page root at a time. Countdown ticks keep the same code, focus and layout.
+    key(state::class) {
+        Box(Modifier.fillMaxSize().background(Ink)) {
+            if (welcome) WelcomeShowcase(welcomeAnime) else WelcomeAurora(showStars = true)
+            Column(Modifier.padding(start = 60.dp, top = 29.dp)) { Logo(115) }
+            Column(Modifier.align(Alignment.CenterStart).padding(start = 60.dp, top = 22.dp).width(462.dp)) {
+                Heading(if (welcome) copy.slogan else copy.loginButton, 35,
+                    color = if (welcome) Color.White else Color(0xffadf1ff))
+                Spacer(Modifier.height(13.dp))
+                if (welcome) Caption(copy.loginDescription, size = 17)
+                Spacer(Modifier.height(28.dp))
+                if (welcome) {
+                    Action(copy.loginButton, Modifier.width(254.dp).focusRequester(focus), Icons.Rounded.Person) {
+                        com.jing.sakura.TvAudio.effect()
+                        onLogin()
                     }
-                    is AuthUiState.RateLimited -> Caption("${state.retryAfterSeconds} " + words("秒後重試","秒後再試"))
-                    is AuthUiState.RequestingCode -> Caption(words("正在取得配對碼…","攞緊配對碼…"))
-                    is AuthUiState.Expired -> Caption(words("配對碼已過期","配對碼過咗期"))
-                    is AuthUiState.Error -> Caption(state.message, lines = 2)
-                    else -> Unit
-                }
-                Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val retry = state is AuthUiState.Error || state is AuthUiState.Expired
-                    if (retry) Action(words("再試一次"), Modifier.focusRequester(focus), onClick = onRetry)
-                    Action(words("返回"), if (retry) Modifier else Modifier.focusRequester(focus), onClick = onCancel)
-                    TakeFocus(focus, retry)
+                    Spacer(Modifier.height(10.dp))
+                    if (eligible) Action(copy.guestButton, Modifier.width(254.dp), Icons.Rounded.PlayArrow) {
+                        com.jing.sakura.TvAudio.effect()
+                        onGuest()
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Caption(if (eligible) copy.guestDescription else words("訪客試用已結束，請登入繼續觀看。","試用期已過，登入就可以繼續睇。"))
+                    TakeFocus(focus)
+                } else {
+                    when (state) {
+                        is AuthUiState.Waiting -> {
+                            Caption(words("用手機掃描右方 QR Code", "用手機掃右邊嘅 QR Code", "用手机扫描右侧二维码"), size = 21, color = Color.White)
+                            Spacer(Modifier.height(23.dp))
+                            Caption(words("或開啟以下網址，輸入配對碼", "或者去呢個網址，輸入配對碼", "或打开以下网址，输入配对码"), size = 16)
+                            Caption(state.code.verificationUri, size = 18, color = Color(0xffffd0ec), lines = 2)
+                            Spacer(Modifier.height(9.dp))
+                            Heading(state.code.userCode, 39)
+                            Caption("${state.remainingSeconds / 60}:${(state.remainingSeconds % 60).toString().padStart(2,'0')} " + words("後失效","後過期"))
+                        }
+                        is AuthUiState.RateLimited -> Caption(words("請稍候，${state.retryAfterSeconds} 秒後自動重試。",
+                            "等一等，${state.retryAfterSeconds} 秒後會自動再試。"))
+                        is AuthUiState.RequestingCode -> Caption(words("正在取得配對碼…","攞緊配對碼…"))
+                        is AuthUiState.Expired -> Caption(words("配對碼已過期","配對碼過咗期"))
+                        is AuthUiState.Error -> Caption(state.message, lines = 2)
+                        else -> Unit
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val retry = state is AuthUiState.Error || state is AuthUiState.Expired
+                        if (retry) Action(words("再試一次"), Modifier.focusRequester(focus), onClick = onRetry)
+                        Action(words("返回"), if (retry) Modifier else Modifier.focusRequester(focus), onClick = cancel)
+                        TakeFocus(focus, retry)
+                    }
                 }
             }
-        }
-        if (code != null) Box(Modifier.align(Alignment.CenterEnd).padding(end = 99.dp)) {
-            CodeImage(android.net.Uri.parse(code.verificationUri).buildUpon().appendQueryParameter("code", code.userCode).build().toString(), 240)
+            if (code != null) Box(Modifier.align(Alignment.CenterEnd).padding(end = 82.dp)) {
+                val url = remember(code.userCode, code.verificationUri) {
+                    android.net.Uri.parse(code.verificationUri).buildUpon().appendQueryParameter("code", code.userCode).build().toString()
+                }
+                PairingCode(url)
+            } else if (state is AuthUiState.RequestingCode) {
+                LoadingLight(Modifier.align(Alignment.CenterEnd).padding(end = 170.dp).size(108.dp, 46.dp))
+            }
         }
     }
 }

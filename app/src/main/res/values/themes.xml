@@ -2,7 +2,7 @@
 
     <style name="Theme.Sakuraanimation" parent="@style/Theme.Leanback">
         <item name="detailsDescriptionTitleStyle">@style/CustomLbDetailsDescriptionTitleStyle</item>
-        <item name="android:windowBackground">@drawable/tv_launch_window</item>
+        <item name="android:windowBackground">@color/aulama_tv_background</item>
         <item name="android:windowDisablePreview">false</item>
         <item name="android:windowAnimationStyle">@style/AulamaActivityAnimation</item>
     </style>

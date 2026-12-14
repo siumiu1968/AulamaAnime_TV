@@ -257,4 +257,20 @@ class HomeUxPolicyTest {
             welcomeContentSeed(0L) != welcomeContentSeed(WELCOME_CONTENT_REFRESH_INTERVAL_MS)
         )
     }
+
+    @Test
+    fun welcomeUsesTheHighestScoredScheduleItemsAcrossAllDaysWithoutRepeats() {
+        val week = (1..7).map { day ->
+            (1..4).map { slot ->
+                val id = 4 * (day - 1) + slot
+                AnimeData("$id", "", "Series $id", imageUrl = "$id.jpg", sourceId = "test", rating = (id / 3.0).toString())
+            }
+        }
+        val first = welcomeBackdropAnime(week + listOf(week.last()), 91)
+        assertEquals(6, first.map { it.id }.toSet().size)
+        assertTrue(first.all { it.id.toInt() >= 22 })
+        assertTrue(first != welcomeBackdropAnime(week, 92))
+        val nextSeason = listOf(week.first())
+        assertTrue(welcomeBackdropAnime(nextSeason, 91).all { it in week.first() })
+    }
 }

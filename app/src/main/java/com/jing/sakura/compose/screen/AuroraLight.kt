@@ -61,23 +61,35 @@ internal class AuroraLight {
             val t = phase + pass - .27f
             val fade = (1f - abs(t) / .83f).coerceIn(0f, 1f)
             if (fade <= 0f) continue
-            paint.alpha = (255 * fade * fade * (3 - 2 * fade)).toInt()
-            for (i in 0..COLUMNS) {
-                val u = i.toFloat() / COLUMNS - .5f
-                val x = .5f + .84f * t + 1.56f * u
-                val y = .5f + .90f * t - .83f * u +
-                    .089f * sin(12f * u + 4f * t) + .041f * sin(23f * u - 6f * t + 1f)
-                val spread = .54f + .115f * sin(17f * u - 4f * t) + .048f * sin(41f * u + 6f * t)
-                val slant = .08f * u + .035f * sin(11f * u + 3f * t)
-                for (j in 0..ROWS) {
-                    val v = 2f * j / ROWS - 1f
-                    val index = (j * (COLUMNS + 1) + i) * 2
-                    vertices[index] = width * (x + v * slant)
-                    vertices[index + 1] = height * (y + v * spread)
-                }
-            }
-            canvas.drawBitmapMesh(texture, COLUMNS, ROWS, vertices, 0, null, 0, paint)
+            drawMesh(canvas, width, height, t, 0f, fade * fade * (3 - 2 * fade))
         }
+    }
+
+    // Stay behind the welcome text while individual folds of light travel across it.
+    fun drawWelcome(canvas: Canvas, width: Float, height: Float, cycle: Float, dock: Float) {
+        val wave = cycle * (2 * Math.PI).toFloat()
+        val drift = .105f * sin(wave - 1.25f)
+        drawMesh(canvas, width * (1f - .38f * dock), height, drift, wave,
+            .82f - .30f * dock + .055f * sin(2f * wave))
+    }
+
+    private fun drawMesh(canvas: Canvas, width: Float, height: Float, t: Float, wave: Float, alpha: Float) {
+        paint.alpha = (255 * alpha).toInt()
+        for (i in 0..COLUMNS) {
+            val u = i.toFloat() / COLUMNS - .5f
+            val x = .5f + .84f * t + 1.56f * u
+            val y = .5f + .90f * t - .83f * u +
+                .089f * sin(12f * u + 4f * t - wave) + .041f * sin(23f * u - 6f * t + 1f - 2f * wave)
+            val spread = .54f + .115f * sin(17f * u - 4f * t - 2f * wave) + .048f * sin(41f * u + 6f * t + wave)
+            val slant = .08f * u + .035f * sin(11f * u + 3f * t + wave)
+            for (j in 0..ROWS) {
+                val v = 2f * j / ROWS - 1f
+                val index = (j * (COLUMNS + 1) + i) * 2
+                vertices[index] = width * (x + v * slant)
+                vertices[index + 1] = height * (y + v * spread)
+            }
+        }
+        canvas.drawBitmapMesh(texture, COLUMNS, ROWS, vertices, 0, null, 0, paint)
     }
 
     private companion object {

@@ -6,12 +6,19 @@ import android.graphics.Color
 import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.jing.sakura.compose.common.TvLanguage
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class DanmakuViewTest {
+    @Test fun packagedDictionariesSupportBothTraditionalWritingSystems() {
+        assertEquals("裏面的台詞", localizeDanmaku("里面的台词", TvLanguage.Cantonese))
+        assertEquals("裡面的臺詞", localizeDanmaku("里面的台词", TvLanguage.Traditional))
+        assertEquals("里面的台词", localizeDanmaku("里面的台词", TvLanguage.Simplified))
+    }
+
     @Test fun changingPositionOrDisablingCommentsClearsStaleText() {
         val inst = InstrumentationRegistry.getInstrumentation()
         inst.runOnMainSync {
@@ -29,7 +36,7 @@ class DanmakuViewTest {
                 bitmap.getPixels(pixels, 0, 960, 0, 0, 960, 540)
                 return pixels.count { Color.alpha(it) > 0 }
             }
-            view.submit(parseDanmaku("""{"items":[{"time":3,"content":"Hello","type":"scroll","color":"#00CCFF"}]}"""))
+            view.submit(parseDanmaku("""{"items":[{"time":3,"content":"Hello","type":"scroll","color":"#00CCFF"}]}""", TvLanguage.Traditional))
             assertEquals(0, count(1000))
             val showing = count(3400)
             assertTrue(showing > 0)

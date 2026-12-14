@@ -35,28 +35,33 @@ jobs:
           TV_KEY_PASSWORD: ${{ secrets.TV_KEY_PASSWORD }}
         run: |
           chmod a+x ./gradlew
-          ./gradlew -Dorg.gradle.java.home="$JAVA_HOME" :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+          ./gradlew -Dorg.gradle.java.home="$JAVA_HOME" :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+          ./gradlew -Dorg.gradle.java.home="$JAVA_HOME" -PtvSplitApks :app:assembleRelease
       - name: Verify and rename APK
         id: apk
         env:
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
         run: |
-          APK="app/build/outputs/apk/release/app-release.apk"
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
-          test -f "$APK"
           test -x "$APKSIGNER"
-          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee /tmp/apk-signature.txt
-          grep -qi 'f75ce15910009cf9735dfb2d32fbc586c01f52d0cacb73d51f1e2801a33b6dce' /tmp/apk-signature.txt
-          if [[ "$REF_TYPE" == "tag" ]]; then
-            APK_NAME="aulama-anime-tv-${REF_NAME}.apk"
-          else
-            APP_VERSION="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)"
-            test -n "$APP_VERSION"
-            APK_NAME="aulama-anime-tv-v${APP_VERSION}.apk"
-          fi
-          mv "$APK" "$APK_NAME"
-          printf 'apk_name=%s\n' "$APK_NAME" >> "$GITHUB_OUTPUT"
+          APP_VERSION="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)"
+          test -n "$APP_VERSION"
+          VERSION="v${APP_VERSION}"
+          if [[ "$REF_TYPE" == "tag" ]]; then VERSION="$REF_NAME"; fi
+          # Older apps look for "tv" in the filename. Only the universal APK should match.
+          for ABI in universal armeabi-v7a arm64-v8a; do
+            APK="app/build/outputs/apk/release/app-${ABI}-release.apk"
+            "$APKSIGNER" verify --verbose --print-certs "$APK" | tee /tmp/apk-signature.txt
+            grep -qi 'f75ce15910009cf9735dfb2d32fbc586c01f52d0cacb73d51f1e2801a33b6dce' /tmp/apk-signature.txt
+            case "$ABI" in
+              universal)   OUT="aulama-anime-tv-${VERSION}-universal.apk"; KEY=apk_name ;;
+              armeabi-v7a) OUT="aulama-anime-${VERSION}-arm32.apk"; KEY=arm32 ;;
+              arm64-v8a)   OUT="aulama-anime-${VERSION}-arm64.apk"; KEY=arm64 ;;
+            esac
+            mv "$APK" "$OUT"
+            printf '%s=%s\n' "$KEY" "$OUT" >> "$GITHUB_OUTPUT"
+          done
       - name: Enable Android emulator acceleration
         run: sudo chmod a+rw /dev/kvm
       - name: Smoke-test signed release APK on Android TV
@@ -92,11 +97,14 @@ jobs:
             app/build/test-results/testDebugUnitTest/
           if-no-files-found: ignore
           retention-days: 14
-      - name: Upload verified APK
+      - name: Upload verified APKs
         uses: actions/upload-artifact@v4
         with:
           name: aulama-anime-tv-${{ github.run_id }}
-          path: ${{ steps.apk.outputs.apk_name }}
+          path: |
+            ${{ steps.apk.outputs.apk_name }}
+            ${{ steps.apk.outputs.arm32 }}
+            ${{ steps.apk.outputs.arm64 }}
           retention-days: 14
       - name: Release
         if: github.ref_type == 'tag'
@@ -105,6 +113,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REF_NAME: ${{ github.ref_name }}
           APK_NAME: ${{ steps.apk.outputs.apk_name }}
+          ARM32: ${{ steps.apk.outputs.arm32 }}
+          ARM64: ${{ steps.apk.outputs.arm64 }}
         run: |
           RELEASE_FLAGS=()
           MANIFEST_FLAGS=()
@@ -124,7 +134,7 @@ jobs:
             --tag "$REF_NAME" \
             "${MANIFEST_FLAGS[@]}"
           gh release create "$REF_NAME" \
-            "$APK_NAME" \
+            "$APK_NAME" "$ARM32" "$ARM64" \
             tv-update-manifest.json \
             --title "Aulama Anime TV ${REF_NAME}" \
             "${RELEASE_FLAGS[@]}"

@@ -146,9 +146,20 @@ internal fun welcomeBackdropAnime(
     rows: List<List<AnimeData>>,
     randomSeed: Int,
     maxItems: Int = 6,
-    candidateLimit: Int = 40
+    candidateLimit: Int = 12
 ): List<AnimeData> {
     if (maxItems <= 0 || candidateLimit <= 0) return emptyList()
+    // Only the current schedule is eligible. Pool the best-rated titles across all seven days.
+    val rated = rows.flatten().filter { it.imageUrl.isNotBlank() && it.title.isNotBlank() }
+        .sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
+        .distinctBy { it.id }
+        .distinctBy { it.imageUrl.trim() }
+        .filter { (it.rating.toDoubleOrNull() ?: 0.0) > 0.0 }
+    if (rated.size >= 2) {
+        val poolSize = maxOf(maxItems, (rated.size + 3) / 4).coerceAtMost(candidateLimit)
+        return rated.take(poolSize).shuffled(Random(randomSeed)).take(maxItems)
+    }
+    // New seasons may not yet have scores. Sample across the week until ratings arrive.
     val candidates = ArrayList<AnimeData>(candidateLimit)
     val seenImageUrls = HashSet<String>(candidateLimit)
 

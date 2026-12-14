@@ -1,0 +1,4 @@
+OpenCC regional dictionaries from nk2028/opencc-data, distributed with opencc-js 1.4.0.
+https://github.com/nk2028/opencc-data
+HKVariantsPhrases, HKVariants, TWVariantsPhrases and TWVariants have been combined
+by region and reformatted as newline-delimited pairs. Licensed under Apache-2.0.

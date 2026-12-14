@@ -10,6 +10,7 @@ import com.jing.sakura.auth.PlaybackHistoryPayload
 import com.jing.sakura.auth.PlaybackHistorySyncQueue
 import com.jing.sakura.auth.PlaybackHistorySyncScheduler
 import com.jing.sakura.auth.PlaybackSegments
+import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.data.AnimePlayListEpisode
 import com.jing.sakura.data.Resource
 import com.jing.sakura.repo.WebPageRepository
@@ -39,8 +40,9 @@ class VideoPlayerViewModel(
     private val TAG = VideoPlayerViewModel::class.java.simpleName
 
     internal val allowComments get() = authRepository.session.value != null || authRepository.trialActive
-    internal suspend fun comments(index: Int, simplified: Boolean) = withContext(Dispatchers.IO) {
-        authRepository.episodeDanmaku(anime.animeId, index, simplified)?.let(::parseDanmaku)
+    internal suspend fun comments(index: Int, language: TvLanguage) = withContext(Dispatchers.IO) {
+        authRepository.episodeDanmaku(anime.animeId, index, language == TvLanguage.Simplified)
+            ?.let { parseDanmaku(it, language) }
     }
 
     private var _playList = emptyList<AnimePlayListEpisode>()

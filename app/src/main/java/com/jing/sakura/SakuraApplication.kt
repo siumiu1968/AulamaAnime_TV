@@ -138,6 +138,7 @@ class SakuraApplication : Application(), ImageLoaderFactory {
         TvSession.install(this)
         observeRegion(applicationKoin.get())
         TvSession.onChange = { active ->
+            TvAudio.foreground(if (active) TvSession.foreground.value else null)
             if (active) startRemotePlayback() else {
                 remotePlaybackJob?.cancel()
                 remotePlaybackJob = null

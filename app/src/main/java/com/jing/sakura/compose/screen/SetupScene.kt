@@ -1,0 +1,191 @@
+package com.jing.sakura.compose.screen
+
+import android.graphics.BitmapFactory
+import android.os.SystemClock
+import androidx.activity.compose.BackHandler
+import androidx.annotation.RawRes
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.jing.sakura.R
+import com.jing.sakura.TvOptions
+import com.jing.sakura.home.SupportAudience
+import java.util.zip.ZipInputStream
+import kotlin.math.PI
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+
+internal fun smooth(time: Float, start: Int, duration: Int): Float {
+    val p = progress(time, start, duration)
+    return p * p * (3f - 2f * p)
+}
+
+internal const val PAGE_STOP = 2967
+private const val REENTER = PAGE_STOP + 350
+private const val END = REENTER + 6000
+
+// Use one clock for both the transparent frames and the UI. Skip missed frames without
+// accumulating delay, and suspend the clock when the TV loses foreground or sleeps.
+@Composable
+internal fun sceneClock(running: Boolean, end: Int): () -> Float {
+    val elapsed = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(running, end) {
+        if (running && elapsed.floatValue < end) {
+            val offset = elapsed.floatValue
+            val start = withFrameNanos { it }
+            while (elapsed.floatValue < end) {
+                elapsed.floatValue = withFrameNanos {
+                    (offset + (it - start) / 1_000_000f).coerceAtMost(end.toFloat())
+                }
+            }
+        }
+    }
+    return remember { { elapsed.floatValue } }
+}
+
+@Composable
+internal fun SetupScene(
+    choosing: Boolean,
+    time: () -> Float,
+    audience: SupportAudience,
+    onDismiss: () -> Unit,
+    language: @Composable () -> Unit
+) {
+    val first = remember { choosing }
+    val animate = first && motion() > 0
+    val clock = sceneClock(!choosing && animate && interactive(), END)
+    val movingPage by remember(animate) { derivedStateOf { animate && clock() < PAGE_STOP } }
+    val reenter by remember(animate) { derivedStateOf { !animate || clock() >= REENTER } }
+    val page = { if (movingPage) smooth(clock(), 567, 2400) else 1f }
+    if (choosing || movingPage) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (choosing) 1f else 1f - page() * .76f }) {
+            WelcomeAurora(time, showStars = false)
+            language()
+        }
+    }
+    if (!choosing) {
+        BackHandler(enabled = movingPage) { }
+        Box(Modifier.fillMaxSize().graphicsLayer { translationX = size.width * (1f - page()) }.background(Ink)) {
+            WelcomeAurora(showStars = true)
+            if (movingPage) {
+                Box(Modifier.width(2.dp).fillMaxHeight().background(
+                    Brush.verticalGradient(listOf(Color.Transparent, Gold, Color.Transparent))))
+            }
+            if (first && reenter) {
+                val guideTime = { if (animate) clock() - REENTER else 6000f }
+                SceneFilm(R.raw.tv_guide_frames, R.raw.tv_guide_rest, 144, 24, guideTime,
+                    height = .72f, top = .15f, moving = animate, idle = R.raw.tv_guide_idle_frames, centre = {
+                        val p = (guideTime() * 24f / 58000f).coerceIn(0f, 1f)
+                        457f - 625f * (1f - p).pow(1.38f)
+                    })
+            }
+            FitWelcomeType(if (first) 1f else 1.3f) {
+                StarSupportScreen(audience, onDismiss = { if (!movingPage) onDismiss() })
+            }
+        }
+        if (animate) {
+            SetupVoice("pull", 540, clock)
+            SetupVoice("point", REENTER + 2650, clock)
+        }
+        if (movingPage) {
+            // Start from exactly the pose and position used for the language selection.
+            SceneFilm(R.raw.tv_pull_frames, null, 90, 30, clock, centre = {
+                val t = clock()
+                val grip = progress(t, 567, 2400)
+                val hand = 135f - 11f * smooth(t, 0, 500) - 25f * sin(PI.toFloat() * grip)
+                (1f - page()) * 960f - hand - 44f * smooth(t, 2780, 185)
+            })
+        }
+    }
+}
+
+// Compressed, pre-rendered WebP frames in order. Only the current frame and the one
+// being decoded are live. Old TVs use the same path, with smaller or static frames.
+@Composable
+internal fun SceneFilm(
+    @RawRes frames: Int, @RawRes still: Int?, count: Int, fps: Int, time: () -> Float,
+    height: Float = 1f, top: Float = 0f, moving: Boolean = true,
+    @RawRes idle: Int? = null, onReady: () -> Unit = {}, centre: () -> Float
+) {
+    val resources = LocalContext.current.resources
+    val ready by rememberUpdatedState(onReady)
+    val clock by rememberUpdatedState(time)
+    val image = remember(frames) { mutableStateOf<ImageBitmap?>(null) }
+    val active = interactive()
+    LaunchedEffect(frames, idle, moving, active) {
+        if (!active && moving) return@LaunchedEffect
+        val options = BitmapFactory.Options().apply {
+            inScaled = false
+            inSampleSize = if (TvOptions.constrained) 2 else 1
+        }
+        if (moving) {
+            try {
+                withContext(Dispatchers.IO) {
+                    ZipInputStream(resources.openRawResource(frames).buffered()).use { stream ->
+                        var frame = -1
+                        snapshotFlow { (clock() * fps / 1000).toInt().coerceIn(0, count - 1) }.first { target ->
+                            while (frame < target) {
+                                checkNotNull(stream.nextEntry)
+                                frame++
+                            }
+                            image.value = checkNotNull(BitmapFactory.decodeStream(stream, null, options)).asImageBitmap()
+                            frame == count - 1
+                        }
+                    }
+                }
+                // Unlock the remote as soon as the entrance is over. Only the short
+                // resting gesture loops, and only while the setup screen is awake.
+                ready()
+                if (idle != null) withContext(Dispatchers.IO) {
+                    while (isActive) {
+                        ZipInputStream(resources.openRawResource(idle).buffered()).use { film ->
+                            val start = SystemClock.uptimeMillis()
+                            var frame = 0
+                            while (film.nextEntry != null) {
+                                val target = start + frame * 50L // 20 fps
+                                val show = options.inSampleSize == 1 || frame % 2 == 0
+                                frame++
+                                if (!show || SystemClock.uptimeMillis() >= target + 50) continue
+                                val next = checkNotNull(BitmapFactory.decodeStream(film, null, options))
+                                delay(target - SystemClock.uptimeMillis())
+                                image.value = next.asImageBitmap()
+                            }
+                            check(frame > 0)
+                            delay(start + frame * 50L - SystemClock.uptimeMillis())
+                        }
+                    }
+                }
+                return@LaunchedEffect
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // A failed decoder must not lock the first-run remote.
+            }
+        }
+        if (still != null) image.value = withContext(Dispatchers.IO) {
+            BitmapFactory.decodeResource(resources, still, options)?.asImageBitmap()
+        }
+        ready()
+    }
+    Canvas(Modifier.fillMaxSize()) {
+        val current = image.value ?: return@Canvas
+        val h = size.height * height
+        val w = h * current.width / current.height
+        drawImage(current, dstOffset = IntOffset((size.width * centre() / 960f - w / 2).roundToInt(),
+            (size.height * top).roundToInt()), dstSize = IntSize(w.roundToInt(), h.roundToInt()),
+            filterQuality = FilterQuality.Low)
+    }
+}

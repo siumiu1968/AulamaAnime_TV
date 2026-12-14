@@ -104,6 +104,16 @@ class TvUpdateCheckerTest {
     }
 
     @Test
+    fun prefersUniversalWhenTheFirstAssetIsForADifferentCpu() {
+        val release = githubRelease("3.4.0").replace("v3.4.0.apk", "v3.4.0-universal.apk")
+            .replace("\"assets\": [", "\"assets\": [{\"name\":\"tv-arm64.apk\"},")
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(jsonResponse(release))
+        val update = (checker().checkForUpdateDetailed() as TvUpdateCheckResult.Available).update
+        assertTrue(update.downloadUrl.endsWith("-universal.apk"))
+    }
+
+    @Test
     fun retriesTransientPrimaryAtMostOnceThenUsesFallback() {
         server.enqueue(MockResponse().setResponseCode(429))
         server.enqueue(MockResponse().setResponseCode(500))

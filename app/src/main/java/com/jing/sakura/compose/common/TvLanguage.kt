@@ -51,9 +51,10 @@ class TvLanguagePreferences private constructor(context: Context) {
         )
     )
     val language: StateFlow<TvLanguage> = _language
+    val hasSelection: Boolean get() = preferences.contains(KEY_LANGUAGE)
 
     fun setLanguage(language: TvLanguage) {
-        if (_language.value == language) return
+        if (_language.value == language && hasSelection) return
         preferences.edit().putString(KEY_LANGUAGE, language.storageValue).apply()
         _language.value = language
     }

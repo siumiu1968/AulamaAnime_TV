@@ -2,36 +2,42 @@ package com.jing.sakura.home
 
 import android.content.Context
 
+internal enum class SupportAudience { NewInstall, Upgrade }
+
 internal class FirstLaunchSupportStore(context: Context) {
     private val appContext = context.applicationContext
-    private val preferences = appContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+    private val preferences = appContext.getSharedPreferences("first_launch_support_notice", Context.MODE_PRIVATE)
 
-    fun shouldShow(): Boolean {
-        val packageInfo = runCatching {
-            appContext.packageManager.getPackageInfo(appContext.packageName, 0)
-        }.getOrNull() ?: return false
-        return shouldShowFirstLaunchSupportNotice(
-            alreadySeen = preferences.getBoolean(KEY_SEEN, false),
-            firstInstallTime = packageInfo.firstInstallTime,
-            lastUpdateTime = packageInfo.lastUpdateTime
+    fun pending(): SupportAudience? {
+        val info = runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0) }
+            .getOrNull() ?: return null
+        return pendingSupportAudience(
+            dismissed = preferences.getBoolean(STAR_DISMISSED, false),
+            legacyNoticeSeen = preferences.getBoolean("seen", false),
+            firstInstallTime = info.firstInstallTime,
+            lastUpdateTime = info.lastUpdateTime
         )
     }
 
     fun markSeen() {
-        preferences.edit().putBoolean(KEY_SEEN, true).apply()
+        preferences.edit().putBoolean(STAR_DISMISSED, true).apply()
     }
 
     private companion object {
-        const val PREFERENCES = "first_launch_support_notice"
-        const val KEY_SEEN = "seen"
+        // The old welcome notice used "seen". The Star request is shown once across upgrades.
+        const val STAR_DISMISSED = "github_star_dismissed"
     }
 }
 
-internal fun shouldShowFirstLaunchSupportNotice(
-    alreadySeen: Boolean,
+internal fun pendingSupportAudience(
+    dismissed: Boolean,
+    legacyNoticeSeen: Boolean,
     firstInstallTime: Long,
     lastUpdateTime: Long
-): Boolean = !alreadySeen &&
-    firstInstallTime > 0L &&
-    lastUpdateTime > 0L &&
-    firstInstallTime == lastUpdateTime
+): SupportAudience? = when {
+    dismissed -> null
+    legacyNoticeSeen -> SupportAudience.Upgrade
+    firstInstallTime <= 0L || lastUpdateTime < firstInstallTime -> null
+    firstInstallTime == lastUpdateTime -> SupportAudience.NewInstall
+    else -> SupportAudience.Upgrade
+}

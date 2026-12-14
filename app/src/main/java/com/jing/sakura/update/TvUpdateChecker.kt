@@ -173,9 +173,10 @@ internal class TvUpdateChecker(
             ?.mapNotNull { it.takeIf { value -> value.isJsonObject }?.asJsonObject }
             ?.filter { item -> item.optionalString("name").endsWith(".apk", ignoreCase = true) }
             .orEmpty()
-        val asset = apkAssets.firstOrNull { item ->
-            item.optionalString("name").contains("tv", ignoreCase = true)
-        } ?: apkAssets.firstOrNull() ?: throw IOException("Release 未包含 APK")
+        // Asset order is not guaranteed. Old releases only have one TV APK.
+        val asset = apkAssets.firstOrNull { it.optionalString("name").endsWith("-universal.apk", true) }
+            ?: apkAssets.firstOrNull { it.optionalString("name").contains("tv", ignoreCase = true) }
+            ?: apkAssets.singleOrNull() ?: throw IOException("Release 未包含通用 APK")
         val downloadUrl = urlPolicy.requireDownloadUrl(asset.requiredString("browser_download_url")).toString()
         val sha256 = normalizeSha256(asset.requiredString("digest"))
 

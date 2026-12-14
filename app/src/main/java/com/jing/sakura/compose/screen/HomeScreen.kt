@@ -30,15 +30,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.jing.sakura.R
 import com.jing.sakura.TvOptions
 import com.jing.sakura.TvSession
 import com.jing.sakura.compose.common.AulamaAccountAvatar
-import com.jing.sakura.compose.common.LocalTvLanguage
-import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.localizedText
 import com.jing.sakura.compose.common.rememberPosterImageRequest
 import com.jing.sakura.compose.common.rememberReducedMotion
@@ -53,9 +49,7 @@ import com.jing.sakura.history.HistoryActivity
 import com.jing.sakura.timeline.UpdateTimelineActivity
 import com.jing.sakura.search.SearchActivity
 import com.jing.sakura.category.AnimeCategoryActivity
-import com.jing.sakura.compose.common.TvLanguagePreferences
 import com.jing.sakura.compose.common.TvPreviewPreferences
-import com.jing.sakura.update.*
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.Orientation
@@ -291,7 +285,8 @@ private val ShelfAlignment = object : BringIntoViewSpec {
                 HistoryActivity.startActivity(context)
             }
             Spacer(Modifier.weight(1f))
-            HomeTools(account, navigation,
+            val toolsOpacity by animateFloatAsState(if (settings) 0f else 1f, tween(motion(155)), label = "avatar")
+            HomeTools(account, navigation.graphicsLayer { alpha = toolsOpacity },
                 onSearch = { SearchActivity.startActivity(context, viewModel.currentSourceId) },
                 onSettings = { settings = true })
         }
@@ -316,63 +311,14 @@ private val ShelfAlignment = object : BringIntoViewSpec {
             TakeFocus(focus)
         }
     }
-    if (settings && overlaysAllowed) Preferences(account, viewModel, isCheckingForUpdate, onCheckForUpdate, { settings = false }, onLogin, onLogout)
-}
-
-@Composable private fun Preferences(account: AulamaAccount?, viewModel: HomeViewModel, checking: Boolean, check: () -> Unit,
-                                    close: () -> Unit, login: () -> Unit, logout: () -> Unit) {
-    val context = LocalContext.current
-    val languages = TvLanguagePreferences.get(context)
-    val preview = TvPreviewPreferences.get(context)
-    val enabled by preview.previewEnabled.collectAsState()
-    val updates = TvUpdateChannelPreferences.get(context)
-    val channel by updates.channel.collectAsState()
-    val focus = remember { FocusRequester() }
-    val lang = LocalTvLanguage.current
-    var confirm by remember { mutableStateOf(false) }
-    val full = Modifier.fillMaxWidth()
-    Panel(words("設定"), close) {
-        Caption(account?.name ?: words("訪客模式"))
-        Action(if (account == null) words("登入 Aulama ID") else if (confirm) words("確認登出") else words("登出"),
-            full.focusRequester(focus)) {
-            if (account == null) { close(); login() } else if (!confirm) confirm = true else { close(); logout() }
-        }
-        val label = when (lang) {
-            TvLanguage.Cantonese -> "廣東話"
-            TvLanguage.Traditional -> "繁體中文"
-            TvLanguage.Simplified -> "简体中文"
-        }
-        Action(words("介面語言") + "    " + label, full) { languages.setLanguage(TvLanguage.entries[(lang.ordinal+1)%3]) }
-        Action(words("自動播放預覽") + switch(enabled), full) { preview.setPreviewEnabled(!enabled) }
-        PlaybackChoices()
-        Action(words("重新整理首頁","更新首頁"), full) { viewModel.loadData(); close() }
+    if (settings && overlaysAllowed) {
         val sources = viewModel.getAllSources()
-        if (sources.size > 1) {
-            val i = sources.indexOfFirst { it.sourceId == viewModel.currentSourceId }.coerceAtLeast(0)
-            Action(words("片源") + "    " + sources[i].name, full) { viewModel.changeSource(sources[(i+1)%sources.size].sourceId); close() }
-        }
-        Action(words("更新頻道") + "    " + if (channel == TvUpdateChannel.Stable) words("正式版") else words("搶先版"), full) { updates.setChannel(channel.toggled()) }
-        Action((if (checking) words("正在檢查…") else words("檢查更新")) + "    " + com.jing.sakura.BuildConfig.VERSION_NAME, full) { check() }
-        Action(words("返回"), full, onClick = close)
-        TakeFocus(focus)
+        val index = sources.indexOfFirst { it.sourceId == viewModel.currentSourceId }.coerceAtLeast(0)
+        Preferences(account, isCheckingForUpdate, onCheckForUpdate, { settings = false }, onLogin, onLogout,
+            refresh = { viewModel.loadData() },
+            source = if (sources.size > 1) sources[index].name else null,
+            nextSource = { viewModel.changeSource(sources[(index + 1) % sources.size].sourceId) })
     }
-}
-
-@Composable internal fun switch(enabled: Boolean) = "    " + if (enabled) words("開") else words("關")
-
-@Composable internal fun PlaybackChoices(player: Boolean = false, first: FocusRequester? = null, changed: () -> Unit = {}) {
-    val full = Modifier.fillMaxWidth()
-    if (!player) {
-        Action(words("預覽靜音") + switch(TvOptions.muted), full) { TvOptions.muted = !TvOptions.muted; changed() }
-        Action(words("精簡動畫") + switch(TvOptions.simpleMotion), full) { TvOptions.simpleMotion = !TvOptions.simpleMotion; changed() }
-        Action(words("閒置休眠") + "    ${TvOptions.idleMinutes} " + words("分鐘"), full) {
-            TvOptions.idleMinutes = when (TvOptions.idleMinutes) { 5 -> 10; 10 -> 20; 20 -> 30; else -> 5 }; changed()
-        }
-    }
-    Action(words("彈幕") + switch(TvOptions.comments), if (first != null) full.focusRequester(first) else full) { TvOptions.comments = !TvOptions.comments; changed() }
-    Action(words("彈幕字體") + "    ${TvOptions.size}", full) { TvOptions.size = when (TvOptions.size) { 14 -> 18; 18 -> 22; else -> 14 }; changed() }
-    Action(words("不透明度") + "    ${TvOptions.opacity}%", full) { TvOptions.opacity = when (TvOptions.opacity) { 60 -> 85; 85 -> 100; else -> 60 }; changed() }
-    Action(words("彈幕行數") + "    ${TvOptions.lanes}", full) { TvOptions.lanes = when (TvOptions.lanes) { 3 -> 5; 5 -> 8; else -> 3 }; changed() }
 }
 
 @Composable internal fun HomeTools(

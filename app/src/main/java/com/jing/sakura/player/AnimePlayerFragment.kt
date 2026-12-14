@@ -52,6 +52,7 @@ import com.jing.sakura.R
 import com.jing.sakura.SakuraApplication
 import com.jing.sakura.auth.favoriteEpisodeNumber
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.compose.common.ChineseText
 import com.jing.sakura.compose.common.TvLanguagePreferences
 import com.jing.sakura.compose.theme.setAulamaTvContent
 import com.jing.sakura.detail.DetailActivity
@@ -294,6 +295,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             setOnFocusChangeListener(::animateSkipActionFocus)
         }
         continueOutroButton = requireActivity().findViewById<TextView>(R.id.player_continue_outro).apply {
+            text = playerText(getString(R.string.player_continue_outro))
             setOnClickListener {
                 skipUiState.onContinuePlayback()
                 skipSegmentButton?.cancelCountdown()
@@ -378,7 +380,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     viewModel.playerSubTitle.collectLatest {
-                        playerHeaderEpisode?.text = it
+                        playerHeaderEpisode?.text = playerText(it)
                     }
                 }
                 launch {
@@ -431,7 +433,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 clearComments()
                 progressBarManager.show()
                 glue?.showSourceFallbackAction(false)
-                playerHeaderEpisode?.text = getString(R.string.player_loading_episode)
+                playerHeaderEpisode?.text = playerText(getString(R.string.player_loading_episode))
                 showPlayerHeader()
             }
             is Resource.Error -> {
@@ -491,8 +493,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         menu = null
         menuTrigger = null
         loadComments()
-        playerHeaderTitle?.text = viewModel.anime.animeName
-        playerHeaderEpisode?.text = payload.episode.episode
+        playerHeaderTitle?.text = playerText(viewModel.anime.animeName)
+        playerHeaderEpisode?.text = playerText(payload.episode.episode)
         showPlayerHeader()
         glue?.title = ""
         glue?.subtitle = ""
@@ -606,6 +608,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
         menu = name
     }
 
+    private fun playerText(text: String) =
+        ChineseText.convert(text, TvLanguagePreferences.get(requireContext()).language.value)
+
     private fun clearComments() {
         commentJob?.cancel()
         commentJob = null
@@ -616,10 +621,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         clearComments()
         if (!TvOptions.comments || !viewModel.allowComments) return
         val index = viewModel.playIndex
-        val simplified = TvLanguagePreferences.get(requireContext()).language.value == TvLanguage.Simplified
+        val language = TvLanguagePreferences.get(requireContext()).language.value
         commentJob = viewLifecycleOwner.lifecycleScope.launch {
             com.jing.sakura.TvSession.awaitActive()
-            val data = try { viewModel.comments(index, simplified) }
+            val data = try { viewModel.comments(index, language) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
             if (!isAdded || index != viewModel.playIndex || !TvOptions.comments) return@launch
@@ -751,12 +756,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val fallback = viewModel.sourceFallbackCandidates(failedPlaylistIndexes).firstOrNull()
         pendingSourceFallback = fallback
         glue?.showSourceFallbackAction(fallback != null)
-        playerHeaderEpisode?.text = fallback?.let {
+        playerHeaderEpisode?.text = playerText(fallback?.let {
             getString(
                 R.string.player_source_fallback_hint,
                 it.sourceName.ifBlank { getString(R.string.player_switch_source) }
             )
-        } ?: getString(R.string.player_retry_hint)
+        } ?: getString(R.string.player_retry_hint))
         showPlayerHeader()
         glue?.host?.showControlsOverlay(true)
         requireContext().showLongToast(
@@ -772,7 +777,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         glue?.showSourceFallbackAction(false)
         if (viewModel.switchToSourceFallback(fallback, resumePositionMs)) {
             progressBarManager.show()
-            playerHeaderEpisode?.text = getString(R.string.player_loading_episode)
+            playerHeaderEpisode?.text = playerText(getString(R.string.player_loading_episode))
             showPlayerHeader()
         }
     }
@@ -1259,11 +1264,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
             if (areSkipActionsShown()) hideSkipUi(allowPlayerControlsRestore = false)
             return
         }
-        val prompt = when {
+        val prompt = playerText(when {
             active.type == ActivePlaybackSkip.Type.INTRO -> getString(R.string.player_skip_intro)
             active.advancesEpisode -> nextEpisodeLabel()
             else -> getString(R.string.player_skip_outro)
-        }
+        })
         if (button.text != prompt) button.text = prompt
         continueOutroButton?.visibility = if (active.advancesEpisode) View.VISIBLE else View.GONE
         if (skipSegmentButton?.hasFocus() != true && continueOutroButton?.hasFocus() != true) {

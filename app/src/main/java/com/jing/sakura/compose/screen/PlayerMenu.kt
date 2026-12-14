@@ -79,7 +79,7 @@ import kotlinx.coroutines.launch
     val first = remember { FocusRequester() }
     Panel(words("彈幕"), close, overVideo = true) {
         if (allowComments) {
-            PlaybackChoices(player = true, first = first, changed = changed)
+            CommentChoices(first, changed)
         } else Caption(words("登入 Aulama ID 即可開啟彈幕。","登入 Aulama ID 就可以睇彈幕。"), lines = 2)
         Action(words("返回播放"), Modifier.fillMaxWidth().then(if (!allowComments) Modifier.focusRequester(first) else Modifier), onClick = close)
         TakeFocus(first)
