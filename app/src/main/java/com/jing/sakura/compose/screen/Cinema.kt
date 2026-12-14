@@ -158,9 +158,9 @@ internal val InPanel = staticCompositionLocalOf { false }
                     val request = rememberPosterImageRequest(image, if (TvOptions.constrained) 720 else 1100, 1580)
                     val model = remember(request) { request.newBuilder().allowHardware(false).build() }
                     var source by remember(image) { mutableStateOf<android.graphics.Bitmap?>(null) }
-                    val width = with(density) {
-                        ((source?.width ?: 1100) * 1.45f).toDp().coerceIn(320.dp, 532.dp)
-                    }
+                    // Judge source quality at a fixed 1080p reference. A native UHD
+                    // window must not shrink or re-crop the same poster.
+                    val width = (((source?.width ?: 1100) * 1.45f / 2f).dp).coerceIn(320.dp, 532.dp)
                     AsyncImage(model, null, Modifier.width(width).fillMaxHeight(), alignment = Alignment.TopCenter,
                         contentScale = ContentScale.Crop, onSuccess = {
                             source = (it.result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
@@ -247,28 +247,9 @@ internal val InPanel = staticCompositionLocalOf { false }
             phase.animateTo(1f, infiniteRepeatable(tween(3200, easing = LinearEasing)))
         }
     }
-    val bands = remember {
-        listOf(Color(0xff00d5d9),Color(0xff6465ff),Color(0xffe645aa)).map {
-            Brush.radialGradient(listOf(it.copy(.50f),it.copy(.22f),Color.Transparent),
-                center = androidx.compose.ui.geometry.Offset.Zero,radius = 1f)
-        }
-    }
+    val light = remember { AuroraLight() }
     Box(Modifier.fillMaxSize().drawBehind {
-        // Two successive, overlapping sweeps. A band wraps off-screen, never reversing.
-        val time = if (moving) phase.value else .27f
-        for (pass in -1..1) for (i in bands.indices) {
-            val t = (time + pass - .27f) * .77f
-            val x = size.width * (.50f + 1.46f*t + (i-1)*.22f)
-            val y = size.height * (.50f + 1.46f*t - (i-1)*.12f)
-            val strength = (1f - kotlin.math.abs(t)*1.6f).coerceIn(0f,1f)
-            if (strength <= 0f) continue
-            drawContext.canvas.save()
-            drawContext.canvas.translate(x, y)
-            drawContext.canvas.rotate(-22f)
-            drawContext.canvas.scale(size.width*.55f, size.height*(.32f+.06f*strength))
-            drawCircle(bands[i], 1f, androidx.compose.ui.geometry.Offset.Zero, alpha = strength)
-            drawContext.canvas.restore()
-        }
+        light.draw(drawContext.canvas.nativeCanvas, size.width, size.height, if (moving) phase.value else .27f)
     })
 }
 

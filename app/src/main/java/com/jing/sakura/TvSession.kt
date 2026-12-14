@@ -3,9 +3,6 @@ package com.jing.sakura
 import android.app.Activity
 import android.content.*
 import android.os.*
-import android.view.KeyEvent
-import android.view.MotionEvent
-import android.view.WindowManager
 import androidx.fragment.app.FragmentActivity
 import com.jing.sakura.auth.GuestModeStorage
 import com.jing.sakura.home.MainActivity
@@ -100,16 +97,7 @@ object TvSession {
 }
 
 abstract class CinemaActivity : FragmentActivity() {
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN) TvSession.interact()
-        return super.dispatchKeyEvent(event)
-    }
-
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) TvSession.interact()
-        return super.dispatchTouchEvent(ev)
-    }
-
+    // Activity calls this for both keys and touch. Playback also reports keys it intercepts.
     override fun onUserInteraction() {
         super.onUserInteraction()
         TvSession.interact()

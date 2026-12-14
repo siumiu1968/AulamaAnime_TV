@@ -6,12 +6,10 @@ import android.graphics.Shader
 import android.view.View
 import android.view.ViewGroup
 import androidx.leanback.widget.SeekBar
+import com.jing.sakura.R
 import java.util.WeakHashMap
 
 internal object PlayerProgressStyleSpec {
-    const val BAR_HEIGHT_DP = 5
-    const val ACTIVE_BAR_HEIGHT_DP = 9
-    const val ACTIVE_RADIUS_DP = 7
     const val SIDE_INSET_DP = 8
 
     val gradientColors = intArrayOf(
@@ -29,10 +27,6 @@ internal object PlayerProgressStyler {
     fun apply(root: View) {
         val seekBar = root.findViewById<SeekBar>(androidx.leanback.R.id.playback_progress) ?: return
         val density = root.resources.displayMetrics.density
-        seekBar.setBarHeight((PlayerProgressStyleSpec.BAR_HEIGHT_DP * density).toInt())
-        seekBar.setActiveBarHeight((PlayerProgressStyleSpec.ACTIVE_BAR_HEIGHT_DP * density).toInt())
-        seekBar.setActiveRadius((PlayerProgressStyleSpec.ACTIVE_RADIUS_DP * density).toInt())
-        seekBar.setSecondaryProgressColor(0x99FFFFFF.toInt())
         (seekBar.layoutParams as? ViewGroup.MarginLayoutParams)?.let { params ->
             val inset = (PlayerProgressStyleSpec.SIDE_INSET_DP * density).toInt()
             params.marginStart = maxOf(params.marginStart, inset)
@@ -43,7 +37,7 @@ internal object PlayerProgressStyler {
             val timeRow = root.findViewById<View>(androidx.leanback.R.id.total_time)?.parent as? View
             (timeRow?.layoutParams as? ViewGroup.MarginLayoutParams)?.let { timeParams ->
                 timeParams.marginEnd = params.marginEnd +
-                    (PlayerProgressStyleSpec.BAR_HEIGHT_DP * density).toInt() / 2
+                    root.resources.getDimensionPixelSize(R.dimen.lb_playback_transport_progressbar_bar_height) / 2
                 timeRow.layoutParams = timeParams
             }
         }
@@ -72,8 +66,6 @@ internal object PlayerProgressStyler {
                 Shader.TileMode.CLAMP
             )
             seekBar.invalidate()
-        }.onFailure {
-            seekBar.setProgressColor(PlayerProgressStyleSpec.gradientColors.last())
-        }
+        } // If the library changes its paint implementation, retain its native colours.
     }
 }

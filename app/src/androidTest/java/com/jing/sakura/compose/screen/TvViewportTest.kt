@@ -1,0 +1,74 @@
+package com.jing.sakura.compose.screen
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.*
+import androidx.test.filters.SdkSuppress
+import com.jing.sakura.compose.theme.AulamaTvRoot
+import com.jing.sakura.data.AnimeData
+import com.jing.sakura.data.NamedValue
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+class TvViewportTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    @SdkSuppress(minSdkVersion = 26) // captureToImage
+    fun resizingTheSameWindowKeepsTheTextAndNextShelfInPlace() {
+        val width = mutableIntStateOf(1280)
+        val rows = listOf("為你推介", "今日更新").map {
+            NamedValue(it, listOf(AnimeData(it, "", it, sourceId = "test")))
+        }
+        var titlePx = 0f
+        compose.setContent {
+            val w = width.intValue
+            val h = w * 9 / 16
+            // Test both raw UHD windows and 1080p surfaces on a single emulator.
+            Layout(content = {
+                CompositionLocalProvider(LocalDensity provides Density(1.25f, .75f)) {
+                    AulamaTvRoot {
+                        val density = LocalDensity.current
+                        SideEffect { titlePx = with(density) { 18.sp.toPx() } }
+                        Box(Modifier.fillMaxSize().background(Ink)) {
+                            Shelves(rows, Modifier.fillMaxWidth().padding(top = 294.dp).height(246.dp),
+                                remember { FocusRequester() }, remember { FocusRequester() },
+                                {}, home = true) {}
+                        }
+                    }
+                }
+            }) { children, bounds ->
+                val child = children.single().measure(Constraints.fixed(w, h))
+                val scale = minOf(bounds.maxWidth.toFloat() / w, bounds.maxHeight.toFloat() / h)
+                layout((w * scale).toInt(), (h * scale).toInt()) {
+                    child.placeWithLayer(0, 0) {
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                }
+            }
+        }
+        for (w in listOf(1280, 1920, 3840, 1366)) {
+            compose.runOnIdle { width.intValue = w }
+            compose.waitForIdle()
+            assertEquals(w * 18f / 960f, titlePx, .05f)
+            val pixels = compose.onRoot().captureToImage().toPixelMap()
+            for (x in 0 until pixels.width step 4) {
+                assertEquals("Poster below the fold at $w px, x=$x", Ink.toArgb(), pixels[x, pixels.height - 2].toArgb())
+            }
+        }
+    }
+}

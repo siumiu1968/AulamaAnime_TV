@@ -68,16 +68,29 @@ private val ShelfAlignment = object : BringIntoViewSpec {
     open: (AnimeData) -> Unit
 ) {
     val list = rememberLazyListState()
+    val density = LocalDensity.current
+    val horizontal = remember(density) {
+        val edge = with(density) { 8.dp.toPx() }
+        val inset = with(density) { 24.dp.toPx() }
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = when {
+                offset < edge -> offset - inset
+                offset + size > containerSize - edge -> offset + size - containerSize + inset
+                else -> 0f
+            }
+        }
+    }
     CompositionLocalProvider(LocalBringIntoViewSpec provides ShelfAlignment) {
         LazyColumn(modifier.focusRequester(enter).focusGroup(), state = list, contentPadding = PaddingValues(bottom = 36.dp)) {
             itemsIndexed(rows, key = { _, row -> row.name }) { index, row ->
                 var rowFocused by remember { mutableStateOf(false) }
                 var focusedCard by remember { mutableIntStateOf(-1) }
                 val header by animateFloatAsState(if (previewActive) .28f else 1f, tween(motion(260)), label="row-title")
-                Column(Modifier.height(209.dp).onFocusChanged { rowFocused = it.hasFocus }.focusGroup()) {
+                // Leave space for the next heading, but keep its posters below the
+                // viewport even after focus scaling and fractional pixel rounding.
+                Column(Modifier.height(215.dp).onFocusChanged { rowFocused = it.hasFocus }.focusGroup()) {
                     Heading(row.name, 18, Modifier.graphicsLayer { alpha = header }.padding(start = Margin, bottom = 2.dp))
-                    val normal = remember { object : BringIntoViewSpec { override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = when { offset < 16f -> offset - 48f; offset + size > containerSize - 16f -> offset + size - containerSize + 48f; else -> 0f } } }
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides normal) {
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides horizontal) {
                         LazyRow(Modifier.fillMaxWidth().focusGroup(), horizontalArrangement = Arrangement.spacedBy(13.dp),
                             contentPadding = PaddingValues(horizontal = Margin, vertical = 8.dp)) {
                             itemsIndexed(row.value, key = { i, a -> "$i:${a.id}" }) { i, anime ->
@@ -250,7 +263,7 @@ private val ShelfAlignment = object : BringIntoViewSpec {
                     FeatureDots(featured.size, position, accent)
                 }
             }
-            Shelves(rows, Modifier.fillMaxWidth().padding(top=294.dp).fillMaxHeight()
+            Shelves(rows, Modifier.fillMaxWidth().padding(top=294.dp).height(246.dp)
                 .graphicsLayer { translationY=expansion*106.dp.toPx() }, rail,heroButton,
                 { selected=it; browsing=true }, dimOthers, active, home = true, open = ::detail)
         } else ProgressScreen(state is Resource.Error) { viewModel.loadData() }

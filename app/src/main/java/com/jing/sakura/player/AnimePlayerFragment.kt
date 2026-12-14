@@ -1183,13 +1183,15 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun animateSkipActionFocus(target: View, hasFocus: Boolean) {
         target.isSelected = hasFocus
+        val easing: android.view.animation.Interpolator
+        if (hasFocus) easing = OvershootInterpolator(1.6f) else easing = DecelerateInterpolator()
         target.animate().cancel()
         target.animate()
             .scaleX(if (hasFocus) PlaybackSkipLayoutPolicy.FOCUS_SCALE else 1f)
             .scaleY(if (hasFocus) PlaybackSkipLayoutPolicy.FOCUS_SCALE else 1f)
             .translationZ(if (hasFocus) 6f * resources.displayMetrics.density else 0f)
             // A slight overshoot on the way up reads like the spring focus used elsewhere.
-            .setInterpolator(if (hasFocus) OvershootInterpolator(1.6f) else DecelerateInterpolator())
+            .setInterpolator(easing)
             .setDuration(if (TvOptions.simpleMotion) 0L else if (hasFocus) 180L else 125L)
             .start()
         target.invalidate()

@@ -43,7 +43,7 @@ import okhttp3.OkHttpClient
 import org.koin.androidx.compose.get
 import org.koin.core.qualifier.qualifier
 
-@OptIn(UnstableApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun HeroPreviewPlayer(
     spec: HeroPreviewSpec,

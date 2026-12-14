@@ -44,6 +44,8 @@ internal object CountdownActionVisualPolicy {
 }
 
 /** TV action button with a visible left-to-right auto-advance countdown. */
+// This view runs under the platform Leanback theme, which does not provide an AppCompat theme.
+@android.annotation.SuppressLint("AppCompatCustomView")
 class CountdownActionButton @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,

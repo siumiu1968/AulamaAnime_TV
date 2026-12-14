@@ -4,6 +4,9 @@ internal object TvDisplayDensityPolicy {
     private const val REFERENCE_WIDTH_DP = 960f
     private const val REFERENCE_HEIGHT_DP = 540f
 
+    // Some boxes inherit the phone's "small" text setting. Preserve larger accessibility sizes.
+    fun fontScale(systemScale: Float): Float = systemScale.coerceAtLeast(1f)
+
     fun effectiveDensity(
         systemDensity: Float,
         displayWidthPx: Int,

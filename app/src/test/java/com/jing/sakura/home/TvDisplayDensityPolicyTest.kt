@@ -5,6 +5,13 @@ import org.junit.Test
 
 class TvDisplayDensityPolicyTest {
     @Test
+    fun preventsTinyTextButRespectsLargerAccessibilityText() {
+        assertEquals(1f, TvDisplayDensityPolicy.fontScale(.75f))
+        assertEquals(1f, TvDisplayDensityPolicy.fontScale(1f))
+        assertEquals(1.25f, TvDisplayDensityPolicy.fontScale(1.25f))
+    }
+
+    @Test
     fun normalizesFullHdTvToReferenceViewport() {
         assertEquals(
             2f,

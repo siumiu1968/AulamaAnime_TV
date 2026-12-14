@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -50,7 +51,8 @@ class HomeViewModel(
     private val _todayUpdates = MutableStateFlow<List<AnimeData>>(emptyList())
     private val _theaterItems = MutableStateFlow<List<AnimeData>>(emptyList())
     private val _heroDescriptions = MutableStateFlow<Map<String, String>>(emptyMap())
-    private val requestedHeroDetails = ConcurrentHashMap.newKeySet<String>()
+    // Home is constructed on every cold start, including Android 5/6 (before newKeySet).
+    private val requestedHeroDetails = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private val heroDescriptionSemaphore = Semaphore(2)
     private val heroSynopsisCache = HomeSynopsisCache(
         SakuraApplication.context.getSharedPreferences(

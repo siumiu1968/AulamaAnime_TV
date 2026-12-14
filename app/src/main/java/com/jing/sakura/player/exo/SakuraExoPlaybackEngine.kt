@@ -17,7 +17,7 @@ import androidx.media3.ui.PlayerView
 import okhttp3.OkHttpClient
 import kotlin.math.max
 
-@OptIn(UnstableApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 class SakuraExoPlaybackEngine(
     context: Context,
     private val playerView: PlayerView,
