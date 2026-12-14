@@ -12,14 +12,25 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <View
-        android:id="@+id/player_header_scrim"
-        android:layout_width="match_parent"
-        android:layout_height="170dp"
-        android:layout_gravity="top"
-        android:alpha="0"
-        android:background="@drawable/player_header_scrim"
+    <ProgressBar
+        android:id="@+id/player_buffering"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:layout_gravity="center"
+        android:indeterminateTint="#FFFF6695"
         android:visibility="gone" />
+
+    <com.jing.sakura.player.DanmakuView
+        android:id="@+id/player_danmaku"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
+
+    <androidx.compose.ui.platform.ComposeView
+        android:id="@+id/player_menu"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content" />
 
     <LinearLayout
         android:id="@+id/player_header"
@@ -27,8 +38,9 @@
         android:layout_height="wrap_content"
         android:layout_gravity="start|top"
         android:layout_marginStart="48dp"
-        android:layout_marginTop="34dp"
-        android:orientation="vertical"
+        android:layout_marginTop="30dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
         android:visibility="gone">
 
         <TextView
@@ -39,26 +51,28 @@
             android:fontFamily="@font/resource_han_rounded_hk_heavy"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:maxWidth="720dp"
-            android:shadowColor="#99000000"
-            android:shadowDy="1"
+            android:maxWidth="620dp"
+            android:shadowColor="#F5000000"
+            android:shadowDy="1.6"
             android:shadowRadius="6"
             android:textColor="#FFFFFFFF"
-            android:textSize="26sp" />
+            android:textSize="21sp" />
 
         <TextView
             android:id="@+id/player_header_episode"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:fontFamily="@font/anthropic_sans_variable"
+            android:layout_marginStart="14dp"
+            android:maxWidth="185dp"
+            android:ellipsize="end"
+            android:fontFamily="@font/resource_han_rounded_hk_heavy"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:shadowColor="#99000000"
-            android:shadowDy="1"
+            android:shadowColor="#F5000000"
+            android:shadowDy="1.6"
             android:shadowRadius="4"
-            android:textColor="#D9E3ECF5"
-            android:textSize="16sp" />
+            android:textColor="#FFFFFFFF"
+            android:textSize="15sp" />
     </LinearLayout>
 
     <com.jing.sakura.player.SpeedBoostOverlay
@@ -75,7 +89,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="end|bottom"
         android:layout_marginEnd="40dp"
-        android:layout_marginBottom="130dp"
+        android:layout_marginBottom="128dp"
         android:clipChildren="false"
         android:clipToPadding="false"
         android:elevation="8dp"
@@ -87,7 +101,7 @@
         <com.jing.sakura.player.CountdownActionButton
             android:id="@+id/player_skip_segment"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
+            android:layout_height="40dp"
             android:clickable="true"
             android:focusable="false"
             android:gravity="center"
@@ -96,12 +110,12 @@
             android:paddingStart="24dp"
             android:paddingEnd="24dp"
             android:textColor="@android:color/white"
-            android:textSize="17sp" />
+            android:textSize="15sp" />
 
         <TextView
             android:id="@+id/player_continue_outro"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
+            android:layout_height="40dp"
             android:layout_marginStart="10dp"
             android:background="@drawable/player_skip_action"
             android:clickable="true"
@@ -113,7 +127,7 @@
             android:paddingEnd="22dp"
             android:text="@string/player_continue_outro"
             android:textColor="@color/player_skip_text"
-            android:textSize="17sp"
+            android:textSize="15sp"
             android:visibility="gone" />
     </LinearLayout>
 

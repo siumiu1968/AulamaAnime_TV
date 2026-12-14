@@ -50,10 +50,12 @@ class AuthViewModel(
     }
 
     fun continueAsGuest() {
+        if (!guestModeStorage.eligible()) { _state.value = AuthUiState.Welcome; return }
         loginJob?.cancel()
         loginJob = null
         returnToGuestAfterLogin = false
         guestModeStorage.setEnabled(true)
+        com.jing.sakura.TvSession.checkTrial()
         _state.value = AuthUiState.Guest
     }
 
@@ -126,6 +128,7 @@ class AuthViewModel(
 
     private suspend fun requestAndPoll() {
         _state.value = AuthUiState.RequestingCode
+        com.jing.sakura.TvSession.awaitActive()
         when (val request = repository.requestDeviceCode()) {
             is DeviceCodeRequestResult.Ready -> poll(request.code)
             is DeviceCodeRequestResult.RateLimited -> {
@@ -145,6 +148,7 @@ class AuthViewModel(
         var nextPollAt = System.currentTimeMillis() + code.intervalSeconds * 1000L
         var pending = false
         while (true) {
+            com.jing.sakura.TvSession.awaitActive()
             val now = System.currentTimeMillis()
             val remaining = code.remainingSeconds(now)
             if (remaining == 0L) {

@@ -31,53 +31,26 @@ class RegionSkipPermissionTest {
         }.build()
 
     @Test
-    fun localHighestRoleCannotShowSkipWithoutServerPermission() = runBlocking {
-        MockWebServer().use { server ->
-            server.start()
-            server.enqueue(MockResponse().setBody("""{"can_skip":false}"""))
-            val repository = AulamaAuthRepository(client(server), Storage())
-            assertFalse(repository.refreshRegionSkipPermission())
-            assertFalse(repository.canSkipRegion.value)
-            val request = server.takeRequest()
-            assertEquals("/hermes-auth/anime-region/status", request.path)
-            assertEquals("Bearer test-token", request.getHeader("Authorization"))
-        }
-    }
-
-    @Test
-    fun onlyVerifiedSkipClearsBlockAndLogoutRevokesButton() = runBlocking {
-        MockWebServer().use { server ->
-            server.start()
-            server.enqueue(MockResponse().setResponseCode(403).setHeader(REGION_BLOCK_HEADER, "1"))
-            server.enqueue(MockResponse().setBody("""{"can_skip":true}"""))
-            val repository = AulamaAuthRepository(client(server), Storage())
-            assertEquals(RegionAccessProbeResult.Blocked, repository.probeRegionAccess())
-            assertTrue(repository.canSkipRegion.value)
-            assertEquals(null, server.takeRequest().getHeader("Authorization"))
-            assertEquals("Bearer test-token", server.takeRequest().getHeader("Authorization"))
-            server.enqueue(MockResponse().setBody("""{"can_skip":true}"""))
-            server.enqueue(MockResponse().setBody("""{"ok":true}"""))
-            assertEquals(RegionAccessProbeResult.Allowed, repository.skipRegionRestriction())
-            server.takeRequest()
-            assertEquals("Bearer test-token", server.takeRequest().getHeader("Authorization"))
-            assertEquals(null, repository.regionBlock.value)
-            repository.clearSession()
-            assertFalse(repository.canSkipRegion.value)
-        }
-    }
-
-    @Test
-    fun revokedOrUnavailablePermissionDoesNotMakeAnExemptionRequest() = runBlocking {
+    fun regionProbeNeverUsesAnAccountExemption() = runBlocking {
         MockWebServer().use { server ->
             server.start()
             val repository = AulamaAuthRepository(client(server), Storage())
-            listOf(401, 403, 503).forEach { status ->
-                server.enqueue(MockResponse().setResponseCode(status))
-                assertEquals(RegionAccessProbeResult.Blocked, repository.skipRegionRestriction())
-                assertFalse(repository.canSkipRegion.value)
-                assertEquals("/hermes-auth/anime-region/status", server.takeRequest().path)
+            for (country in listOf("JP", "US")) {
+                server.enqueue(MockResponse().setResponseCode(403).setHeader(REGION_BLOCK_HEADER, "1")
+                    .setHeader(REGION_COUNTRY_HEADER, country))
+                assertEquals(RegionAccessProbeResult.Blocked, repository.probeRegionAccess())
+                assertEquals(country, repository.regionBlock.value?.countryCode)
+                val probe = server.takeRequest()
+                assertEquals("/anime/api/region-probe", probe.path)
+                assertEquals(null, probe.getHeader("Authorization"))
             }
-            assertEquals(3, server.requestCount)
+            server.enqueue(MockResponse().setResponseCode(503))
+            assertEquals(RegionAccessProbeResult.Unavailable, repository.probeRegionAccess())
+            assertEquals("US", repository.regionBlock.value?.countryCode)
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
+            assertEquals(RegionAccessProbeResult.Allowed, repository.probeRegionAccess())
+            assertEquals(null, repository.regionBlock.value)
+            assertEquals(4, server.requestCount)
         }
     }
 }

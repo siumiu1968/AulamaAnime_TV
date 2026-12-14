@@ -169,7 +169,7 @@ class CycaniSource(
     private suspend fun fetchAulamaCatalogDetailPage(animeId: String): AnimeDetailPageData {
         val repository = authRepository
             ?: throw IllegalStateException("暫時未能載入動畫詳情")
-        if (repository.session.value == null) {
+        if (repository.session.value == null && !repository.trialActive) {
             throw IllegalStateException("請先登入 Aulama ID 再載入此動畫")
         }
         val detail = repository.fetchTvAnimeDetail(animeId, coreOnly = true)
@@ -735,7 +735,7 @@ class CycaniSource(
         page: Int,
         params: LinkedHashMap<String, String>
     ): AnimePageData {
-        if (authRepository?.session?.value != null) {
+        if (authRepository != null && (authRepository.session.value != null || authRepository.trialActive)) {
             val syncedPage = authRepository.fetchCatalogPage(params, page, pageSize)
                 ?: throw IllegalStateException("暫時未能載入最新發現頁內容")
             return syncedPage.copy(

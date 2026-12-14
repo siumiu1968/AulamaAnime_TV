@@ -12,11 +12,10 @@ import androidx.fragment.app.FragmentActivity
 import com.jing.sakura.R
 
 /** Hosts the official Android TV Leanback playback surface and controls. */
-class PlaybackActivity : FragmentActivity() {
+class PlaybackActivity : com.jing.sakura.CinemaActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
@@ -36,7 +35,12 @@ class PlaybackActivity : FragmentActivity() {
         }
     }
 
+    fun pauseForSleep() {
+        (supportFragmentManager.findFragmentByTag(TAG_PLAYER) as? AnimePlayerFragment)?.pauseForSleep()
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) com.jing.sakura.TvSession.interact()
         val playerFragment = supportFragmentManager.findFragmentByTag(TAG_PLAYER)
             as? AnimePlayerFragment
         if (playerFragment?.handlePlaybackKeyEvent(event) == true) return true

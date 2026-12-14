@@ -12,7 +12,6 @@ internal object PlayerProgressStyleSpec {
     const val BAR_HEIGHT_DP = 5
     const val ACTIVE_BAR_HEIGHT_DP = 9
     const val ACTIVE_RADIUS_DP = 7
-    const val TRANSLATION_Y_DP = 6
     const val SIDE_INSET_DP = 8
 
     val gradientColors = intArrayOf(
@@ -33,8 +32,7 @@ internal object PlayerProgressStyler {
         seekBar.setBarHeight((PlayerProgressStyleSpec.BAR_HEIGHT_DP * density).toInt())
         seekBar.setActiveBarHeight((PlayerProgressStyleSpec.ACTIVE_BAR_HEIGHT_DP * density).toInt())
         seekBar.setActiveRadius((PlayerProgressStyleSpec.ACTIVE_RADIUS_DP * density).toInt())
-        seekBar.translationY = PlayerProgressStyleSpec.TRANSLATION_Y_DP * density
-        seekBar.setSecondaryProgressColor(0x55FFFFFF)
+        seekBar.setSecondaryProgressColor(0x99FFFFFF.toInt())
         (seekBar.layoutParams as? ViewGroup.MarginLayoutParams)?.let { params ->
             val inset = (PlayerProgressStyleSpec.SIDE_INSET_DP * density).toInt()
             params.marginStart = maxOf(params.marginStart, inset)
@@ -55,9 +53,6 @@ internal object PlayerProgressStyler {
             }
         }
         seekBar.post { applyGradient(seekBar, seekBar.width.toFloat()) }
-
-        root.findViewById<View>(androidx.leanback.R.id.secondary_controls_dock)?.translationY =
-            PlayerProgressStyleSpec.TRANSLATION_Y_DP * density
     }
 
     private fun applyGradient(seekBar: SeekBar, width: Float) {

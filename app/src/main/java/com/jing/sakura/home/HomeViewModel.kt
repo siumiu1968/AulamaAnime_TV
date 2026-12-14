@@ -552,12 +552,31 @@ class HomeViewModel(
             .onFailure { Log.e("tv-library-sync", "載入帳戶收藏及紀錄失敗", it) }
     }
 
+    private var nextNoticeCheck = 0L
+    private var pending = emptyList<TvNotice>()
+    internal suspend fun nextNotice(): TvNotice? {
+        val clock = android.os.SystemClock.elapsedRealtime()
+        if (clock >= nextNoticeCheck) {
+            pending = try { authRepository.notices() }
+                catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                catch (_: Exception) { emptyList() }
+            nextNoticeCheck = clock + 300_000L
+        }
+        return pending.firstOrNull {
+            (it.until == 0L || it.until > System.currentTimeMillis()) && !_sp.getBoolean("notice." + it.id,false)
+        }
+    }
+    internal fun dismissNotice(n: TvNotice) { _sp.edit().putBoolean("notice." + n.id,true).apply() }
+
     private suspend fun loadGuestContent(favorites: List<com.jing.sakura.auth.FavoritePayload>) {
         lastSyncedContentStartedAtMs.set(System.currentTimeMillis())
         replaceRemoteHeroPreviewHistory(emptyList())
-        _recommendations.value = emptyList()
-        _todayUpdates.value = emptyList()
-        val schedule = runCatching { authRepository.fetchPublicSchedule() }.getOrNull()
+        val home = runCatching { authRepository.fetchTvHome() }.getOrNull()
+        val schedule = home?.schedule ?: runCatching { authRepository.fetchPublicSchedule() }.getOrNull()
+        val items = schedule?.timeline.orEmpty().flatMap { it.second }
+        _recommendations.value = withCurrentScheduleStatus(home?.recommendations.orEmpty(),items)
+        _todayUpdates.value = withCurrentScheduleStatus(home?.todayUpdates.orEmpty(),items)
+        _theaterItems.value = home?.theaterItems.orEmpty()
         val localHistory = videoHistoryDao.queryAllHistoryRecords()
         val recent = videoHistoryDao.queryRecentHistory(GUEST_CONTINUE_WATCHING_LIMIT)
             .map(VideoHistoryEntity::toLocalAnimeData)
@@ -575,7 +594,7 @@ class HomeViewModel(
         _syncedRows.value = buildList {
             if (upNext.isNotEmpty()) add(NamedValue(HOME_UP_NEXT_TITLE, upNext))
         }
-        runCatching { authRepository.fetchPublicTheaterItems() }
+        if (_theaterItems.value.isEmpty()) runCatching { authRepository.fetchPublicTheaterItems() }
             .onSuccess { _theaterItems.value = it }
             .onFailure { Log.e("tv-theater-sync", "載入公開劇場版目錄失敗", it) }
     }

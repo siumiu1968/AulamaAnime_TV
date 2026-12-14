@@ -27,7 +27,6 @@ import com.jing.sakura.auth.AuthUiState
 import com.jing.sakura.auth.AuthViewModel
 import com.jing.sakura.auth.AulamaAuthRepository
 import com.jing.sakura.auth.RegionAccessProbeResult
-import com.jing.sakura.auth.regionAccessPollDelayMs
 import com.jing.sakura.compose.screen.DeviceLoginScreen
 import com.jing.sakura.compose.screen.FirstLaunchSupportDialog
 import com.jing.sakura.compose.screen.HomeScreen
@@ -46,7 +45,7 @@ import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 
 
-class MainActivity : ComponentActivity() {
+class MainActivity : com.jing.sakura.CinemaActivity() {
     private val authRepository: AulamaAuthRepository by inject()
     private lateinit var updateManager: TvUpdateManager
     private val availableUpdate = mutableStateOf<TvUpdate?>(null)
@@ -71,15 +70,17 @@ class MainActivity : ComponentActivity() {
         updateManager = TvUpdateManager(this)
         firstLaunchSupportStore = FirstLaunchSupportStore(this)
         showFirstLaunchSupport.value = firstLaunchSupportStore.shouldShow()
-        registerDownloadReceiver()
+        runCatching { registerDownloadReceiver() }
         val viewModel: HomeViewModel by viewModel()
         val authViewModel: AuthViewModel by viewModel()
         setAulamaTvContent {
+            val awake = com.jing.sakura.TvSession.awake.collectAsState().value
+            val top = com.jing.sakura.TvSession.foreground.collectAsState().value === this@MainActivity
+            val active = awake && top
             val downloadState = updateManager.downloadState.collectAsState().value
             val homePageData = viewModel.homePageData.collectAsState().value
             val authState = authViewModel.state.collectAsState().value
             val regionBlock = authRepository.regionBlock.collectAsState().value
-            val canSkipRegion = authRepository.canSkipRegion.collectAsState().value
             val regionRetrying = remember { mutableStateOf(false) }
             val composeScope = rememberCoroutineScope()
             val welcomeRefreshSeed = remember {
@@ -94,7 +95,8 @@ class MainActivity : ComponentActivity() {
                     .map { it.value }
                 welcomeBackdropAnime(rows = rows, randomSeed = welcomeRefreshSeed.value)
             }
-            LaunchedEffect(authState is AuthUiState.Welcome) {
+            LaunchedEffect(authState is AuthUiState.Welcome, active) {
+                if (!active) return@LaunchedEffect
                 if (authState !is AuthUiState.Welcome) return@LaunchedEffect
                 while (true) {
                     delay(WELCOME_CONTENT_REFRESH_INTERVAL_MS)
@@ -105,25 +107,6 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(downloadState) {
                 if (downloadState is TvUpdateDownloadState.Installing) {
                     availableUpdate.value = null
-                }
-            }
-            LaunchedEffect(Unit) {
-                delay(STARTUP_BACKGROUND_NETWORK_DELAY_MS)
-                var allowedStreak = 0
-                while (true) {
-                    val probeResult = authRepository.probeRegionAccess(
-                        forceFreshConnection = authRepository.regionBlock.value != null
-                    )
-                    when (probeResult) {
-                        RegionAccessProbeResult.Allowed -> allowedStreak += 1
-                        RegionAccessProbeResult.Blocked -> allowedStreak = 0
-                        RegionAccessProbeResult.Unavailable -> Unit
-                    }
-                    val blocked = authRepository.regionBlock.value != null
-                    delay(
-                        if (!blocked && allowedStreak == 0) 60_000L
-                        else regionAccessPollDelayMs(allowedStreak, blocked)
-                    )
                 }
             }
             Box(
@@ -139,6 +122,7 @@ class MainActivity : ComponentActivity() {
                         is AuthUiState.Authenticated -> HomeScreen(
                             viewModel = viewModel,
                             account = authState.account,
+                            overlaysAllowed = regionBlock == null && availableUpdate.value == null && !showFirstLaunchSupport.value,
                             onLogin = authViewModel::startLogin,
                             onLogout = authViewModel::logout,
                             isCheckingForUpdate = isCheckingForUpdate.value,
@@ -147,6 +131,7 @@ class MainActivity : ComponentActivity() {
                         AuthUiState.Guest -> HomeScreen(
                             viewModel = viewModel,
                             account = null,
+                            overlaysAllowed = regionBlock == null && availableUpdate.value == null && !showFirstLaunchSupport.value,
                             onLogin = authViewModel::startLogin,
                             onLogout = authViewModel::logout,
                             isCheckingForUpdate = isCheckingForUpdate.value,
@@ -167,22 +152,6 @@ class MainActivity : ComponentActivity() {
                         RegionBlockedScreen(
                             countryCode = regionBlock.countryCode,
                             retrying = regionRetrying.value,
-                            canSkip = canSkipRegion,
-                            onSkip = {
-                                if (!regionRetrying.value) {
-                                    composeScope.launch {
-                                        regionRetrying.value = true
-                                        try {
-                                            if (authRepository.skipRegionRestriction() == RegionAccessProbeResult.Allowed) {
-                                                authViewModel.resumeAfterRegionAccess()
-                                                viewModel.loadData(silent = false)
-                                            }
-                                        } finally {
-                                            regionRetrying.value = false
-                                        }
-                                    }
-                                }
-                            },
                             onExit = { finish() },
                             onRetry = {
                                 if (!regionRetrying.value) {
@@ -218,7 +187,6 @@ class MainActivity : ComponentActivity() {
                     }
 
                     showFirstLaunchSupport.value &&
-                        automaticUpdateCheckFinished.value &&
                         downloadState is TvUpdateDownloadState.Idle -> {
                         FirstLaunchSupportDialog(
                             onDismiss = ::dismissFirstLaunchSupport

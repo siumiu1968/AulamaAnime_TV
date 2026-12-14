@@ -6,6 +6,7 @@ import com.jing.sakura.R
 internal enum class Tv4kEffectStrategy {
     NONE,
     MATRIX,
+    LINES,
     LANCZOS
 }
 
@@ -60,7 +61,7 @@ internal enum class Tv4kMode(
         labelRes = R.string.player_4k_mode_balanced,
         targetWidth = 3840,
         targetHeight = 2160,
-        strategy = Tv4kEffectStrategy.LANCZOS,
+        strategy = Tv4kEffectStrategy.LINES,
         droppedFrameLimit = 12,
         trackConstraint = BALANCED_4K_TRACK_CONSTRAINT
     ),
@@ -78,6 +79,16 @@ internal enum class Tv4kMode(
 
     val effectPlan: Tv4kEffectPlan
         get() = Tv4kEffectPlan(strategy, targetWidth, targetHeight)
+
+    fun planFor(width: Int, height: Int, constrained: Boolean, hdr: Boolean): Tv4kEffectPlan {
+        // Native UHD and HDR stay on the decoder/display path. On a small box the
+        // saver mode also avoids an intermediate 1440p texture and lets the TV scale.
+        if (hdr || width >= 3840 || height >= 2160 ||
+            this == RESOURCE_SAVER && (constrained || width >= targetWidth || height >= targetHeight))
+            return OFF.effectPlan
+        if (this == BALANCED && (width > 1920 || height > 1080)) return FAST.effectPlan
+        return effectPlan
+    }
 
     fun fallback(): Tv4kMode = when (this) {
         QUALITY -> BALANCED
@@ -119,5 +130,21 @@ internal object Tv4kRuntimePolicy {
         isLowRamDevice && requested == Tv4kMode.QUALITY -> Tv4kMode.BALANCED
         isLowRamDevice && requested == Tv4kMode.BALANCED -> Tv4kMode.FAST
         else -> requested
+    }
+}
+
+/** Media3 reports dropped frames in batches, including small batches on decoder flush. */
+internal class DropWindow {
+    private var start = -1L
+    private var count = 0
+
+    fun reset() { start = -1L; count = 0 }
+
+    fun overloaded(now: Long, dropped: Int, elapsedMs: Long, mode: Tv4kMode): Boolean {
+        if (!mode.isEnabled || dropped <= 0) return false
+        if (start < 0L || now - start > 5000L) { count = 0; start = now }
+        if (elapsedMs > 5000L && dropped * 1000L < elapsedMs * 2L) return false
+        count += dropped
+        return count >= mode.droppedFrameLimit
     }
 }

@@ -1,29 +1,22 @@
 package com.jing.sakura.update
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -36,18 +29,21 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.jing.sakura.R
-import com.jing.sakura.compose.common.AulamaActionButton
-import com.jing.sakura.compose.common.AulamaCardShape
+import com.jing.sakura.TvSession
+import com.jing.sakura.compose.screen.Action
+import com.jing.sakura.compose.screen.Heading
+import com.jing.sakura.compose.screen.Caption
+import com.jing.sakura.compose.screen.TakeFocus
+import com.jing.sakura.compose.screen.floatingPanel
 import com.jing.sakura.compose.common.AulamaTvColors
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -75,11 +71,12 @@ fun TvUpdateDialog(
             dismissOnClickOutside = false
         )
     ) {
-        Surface(
+        Column(
             modifier = Modifier
                 .widthIn(min = 460.dp, max = 620.dp)
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    TvSession.interact()
                     val direction = when (event.key) {
                         Key.DirectionUp -> -1
                         Key.DirectionDown -> 1
@@ -95,118 +92,28 @@ fun TvUpdateDialog(
                         scrollScope.launch { notesScrollState.scrollBy(delta) }
                     }
                     delta != 0f
-                },
-            shape = AulamaCardShape,
-            color = AulamaTvColors.SurfaceRaised
+                }.floatingPanel().padding(28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(28.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.update_title, update.version),
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = AulamaTvColors.TextPrimary
-                )
-                ReleaseNotes(
-                    notes = update.notes.ifBlank { stringResource(R.string.update_body) },
-                    scrollState = notesScrollState
-                )
-                DownloadProgress(downloadState)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    AulamaActionButton(
-                        label = downloadButtonLabel(downloadState),
-                        icon = if (isBusy) null else Icons.Default.Download,
-                        onClick = onDownload,
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(downloadFocus)
-                            .focusProperties { right = laterFocus }
-                    )
-                    AulamaActionButton(
-                        label = stringResource(R.string.update_later),
-                        onClick = onLater,
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .weight(0.7f)
-                            .focusRequester(laterFocus)
-                            .focusProperties { left = downloadFocus },
-                        accent = AulamaTvColors.Blue
-                    )
+            Heading(stringResource(R.string.update_title, update.version), 23)
+            val notes = update.notes.ifBlank { stringResource(R.string.update_body) }
+            val items = remember(notes) { parseTvReleaseNotes(notes) }
+            Column(Modifier.fillMaxWidth().heightIn(max = 206.dp).verticalScroll(notesScrollState),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items.forEach { item ->
+                    if (item.kind == TvReleaseNoteKind.Heading) Heading(item.text, 17)
+                    else Caption(item.text, lines = Int.MAX_VALUE)
                 }
             }
-        }
-    }
-    LaunchedEffect(update.version, isBusy) {
-        if (!isBusy) {
-            repeat(8) { attempt ->
-                delay(if (attempt == 0) 80 else 100)
-                runCatching { downloadFocus.requestFocus() }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun ReleaseNotes(notes: String, scrollState: ScrollState) {
-    val items = remember(notes) { parseTvReleaseNotes(notes) }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 220.dp)
-            .verticalScroll(scrollState),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        if (items.none { it.kind == TvReleaseNoteKind.Heading }) {
-            Text(
-                text = "今次更新",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = AulamaTvColors.TextPrimary
-            )
-        }
-        items.forEach { item ->
-            when (item.kind) {
-                TvReleaseNoteKind.Heading -> Text(
-                    text = item.text,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = AulamaTvColors.TextPrimary
-                )
-
-                TvReleaseNoteKind.Bullet -> Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 9.dp)
-                            .size(6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(6.dp),
-                            shape = CircleShape,
-                            color = AulamaTvColors.Cyan
-                        ) {}
-                    }
-                    Text(
-                        text = item.text,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = AulamaTvColors.TextSecondary
-                    )
+            DownloadProgress(downloadState)
+            if (!isBusy) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Action(downloadButtonLabel(downloadState), Modifier.weight(1f).focusRequester(downloadFocus)
+                        .focusProperties { right = laterFocus }, Icons.Default.Download, onClick = onDownload)
+                    Action(stringResource(R.string.update_later), Modifier.weight(.7f).focusRequester(laterFocus)
+                        .focusProperties { left = downloadFocus }, onClick = onLater)
                 }
-
-                TvReleaseNoteKind.Paragraph -> Text(
-                    text = item.text,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = AulamaTvColors.TextSecondary
-                )
+                TakeFocus(downloadFocus, update.version)
             }
         }
     }

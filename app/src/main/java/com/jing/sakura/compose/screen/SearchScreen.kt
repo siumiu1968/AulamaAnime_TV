@@ -1,460 +1,160 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 package com.jing.sakura.compose.screen
 
-import android.Manifest
-import android.graphics.Bitmap
-import android.graphics.Color
-import android.speech.SpeechRecognizer
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Arrangement.spacedBy
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Close
-import androidx.lifecycle.repeatOnLifecycle
-import androidx.compose.material3.Text
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.tooling.preview.Preview
-import androidx.paging.LoadState
-import androidx.paging.compose.LazyPagingItems
-import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
-import com.google.accompanist.permissions.ExperimentalPermissionsApi
-import com.google.accompanist.permissions.isGranted
-import com.google.accompanist.permissions.rememberPermissionState
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.qrcode.QRCodeWriter
 import com.jing.sakura.R
-import com.jing.sakura.compose.common.ConfirmDeleteDialog
-import com.jing.sakura.compose.common.CustomTextField
-import com.jing.sakura.compose.common.FocusGroup
-import com.jing.sakura.compose.common.AulamaCardShape
-import com.jing.sakura.compose.common.AulamaFocusScale
-import com.jing.sakura.compose.common.AulamaIconButton
-import com.jing.sakura.compose.common.AulamaPageHeader
-import com.jing.sakura.compose.common.AulamaSectionHeader
-import com.jing.sakura.compose.common.AulamaTvColors
-import com.jing.sakura.compose.common.aulamaTvBackground
-import com.jing.sakura.compose.common.SpeechToTextParser
-import com.jing.sakura.compose.common.customClick
+import com.jing.sakura.TvOptions
+import com.jing.sakura.TvSession
+import com.jing.sakura.compose.common.LocalTvLanguage
+import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.localizedText
-import com.jing.sakura.compose.common.safelyRequestFocus
-import com.jing.sakura.http.WebServerContext
-import com.jing.sakura.http.WebsocketOperation
-import com.jing.sakura.http.WebsocketResult
-import com.jing.sakura.http.WsMessageHandler
-import com.jing.sakura.room.SearchHistoryEntity
-import com.jing.sakura.search.SearchResultActivity
-import com.jing.sakura.search.SearchViewModel
-import com.jing.sakura.compose.theme.SakuraTheme
-import kotlinx.coroutines.Dispatchers
+import com.jing.sakura.compose.common.rememberPosterImageRequest
+import com.jing.sakura.compose.common.rememberReducedMotion
+import com.jing.sakura.data.*
+import com.jing.sakura.detail.DetailActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val SearchSectionContentInset = 14.dp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.paging.compose.collectAsLazyPagingItems
+import android.speech.RecognizerIntent
+import android.content.Intent
+import com.jing.sakura.http.*
+import com.jing.sakura.search.*
 
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-fun SearchScreen(viewModel: SearchViewModel) {
+@Composable fun SearchScreen(viewModel: SearchViewModel) {
     val context = LocalContext.current
-    val historyFocusRequester = remember { FocusRequester() }
-    val searchHistory = viewModel.searchHistoryPager.collectAsLazyPagingItems()
-    val hasSearchHistory = searchHistory.itemCount > 0
-    val onSearch = { keyword: String ->
-        keyword.trim().takeIf { it.isNotBlank() }?.let {
-            viewModel.saveHistory(it)
-            SearchResultActivity.startActivity(context, it, viewModel.sourceId)
-        }
-        Unit
+    val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val input = remember { FocusRequester() }
+    val search = remember { FocusRequester() }
+    val history = viewModel.searchHistoryPager.collectAsLazyPagingItems()
+    var query by remember { mutableStateOf("") }
+    var voiceMissing by remember { mutableStateOf(false) }
+    var clear by remember { mutableStateOf<String?>(null) }
+    val server by WebServerContext.serverUrl.collectAsState()
+    val live = interactive()
+    fun submit(text: String) {
+        val keyword = normalizeSearchKeyword(text).take(120)
+        if (keyword.isEmpty()) { input.requestFocus(); return }
+        keyboard?.hide()
+        query = keyword
+        viewModel.saveHistory(keyword)
+        SearchResultActivity.startActivity(context,keyword,viewModel.sourceId)
     }
-    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
-    LaunchedEffect(lifecycleOwner) {
-        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-            while (true) { viewModel.refreshHistory(); delay(10_000) }
-        }
+    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let(::submit)
     }
-    Column(Modifier.fillMaxSize().aulamaTvBackground().padding(horizontal = 42.dp, vertical = 28.dp)) {
-        InputKeywordRow(onSearch, historyFocusRequester.takeIf { hasSearchHistory })
-        Spacer(Modifier.height(30.dp))
-        Text(localizedText("想睇邊套？"), color = AulamaTvColors.TextPrimary,
-            style = MaterialTheme.typography.headlineLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
-        Spacer(Modifier.height(22.dp))
-        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = spacedBy(32.dp)) {
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.History, null, Modifier.size(19.dp), tint = AulamaTvColors.TextSecondary)
-                    Spacer(Modifier.width(8.dp))
-                    Text(localizedText("最近搜尋"), style = MaterialTheme.typography.titleMedium, color = AulamaTvColors.TextSecondary)
-                    Spacer(Modifier.weight(1f))
-                    Text(localizedText("長按記錄可刪除"), style = MaterialTheme.typography.labelMedium, color = AulamaTvColors.TextSecondary)
-                }
-                Spacer(Modifier.height(12.dp))
-                if (hasSearchHistory) SearchHistoryColumn(searchHistory, viewModel, historyFocusRequester, onSearch)
-                else Text(localizedText("搜尋過嘅作品會顯示喺呢度"), color = AulamaTvColors.TextSecondary,
-                    style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 24.dp))
-            }
-            val serverUrl by WebServerContext.serverUrl.collectAsState()
-            Column(Modifier.width(220.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(22.dp))
-                .background(androidx.compose.ui.graphics.Color(0x99171D27))
-                .border(1.dp, AulamaTvColors.Outline, androidx.compose.foundation.shape.RoundedCornerShape(22.dp))
-                .padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Rounded.Smartphone, null, Modifier.size(24.dp), tint = AulamaTvColors.Cyan)
-                Spacer(Modifier.height(10.dp))
-                Text(localizedText("用手機輸入"), color = AulamaTvColors.TextPrimary, style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(18.dp))
-                val img by androidx.compose.runtime.produceState<Bitmap?>(null, serverUrl) {
-                    value = if(serverUrl.isBlank()) null else kotlinx.coroutines.withContext(Dispatchers.Default) {
-                        val matrix = QRCodeWriter().encode(serverUrl, BarcodeFormat.QR_CODE, 384, 384)
-                        val pixels = IntArray(matrix.width * matrix.height) { index -> if(matrix[index % matrix.width, index / matrix.width]) Color.BLACK else Color.WHITE }
-                        Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.RGB_565)
-                    }
-                }
-                Box(Modifier.size(136.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                    .background(androidx.compose.ui.graphics.Color.White), contentAlignment = Alignment.Center) {
-                    if(img != null) AsyncImage(img, localizedText("手機輸入 QR code"), modifier = Modifier.fillMaxSize().padding(6.dp))
-                    else androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp))
-                }
-                Spacer(Modifier.height(14.dp))
-                Text(localizedText("手機同電視連接同一個 Wi-Fi，掃碼即可輸入。"), color = AulamaTvColors.TextSecondary,
-                    style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            }
-        }
-    }
-}
-
-
-@OptIn(
-    ExperimentalPermissionsApi::class,
-    ExperimentalTvMaterial3Api::class
-)
-@Composable
-fun InputKeywordRow(
-    onSearch: (String) -> Unit,
-    historyFocusRequester: FocusRequester?
-) {
-    val speechFocusRequester = remember {
-        FocusRequester()
-    }
-    val context = LocalContext.current
-    val speechToTextParser = remember {
-        SpeechToTextParser(context)
-    }
-    val permissionState = rememberPermissionState(permission = Manifest.permission.RECORD_AUDIO) {
-        if (it) {
-            speechToTextParser.startListening()
-        }
-    }
-    var inputKeyword by remember {
-        mutableStateOf("")
-    }
-
-    val coroutineScope = rememberCoroutineScope()
-
-    DisposableEffect(Unit) {
-        val handler = WsMessageHandler { operation, content ->
-            coroutineScope.launch(Dispatchers.Main) {
-                when (operation) {
-                    WebsocketOperation.INPUT -> inputKeyword = content
-                    WebsocketOperation.SUBMIT -> onSearch(inputKeyword)
-                    else -> {}
+    LaunchedEffect(live) { if (live) viewModel.refreshHistory() }
+    DisposableEffect(live) {
+        val handler = WsMessageHandler { operation,content ->
+            scope.launch {
+                when(operation) {
+                    WebsocketOperation.INPUT -> query = content.take(120)
+                    WebsocketOperation.SUBMIT -> submit(query)
+                    else -> Unit
                 }
             }
             WebsocketResult.Success
         }
-        WebServerContext.registerMessageHandler(handler)
-
-        onDispose {
-            WebServerContext.unregisterMessageHandler(handler)
-        }
-
+        if (live) WebServerContext.registerMessageHandler(handler)
+        onDispose { if (live) WebServerContext.unregisterMessageHandler(handler) }
     }
-
-    val searchButtonFocusRequester = remember {
-        FocusRequester()
-    }
-    val inputFocusRequester = remember {
-        FocusRequester()
-    }
-    val sttState by speechToTextParser.state.collectAsState()
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = spacedBy(12.dp)) {
-        Row(Modifier.weight(1f).height(60.dp)
-            .border(1.dp, androidx.compose.ui.graphics.Brush.linearGradient(listOf(AulamaTvColors.Cyan.copy(alpha=.65f), AulamaTvColors.Pink.copy(alpha=.5f))), androidx.compose.foundation.shape.CircleShape)
-            .background(androidx.compose.ui.graphics.Color(0xFF141A23), androidx.compose.foundation.shape.CircleShape)
-            .padding(horizontal=14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement=spacedBy(12.dp)) {
-            Icon(Icons.Default.Search, null, Modifier.size(24.dp), tint=AulamaTvColors.TextSecondary)
-            CustomTextField(value=inputKeyword, onValueChange={inputKeyword=it}, onSubmit={onSearch(inputKeyword.trim())},
-                modifier=Modifier.weight(1f).focusRequester(inputFocusRequester).focusProperties {
-                    right=searchButtonFocusRequester; historyFocusRequester?.let { down=it }
-                }, downFocusRequester=historyFocusRequester, flat=true,
-                placeholder={Text(localizedText(if(sttState.isSpeaking) "聆聽中…" else "搜尋動畫、別名或關鍵字"),color=AulamaTvColors.TextSecondary)})
-            if(inputKeyword.isNotEmpty()) SearchCircleButton(Icons.Rounded.Close, localizedText("清除搜尋"), {inputKeyword="";inputFocusRequester.safelyRequestFocus()})
-            SearchCircleButton(if(sttState.isSpeaking) Icons.Rounded.Stop else Icons.Rounded.Mic, localizedText("語音搜尋"), {
-                if(sttState.isSpeaking) speechToTextParser.stopListening()
-                else if(permissionState.status.isGranted) speechToTextParser.startListening()
-                else permissionState.launchPermissionRequest()
-            }, Modifier.focusRequester(speechFocusRequester))
-            SearchCircleButton(Icons.Default.Search, localizedText("搜尋"), {onSearch(inputKeyword.trim())},
-                Modifier.focusRequester(searchButtonFocusRequester).focusProperties {left=inputFocusRequester;historyFocusRequester?.let { down=it }})
-        }
-        SearchCircleButton(Icons.Rounded.Close, localizedText("關閉搜尋"), {(context as? android.app.Activity)?.finish()})
-    }
-
-    LaunchedEffect(sttState) {
-        if (!sttState.isSpeaking) {
-            val text = sttState.text.trim()
-            if (text.isNotEmpty()) {
-                inputKeyword = text
-                searchButtonFocusRequester.safelyRequestFocus()
+    Row(Modifier.fillMaxSize().background(Ink).padding(horizontal = Margin, vertical = 40.dp),
+        horizontalArrangement = Arrangement.spacedBy(56.dp)) {
+        Column(Modifier.weight(1f)) {
+            Heading(words("搜尋","搵動漫"),32)
+            Spacer(Modifier.height(22.dp))
+            OutlinedTextField(query, { query = it.take(120) }, Modifier.fillMaxWidth().focusRequester(input)
+                .focusProperties { down = search }, singleLine = true, shape = RoundedCornerShape(50),
+                placeholder = { Caption(words("輸入作品名稱","輸入片名"), size = 17) },
+                textStyle = MaterialTheme.typography.titleLarge.copy(color = Color.White, fontSize = 18.sp),
+                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Color.White) },
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.White, cursorColor = Rose, unfocusedBorderColor = Fog.copy(.45f)),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { submit(query) }))
+            Row(Modifier.padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Action(words("搜尋"), Modifier.focusRequester(search), Icons.Rounded.Search) { submit(query) }
+                Action(words("語音搜尋"), icon = Icons.Rounded.Mic) {
+                    runCatching { voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }
+                        .onFailure { voiceMissing = true }
+                }
+                if (query.isNotEmpty()) Action(words("清除"),icon = Icons.Rounded.Close) { query = ""; input.requestFocus() }
             }
-        }
-    }
-    LaunchedEffect(Unit) {
-        delay(140)
-        inputFocusRequester.safelyRequestFocus("search-keyword-input")
-    }
-    LaunchedEffect(sttState.isSpeaking) {
-        if (sttState.isSpeaking) {
-            delay(200)
-            speechFocusRequester.requestFocus()
-        }
-    }
-}
-
-@Composable
-fun SearchHistoryColumn(
-    pagingItems: LazyPagingItems<SearchHistoryEntity>,
-    viewModel: SearchViewModel,
-    firstItemFocusRequester: FocusRequester,
-    onKeywordClick: (keyword: String) -> Unit = {}
-) {
-    if (pagingItems.loadState.refresh !is LoadState.NotLoading || pagingItems.itemCount == 0) {
-        return
-    }
-    var confirmDeleteHistory by remember {
-        mutableStateOf<SearchHistoryEntity?>(null)
-    }
-    val coroutineScope = rememberCoroutineScope()
-
-    FocusGroup {
-        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-            columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
-            contentPadding = PaddingValues(
-                horizontal = 0.dp,
-                vertical = 4.dp
-            ),
-            content = {
-                items(pagingItems.itemCount, key = { pagingItems[it]?.keyword ?: it }) { kwIndex ->
-                    val history = pagingItems[kwIndex] ?: return@items
-                    Keyword(text = history.keyword,
-                        modifier = Modifier
-                            .run {
-                                if (kwIndex == 0) {
-                                    initiallyFocused().focusRequester(firstItemFocusRequester)
-                                } else {
-                                    restorableFocus()
-                                }
+            if (voiceMissing) Caption(words("這部電視未提供語音搜尋。","呢部電視未支援語音搜尋。"))
+            if (history.itemCount > 0) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Heading(words("最近搜尋"),19, Modifier.weight(1f))
+                    Action(words("全部清除"),compact = true) { clear = "" }
+                }
+                LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp),contentPadding = PaddingValues(8.dp)) {
+                    items(history.itemCount) { i ->
+                        history[i]?.keyword?.let { text ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Action(text,Modifier.weight(1f), Icons.Rounded.History, compact = true) { submit(text) }
+                                Action(words("刪除"),compact = true) { clear = text }
                             }
-                            .fillMaxWidth()
-                            .heightIn(min = 50.dp)
-                            .padding(vertical = 1.dp),
-                        onLongClick = {
-                            confirmDeleteHistory = history
-                        }) {
-                        onKeywordClick(history.keyword)
+                        }
                     }
                 }
-            }, verticalArrangement = spacedBy(12.dp), horizontalArrangement = spacedBy(12.dp)
-        )
-    }
-
-    val history = confirmDeleteHistory ?: return
-
-    val confirmText = String.format(
-        stringResource(
-            id = R.string.confirm_delete_template
-        ), confirmDeleteHistory?.keyword
-    )
-    ConfirmDeleteDialog(
-        text = confirmText,
-        onDeleteClick = {
-            confirmDeleteHistory = null
-            coroutineScope.launch {
-                viewModel.deleteHistory(history.keyword)
-                pagingItems.refresh()
             }
-        },
-        onDeleteAllClick = {
-            confirmDeleteHistory = null
-            coroutineScope.launch {
-                viewModel.deleteAllHistory()
-                pagingItems.refresh()
-            }
-        },
-        onCancel = {
-            confirmDeleteHistory = null
         }
-    )
-}
-
-
-@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
-@Composable
-fun Keyword(
-    text: String,
-    modifier: Modifier = Modifier,
-    onLongClick: () -> Unit = {},
-    onClick: () -> Unit = {}
-) {
-    var focused by remember {
-        mutableStateOf(false)
+        if (server.isNotBlank()) Column(Modifier.width(211.dp).padding(top = 67.dp),horizontalAlignment = Alignment.CenterHorizontally) {
+            CodeImage(server,160)
+            Spacer(Modifier.height(22.dp))
+            Heading(words("用手機輸入"),19)
+            Spacer(Modifier.height(9.dp))
+            Caption(words("連上相同 Wi-Fi 後掃碼","連同一個 Wi-Fi 再掃碼"))
+        }
     }
-    KeywordSurface(
-        text = text,
-        focused = focused,
-        modifier = modifier
-            .onFocusChanged {
-                focused = it.isFocused || it.hasFocus
-            }
-            .customClick(onClick, onLongClick)
-    )
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
-@Composable
-private fun KeywordSurface(
-    text: String,
-    focused: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val scale by animateFloatAsState(
-        targetValue = if (focused) AulamaFocusScale else 1f,
-        animationSpec = tween(140),
-        label = "search-history-focus-scale"
-    )
-    Box(
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(AulamaCardShape)
-            .background(
-                if (focused) androidx.compose.ui.graphics.Color(0xFF173A40)
-                else AulamaTvColors.SurfaceRaised
-            )
-            .then(
-                if (focused) {
-                    Modifier.border(2.dp, AulamaTvColors.FocusBorder, AulamaCardShape)
-                } else {
-                    Modifier.border(1.dp, AulamaTvColors.Outline, AulamaCardShape)
-                }
-            )
-            .focusable()
-    ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = SearchSectionContentInset,
-                vertical = 8.dp
-            ),
-            horizontalArrangement = spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = null,
-                tint = if (focused) AulamaTvColors.Cyan else AulamaTvColors.TextSecondary,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = text,
-                style = MaterialTheme.typography.titleMedium,
-                color = AulamaTvColors.TextPrimary,
-                modifier = Modifier
-                    .weight(1f)
-                    .then(if (focused) Modifier.basicMarquee() else Modifier),
-                maxLines = 1,
-                overflow = if (focused) TextOverflow.Clip else TextOverflow.Ellipsis
-            )
+    TakeFocus(input)
+    clear?.let { keyword ->
+        ConfirmChoice(if (keyword.isEmpty()) words("清除搜尋記錄？") else words("刪除這次搜尋？","刪除呢次搜尋？"),
+            { clear = null }) {
+            if (keyword.isEmpty()) viewModel.deleteAllHistory() else viewModel.deleteHistory(keyword)
+            clear = null
+            search.requestFocus()
         }
     }
 }
 
-@Preview(
-    name = "搜尋記錄 - 預設與焦點",
-    widthDp = 460,
-    heightDp = 150,
-    showBackground = true,
-    backgroundColor = 0xFF05070C
-)
-@Composable
-private fun SearchHistoryKeywordPreview() {
-    SakuraTheme {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = spacedBy(10.dp)
-        ) {
-            KeywordSurface(
-                text = "葬送的芙莉蓮",
-                focused = false,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 50.dp)
-            )
-            KeywordSurface(
-                text = "進擊的巨人",
-                focused = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 50.dp)
-            )
-        }
+@Composable internal fun ConfirmChoice(title: String,close: ()->Unit,ok: ()->Unit) {
+    val focus = remember { FocusRequester() }
+    Panel(title,close) {
+        Action(words("取消"),Modifier.fillMaxWidth().focusRequester(focus), onClick = close)
+        Action(words("確認"),Modifier.fillMaxWidth(),onClick = ok)
+        TakeFocus(focus)
     }
 }

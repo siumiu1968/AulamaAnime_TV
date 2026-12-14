@@ -39,7 +39,8 @@ import java.util.Calendar
 class AulamaAuthRepository(
     initialClient: OkHttpClient,
     private val storage: AulamaAuthStorage,
-    private val detailCache: DetailPageCache? = null
+    private val detailCache: DetailPageCache? = null,
+    private val guest: GuestModeStorage? = null
 ) {
     private data class RegionRouteTransport(
         val client: OkHttpClient,
@@ -54,10 +55,6 @@ class AulamaAuthRepository(
     val session: StateFlow<AuthSession?> = _session
     private val _regionBlock = MutableStateFlow<RegionBlockState?>(null)
     val regionBlock: StateFlow<RegionBlockState?> = _regionBlock
-    private val _canSkipRegion = MutableStateFlow(false)
-    val canSkipRegion: StateFlow<Boolean> = _canSkipRegion
-    @Volatile
-    private var regionBypassEnabled = false
     private val regionProbeMutex = Mutex()
     @Volatile
     private var regionRouteTransport = RegionRouteTransport(initialClient, generation = 0L)
@@ -110,8 +107,6 @@ class AulamaAuthRepository(
         )
         storage.saveSession(session)
         _session.value = session
-        _canSkipRegion.value = false
-        regionBypassEnabled = false
     }
 
     suspend fun validateAccount(session: AuthSession): AccountValidationResult = try {
@@ -141,8 +136,7 @@ class AulamaAuthRepository(
     }
 
     suspend fun probeRegionAccess(
-        forceFreshConnection: Boolean = false,
-        useAccountExemption: Boolean = regionBypassEnabled
+        forceFreshConnection: Boolean = false
     ): RegionAccessProbeResult = regionProbeMutex.withLock {
         try {
             val request = Request.Builder()
@@ -150,7 +144,6 @@ class AulamaAuthRepository(
                 .header("Accept", "application/json")
                 .get()
                 .build()
-                .let { if (useAccountExemption) it.withAulamaApiSession(_session.value) else it }
             val result = withContext(Dispatchers.IO) {
                 val transport = if (forceFreshConnection) {
                     replaceRegionRouteTransport()
@@ -173,42 +166,12 @@ class AulamaAuthRepository(
                         result
                     }
             }
-            if (result == RegionAccessProbeResult.Blocked) refreshRegionSkipPermission()
             result
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
             RegionAccessProbeResult.Unavailable
         }
-    }
-
-    suspend fun refreshRegionSkipPermission(): Boolean {
-        val session = _session.value?.takeUnless(AuthSession::isExpired) ?: run {
-            _canSkipRegion.value = false
-            return false
-        }
-        return try {
-            val allowed = executeResponseOnIo(
-                authenticatedRequest("https://aulama.org/hermes-auth/anime-region/status", session).get().build()
-            ) { response, body ->
-                response.isSuccessful && JsonParser.parseString(body).asJsonObject
-                    .get("can_skip")?.asBoolean == true
-            }
-            if (_session.value == session) _canSkipRegion.value = allowed
-            _canSkipRegion.value
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            _canSkipRegion.value = false
-            false
-        }
-    }
-
-    suspend fun skipRegionRestriction(): RegionAccessProbeResult {
-        if (!refreshRegionSkipPermission()) return RegionAccessProbeResult.Blocked
-        val result = probeRegionAccess(forceFreshConnection = true, useAccountExemption = true)
-        regionBypassEnabled = result == RegionAccessProbeResult.Allowed
-        return result
     }
 
     private val ratingPreferences by lazy {
@@ -256,7 +219,14 @@ class AulamaAuthRepository(
     }
 
     suspend fun fetchTvHome(): TvHomePayload {
-        val body = authenticatedBody("/home") ?: return TvHomePayload()
+        val body = if (_session.value == null) {
+            val request = Request.Builder().url("$API_BASE/home").get().build()
+            executeResponseOnIo(request) { response, body ->
+                if (response.code == 403) recordRegionBlock(response,body)
+                body.takeIf { response.isSuccessful }
+            }
+        } else authenticatedBody("/home")
+        if (body == null) return TvHomePayload()
         val weekday = Calendar.getInstance().run {
             val day = get(Calendar.DAY_OF_WEEK)
             if (day == Calendar.SUNDAY) 7 else day - 1
@@ -274,6 +244,14 @@ class AulamaAuthRepository(
                     }
                 )
             )
+        }
+    }
+
+    internal suspend fun notices(): List<com.jing.sakura.home.TvNotice> {
+        val request = Request.Builder().url("https://aulama.org/anime/tv/announcements.json").get().build()
+        return executeResponseOnIo(request) { response, body ->
+            if (response.isSuccessful && body.length <= 160000)
+                com.jing.sakura.home.readTvNotices(body,System.currentTimeMillis()) else emptyList()
         }
     }
 
@@ -353,7 +331,7 @@ class AulamaAuthRepository(
                 else addQueryParameter("sections", "related")
             }
             .build()
-        val body = authenticatedBody(url) ?: return TvAnimeDetailPayload()
+        val body = viewingBody(url) ?: return TvAnimeDetailPayload()
         return TvLibraryParser.parseAnimeDetail(body).let { payload ->
             payload.copy(
                 related = payload.related.filterNot(::isSuppressedAnime),
@@ -378,7 +356,7 @@ class AulamaAuthRepository(
                 addQueryParameter("limit", limit.coerceAtLeast(1).toString())
             }
             .build()
-        val body = authenticatedBody(url) ?: return null
+        val body = viewingBody(url) ?: return null
         val root = JsonParser.parseString(body).asJsonObject
         val total = root.get("total")?.asInt ?: 0
         val items = RecommendationParser.parseItems(
@@ -401,7 +379,7 @@ class AulamaAuthRepository(
             .addQueryParameter("q", normalizedKeyword)
             .addQueryParameter("page", page.coerceAtLeast(1).toString())
             .build()
-        val body = authenticatedBody(url) ?: return null
+        val body = viewingBody(url) ?: return null
         return RecommendationParser.parseSearchPage(body, page).let { result ->
             result.copy(animeList = result.animeList.filterNot(::isSuppressedAnime))
         }
@@ -420,7 +398,7 @@ class AulamaAuthRepository(
             .addQueryParameter("episodeId", episodeId)
             .addQueryParameter("episodeIndex", episodeIndex.toString())
             .build()
-        return authenticatedBody(url)?.let(PlaybackSegmentsParser::parse)
+        return viewingBody(url)?.let(PlaybackSegmentsParser::parse)
     }
 
     internal suspend fun fetchPlaybackProviders(animeId: String): List<AulamaPlaybackProvider>? {
@@ -430,7 +408,7 @@ class AulamaAuthRepository(
             .addPathSegment("providers")
             .addQueryParameter("animeId", animeId)
             .build()
-        return authenticatedBody(url)?.let(PlaybackProviderParser::parseProviders)
+        return viewingBody(url)?.let(PlaybackProviderParser::parseProviders)
     }
 
     internal suspend fun fetchPlaybackProviderSource(
@@ -453,7 +431,7 @@ class AulamaAuthRepository(
             .addQueryParameter("provider", normalizedProvider)
             .addQueryParameter("episodeIndex", episodeIndex.toString())
             .build()
-        return authenticatedBody(url)?.let(PlaybackProviderParser::parseSource)
+        return viewingBody(url)?.let(PlaybackProviderParser::parseSource)
     }
 
     /**
@@ -477,9 +455,7 @@ class AulamaAuthRepository(
                 .build()
             val request = session
                 ?.let { authenticatedRequest(url.toString(), it) }
-                ?: Request.Builder()
-                    .url(url)
-                    .header("Accept", "application/json")
+                ?: trialRequest(url) ?: return null
             try {
                 return executeResponseOnIo(request.get().build()) { response, responseBody ->
                     if (response.code == 401 && session != null) {
@@ -735,8 +711,6 @@ class AulamaAuthRepository(
     fun clearSession() {
         storage.clearSession()
         _session.value = null
-        _canSkipRegion.value = false
-        regionBypassEnabled = false
     }
 
     private fun authenticatedRequest(url: String, session: AuthSession): Request.Builder =
@@ -744,6 +718,34 @@ class AulamaAuthRepository(
             .url(url)
             .header("Authorization", "${session.tokenType} ${session.accessToken}")
             .header("Accept", "application/json")
+
+    internal suspend fun episodeDanmaku(id: String, index: Int, simplified: Boolean): String? {
+        val url = "$API_BASE/community/danmaku".toHttpUrl().newBuilder()
+            .addQueryParameter("animeId", id).addQueryParameter("episodeIndex", index.toString())
+            .addQueryParameter("provider", if (simplified) "girigiri_chs" else "girigiri_cht").build()
+        val request = _session.value?.let { authenticatedRequest(url.toString(),it) } ?: trialRequest(url) ?: return null
+        return executeResponseOnIo(request.get().build()) { response, body ->
+            if (response.code == 403) recordRegionBlock(response, body)
+            body.takeIf { response.isSuccessful }
+        }
+    }
+
+    internal val trialActive get() = guest?.isEnabled() == true && _session.value == null
+
+    private fun trialRequest(url: okhttp3.HttpUrl): Request.Builder? {
+        if (!url.isHttps || url.host != "aulama.org" || !url.encodedPath.startsWith("/anime/api/")) return null
+        val header = guest?.trialHeader() ?: return null
+        return Request.Builder().url(url).header("Accept", "application/json").header("X-Aulama-TV-Trial",header)
+    }
+
+    private suspend fun viewingBody(url: okhttp3.HttpUrl): String? {
+        if (_session.value != null) return authenticatedBody(url)
+        val request = trialRequest(url) ?: return null
+        return executeResponseOnIo(request.get().build()) { response, body ->
+            if (response.code == 403) recordRegionBlock(response, body)
+            body.takeIf { response.isSuccessful }
+        }
+    }
 
     private suspend fun authenticatedBody(path: String): String? {
         return authenticatedBody("$API_BASE$path".toHttpUrl())

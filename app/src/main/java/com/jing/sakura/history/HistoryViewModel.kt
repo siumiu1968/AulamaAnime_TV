@@ -17,6 +17,8 @@ import com.jing.sakura.home.HomeSynopsisCache
 import com.jing.sakura.home.resolveHeroDescription
 import com.jing.sakura.repo.WebPageRepository
 import com.jing.sakura.repo.CycaniSource
+import com.jing.sakura.player.NavigateToPlayerArg
+import com.jing.sakura.player.PlaybackCompletionPolicy
 import com.jing.sakura.room.VideoHistoryDao
 import com.jing.sakura.room.VideoHistoryEntity
 import kotlinx.coroutines.CancellationException
@@ -160,6 +162,26 @@ class HistoryViewModel(
             if (authRepository.session.value == null) loadGuestLibrary()
         }
     }
+
+    suspend fun resume(anime: AnimeData, record: VideoHistoryEntity): NavigateToPlayerArg? =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            val detail = synchronized(detailCache) { detailCache[libraryKey(anime.id, anime.sourceId)] }
+                ?: repository.fetchDetailPage(anime.id, anime.sourceId)
+            val lists = detail.playLists
+            val line = lists.indexOfFirst { line -> line.episodeList.any { it.episodeId == record.episodeId } }
+                .takeIf { it >= 0 } ?: detail.defaultPlayListIndex
+            val episodes = lists.getOrNull(line)?.episodeList ?: return@withContext null
+            val current = episodes.indexOfFirst { it.episodeId == record.episodeId }.takeIf { it >= 0 }
+                ?: episodes.indexOfFirst { it.episode == record.lastEpisodeName && it.episode.isNotBlank() }
+                    .takeIf { it >= 0 }
+                ?: record.episodeId.removePrefix("cloud:").toIntOrNull()
+                    ?.takeIf { record.episodeId.startsWith("cloud:") && it in episodes.indices }
+                ?: return@withContext null
+            val position = PlaybackCompletionPolicy.resumePosition(record.lastPlayTime, record.videoDuration)
+            val next = position == 0L && record.lastPlayTime > 0 && current < episodes.lastIndex
+            NavigateToPlayerArg(detail.animeName, detail.animeId, detail.imageUrl,
+                if (next) current + 1 else current, episodes, anime.sourceId, position, lists, line)
+        }
 
     fun loadAnimeDetail(anime: AnimeData) {
         if (anime.id.isBlank() || anime.sourceId.isBlank()) return

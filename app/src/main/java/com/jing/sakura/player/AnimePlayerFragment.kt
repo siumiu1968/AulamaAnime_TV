@@ -9,6 +9,9 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import com.jing.sakura.TvOptions
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -96,14 +99,19 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var skipFocusWasAutomatic = false
     private var focusBindAttempts = 0
     private var playerHeader: View? = null
-    private var playerHeaderScrim: View? = null
     private var playerHeaderTitle: TextView? = null
     private var playerHeaderEpisode: TextView? = null
+    private var overlay: DanmakuView? = null
+    private var commentJob: kotlinx.coroutines.Job? = null
+    private var menu by androidx.compose.runtime.mutableStateOf<String?>(null)
+    private var menuTrigger: View? = null
     private var speedBoostIndicator: SpeedBoostOverlay? = null
     private val centerKeyController = PlaybackCenterKeyController()
     private var speedBeforeBoost = 1f
     private var wasPlayingBeforeBoost = true
-    private var last4kDowngradeAtMs = 0L
+    private val drops = DropWindow()
+    private var appliedPlan = Tv4kMode.OFF.effectPlan
+    private var last4kDowngradeAtMs = -5_000L
     private var handledEndedEpisodeIndex = -1
     private var nearEndAutoAdvanceSuppressed = false
     private var pendingSourceFallback: PlaybackSourceFallback? = null
@@ -119,10 +127,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private val hideHeaderRunnable = Runnable {
-        listOfNotNull(playerHeader, playerHeaderScrim).forEach { chrome ->
+        playerHeader?.let { chrome ->
             chrome.animate()
                 .alpha(0f)
-                .setDuration(HEADER_FADE_OUT_MS)
+                .setDuration(if (TvOptions.simpleMotion) 0L else HEADER_FADE_OUT_MS)
                 .setInterpolator(DecelerateInterpolator())
                 .withEndAction { chrome.visibility = View.GONE }
                 .start()
@@ -170,12 +178,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
             val now = SystemClock.elapsedRealtime()
             if (
                 current4kMode.isEnabled &&
-                droppedFrames >= current4kMode.droppedFrameLimit &&
+                drops.overloaded(now, droppedFrames, elapsedMs, current4kMode) &&
                 now - last4kDowngradeAtMs >= FOUR_K_DOWNGRADE_COOLDOWN_MS
             ) {
                 last4kDowngradeAtMs = now
+                val overloaded = current4kMode
                 view?.post {
-                    downgrade4kMode()
+                    if (player != null && current4kMode == overloaded) downgrade4kMode()
                 }
             }
         }
@@ -198,6 +207,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            overlay?.setPlaying(isPlaying)
+            if (isResumed) com.jing.sakura.TvSession.playback(isPlaying)
+            val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            if (isPlaying) activity?.window?.addFlags(flag) else activity?.window?.clearFlags(flag)
             snapshotPlaybackPosition()
             if (isPlaying) {
                 viewModel.startSaveHistory()
@@ -237,7 +250,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
-            Log.d(TAG, "videoSize=${videoSize.width}x${videoSize.height}")
+            val local = player ?: return
+            if (current4kMode.isEnabled && planFor(local, current4kMode) != appliedPlan) {
+                apply4kMode(current4kMode, announce = false)
+            }
         }
 
         override fun onPositionDiscontinuity(
@@ -265,10 +281,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        backgroundType = BG_NONE
         view.background = Color.BLACK.toDrawable()
         progressBarManager.setRootView(view as ViewGroup)
         progressBarManager.enableProgressBar()
-        progressBarManager.initialDelay = 0L
+        progressBarManager.initialDelay = 300L
+        val waiting = requireActivity().findViewById<android.widget.ProgressBar>(R.id.player_buffering)
+        progressBarManager.setProgressBarView(waiting)
         skipSegmentActions = requireActivity().findViewById(R.id.player_skip_actions)
         skipSegmentButton = requireActivity().findViewById<CountdownActionButton>(R.id.player_skip_segment).apply {
             setOnClickListener { activateSkipSegment() }
@@ -287,7 +306,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val roundedFont = ResourcesCompat.getFont(
             requireContext(),
             when (TvLanguagePreferences.get(requireContext()).language.value) {
-                TvLanguage.Traditional -> R.font.resource_han_rounded_hk_heavy
+                TvLanguage.Cantonese, TvLanguage.Traditional -> R.font.resource_han_rounded_hk_heavy
                 TvLanguage.Simplified -> R.font.resource_han_rounded_cn_heavy
             }
         )
@@ -295,10 +314,56 @@ class AnimePlayerFragment : VideoSupportFragment() {
         continueOutroButton?.typeface = roundedFont
         setSkipActionsFocusable(false)
         playerHeader = requireActivity().findViewById(R.id.player_header)
-        playerHeaderScrim = requireActivity().findViewById(R.id.player_header_scrim)
         playerHeaderTitle = requireActivity().findViewById(R.id.player_header_title)
         playerHeaderEpisode = requireActivity().findViewById(R.id.player_header_episode)
         playerHeaderTitle?.typeface = roundedFont
+        playerHeaderEpisode?.typeface = roundedFont
+        playerHeaderTitle?.apply {
+            if (!TvOptions.simpleMotion) {
+                setSingleLine()
+                ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
+                isSelected = true
+            }
+        }
+        overlay = requireActivity().findViewById<DanmakuView>(R.id.player_danmaku).apply {
+            bind(roundedFont)
+            position = { player?.currentPosition ?: 0L }
+        }
+        requireActivity().findViewById<ComposeView>(R.id.player_menu).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setAulamaTvContent {
+                val close = {
+                    menu = null
+                    glue?.host?.showControlsOverlay(true)
+                    val target = menuTrigger
+                    menuTrigger = null
+                    target?.postOnAnimation {
+                        if (menu == null && target.isAttachedToWindow && !seasonFinaleVisible) target.requestFocus()
+                    }
+                    scheduleControlsAutoHide()
+                }
+                when (menu) {
+                    "comments" -> com.jing.sakura.compose.screen.CommentControls(viewModel.allowComments, close) {
+                        if (!TvOptions.comments || commentJob == null) loadComments(true) else this@AnimePlayerFragment.overlay?.reset()
+                    }
+                    "episode" -> com.jing.sakura.compose.screen.PlayerChoices(
+                        getString(R.string.player_episode_picker_title), viewModel.playList.map { it.episode },
+                        viewModel.playIndex, close) { viewModel.playEpisodeOfIndex(it) }
+                    "quality" -> com.jing.sakura.compose.screen.PlayerChoices(
+                        getString(R.string.player_4k_picker_title), Tv4kMode.entries.map { getString(it.labelRes) },
+                        current4kMode.ordinal, close) { apply4kMode(Tv4kMode.entries[it]) }
+                    "speed" -> {
+                        val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
+                        com.jing.sakura.compose.screen.PlayerChoices("播放速度",
+                            speeds.map { it.toString().removeSuffix(".0")+"×" },
+                            speeds.indexOf(player?.playbackParameters?.speed ?: 1f), close) {
+                            player?.setPlaybackSpeed(speeds[it])
+                            glue?.updateSpeedAction(speeds[it])
+                        }
+                    }
+                }
+            }
+        }
         speedBoostIndicator = requireActivity().findViewById(R.id.player_speed_boost)
         seasonFinaleView = requireActivity().findViewById<ComposeView>(R.id.player_season_finale).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -328,6 +393,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
     }
 
+    fun pauseForSleep() { player?.pause() }
+
+    override fun onResume() {
+        super.onResume()
+        com.jing.sakura.TvSession.playback(player?.isPlaying == true)
+    }
+
     override fun onStart() {
         super.onStart()
         if (player == null) player = buildPlayer()
@@ -338,6 +410,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     override fun onStop() {
+        menu = null
+        menuTrigger = null
+        clearComments()
         // The season is over and the sheet is a terminal state: leaving the app closes the player.
         if (seasonFinaleVisible) activity?.finish()
         clearSkipState()
@@ -353,6 +428,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun renderVideoState(resource: Resource<EpisodeUrlAndHistory>) {
         when (resource) {
             is Resource.Loading -> {
+                clearComments()
                 progressBarManager.show()
                 glue?.showSourceFallbackAction(false)
                 playerHeaderEpisode?.text = getString(R.string.player_loading_episode)
@@ -412,13 +488,15 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
 
         viewModel.changePlayingEpisode(payload.episode)
+        menu = null
+        menuTrigger = null
+        loadComments()
         playerHeaderTitle?.text = viewModel.anime.animeName
         playerHeaderEpisode?.text = payload.episode.episode
         showPlayerHeader()
         glue?.title = ""
         glue?.subtitle = ""
-        localPlayer.setMediaSource(mediaSource)
-        if (startPositionMs > 0L) localPlayer.seekTo(startPositionMs)
+        localPlayer.setMediaSource(mediaSource, startPositionMs)
         localPlayer.prepare()
         localPlayer.playWhenReady = true
     }
@@ -473,14 +551,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     localPlayer.currentPosition.coerceAtLeast(0L),
                     localPlayer.contentDuration.coerceAtLeast(0L)
                 )
+                if (!localPlayer.isPlaying && TvOptions.comments) overlay?.invalidate()
                 renderSkipSegment(localPlayer.currentPosition.coerceAtLeast(0L))
             },
-            chooseEpisode = ::openEpisodeChooser,
+            chooseEpisode = { openMenu("episode") },
+            openComments = { openMenu("comments") },
             switchSourceFallback = ::confirmSourceFallback,
             playPreviousEpisode = viewModel::playPreviousEpisodeIfExists,
             playNextEpisode = ::advanceToNextEpisode,
-            open4kModePicker = ::open4kModePicker,
-            openSpeedPicker = ::openSpeedPicker
+            open4kModePicker = { openMenu("quality") },
+            openSpeedPicker = { openMenu("speed") }
         ).apply {
             title = ""
             subtitle = ""
@@ -513,34 +593,48 @@ class AnimePlayerFragment : VideoSupportFragment() {
         trackSelector = null
         glue = null
         current4kMode = Tv4kMode.OFF
+        appliedPlan = Tv4kMode.OFF.effectPlan
+        drops.reset()
     }
 
-    private fun openSpeedPicker() {
+    private fun openMenu(name: String) {
         applyCenterKeyAction(centerKeyController.cancel())
-        val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
-        ChooseEpisodeDialog(
-            title = "播放速度",
-            dataList = speeds,
-            defaultSelectIndex = speeds.indexOf(player?.playbackParameters?.speed ?: 1f),
-            viewWidthDp = QUALITY_PANEL_WIDTH_DP,
-            getText = { _, speed -> "${speed.toString().removeSuffix(".0")}×" }
-        ) { _, speed ->
-            player?.setPlaybackSpeed(speed)
-            glue?.updateSpeedAction(speed)
-        }.showNow(parentFragmentManager, "playback-speed")
+        cancelControlsAutoHide()
+        menuTrigger = activity?.currentFocus
+        glue?.host?.hideControlsOverlay(true)
+        hidePlayerHeaderNow()
+        menu = name
     }
 
-    private fun open4kModePicker() {
-        val modes = Tv4kMode.entries
-        ChooseEpisodeDialog(
-            title = getString(R.string.player_4k_picker_title),
-            dataList = modes,
-            defaultSelectIndex = current4kMode.ordinal,
-            viewWidthDp = QUALITY_PANEL_WIDTH_DP,
-            getText = { _, item -> getString(item.labelRes) }
-        ) { _, mode ->
-            apply4kMode(mode)
-        }.showNow(parentFragmentManager, TAG_4K_CHOOSER)
+    private fun clearComments() {
+        commentJob?.cancel()
+        commentJob = null
+        overlay?.submit(emptyList())
+    }
+
+    private fun loadComments(notify: Boolean = false) {
+        clearComments()
+        if (!TvOptions.comments || !viewModel.allowComments) return
+        val index = viewModel.playIndex
+        val simplified = TvLanguagePreferences.get(requireContext()).language.value == TvLanguage.Simplified
+        commentJob = viewLifecycleOwner.lifecycleScope.launch {
+            com.jing.sakura.TvSession.awaitActive()
+            val data = try { viewModel.comments(index, simplified) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+            if (!isAdded || index != viewModel.playIndex || !TvOptions.comments) return@launch
+            overlay?.submit(data.orEmpty())
+            overlay?.setPlaying(player?.isPlaying == true)
+            if (notify && data.isNullOrEmpty()) requireContext().showShortToast(
+                if (data == null) "彈幕暫時無法載入" else "本集暫無彈幕")
+        }
+    }
+
+    private fun planFor(local: ExoPlayer, mode: Tv4kMode): Tv4kEffectPlan {
+        // Use the decoder format, not post-effect VideoSize, to avoid an upscale/bypass loop.
+        val input = local.videoFormat
+        return mode.planFor(input?.width ?: 0, input?.height ?: 0, TvOptions.constrained,
+            androidx.media3.common.ColorInfo.isTransferHdr(input?.colorInfo))
     }
 
     private fun apply4kMode(mode: Tv4kMode, announce: Boolean = true): Tv4kMode {
@@ -556,26 +650,26 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
         return runCatching {
             val previousMode = current4kMode
-            val resumePosition = localPlayer.currentPosition.coerceAtLeast(0L)
-            val shouldResumePlayback = localPlayer.playWhenReady
-            val plan = effectiveMode.effectPlan
-            val effects: List<Effect> = when (plan.strategy) {
-                Tv4kEffectStrategy.NONE -> emptyList()
-                Tv4kEffectStrategy.MATRIX -> listOf(
-                    Presentation.createForWidthAndHeight(
-                        plan.targetWidth,
-                        plan.targetHeight,
-                        Presentation.LAYOUT_SCALE_TO_FIT
+            val plan = planFor(localPlayer, effectiveMode)
+            if (appliedPlan != plan) {
+                val effects: List<Effect> = when (plan.strategy) {
+                    Tv4kEffectStrategy.NONE -> emptyList()
+                    Tv4kEffectStrategy.MATRIX, Tv4kEffectStrategy.LINES -> buildList {
+                        if (plan.strategy == Tv4kEffectStrategy.LINES) add(AnimeLineEffect)
+                        add(Presentation.createForWidthAndHeight(plan.targetWidth, plan.targetHeight,
+                            Presentation.LAYOUT_SCALE_TO_FIT))
+                    }
+                    Tv4kEffectStrategy.LANCZOS -> listOf(
+                        LanczosResample.scaleToFit(plan.targetWidth, plan.targetHeight)
                     )
-                )
-                Tv4kEffectStrategy.LANCZOS -> listOf(
-                    LanczosResample.scaleToFit(plan.targetWidth, plan.targetHeight)
-                )
+                }
+                localPlayer.setVideoEffects(effects)
+                appliedPlan = plan
             }
-            localPlayer.setVideoEffects(effects)
             current4kMode = effectiveMode
+            drops.reset()
             if (previousMode.trackConstraint != effectiveMode.trackConstraint) {
-                applyTrackConstraint(localPlayer, effectiveMode.trackConstraint, resumePosition, shouldResumePlayback)
+                applyTrackConstraint(effectiveMode.trackConstraint)
             }
             glue?.update4kAction(effectiveMode)
             Log.i(
@@ -598,14 +692,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
             effectiveMode
         }.getOrElse { error ->
             Log.w(TAG, "Unable to apply TV quality mode $mode", error)
-            localPlayer.setVideoEffects(emptyList())
+            if (!appliedPlan.bypass) runCatching { localPlayer.setVideoEffects(emptyList()) }
             current4kMode = Tv4kMode.OFF
-            applyTrackConstraint(
-                localPlayer,
-                Tv4kMode.OFF.trackConstraint,
-                localPlayer.currentPosition.coerceAtLeast(0L),
-                localPlayer.playWhenReady
-            )
+            appliedPlan = Tv4kMode.OFF.effectPlan
+            drops.reset()
+            applyTrackConstraint(Tv4kMode.OFF.trackConstraint)
             glue?.update4kAction(Tv4kMode.OFF)
             requireContext().showShortToast(getString(R.string.player_fast_4k_unavailable))
             Tv4kMode.OFF
@@ -634,12 +725,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
         (requireContext().getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
             ?.isLowRamDevice == true
 
-    private fun applyTrackConstraint(
-        localPlayer: ExoPlayer,
-        constraint: Tv4kTrackConstraint,
-        resumePosition: Long,
-        shouldResumePlayback: Boolean
-    ) {
+    // TrackSelector reselects adaptive streams in place. Seeking here also
+    // resets the skip/next-episode state and can trigger a second decoder flush.
+    private fun applyTrackConstraint(constraint: Tv4kTrackConstraint) {
         val selector = trackSelector ?: return
         selector.setParameters(
             selector.buildUponParameters()
@@ -647,27 +735,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 .setMaxVideoBitrate(constraint.maxBitrate)
                 .setExceedVideoConstraintsIfNecessary(false)
         )
-        // Re-select an adaptive HLS variant immediately, without losing progress.
-        localPlayer.prepare()
-        if (resumePosition > 0L) localPlayer.seekTo(resumePosition)
-        localPlayer.playWhenReady = shouldResumePlayback
     }
 
     private fun PlaybackException.isVideoEffectFailure(): Boolean =
         errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
             errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
-
-    private fun openEpisodeChooser() {
-        ChooseEpisodeDialog(
-            dataList = viewModel.playList,
-            defaultSelectIndex = viewModel.playIndex,
-            viewWidthDp = EPISODE_PANEL_WIDTH_DP,
-            title = getString(R.string.player_episode_picker_title),
-            getText = { _, item -> item.episode }
-        ) { index, _ ->
-            viewModel.playEpisodeOfIndex(index)
-        }.showNow(parentFragmentManager, TAG_EPISODE_CHOOSER)
-    }
 
     private fun showPlaybackFailure(message: String) {
         val episodeLabel = viewModel.currentEpisodeLabel()
@@ -897,7 +969,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun hidePlayerHeaderNow() {
         playerHeader?.removeCallbacks(hideHeaderRunnable)
-        listOfNotNull(playerHeader, playerHeaderScrim).forEach { chrome ->
+        playerHeader?.let { chrome ->
             chrome.animate().cancel()
             chrome.alpha = 0f
             chrome.visibility = View.GONE
@@ -907,12 +979,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun showPlayerHeader() {
         val header = playerHeader ?: return
         header.removeCallbacks(hideHeaderRunnable)
-        listOfNotNull(header, playerHeaderScrim).forEach { chrome ->
+        header.let { chrome ->
             chrome.animate().cancel()
-            chrome.visibility = View.VISIBLE
-            chrome.animate()
+            if (chrome.visibility != View.VISIBLE) {
+                chrome.translationY = -7f * resources.displayMetrics.density
+                chrome.alpha = 0f
+                chrome.visibility = View.VISIBLE
+            }
+            chrome.animate().translationY(0f)
                 .alpha(1f)
-                .setDuration(HEADER_FADE_IN_MS)
+                .setDuration(if (TvOptions.simpleMotion) 0L else HEADER_FADE_IN_MS)
                 .setInterpolator(DecelerateInterpolator())
                 .start()
         }
@@ -944,7 +1020,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val focused = requireActivity().currentFocus ?: return false
         return focused === playbackProgress ||
             focused === primaryControlsDock ||
-            isDescendantOf(focused, primaryControlsDock)
+            isDescendantOf(focused, primaryControlsDock) ||
+            isDescendantOf(focused, view?.findViewById(LeanbackR.id.secondary_controls_dock))
     }
 
     private fun handleSkipFocusDirection(
@@ -1113,7 +1190,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             .translationZ(if (hasFocus) 6f * resources.displayMetrics.density else 0f)
             // A slight overshoot on the way up reads like the spring focus used elsewhere.
             .setInterpolator(if (hasFocus) OvershootInterpolator(1.6f) else DecelerateInterpolator())
-            .setDuration(if (hasFocus) 220L else 160L)
+            .setDuration(if (TvOptions.simpleMotion) 0L else if (hasFocus) 180L else 125L)
             .start()
         target.invalidate()
     }
@@ -1141,10 +1218,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
         skipFocusWasAutomatic = false
         focusBindAttempts = 0
         playerHeader = null
-        playerHeaderScrim = null
         playerHeaderTitle = null
         playerHeaderEpisode = null
         speedBoostIndicator = null
+        overlay?.position = { 0L }
+        overlay = null
         super.onDestroyView()
     }
 
@@ -1176,27 +1254,36 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val decision = skipUiState.update(active)
         activePlaybackSkip = decision.active
         if (!decision.isVisible) {
-            hideSkipUi(allowPlayerControlsRestore = false)
+            if (areSkipActionsShown()) hideSkipUi(allowPlayerControlsRestore = false)
             return
         }
-        button.text = when {
+        val prompt = when {
             active.type == ActivePlaybackSkip.Type.INTRO -> getString(R.string.player_skip_intro)
             active.advancesEpisode -> nextEpisodeLabel()
             else -> getString(R.string.player_skip_outro)
         }
+        if (button.text != prompt) button.text = prompt
         continueOutroButton?.visibility = if (active.advancesEpisode) View.VISIBLE else View.GONE
         if (skipSegmentButton?.hasFocus() != true && continueOutroButton?.hasFocus() != true) {
             setSkipActionsFocusable(false)
         }
         val actions = skipSegmentActions ?: return
         if (!areSkipActionsShown()) revealSkipActions(actions, button)
-        if (decision.shouldRequestInitialFocus) {
+        if (decision.shouldRequestInitialFocus && menu == null && !centerKeyController.isActive) {
             lastTransportFocus = requireActivity().currentFocus
             skipFocusWasAutomatic = true
             setSkipActionsFocusable(true)
-            if (!button.requestFocus()) {
-                skipFocusWasAutomatic = false
-                setSkipActionsFocusable(false)
+            // The first frame of a new prompt may precede layout or a Leanback focus reset.
+            button.requestFocus()
+            button.postOnAnimation {
+                if (skipFocusWasAutomatic && activePlaybackSkip == active && areSkipActionsShown() &&
+                    menu == null && !actions.hasFocus() && button.isAttachedToWindow) {
+                    setSkipActionsFocusable(true)
+                    if (!button.requestFocus()) {
+                        skipFocusWasAutomatic = false
+                        setSkipActionsFocusable(false)
+                    }
+                }
             }
         }
         if (decision.shouldStartCountdown) {
@@ -1247,7 +1334,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         actions.animate()
             .alpha(1f)
             .translationY(0f)
-            .setDuration(SKIP_ACTIONS_ENTER_MS)
+            .setDuration(if (TvOptions.simpleMotion) 0L else SKIP_ACTIONS_ENTER_MS)
             .setInterpolator(EmphasizedDecelerateInterpolator)
             .start()
     }
@@ -1263,7 +1350,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         actions.animate()
             .alpha(0f)
             .translationY(SKIP_ACTIONS_SINK_DP * resources.displayMetrics.density)
-            .setDuration(SKIP_ACTIONS_EXIT_MS)
+            .setDuration(if (TvOptions.simpleMotion) 0L else SKIP_ACTIONS_EXIT_MS)
             .setInterpolator(AccelerateInterpolator())
             .withEndAction { if (skipActionsExiting) finishSkipActionsExit(actions) }
             .start()
@@ -1299,11 +1386,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun scheduleSkipUiExit() {
         if (!areSkipActionsShown()) {
+            if (activePlaybackSkip == null) { skipUiState.update(null); return }
             skipExitGrace.clear()
             skipUiState.update(null)
             skipPromptKeyController.reset()
             activePlaybackSkip = null
-            hideSkipUi()
             return
         }
         val root = view ?: return

@@ -38,6 +38,11 @@ class VideoPlayerViewModel(
 
     private val TAG = VideoPlayerViewModel::class.java.simpleName
 
+    internal val allowComments get() = authRepository.session.value != null || authRepository.trialActive
+    internal suspend fun comments(index: Int, simplified: Boolean) = withContext(Dispatchers.IO) {
+        authRepository.episodeDanmaku(anime.animeId, index, simplified)?.let(::parseDanmaku)
+    }
+
     private var _playList = emptyList<AnimePlayListEpisode>()
     private val playbackPlaylists = anime.playlists
     private var currentPlaylistIndex = anime.playlistIndex
@@ -349,6 +354,7 @@ class VideoPlayerViewModel(
         _saveHistoryJob?.cancel()
         _saveHistoryJob = viewModelScope.launch(Dispatchers.IO) {
             while (true) {
+                com.jing.sakura.TvSession.awaitActive()
                 if (playingEpisode != null) {
                     saveHistorySnapshot(forceRemoteSync = false)
                     delay(5000L)

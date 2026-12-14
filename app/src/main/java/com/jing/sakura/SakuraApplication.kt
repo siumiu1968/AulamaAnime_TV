@@ -2,6 +2,14 @@ package com.jing.sakura
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import com.jing.sakura.home.MainActivity
+import android.content.Intent
+import com.jing.sakura.auth.RegionAccessProbeResult
+import com.jing.sakura.auth.regionAccessPollDelayMs
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import android.app.Application
 import android.content.Context
 import android.os.Bundle
@@ -78,11 +86,12 @@ class SakuraApplication : Application(), ImageLoaderFactory {
     private val remotePlaybackCallbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityResumed(activity: Activity) {
             currentActivity = WeakReference(activity)
-            startRemotePlayback()
+            TvSession.resume(activity)
         }
 
         override fun onActivityPaused(activity: Activity) {
             if (currentActivity.get() === activity) {
+                TvSession.pause(activity)
                 currentActivity.clear()
                 remotePlaybackJob?.cancel()
                 remotePlaybackJob = null
@@ -123,7 +132,44 @@ class SakuraApplication : Application(), ImageLoaderFactory {
                 }
             }
         }
+        TvSession.install(this)
+        observeRegion(applicationKoin.get())
+        TvSession.onChange = { active ->
+            if (active) startRemotePlayback() else {
+                remotePlaybackJob?.cancel()
+                remotePlaybackJob = null
+            }
+        }
         registerActivityLifecycleCallbacks(remotePlaybackCallbacks)
+    }
+
+    private fun observeRegion(auth: AulamaAuthRepository) {
+        remotePlaybackScope.launch {
+            TvSession.awake.collectLatest { awake ->
+                if (!awake) return@collectLatest
+                delay(1500L)
+                var allowed = 0
+                while (true) {
+                    when (auth.probeRegionAccess(forceFreshConnection = auth.regionBlock.value != null)) {
+                        RegionAccessProbeResult.Allowed -> allowed++
+                        RegionAccessProbeResult.Blocked -> allowed = 0
+                        RegionAccessProbeResult.Unavailable -> Unit
+                    }
+                    val blocked = auth.regionBlock.value != null
+                    delay(if (!blocked && allowed == 0) 60_000L else regionAccessPollDelayMs(allowed, blocked))
+                }
+            }
+        }
+        remotePlaybackScope.launch {
+            combine(auth.regionBlock, TvSession.foreground, TvSession.awake) { block, activity, awake ->
+                activity?.takeIf { awake && block != null && it !is MainActivity && !it.isFinishing }
+            }.filterNotNull().collect { activity ->
+                if (activity !== TvSession.foreground.value || auth.regionBlock.value == null) return@collect
+                (activity as? PlaybackActivity)?.pauseForSleep()
+                activity.startActivity(Intent(activity, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            }
+        }
     }
 
     private fun startRemotePlayback() {
@@ -135,6 +181,7 @@ class SakuraApplication : Application(), ImageLoaderFactory {
                 webPageRepository = applicationKoin.get()
             ) { playerArg ->
                 val activity = currentActivity.get() ?: return@runWhileStarted false
+                if (applicationKoin.get<AulamaAuthRepository>().regionBlock.value != null) return@runWhileStarted false
                 PlaybackActivity.startActivity(activity, playerArg)
                 if (activity is PlaybackActivity) activity.finish()
                 true
@@ -155,7 +202,7 @@ class SakuraApplication : Application(), ImageLoaderFactory {
         val USER_AGENT by lazy {
             try {
                 WebSettings.getDefaultUserAgent(context)
-            } catch (error: RuntimeException) {
+            } catch (error: Throwable) {
                 Log.w(TAG, "System WebView is unavailable; using a fallback user agent", error)
                 System.getProperty("http.agent").orEmpty().ifBlank { FALLBACK_USER_AGENT }
             }
@@ -186,7 +233,8 @@ class SakuraApplication : Application(), ImageLoaderFactory {
             AulamaAuthRepository(
                 get(qualifier(KoinOkHttpClient.AULAMA)),
                 get<SecureAuthStorage>(),
-                get<DetailPageCache>()
+                get<DetailPageCache>(),
+                get<GuestModeStorage>()
             )
         }
         single { PlaybackHistorySyncQueue(get()) }

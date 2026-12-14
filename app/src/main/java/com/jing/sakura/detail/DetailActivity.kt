@@ -21,7 +21,7 @@ import com.jing.sakura.data.AnimeData
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.koin.core.parameter.parametersOf
 
-class DetailActivity : ComponentActivity() {
+class DetailActivity : com.jing.sakura.CinemaActivity() {
 
     @OptIn(ExperimentalTvMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {

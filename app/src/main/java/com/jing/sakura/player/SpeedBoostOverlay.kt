@@ -32,10 +32,8 @@ class SpeedBoostOverlay @JvmOverloads constructor(
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
         textSize = 18f * resources.displayMetrics.scaledDensity
-        typeface = android.graphics.Typeface.create(
-            android.graphics.Typeface.DEFAULT,
-            android.graphics.Typeface.BOLD
-        )
+        typeface = androidx.core.content.res.ResourcesCompat.getFont(
+            context, com.jing.sakura.R.font.resource_han_rounded_hk_heavy)
     }
     private val trianglePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE

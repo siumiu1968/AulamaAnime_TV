@@ -19,7 +19,7 @@ import com.jing.sakura.compose.screen.VideoHistoryScreen
 import com.jing.sakura.compose.theme.setAulamaTvContent
 import org.koin.androidx.viewmodel.ext.android.viewModel
 
-class HistoryActivity : ComponentActivity() {
+class HistoryActivity : com.jing.sakura.CinemaActivity() {
 
     @OptIn(ExperimentalTvMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {

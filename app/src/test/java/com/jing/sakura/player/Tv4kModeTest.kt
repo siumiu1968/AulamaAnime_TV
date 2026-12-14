@@ -29,7 +29,7 @@ class Tv4kModeTest {
         assertEquals(2560, Tv4kMode.RESOURCE_SAVER.effectPlan.targetWidth)
         assertEquals(Tv4kEffectStrategy.MATRIX, Tv4kMode.FAST.effectPlan.strategy)
         assertEquals(3840, Tv4kMode.FAST.effectPlan.targetWidth)
-        assertEquals(Tv4kEffectStrategy.LANCZOS, Tv4kMode.BALANCED.effectPlan.strategy)
+        assertEquals(Tv4kEffectStrategy.LINES, Tv4kMode.BALANCED.effectPlan.strategy)
         assertEquals(Tv4kEffectStrategy.LANCZOS, Tv4kMode.QUALITY.effectPlan.strategy)
     }
 
@@ -78,5 +78,22 @@ class Tv4kModeTest {
                 isLowRamDevice = true
             )
         )
+    }
+
+    @Test fun expensivePassesAreSkippedForNativeAndExtendedRangeFrames() {
+        for (mode in Tv4kMode.entries) {
+            assertEquals(true, mode.planFor(3840,2160,false,false).bypass)
+            assertEquals(true, mode.planFor(1920,1080,false,true).bypass)
+        }
+        assertEquals(true, Tv4kMode.RESOURCE_SAVER.planFor(1280,720,true,false).bypass)
+        assertEquals(Tv4kEffectStrategy.MATRIX, Tv4kMode.BALANCED.planFor(2560,1440,false,false).strategy)
+    }
+
+    @Test fun onlySustainedDropsTriggerDowngrade() {
+        val window = DropWindow()
+        assertEquals(false, window.overloaded(65000, 40, 60000, Tv4kMode.FAST))
+        assertEquals(false, window.overloaded(66000, 14, 1000, Tv4kMode.FAST))
+        assertEquals(true, window.overloaded(68000, 11, 2000, Tv4kMode.FAST))
+        assertEquals(false, window.overloaded(76000, 1, 1000, Tv4kMode.FAST))
     }
 }

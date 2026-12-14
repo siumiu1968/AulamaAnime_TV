@@ -12,19 +12,6 @@ import androidx.tv.material3.Typography as TvTypography
 import com.jing.sakura.R
 import com.jing.sakura.compose.common.TvLanguage
 
-private val ClaudeSans = FontFamily(
-    Font(
-        resId = R.font.anthropic_sans_variable,
-        weight = FontWeight.Normal
-    )
-)
-
-private fun TextStyle.withClaudeStyle(weight: FontWeight): TextStyle = copy(
-    fontFamily = ClaudeSans,
-    fontWeight = weight,
-    letterSpacing = 0.sp
-)
-
 private fun TextStyle.withAnimeDisplayStyle(fontFamily: FontFamily): TextStyle = copy(
     fontFamily = fontFamily,
     fontWeight = FontWeight.Black,
@@ -34,7 +21,7 @@ private fun TextStyle.withAnimeDisplayStyle(fontFamily: FontFamily): TextStyle =
 private fun animeDisplayFontFamily(language: TvLanguage): FontFamily = FontFamily(
     Font(
         resId = when (language) {
-            TvLanguage.Traditional -> R.font.resource_han_rounded_hk_heavy
+            TvLanguage.Cantonese, TvLanguage.Traditional -> R.font.resource_han_rounded_hk_heavy
             TvLanguage.Simplified -> R.font.resource_han_rounded_cn_heavy
         },
         weight = FontWeight.Black
@@ -55,12 +42,12 @@ internal fun createAulamaTvTypography(language: TvLanguage): TvTypography {
         titleLarge = defaultTvTypography.titleLarge.withAnimeDisplayStyle(displayFont),
         titleMedium = defaultTvTypography.titleMedium.withAnimeDisplayStyle(displayFont),
         titleSmall = defaultTvTypography.titleSmall.withAnimeDisplayStyle(displayFont),
-        bodyLarge = defaultTvTypography.bodyLarge.withClaudeStyle(FontWeight.Normal),
-        bodyMedium = defaultTvTypography.bodyMedium.withClaudeStyle(FontWeight.Normal),
-        bodySmall = defaultTvTypography.bodySmall.withClaudeStyle(FontWeight.Normal),
+        bodyLarge = defaultTvTypography.bodyLarge.withAnimeDisplayStyle(displayFont),
+        bodyMedium = defaultTvTypography.bodyMedium.withAnimeDisplayStyle(displayFont),
+        bodySmall = defaultTvTypography.bodySmall.withAnimeDisplayStyle(displayFont),
         labelLarge = defaultTvTypography.labelLarge.withAnimeDisplayStyle(displayFont),
-        labelMedium = defaultTvTypography.labelMedium.withClaudeStyle(FontWeight.SemiBold),
-        labelSmall = defaultTvTypography.labelSmall.withClaudeStyle(FontWeight.Medium)
+        labelMedium = defaultTvTypography.labelMedium.withAnimeDisplayStyle(displayFont),
+        labelSmall = defaultTvTypography.labelSmall.withAnimeDisplayStyle(displayFont)
     )
 }
 
@@ -78,11 +65,11 @@ internal fun createAulamaMaterialTypography(language: TvLanguage): MaterialTypog
         titleLarge = defaultMaterialTypography.titleLarge.withAnimeDisplayStyle(displayFont),
         titleMedium = defaultMaterialTypography.titleMedium.withAnimeDisplayStyle(displayFont),
         titleSmall = defaultMaterialTypography.titleSmall.withAnimeDisplayStyle(displayFont),
-        bodyLarge = defaultMaterialTypography.bodyLarge.withClaudeStyle(FontWeight.Normal),
-        bodyMedium = defaultMaterialTypography.bodyMedium.withClaudeStyle(FontWeight.Normal),
-        bodySmall = defaultMaterialTypography.bodySmall.withClaudeStyle(FontWeight.Normal),
+        bodyLarge = defaultMaterialTypography.bodyLarge.withAnimeDisplayStyle(displayFont),
+        bodyMedium = defaultMaterialTypography.bodyMedium.withAnimeDisplayStyle(displayFont),
+        bodySmall = defaultMaterialTypography.bodySmall.withAnimeDisplayStyle(displayFont),
         labelLarge = defaultMaterialTypography.labelLarge.withAnimeDisplayStyle(displayFont),
-        labelMedium = defaultMaterialTypography.labelMedium.withClaudeStyle(FontWeight.SemiBold),
-        labelSmall = defaultMaterialTypography.labelSmall.withClaudeStyle(FontWeight.Medium)
+        labelMedium = defaultMaterialTypography.labelMedium.withAnimeDisplayStyle(displayFont),
+        labelSmall = defaultMaterialTypography.labelSmall.withAnimeDisplayStyle(displayFont)
     )
 }

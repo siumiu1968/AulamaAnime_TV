@@ -88,7 +88,9 @@ internal class TvDownloadStallTracker(
 }
 
 class TvUpdateManager(private val activity: Activity) {
-    private val downloadManager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+    private val downloadManager by lazy {
+        runCatching { activity.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager }.getOrNull()
+    }
     private val preferences = activity.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -125,6 +127,10 @@ class TvUpdateManager(private val activity: Activity) {
     }
 
     fun download(update: TvUpdate): Long {
+        if (downloadManager == null) {
+            _downloadState.value = TvUpdateDownloadState.Failed("這部電視沒有下載服務，請到 GitHub 下載更新")
+            return -1
+        }
         val expectedSha256 = update.sha256.lowercase()
         require(SHA256_PATTERN.matches(expectedSha256)) { "更新檔案 SHA-256 無效" }
         PRODUCTION_TV_UPDATE_URL_POLICY.requireDownloadUrl(update.downloadUrl)
@@ -143,7 +149,7 @@ class TvUpdateManager(private val activity: Activity) {
                 monitorDownload(pendingId)
                 return pendingId
             }
-            downloadManager.remove(pendingId)
+            downloadManager?.remove(pendingId)
             clearPendingDownload(pendingId)
         }
 
@@ -160,7 +166,7 @@ class TvUpdateManager(private val activity: Activity) {
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(false)
             .setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, fileName)
-        return runCatching { downloadManager.enqueue(request) }
+        return runCatching { requireNotNull(downloadManager).enqueue(request) }
             .onFailure { error ->
                 _downloadState.value = TvUpdateDownloadState.Failed(
                     error.message ?: "無法開始下載，請稍後再試"
@@ -215,7 +221,7 @@ class TvUpdateManager(private val activity: Activity) {
 
         installPermissionRequested = false
 
-        val uri = downloadManager.getUriForDownloadedFile(downloadId) ?: return false
+        val uri = downloadManager?.getUriForDownloadedFile(downloadId) ?: return false
         return runCatching {
             activity.startActivity(
                 Intent(Intent.ACTION_VIEW)
@@ -253,7 +259,7 @@ class TvUpdateManager(private val activity: Activity) {
                                 nowMs = SystemClock.elapsedRealtime()
                             )
                         ) {
-                            downloadManager.remove(downloadId)
+                            downloadManager?.remove(downloadId)
                             clearPendingDownload(downloadId)
                             _downloadState.value = TvUpdateDownloadState.Failed(
                                 "下載超過 90 秒冇進度，請檢查網絡後重新下載"
@@ -271,7 +277,7 @@ class TvUpdateManager(private val activity: Activity) {
                     DownloadManager.STATUS_SUCCESSFUL -> {
                         _downloadState.value = TvUpdateDownloadState.PreparingInstall
                         if (!verifyDownloadedApk(downloadId)) {
-                            downloadManager.remove(downloadId)
+                            downloadManager?.remove(downloadId)
                             clearPendingDownload(downloadId)
                             _downloadState.value = TvUpdateDownloadState.Failed(
                                 "更新檔案驗證失敗，請重新下載"
@@ -311,7 +317,7 @@ class TvUpdateManager(private val activity: Activity) {
     private fun queryStatus(downloadId: Long): Int? = querySnapshot(downloadId)?.status
 
     private fun querySnapshot(downloadId: Long): TvDownloadSnapshot? {
-        val cursor: Cursor = downloadManager.query(
+        val cursor: Cursor = downloadManager?.query(
             DownloadManager.Query().setFilterById(downloadId)
         ) ?: return null
         return cursor.use {
@@ -343,7 +349,7 @@ class TvUpdateManager(private val activity: Activity) {
             ?.lowercase()
             ?.takeIf(SHA256_PATTERN::matches)
             ?: return false
-        val uri = downloadManager.getUriForDownloadedFile(downloadId) ?: return false
+        val uri = downloadManager?.getUriForDownloadedFile(downloadId) ?: return false
         return runCatching {
             activity.contentResolver.openInputStream(uri)?.use(::sha256Hex) == expected
         }.getOrDefault(false)

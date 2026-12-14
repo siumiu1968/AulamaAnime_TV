@@ -15,12 +15,14 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 enum class TvLanguage(val storageValue: String) {
+    Cantonese("yue-HK"),
     Traditional("zh-Hant"),
     Simplified("zh-Hans");
 
     companion object {
         internal fun fromSystemLanguageTag(languageTag: String): TvLanguage {
             val locale = Locale.forLanguageTag(languageTag.replace('_', '-'))
+            if (locale.language == "yue" || (locale.language == "zh" && locale.country in setOf("HK", "MO") && locale.script != "Hans")) return Cantonese
             if (locale.language != "zh") return Traditional
             if (locale.script.equals("Hant", ignoreCase = true)) return Traditional
             if (locale.script.equals("Hans", ignoreCase = true)) return Simplified
@@ -110,7 +112,7 @@ object ChineseText {
         synchronized(cache) { cache[cacheKey] }?.let { return it }
         val converted = runCatching {
             when (language) {
-                TvLanguage.Traditional -> ZhConverterUtil.toTraditional(text)
+                TvLanguage.Cantonese, TvLanguage.Traditional -> ZhConverterUtil.toTraditional(text)
                 TvLanguage.Simplified -> ZhConverterUtil.toSimple(text)
             }
         }.getOrElse { text }

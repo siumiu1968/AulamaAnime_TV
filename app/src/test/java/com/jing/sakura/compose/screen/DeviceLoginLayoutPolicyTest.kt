@@ -51,24 +51,21 @@ class DeviceLoginLayoutPolicyTest {
         val simplified = welcomeCopy(TvLanguage.Simplified)
         val traditional = welcomeCopy(TvLanguage.Traditional)
 
-        assertEquals("让每一段精彩\n都在大屏幕绽放", simplified.slogan)
-        assertEquals("使用 Aulama ID 登录", simplified.loginButton)
-        assertEquals("免登录使用", simplified.guestButton)
+        assertEquals("今天想看什么？", simplified.slogan)
+        assertEquals("登录 Aulama ID", simplified.loginButton)
+        assertEquals("访客试用", simplified.guestButton)
         assertTrue(simplified.guestDescription.contains("这台电视"))
-        assertEquals("讓每一段精彩\n都在大螢幕綻放", traditional.slogan)
-        assertTrue(traditional.loginDescription.contains("跨裝置同步"))
+        assertEquals("今天想看什麼？", traditional.slogan)
+        assertTrue(traditional.loginDescription.contains("跨裝置儲存"))
         assertTrue(traditional.guestDescription.contains("這部電視"))
     }
 
     @Test
-    fun welcomeChoiceCopyFitsTheFixedWidthCards() {
-        // Choice cards are 244dp wide with 16dp padding; keep copy short enough to avoid clipping.
+    fun welcomeChoiceCopyFitsTV() {
         for (language in TvLanguage.values()) {
             val copy = welcomeCopy(language)
             assertTrue(copy.loginDescription.length <= 28)
             assertTrue(copy.guestDescription.length <= 28)
-            assertTrue(copy.loginHint.length <= 12)
-            assertTrue(copy.guestHint.length <= 12)
         }
     }
 

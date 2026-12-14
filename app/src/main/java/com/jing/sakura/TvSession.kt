@@ -1,0 +1,171 @@
+package com.jing.sakura
+
+import android.app.Activity
+import android.content.*
+import android.os.*
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.WindowManager
+import androidx.fragment.app.FragmentActivity
+import com.jing.sakura.auth.GuestModeStorage
+import com.jing.sakura.home.MainActivity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+
+/** A single idle timer for the foreground TV window. A preview is never a user action. */
+object TvSession {
+    val awake = MutableStateFlow(false)
+    val foreground = MutableStateFlow<Activity?>(null)
+    private val handler by lazy { Handler(Looper.getMainLooper()) }
+    private var sleeping = false
+    private var screenOff = false
+    private var playing = false
+    private val idle = Runnable { sleeping = true; refresh() }
+    private val expiry = Runnable { checkTrial() }
+    var onChange: (Boolean) -> Unit = {}
+
+    fun install(context: Context) {
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                screenOff = intent.action == Intent.ACTION_SCREEN_OFF
+                sleeping = true
+                if (screenOff) (foreground.value as? com.jing.sakura.player.PlaybackActivity)?.pauseForSleep()
+                refresh()
+            }
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else context.registerReceiver(receiver, filter)
+        }
+    }
+
+    fun resume(activity: Activity) {
+        foreground.value = activity
+        screenOff = (activity.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == false
+        checkTrial()
+        refresh()
+    }
+
+    fun pause(activity: Activity) {
+        if (foreground.value !== activity) return
+        foreground.value = null
+        playing = false
+        handler.removeCallbacks(expiry)
+        refresh()
+    }
+
+    fun interact() {
+        if (screenOff) return
+        if (sleeping) {
+            sleeping = false
+            checkTrial()
+        }
+        refresh()
+    }
+
+    fun playback(active: Boolean) {
+        playing = active
+        refresh()
+    }
+
+    fun timeoutChanged() = refresh()
+
+    internal fun checkTrial() {
+        handler.removeCallbacks(expiry)
+        val activity = foreground.value ?: return
+        val store = GuestModeStorage(activity)
+        if (!store.selected()) return
+        val remaining = store.endsAt - System.currentTimeMillis()
+        if (remaining > 0L) {
+            handler.postDelayed(expiry, remaining)
+        } else {
+            store.setEnabled(false)
+            activity.startActivity(Intent(activity, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        }
+    }
+
+    private fun refresh() {
+        handler.removeCallbacks(idle)
+        val activity = foreground.value
+        val active = activity != null && !screenOff && !sleeping
+        if (active && !playing) handler.postDelayed(idle, TvOptions.idleMinutes * 60_000L)
+        if (awake.value == active) return
+        awake.value = active
+        onChange(active)
+    }
+
+    suspend fun awaitActive() { if (!awake.value) awake.first { it } }
+}
+
+abstract class CinemaActivity : FragmentActivity() {
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) TvSession.interact()
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) TvSession.interact()
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        TvSession.interact()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun startActivity(intent: Intent) {
+        super.startActivity(intent)
+        if (intent.component?.packageName == packageName && !TvOptions.simpleMotion)
+            overridePendingTransition(R.anim.tv_enter, R.anim.tv_hold)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun finish() {
+        super.finish()
+        if (!TvOptions.simpleMotion) overridePendingTransition(R.anim.tv_hold, R.anim.tv_exit)
+    }
+}
+
+object TvOptions {
+    private val prefs by lazy { SakuraApplication.context.getSharedPreferences("cinema", Context.MODE_PRIVATE) }
+    val constrained by lazy {
+        Build.VERSION.SDK_INT <= 23 || runCatching {
+            (SakuraApplication.context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice
+        }.getOrNull() == true
+    }
+    private val simpleMotionState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("motion", constrained)) }
+    var simpleMotion: Boolean
+        get() = simpleMotionState.value
+        set(v) { simpleMotionState.value = v; prefs.edit().putBoolean("motion", v).apply() }
+    private val mutedState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("muted", true)) }
+    var muted: Boolean
+        get() = mutedState.value
+        set(v) { mutedState.value = v; prefs.edit().putBoolean("muted", v).apply() }
+    private val idleState by lazy { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("idle", 10).coerceIn(5, 60)) }
+    var idleMinutes: Int
+        get() = idleState.intValue
+        set(v) {
+            idleState.intValue = v.coerceIn(5, 60)
+            prefs.edit().putInt("idle", idleState.intValue).apply()
+            TvSession.timeoutChanged()
+        }
+    private val commentsState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("comments", false)) }
+    var comments: Boolean
+        get() = commentsState.value
+        set(v) { commentsState.value = v; prefs.edit().putBoolean("comments", v).apply() }
+    private val opacityState by lazy { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("opacity", 85)) }
+    var opacity: Int
+        get() = opacityState.intValue
+        set(v) { opacityState.intValue = v; prefs.edit().putInt("opacity", v).apply() }
+    private val sizeState by lazy { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("size", 18)) }
+    var size: Int
+        get() = sizeState.intValue
+        set(v) { sizeState.intValue = v; prefs.edit().putInt("size", v).apply() }
+    private val lanesState by lazy { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("lanes", if (constrained) 3 else 5)) }
+    var lanes: Int
+        get() = lanesState.intValue
+        set(v) { lanesState.intValue = v; prefs.edit().putInt("lanes", v).apply() }
+}
