@@ -22,9 +22,11 @@ internal object TvAudio {
     private val samples = mutableMapOf<Int, Int>()
     private val ready = mutableSetOf<Int>()
     private var pending: Int? = null
+    private var openingHandled = false
     private var arrivalStream = 0
     private var previousPage: String? = null
     private var visible = false
+    private var lastCue = 0
     private var lastEffect = -1000L
     private val release = Runnable { releaseEffects() }
 
@@ -49,12 +51,15 @@ internal object TvAudio {
         else if (visible && pool == null) loadEffects()
     }
 
+    // A cold launch gets one signature, even if the activity is recreated or the TV wakes up.
+    fun playOpeningOnce() {
+        if (!visible || openingHandled) return
+        openingHandled = true
+        effect(R.raw.tv_arrival)
+    }
+
     fun effect(res: Int = R.raw.tv_turn) {
         if (!visible || !TvOptions.effects) return
-        if (arrivalStream != 0) {
-            pool?.stop(arrivalStream)
-            arrivalStream = 0
-        }
         val sample = samples[res] ?: return
         if (sample !in ready) {
             pending = res
@@ -62,12 +67,18 @@ internal object TvAudio {
         }
         pending = null
         val now = SystemClock.elapsedRealtime()
-        if (now - lastEffect < 155L) return
+        if (res == lastCue && now - lastEffect < 155L) return
+        lastCue = res
         lastEffect = now
+        if (arrivalStream != 0) {
+            pool?.stop(arrivalStream)
+            arrivalStream = 0
+        }
         val gain = when (res) {
-            R.raw.tv_arrival -> .085f
-            R.raw.tv_turn -> .15f
-            else -> .19f
+            R.raw.tv_arrival -> .38f
+            R.raw.tv_turn -> .14f
+            R.raw.tv_login -> .22f
+            else -> .24f
         }
         val stream = runCatching { pool?.play(sample, gain, gain, 1, 0, 1f) }.getOrNull()
         if (res == R.raw.tv_arrival) arrivalStream = stream ?: 0
@@ -86,8 +97,10 @@ internal object TvAudio {
                     pending?.let { if (samples[it] == sample) effect(it) }
                 }
             }
-            for (res in listOf(R.raw.tv_arrival, R.raw.tv_turn, R.raw.tv_star)) {
-                samples[res] = sound.load(SakuraApplication.context, res, 1)
+            for (res in listOf(R.raw.tv_arrival, R.raw.tv_turn, R.raw.tv_language, R.raw.tv_star, R.raw.tv_login)) {
+                if (res == R.raw.tv_arrival && openingHandled) continue
+                val sample = sound.load(SakuraApplication.context, res, 1)
+                if (sample != 0) samples[res] = sample
             }
         }.onFailure { releaseEffects() }
     }
@@ -143,12 +156,12 @@ internal class SetupMusic(context: Context) {
         focused = manager.requestAudioFocus(focusChange, AudioManager.STREAM_MUSIC,
             AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         if (!focused) return stop()
-        setGain(.16f)
+        setGain(0f)
         player.play()
-        repeat(9) { step ->
-            delay(32)
+        repeat(20) { step ->
+            delay(36)
             if (track !== player) return
-            setGain(.16f + .16f * (step + 1) / 9f)
+            setGain(.065f * (step + 1) / 20f)
         }
     }
 

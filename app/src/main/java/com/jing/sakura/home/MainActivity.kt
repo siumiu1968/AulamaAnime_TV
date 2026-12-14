@@ -23,6 +23,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import com.jing.sakura.R
+import com.jing.sakura.TvAudio
 import com.jing.sakura.auth.AuthUiState
 import com.jing.sakura.auth.AuthViewModel
 import com.jing.sakura.auth.AulamaAuthRepository
@@ -88,8 +89,11 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 authState !is AuthUiState.Checking
             SetupSoundtrack(
                 enabled = unobstructed && (audience == SupportAudience.NewInstall || (audience == null && signingIn)),
-                active = active, introduction = audience == SupportAudience.NewInstall
+                active = active
             )
+            LaunchedEffect(active) {
+                if (active) TvAudio.playOpeningOnce()
+            }
             val welcomeAnime = remember { mutableStateOf(emptyList<AnimeData>()) }
             val nowShowing = authState is AuthUiState.Welcome && unobstructed && audience != SupportAudience.Upgrade
             LaunchedEffect(nowShowing, active) {

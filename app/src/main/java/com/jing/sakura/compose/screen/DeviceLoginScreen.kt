@@ -13,6 +13,8 @@ import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.unit.*
+import com.jing.sakura.R
+import com.jing.sakura.TvAudio
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.data.*
@@ -59,7 +61,7 @@ fun DeviceLoginScreen(state: AuthUiState, onLogin: () -> Unit, onGuest: () -> Un
                       onRetry: () -> Unit, welcomeAnime: List<AnimeData>) {
     if (state is AuthUiState.Checking) { ProgressScreen(); return }
     val welcome = state is AuthUiState.Welcome || state is AuthUiState.Guest
-    val cancel = { com.jing.sakura.TvAudio.effect(); onCancel() }
+    val cancel = { TvAudio.effect(); onCancel() }
     BackHandler(!welcome, cancel)
     val copy = welcomeCopy(LocalTvLanguage.current)
     val context = LocalContext.current
@@ -93,12 +95,12 @@ fun DeviceLoginScreen(state: AuthUiState, onLogin: () -> Unit, onGuest: () -> Un
                 Spacer(Modifier.height(28.dp))
                 if (welcome) {
                     Action(copy.loginButton, Modifier.width(254.dp).focusRequester(focus), Icons.Rounded.Person) {
-                        com.jing.sakura.TvAudio.effect()
+                        TvAudio.effect(R.raw.tv_login)
                         onLogin()
                     }
                     Spacer(Modifier.height(10.dp))
                     if (eligible) Action(copy.guestButton, Modifier.width(254.dp), Icons.Rounded.PlayArrow) {
-                        com.jing.sakura.TvAudio.effect()
+                        TvAudio.effect()
                         onGuest()
                     }
                     Spacer(Modifier.height(16.dp))
@@ -125,7 +127,10 @@ fun DeviceLoginScreen(state: AuthUiState, onLogin: () -> Unit, onGuest: () -> Un
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val retry = state is AuthUiState.Error || state is AuthUiState.Expired
-                        if (retry) Action(words("再試一次"), Modifier.focusRequester(focus), onClick = onRetry)
+                        if (retry) Action(words("再試一次"), Modifier.focusRequester(focus)) {
+                            TvAudio.effect(R.raw.tv_login)
+                            onRetry()
+                        }
                         Action(words("返回"), if (retry) Modifier else Modifier.focusRequester(focus), onClick = cancel)
                         TakeFocus(focus, retry)
                     }

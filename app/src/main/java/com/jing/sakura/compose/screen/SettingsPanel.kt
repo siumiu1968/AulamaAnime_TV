@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.jing.sakura.BuildConfig
+import com.jing.sakura.R
 import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
 import com.jing.sakura.TvSession
@@ -66,7 +67,7 @@ internal fun Preferences(
     val closeMs = motion(190)
     val back: () -> Unit = {
         if (!closing) {
-            TvAudio.effect()
+            TvAudio.effect(if (page == Section.Star) R.raw.tv_star else R.raw.tv_turn)
             if (page == null) closing = true else page = null
         }
     }
@@ -119,7 +120,7 @@ internal fun Preferences(
                                 null -> Section.entries.forEachIndexed { index, section ->
                                     GroupButton(section, account, row(index + 1)
                                         .then(if (selected == section) Modifier.focusRequester(first) else Modifier)) {
-                                        if (section != Section.Star) TvAudio.effect()
+                                        TvAudio.effect()
                                         selected = section
                                         page = section
                                     }
@@ -130,8 +131,11 @@ internal fun Preferences(
                                     Action(if (account == null) words("登入 Aulama ID", cn = "登录 Aulama ID")
                                         else if (confirm) words("確認登出", cn = "确认退出登录") else words("登出", cn = "退出登录"),
                                         full, if (account == null) Icons.Rounded.Login else Icons.Rounded.Logout) {
-                                        if (account == null) { close(); login() }
-                                        else if (!confirm) confirm = true else { close(); logout() }
+                                        if (account == null) {
+                                            TvAudio.effect(R.raw.tv_login)
+                                            close()
+                                            login()
+                                        } else if (!confirm) confirm = true else { close(); logout() }
                                     }
                                 }
                                 Section.Interface -> {

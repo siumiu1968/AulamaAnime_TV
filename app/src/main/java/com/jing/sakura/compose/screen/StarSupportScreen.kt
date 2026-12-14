@@ -11,7 +11,6 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,8 +26,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.jing.sakura.R
-import com.jing.sakura.TvAudio
 import com.jing.sakura.extend.showShortToast
 import com.jing.sakura.home.SupportAudience
 import kotlin.math.cos
@@ -60,7 +57,6 @@ internal fun StarSupportScreen(audience: SupportAudience?, onDismiss: () -> Unit
         SupportAudience.Upgrade -> words("我知道了")
         null -> words("前往 GitHub", "去 GitHub", "打开 GitHub")
     }
-    LaunchedEffect(Unit) { TvAudio.effect(R.raw.tv_star) }
     Row(
         Modifier.fillMaxSize().padding(start = 62.dp, end = 80.dp),
         verticalAlignment = Alignment.CenterVertically

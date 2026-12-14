@@ -56,19 +56,14 @@ import kotlinx.coroutines.CancellationException
 
 // Keeps a single playing track across the welcome, support and device pairing screens.
 @Composable
-internal fun SetupSoundtrack(enabled: Boolean, active: Boolean, introduction: Boolean) {
+internal fun SetupSoundtrack(enabled: Boolean, active: Boolean) {
     val context = LocalContext.current
     val music = remember(context) { SetupMusic(context) }
-    var arrival by remember { mutableStateOf(introduction) }
     DisposableEffect(music) { onDispose { music.stop() } }
     LaunchedEffect(enabled, active) {
         if (!active) music.stop()
         else if (!enabled) music.fadeOut()
         else {
-            if (arrival) {
-                TvAudio.effect(R.raw.tv_arrival)
-                arrival = false
-            }
             try {
                 music.start()
             } catch (cancel: CancellationException) {
@@ -87,12 +82,13 @@ internal fun FirstLaunchSetup(audience: SupportAudience, onExit: () -> Unit, onD
         mutableStateOf(audience == SupportAudience.NewInstall && !languages.hasSelection)
     }
     val finish = {
-        TvAudio.effect()
+        TvAudio.effect(R.raw.tv_star)
         onDismiss()
     }
     BackHandler { if (choosing) onExit() else finish() }
     FirstLaunchPages(choosing, audience, finish) { choice ->
         if (choosing) {
+            TvAudio.effect(R.raw.tv_language)
             languages.setLanguage(choice)
             choosing = false
         }
