@@ -14,10 +14,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import android.graphics.Bitmap
 import java.io.File
+import com.jing.sakura.TvSession
 import com.jing.sakura.compose.common.AulamaActionButton
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,6 +43,9 @@ class RegionBlockedFocusTest {
             }
         }
         compose.waitForIdle()
+        // This host represents both server responses locally. A live probe must
+        // not replace it with MainActivity based on the test runner's country.
+        compose.runOnIdle { assertNull(TvSession.foreground.value) }
         compose.onNodeWithText("跳過限制").assertDoesNotExist()
         compose.runOnIdle { canSkip.value = true }
         compose.waitForIdle()

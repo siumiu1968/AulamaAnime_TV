@@ -85,6 +85,9 @@ class SakuraApplication : Application(), ImageLoaderFactory {
 
     private val remotePlaybackCallbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityResumed(activity: Activity) {
+            // Only our TV screens own a session. A library or test host must not
+            // start remote playback, poll the server or receive navigation events.
+            if (activity !is CinemaActivity) return
             currentActivity = WeakReference(activity)
             TvSession.resume(activity)
         }
