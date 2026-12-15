@@ -1,0 +1,7 @@
+Aulama Anime TV uses the H.264 decoder from FFmpeg 9.1 under the GNU Lesser
+General Public License, version 2.1 or later. Copyright the FFmpeg developers.
+The unmodified shared libraries are built from https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+using scripts/build-tv-sr.sh. The encoder uses FFmpeg's libavcodec/jpegtabs.h
+(standard JPEG Huffman tables). The native interface source and build instructions
+are included in https://github.com/siumiu1968/AulamaAnime_TV .
+FFmpeg is provided without warranty. See FFmpeg-LGPLv2.1.txt for the terms.

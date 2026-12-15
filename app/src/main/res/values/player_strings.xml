@@ -9,6 +9,9 @@
     <string name="player_4k_mode_fast">4K・快速</string>
     <string name="player_4k_mode_balanced">4K・平衡</string>
     <string name="player_4k_mode_quality">4K・畫質</string>
+    <string name="player_sr_ready">已啟用 4K 超分</string>
+    <string name="player_sr_unavailable">目前無法使用 4K 超分，繼續播放原畫</string>
+    <string name="player_sr_fallback">4K 超分暫停，已切回原畫</string>
     <string name="player_4k_mode_applied">已切換至 %1$s</string>
     <string name="player_4k_mode_downgraded">裝置負載較高，已調整至 %1$s</string>
     <string name="player_speed_boost_label">快進 2×</string>

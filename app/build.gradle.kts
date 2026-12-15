@@ -7,6 +7,16 @@ plugins {
 
 val tvKeystorePath = providers.environmentVariable("TV_KEYSTORE_PATH").orNull
 
+// A regular SDK-only build still works on non-Realtek devices. Enable the
+// optional ARM decoder when building with an NDK (including our TV builds).
+val tvNdk = providers.environmentVariable("ANDROID_NDK_HOME").orNull
+val buildTvSr by tasks.registering(Exec::class) {
+    inputs.files(rootProject.file("scripts/build-tv-sr.sh"), fileTree("src/main/cpp/sr"))
+    inputs.property("ndk", tvNdk.orEmpty())
+    outputs.dir(layout.buildDirectory.dir("tvSr/jniLibs"))
+    commandLine("bash", rootProject.file("scripts/build-tv-sr.sh"))
+}
+
 android {
     namespace = "com.jing.sakura"
     compileSdk = 34
@@ -17,7 +27,13 @@ android {
         targetSdk = 34
         versionCode = 1052
         versionName = "4.0.0"
+        buildConfigField("boolean", "TV_SR_PACKAGED", (!tvNdk.isNullOrEmpty()).toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    if (!tvNdk.isNullOrEmpty()) {
+        sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("tvSr/jniLibs"))
+        tasks.named("preBuild").configure { dependsOn(buildTvSr) }
     }
 
     packaging {

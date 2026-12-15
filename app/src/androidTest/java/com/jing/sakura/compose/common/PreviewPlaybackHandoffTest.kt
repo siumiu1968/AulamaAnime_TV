@@ -31,6 +31,7 @@ import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.player.PreviewPlaybackHandoff
 import com.jing.sakura.player.PreviewPlaybackTransfer
 import com.jing.sakura.player.PreviewHandoffLoadControl
+import com.jing.sakura.player.sr.SrSupport
 import okhttp3.OkHttpClient
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
@@ -263,8 +264,8 @@ class PreviewPlaybackHandoffTest {
             val parameters = LoadControl.Parameters(playerId, Timeline.EMPTY, MediaPeriodId(Any()),
                 60_000_000L, 6_000_000L, 1f, true, false, C.TIME_UNSET)
             control.onPrepared(playerId)
-            assertEquals(0L, control.getBackBufferDurationUs(playerId))
-            assertFalse(control.retainBackBufferFromKeyframe(playerId))
+            assertEquals(if (SrSupport.target) 500_000L else 0L, control.getBackBufferDurationUs(playerId))
+            assertEquals(SrSupport.target, control.retainBackBufferFromKeyframe(playerId))
             val allocator = control.allocator
             val allocation = allocator.allocate()
             val allocated = allocator.totalBytesAllocated

@@ -21,6 +21,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Install native toolchain for TV video
+        run: |
+          sdkmanager "ndk;27.3.13750724"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
       - name: Restore upgrade-compatible signing key
         env:
           TV_SIGNING_KEY_BASE64: ${{ secrets.TV_SIGNING_KEY_BASE64 }}

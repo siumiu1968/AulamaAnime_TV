@@ -12,6 +12,16 @@ import androidx.media3.exoplayer.source.TrackGroupArray
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.upstream.DefaultAllocator
+import com.jing.sakura.player.sr.SrSupport
+
+// Keep the preceding keyframe for in-buffer AVC ↔ MJPEG switches on the C3APRO.
+// Media3 reads this policy when it creates the player, before preview promotion.
+@UnstableApi
+internal fun playbackLoadControl(allocator: DefaultAllocator? = null): DefaultLoadControl =
+    DefaultLoadControl.Builder().apply {
+        if (allocator != null) setAllocator(allocator)
+        if (SrSupport.target) setBackBuffer(500, true)
+    }.build()
 
 /** Both profiles share allocations; promotion changes loading decisions, never the player/buffer. */
 @UnstableApi
@@ -64,7 +74,7 @@ internal class PreviewHandoffLoadControl private constructor(
         fun create(): PreviewHandoffLoadControl {
             val allocator = DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
             return PreviewHandoffLoadControl(
-                normal = DefaultLoadControl.Builder().setAllocator(allocator).build(),
+                normal = playbackLoadControl(allocator),
                 preview = DefaultLoadControl.Builder().setAllocator(allocator)
                     .setBufferDurationsMs(1_500, 5_000, 400, 800).setBackBuffer(0, false).build()
             )
