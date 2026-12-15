@@ -1,5 +1,6 @@
 package com.jing.sakura.detail
 
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -15,6 +16,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import com.jing.sakura.R
+import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.screen.DetailScreen
 import com.jing.sakura.compose.theme.setAulamaTvContent
 import com.jing.sakura.data.AnimeData
@@ -52,7 +54,8 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
                         initialTags = intent.getStringExtra(EXTRA_TAGS).orEmpty(),
                         initialEpisodeInfo = intent.getStringExtra(EXTRA_EPISODE_INFO).orEmpty(),
                         initialResumeEpisode = intent.getStringExtra(EXTRA_RESUME_EPISODE).orEmpty(),
-                        initialTitleTop = intent.getFloatExtra(EXTRA_TITLE_TOP, -1f)
+                        initialTitleTop = intent.getFloatExtra(EXTRA_TITLE_TOP, -1f),
+                        initialTitleInset = intent.getFloatExtra(EXTRA_TITLE_INSET, 0f)
                     )
                 }
             }
@@ -62,6 +65,7 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
     companion object {
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_TITLE_TOP = "title_top"
+        private const val EXTRA_TITLE_INSET = "title_inset"
         private const val EXTRA_IMAGE_URL = "image_url"
         private const val EXTRA_DESCRIPTION = "description"
         private const val EXTRA_TAGS = "tags"
@@ -73,7 +77,8 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
             anime: AnimeData,
             sourceId: String = anime.sourceId,
             resumeEpisode: String = "",
-            titleTop: Float = -1f
+            titleTop: Float = -1f,
+            titleInset: Float = 0f
         ) {
             startActivity(
                 context = context,
@@ -85,7 +90,8 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
                 tags = anime.tags,
                 episodeInfo = anime.currentEpisode,
                 resumeEpisode = resumeEpisode,
-                titleTop = titleTop
+                titleTop = titleTop,
+                titleInset = titleInset
             )
         }
 
@@ -99,19 +105,25 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
             tags: String = "",
             episodeInfo: String = "",
             resumeEpisode: String = "",
-            titleTop: Float = -1f
+            titleTop: Float = -1f,
+            titleInset: Float = 0f
         ) {
             Intent(context, DetailActivity::class.java).apply {
                 putExtra("id", animeId)
                 putExtra("source", sourceId)
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_TITLE_TOP, titleTop)
+                putExtra(EXTRA_TITLE_INSET, titleInset)
                 putExtra(EXTRA_IMAGE_URL, imageUrl)
                 putExtra(EXTRA_DESCRIPTION, description)
                 putExtra(EXTRA_TAGS, tags)
                 putExtra(EXTRA_EPISODE_INFO, episodeInfo)
                 putExtra(EXTRA_RESUME_EPISODE, resumeEpisode)
-                context.startActivity(this)
+                if (titleInset > 0f && !TvOptions.simpleMotion) {
+                    // A horizontal activity slide would double the aligned title during the fade.
+                    val fade = ActivityOptions.makeCustomAnimation(context, R.anim.tv_feature_fade, R.anim.tv_hold)
+                    context.startActivity(this, fade.toBundle())
+                } else context.startActivity(this)
             }
         }
     }

@@ -11,6 +11,8 @@ internal enum class SetupFilm(val nameOnDisk: String, val count: Int, val fps: I
     PeekIdle("tv_peek_idle_frames.zip", 120, 20),
     GuideIdle("tv_guide_idle_frames.zip", 120, 20);
 
+    val durationMs: Int get() = count * 1000 / fps
+
     fun open(assets: AssetManager): InputStream = assets.open("setup/$nameOnDisk")
 }
 

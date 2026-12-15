@@ -230,7 +230,7 @@ private fun LoadingArtwork(modifier: Modifier) {
 
 @Composable internal fun CinematicArt(
     url: String, modifier: Modifier = Modifier, preview: HeroPreviewState? = null, titleId: String = "", armed: Boolean = false,
-    hasHeader: Boolean = false, onCopyWidth: ((Dp) -> Unit)? = null
+    hasHeader: Boolean = false, copyStart: Dp = Margin, onCopyWidth: ((Dp) -> Unit)? = null
 ): State<Float> {
     val reduced = motion(285)
     val resumed = interactive()
@@ -255,7 +255,7 @@ private fun LoadingArtwork(modifier: Modifier) {
                     val width = (((source?.width ?: 1100) * 1.45f / 2f).dp).coerceIn(320.dp, 532.dp)
                     if (onCopyWidth != null && image == url && viewport.width > 0 && source != null) {
                         val available = with(density) { viewport.width.toDp() }
-                        SideEffect { onCopyWidth(artworkCopyWidth(available, width)) }
+                        SideEffect { onCopyWidth(artworkCopyWidth(available, width, copyStart)) }
                     }
                     AsyncImage(model, null, Modifier.width(width).fillMaxHeight(), alignment = Alignment.TopCenter,
                         contentScale = ContentScale.Crop, onError = { waiting = false }, onSuccess = {
@@ -316,8 +316,8 @@ private fun LoadingArtwork(modifier: Modifier) {
 }
 
 // Use the visible edge of the actual art. Never enlarge the poster to fill spare text space.
-internal fun artworkCopyWidth(viewport: Dp, cover: Dp): Dp =
-    (viewport - cover - Margin - 22.dp).coerceIn(0.dp, 516.dp)
+internal fun artworkCopyWidth(viewport: Dp, cover: Dp, start: Dp = Margin): Dp =
+    (viewport - cover - start - 22.dp).coerceIn(0.dp, 516.dp)
 
 @Composable
 internal fun ArtworkTitle(
@@ -355,8 +355,8 @@ internal fun ArtworkTitle(
     }
 }
 
-@Composable internal fun artworkColor(url: String): Color {
-    val base = com.jing.sakura.compose.common.rememberArtworkAccent(url, interactive())
+@Composable internal fun artworkColor(url: String, animate: Boolean = true): Color {
+    val base = com.jing.sakura.compose.common.rememberArtworkAccent(url, interactive(), animate)
     return if (base.luminance() < .29f) androidx.compose.ui.graphics.lerp(base,Color.White,.30f) else base
 }
 

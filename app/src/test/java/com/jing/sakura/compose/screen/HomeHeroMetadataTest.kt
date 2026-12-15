@@ -52,6 +52,13 @@ class HomeHeroMetadataTest {
             )
         )
     }
+    @Test fun featuredCopyKeepsTheSameGapBesideThePosterAfterMakingRoomForTheMascot() {
+        for (cover in listOf(320.dp, 432.dp, 532.dp)) {
+            val span = artworkCopyWidth(960.dp, cover, FeaturedCopyStart)
+            assertEquals(960.dp - cover - 22.dp, FeaturedCopyStart + span)
+        }
+    }
+
     @Test fun synopsisExpandsBesidePortraitArtworkWithoutCoveringItsLeftEdge() {
         assertEquals(516.dp, artworkCopyWidth(960.dp, 320.dp))
         assertEquals(462.dp, artworkCopyWidth(960.dp, 432.dp))

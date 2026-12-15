@@ -1,5 +1,6 @@
 package com.jing.sakura.compose.screen
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -25,6 +26,17 @@ class SetupFilmCacheTest {
                 assertNull(zip.nextEntry)
             }
         }
+    }
+
+    @Test fun greetingEndsInTheFirstRestingPose() {
+        fun frame(film: SetupFilm, index: Int) =
+            ZipInputStream(File("src/main/assets/setup", film.nameOnDisk).inputStream().buffered()).use { zip ->
+                repeat(index + 1) { checkNotNull(zip.nextEntry) }
+                zip.readBytes()
+            }
+
+        assertEquals(3000, SetupFilm.Peek.durationMs)
+        assertArrayEquals(frame(SetupFilm.Peek, SetupFilm.Peek.count - 1), frame(SetupFilm.PeekIdle, 0))
     }
 
     @Test fun upgradingCleansUpCompletedAndInterruptedDownloads() {

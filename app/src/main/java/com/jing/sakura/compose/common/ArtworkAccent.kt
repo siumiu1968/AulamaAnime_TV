@@ -80,15 +80,10 @@ private object ArtworkAccentCache {
 }
 
 @Composable
-fun rememberArtworkAccent(imageUrl: String, enabled: Boolean = true): Color {
+fun rememberArtworkAccent(imageUrl: String, enabled: Boolean = true, animate: Boolean = true): Color {
     val context = LocalContext.current
     val fallback = remember(imageUrl) { ArtworkAccentCache.peek(imageUrl) ?: fallbackArtworkAccent(imageUrl) }
     var accent by remember(imageUrl) { mutableStateOf(fallback) }
-    val animatedAccent by animateColorAsState(
-        targetValue = accent,
-        animationSpec = tween(durationMillis = 240),
-        label = "artwork-accent"
-    )
 
     LaunchedEffect(imageUrl, enabled) {
         if (!enabled || imageUrl.isBlank()) return@LaunchedEffect
@@ -117,7 +112,12 @@ fun rememberArtworkAccent(imageUrl: String, enabled: Boolean = true): Color {
         accent = extracted
     }
 
-    return animatedAccent
+    if (!animate) return accent
+    return animateColorAsState(
+        targetValue = accent,
+        animationSpec = tween(durationMillis = 240),
+        label = "artwork-accent"
+    ).value
 }
 
 private fun extractArtworkAccent(source: Bitmap): Color? {

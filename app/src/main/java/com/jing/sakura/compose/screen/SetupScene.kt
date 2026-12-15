@@ -135,22 +135,24 @@ internal fun SceneFilm(
     frames: SetupFilm, @RawRes still: Int?, time: () -> Float,
     height: Float = 1f, top: Float = 0f, moving: Boolean = true,
     idle: SetupFilm? = null, onReady: () -> Unit = {},
+    playing: Boolean = true, sampleSize: Int = 1,
     opacity: () -> Float = { 1f }, centre: () -> Float
 ) {
     val resources = LocalContext.current.resources
     val ready by rememberUpdatedState(onReady)
     val clock by rememberUpdatedState(time)
     val image = remember(frames) { mutableStateOf<ImageBitmap?>(null) }
-    val active = interactive()
-    LaunchedEffect(frames, idle, moving, active) {
-        if (!active && moving) return@LaunchedEffect
+    val active = !moving || (interactive() && playing)
+    LaunchedEffect(frames, idle, moving, active, sampleSize) {
+        if (!active) return@LaunchedEffect
         val options = BitmapFactory.Options().apply {
             inScaled = false
-            inSampleSize = if (TvOptions.constrained) 2 else 1
+            inSampleSize = if (TvOptions.constrained) maxOf(2, sampleSize) else sampleSize
         }
         if (moving) {
             try {
-                withContext(Dispatchers.IO) {
+                // Returning to an idle character need not scan the entire entrance again.
+                if (idle == null || clock() < frames.durationMs) withContext(Dispatchers.IO) {
                     ZipInputStream(frames.open(resources.assets).buffered()).use { stream ->
                         var frame = -1
                         val last = frames.count - 1
@@ -175,7 +177,7 @@ internal fun SceneFilm(
                             val interval = 1000L / idle.fps
                             while (film.nextEntry != null) {
                                 val target = start + frame * interval
-                                val show = options.inSampleSize == 1 || frame % 2 == 0
+                                val show = !TvOptions.constrained || frame % 2 == 0
                                 frame++
                                 if (!show || SystemClock.uptimeMillis() >= target + interval) continue
                                 val next = checkNotNull(BitmapFactory.decodeStream(film, null, options))

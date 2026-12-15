@@ -132,6 +132,9 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
     }
 }
 
+// Bind the text layout to the displayed artwork, including while a shelf pick settles.
+private data class HomeHero(val item: AnimeData, val featured: Boolean)
+
 @Composable fun HomeScreen(
     viewModel: HomeViewModel, account: AulamaAccount?, isCheckingForUpdate: Boolean,
     onCheckForUpdate: () -> Unit, onLogin: () -> Unit, onLogout: () -> Unit, onReload: () -> Unit,
@@ -167,7 +170,7 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
     var settings by remember { mutableStateOf(false) }
     var selected by remember(viewModel.currentSourceId) { mutableStateOf<AnimeData?>(null) }
     var browsing by remember { mutableStateOf(false) }
-    var hero by remember(viewModel.currentSourceId) { mutableStateOf<AnimeData?>(null) }
+    var hero by remember(viewModel.currentSourceId) { mutableStateOf<HomeHero?>(null) }
     val top = interactive()
     var notice by remember { mutableStateOf<TvNotice?>(null) }
     LaunchedEffect(top, settings, overlaysAllowed) {
@@ -196,16 +199,18 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
         }
     }
     val feature = featured.getOrNull(position)
-    val target = selected ?: feature
-    val item = hero ?: target
+    val expanded = selected == null
+    val target = (selected ?: feature)?.let { HomeHero(it, expanded) }
+    val displayed = hero ?: target
+    val item = displayed?.item
     val ready = item != null || state is Resource.Error
     LaunchedEffect(ready) { onReadyChanged(ready) }
     LaunchedEffect(top) { if (top) viewModel.refreshSyncedContent() }
     LaunchedEffect(target, top) {
         if (!top || target == null) return@LaunchedEffect
-        if (hero != null && selected != null) delay(115)
+        if (hero != null && !target.featured) delay(115)
         hero = target
-        viewModel.loadHeroDescription(target)
+        viewModel.loadHeroDescription(target.item)
     }
     val previews by TvPreviewPreferences.get(context).previewEnabled.collectAsState()
     val canPreview = previews && top && !settings && overlaysAllowed && notice == null && selected != null
@@ -215,41 +220,55 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
     var titleTop by remember { mutableFloatStateOf(-1f) }
     fun detail(anime: AnimeData) = DetailActivity.startActivity(
         context, anime.copy(description = resolveHeroDescription(anime.description, descriptions[homeDescriptionKey(anime)])),
-        titleTop = titleTop
+        titleTop = titleTop, titleInset = if (expanded) (FeaturedCopyStart - Margin).value else 0f
     )
     // Lay out the shelves behind the opening, but leave the shared GPU free
     // for the pen until the complete wordmark is stationary.
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (drawHome) 1f else 0f }.background(Ink)) {
-        var copyWidth by remember(item?.imageUrl) { mutableStateOf(362.dp) }
+        val copyStart = if (displayed?.featured == true) FeaturedCopyStart else Margin
+        var copyWidth by remember(item?.imageUrl, copyStart) {
+            mutableStateOf(artworkCopyWidth(960.dp, 532.dp, copyStart))
+        }
         val reveal = if (item != null) CinematicArt(item.imageUrl, Modifier.fillMaxSize(),
-            preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true) { copyWidth = it } else null
+            preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true,
+            copyStart = copyStart) { copyWidth = it } else null
         if (item != null && reveal != null) {
             val active by remember(reveal) { derivedStateOf { reveal.value > .02f } }
-            val expanded = selected == null
             val expansion by animateFloatAsState(if (expanded) 1f else 0f,
                 tween(motion(235),easing=FastOutSlowInEasing), label="feature")
-            val accent = artworkColor(item.imageUrl)
+            val accent = artworkColor(item.imageUrl, animate = drawHome)
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - expansion) * (1f - reveal.value) }.background(
                 Brush.verticalGradient(.44f to Color.Transparent,.59f to Ink.copy(.55f), .79f to Ink)))
-            val slide = motion(if (TvOptions.constrained) 180 else 280)
-            val exit = motion(165)
+            // Keep the greeting outside the carousel so title changes do not restart it.
+            if (!opening) HomeTraveller(expanded && top && overlaysAllowed && !settings && notice == null) { expansion }
+            // Bind hidden artwork at its final colour and position before the logo docks.
+            val slide = if (drawHome) motion(if (TvOptions.constrained) 180 else 280) else 0
+            val exit = if (drawHome) motion(165) else 0
             Column(Modifier.padding(start = Margin, top = 75.dp).width(516.dp)
-                .graphicsLayer { translationY = (expansion * 40f - 16f) * 1.dp.toPx() }) {
+                .graphicsLayer {
+                    translationX = expansion * (FeaturedCopyStart - Margin).toPx()
+                    translationY = (expansion * 40f - 16f) * 1.dp.toPx()
+                }) {
                 AnimatedContent(
-                    targetState = item, contentKey = { it.sourceId to it.id },
+                    targetState = displayed, contentKey = { Triple(it.item.sourceId, it.item.id, it.featured) },
                     transitionSpec = {
+                        if (initialState.featured != targetState.featured) {
+                            // The whole column already moves when travelling between rows.
+                            return@AnimatedContent fadeIn(tween(exit)) togetherWith fadeOut(tween(exit))
+                        }
                         val sign = if (expanded) direction else 1
                         (slideInHorizontally(tween(slide, easing = FastOutSlowInEasing)) { sign * it / 12 } +
                             fadeIn(tween(slide))).togetherWith(
                             slideOutHorizontally(tween(slide, easing = FastOutSlowInEasing)) { -sign * it / 16 } +
                                 fadeOut(tween(exit)))
                     }, label = "featured title"
-                ) { shown ->
+                ) { frame ->
+                    val shown = frame.item
                     val tint = if (shown == item) accent else artworkColor(shown.imageUrl)
                     val info = resolveHeroDescription(shown.description, descriptions[homeDescriptionKey(shown)])
                     val meta = remember(shown) { buildHeroMetadata(shown.year, shown.currentEpisode, shown.tags) }
                     val span = remember(shown.imageUrl) { mutableStateOf(copyWidth) }
-                    if (shown.imageUrl == item.imageUrl) SideEffect { span.value = copyWidth }
+                    if (frame == displayed) SideEffect { span.value = copyWidth }
                     Column(Modifier.width(516.dp)) {
                         Row(Modifier.height(25.dp).graphicsLayer { alpha = expansion }, verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(21.dp, 3.dp).background(tint, RoundedCornerShape(50)))
@@ -259,9 +278,9 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
                         Spacer(Modifier.height(9.dp))
                         Box(Modifier.width(span.value).height(44.dp), contentAlignment = Alignment.CenterStart) {
                             ArtworkTitle(shown.title, span.value, tint, Modifier.onGloballyPositioned {
-                                if (shown == item) titleTop = it.boundsInWindow().top / density.density
-                            }, large = if (expanded) 35 else 31, moving = !opening && shown == item,
-                                velocity = if (expanded) 30.dp else 24.dp)
+                                if (frame == displayed) titleTop = it.boundsInWindow().top / density.density
+                            }, large = if (frame.featured) 35 else 31, moving = !opening && frame == displayed,
+                                velocity = if (frame.featured) 30.dp else 24.dp)
                         }
                         Spacer(Modifier.height(10.dp))
                         Row(Modifier.height(23.dp), horizontalArrangement = Arrangement.spacedBy(17.dp)) {
@@ -303,7 +322,7 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
                         }
                     },Icons.Rounded.PlayArrow,onFocus = { selected = null; browsing = true }) { detail(feature ?: item) }
                     Spacer(Modifier.width(6.dp))
-                    FeatureDots(featured.size, position, accent)
+                    if (drawHome) FeatureDots(featured.size, position, accent)
                 }
             }
             Shelves(rows, Modifier.fillMaxWidth().padding(top = 540.dp - HomeShelfHeight).height(HomeShelfHeight)

@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -25,7 +26,28 @@ import kotlin.math.sin
 private const val CLIMB_START = 4950
 private const val CLIMB_MS = 2800
 private const val EXIT_MS = 11700
-internal const val WALK_MS = EXIT_MS + 3000
+internal val WALK_MS = EXIT_MS + SetupFilm.Peek.durationMs
+
+// The final pose fills the first 38% of the film height after reflection.
+private val HomeTravellerHeight = 256.dp
+internal val FeaturedCopyStart = HomeTravellerHeight * .39f + 12.dp
+
+@Composable
+internal fun HomeTraveller(playing: Boolean, expansion: () -> Float) {
+    val moving = motion() > 0
+    val time = sceneClock(playing && moving, SetupFilm.Peek.durationMs)
+    val sample = if (with(LocalDensity.current) { HomeTravellerHeight.toPx() } <= 512f) 2 else 1
+    Box(Modifier.offset(y = 92.dp).size(HomeTravellerHeight / 2, HomeTravellerHeight).graphicsLayer {
+        // Mirror only the character. The former right wall is the left edge of home.
+        scaleX = -1f
+        translationX = size.width * (expansion() - 1f)
+        alpha = expansion()
+        compositingStrategy = CompositingStrategy.ModulateAlpha
+    }) {
+        SceneFilm(SetupFilm.Peek, R.raw.tv_peek_rest, time, moving = moving,
+            idle = SetupFilm.PeekIdle, playing = playing, sampleSize = sample, centre = { 480f })
+    }
+}
 
 @Composable
 internal fun WelcomeTraveller(greeting: Rect, title: Rect, moving: Boolean, time: () -> Float,
