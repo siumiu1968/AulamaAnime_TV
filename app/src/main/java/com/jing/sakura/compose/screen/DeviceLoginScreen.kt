@@ -137,10 +137,7 @@ fun DeviceLoginScreen(state: AuthUiState, onLogin: () -> Unit, onGuest: () -> Un
                 }
             }
             if (code != null) Box(Modifier.align(Alignment.CenterEnd).padding(end = 82.dp)) {
-                val url = remember(code.userCode, code.verificationUri) {
-                    android.net.Uri.parse(code.verificationUri).buildUpon().appendQueryParameter("code", code.userCode).build().toString()
-                }
-                PairingCode(url)
+                ScanCode(remember(code) { code.approvalUrl })
             } else if (state is AuthUiState.RequestingCode) {
                 LoadingLight(Modifier.align(Alignment.CenterEnd).padding(end = 170.dp).size(108.dp, 46.dp))
             }

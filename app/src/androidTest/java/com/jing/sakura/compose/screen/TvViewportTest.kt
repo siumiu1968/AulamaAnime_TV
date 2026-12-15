@@ -43,7 +43,7 @@ class TvViewportTest {
                         val density = LocalDensity.current
                         SideEffect { titlePx = with(density) { 18.sp.toPx() } }
                         Box(Modifier.fillMaxSize().background(Ink)) {
-                            Shelves(rows, Modifier.fillMaxWidth().padding(top = 294.dp).height(246.dp),
+                            Shelves(rows, Modifier.fillMaxWidth().padding(top = 540.dp - HomeShelfHeight).height(HomeShelfHeight),
                                 remember { FocusRequester() }, remember { FocusRequester() },
                                 {}, home = true) {}
                         }

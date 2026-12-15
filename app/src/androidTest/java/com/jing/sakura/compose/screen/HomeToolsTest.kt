@@ -12,6 +12,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.filters.SdkSuppress
 import com.jing.sakura.auth.AulamaAccount
 import java.io.ByteArrayOutputStream
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -37,6 +41,39 @@ class HomeToolsTest {
         search.assertIsFocused().performKeyInput { pressKey(Key.Tab) }
         settings.assertIsFocused().performTouchInput { click() }
         compose.runOnIdle { assertEquals(listOf("search", "settings", "settings"), actions) }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 26)
+    fun avatarRingFollowsTheActivePlanAndClearsWhenSwitchingAccounts() {
+        val user = mutableStateOf<AulamaAccount?>(null)
+        compose.setContent {
+            Row { HomeTools(user.value, onSearch = {}, onSettings = {}) }
+        }
+        val settings = compose.onNodeWithContentDescription("設定")
+        // At 20dp from the centre we are inside the 2dp ring and outside a free avatar.
+        fun ring(plan: String?, role: String = "user"): List<androidx.compose.ui.graphics.Color> {
+            compose.runOnIdle { user.value = plan?.let { AulamaAccount("測試", role, plan = it) } }
+            compose.waitForIdle()
+            val pixels = settings.captureToImage().toPixelMap()
+            val centre = (pixels.width - 1) / 2.0
+            val radius = pixels.width * 20.0 / HomeToolSize.value
+            return List(16) { i ->
+                val angle = Math.PI * i / 8
+                pixels[(centre + cos(angle) * radius).roundToInt(), (centre + sin(angle) * radius).roundToInt()]
+            }
+        }
+        fun isNeutral(color: androidx.compose.ui.graphics.Color) =
+            maxOf(color.red, color.green, color.blue) - minOf(color.red, color.green, color.blue) < .12f
+        assertTrue(ring(null).all(::isNeutral))
+        assertTrue(ring("pro_x1").any { it.green > .66f && it.red < .22f })
+        assertTrue(ring("pro_x2").any { it.red > .33f && it.blue > .85f && it.green < .52f })
+        assertTrue(ring("pro_x5").any { it.red > .83f && it.green < .48f && it.blue > .52f })
+        assertTrue(ring("max").any { it.red > .9f && it.green > .67f && it.blue < .45f })
+        val rainbow = ring("max", "super_admin")
+        assertTrue(rainbow.any { it.blue > .8f && it.red < .4f })
+        assertTrue(rainbow.any { it.red > .9f && it.blue < .42f })
+        assertTrue(ring("free").all(::isNeutral))
+        assertTrue(ring(null).all(::isNeutral))
     }
 
     @Test @SdkSuppress(minSdkVersion = 26)

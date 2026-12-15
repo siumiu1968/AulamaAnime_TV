@@ -83,7 +83,12 @@ object DeviceAuthParser {
         return AulamaAccount(
             name = name,
             role = account.string("role").ifBlank {
-                if (account.get("is_admin")?.asBoolean == true) "管理員" else "會員"
+                if (account.get("is_admin")?.takeIf { it.isJsonPrimitive }?.asBoolean == true) "管理員" else "會員"
+            },
+            plan = when {
+                account.get("is_super_admin")?.takeIf { it.isJsonPrimitive }?.asBoolean == true -> "super_admin"
+                else -> (account.get("plan") ?: account.get("policy")?.takeIf { it.isJsonObject }
+                    ?.asJsonObject?.get("plan"))?.takeIf { it.isJsonPrimitive }?.asString
             },
             email = account.string("email"),
             photoUrl = listOf(

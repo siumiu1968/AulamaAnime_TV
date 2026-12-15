@@ -1,6 +1,7 @@
 package com.jing.sakura.home
 
 import com.jing.sakura.data.AnimeData
+import com.jing.sakura.data.NamedValue
 import kotlin.random.Random
 
 internal const val HERO_ROTATION_INTERVAL_MS = 8_000L
@@ -187,3 +188,23 @@ internal fun welcomeContentSeed(nowMillis: Long): Int =
     (nowMillis / WELCOME_CONTENT_REFRESH_INTERVAL_MS).hashCode()
 
 private fun Int.floorMod(divisor: Int): Int = ((this % divisor) + divisor) % divisor
+
+// Rows are independent. An update can also be a pick or the featured title.
+internal fun homeShelves(
+    picks: String, recommendations: List<AnimeData>, updates: List<AnimeData>, films: List<AnimeData>,
+    personal: List<NamedValue<List<AnimeData>>>, catalog: List<NamedValue<List<AnimeData>>>, pool: List<AnimeData>
+): List<NamedValue<List<AnimeData>>> = buildList {
+    fun shelf(title: String, data: List<AnimeData>) {
+        if (data.isNotEmpty() && none { it.name == title }) add(NamedValue(title, data.distinctBy { it.id }))
+    }
+    shelf(picks, recommendations.ifEmpty { pool })
+    personal.forEach { shelf(it.name, it.value) }
+    shelf("今日更新", updates.ifEmpty {
+        val today = (java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7
+        val day = "一二三四五六日"[today]
+        catalog.firstOrNull { it.name in listOf("今日更新","週$day","周$day","星期$day") }?.value.orEmpty()
+    })
+    shelf("最新劇場版", films.ifEmpty {
+        catalog.firstOrNull { row -> listOf("劇場","剧场","電影","电影").any { it in row.name } }?.value.orEmpty()
+    })
+}

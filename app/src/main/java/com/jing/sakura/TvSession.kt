@@ -128,7 +128,7 @@ object TvOptions {
     var simpleMotion: Boolean
         get() = simpleMotionState.value
         set(v) { simpleMotionState.value = v; prefs.edit().putBoolean("motion", v).apply() }
-    private val mutedState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("muted", true)) }
+    private val mutedState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("muted", false)) }
     var muted: Boolean
         get() = mutedState.value
         set(v) { mutedState.value = v; prefs.edit().putBoolean("muted", v).apply() }
@@ -136,6 +136,10 @@ object TvOptions {
     var effects: Boolean
         get() = effectsState.value
         set(v) { effectsState.value = v; prefs.edit().putBoolean("effects", v).apply(); TvAudio.refresh() }
+    private val hideStarState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("hideStarEntry", false)) }
+    var hideStarEntry: Boolean
+        get() = hideStarState.value
+        set(v) { hideStarState.value = v; prefs.edit().putBoolean("hideStarEntry", v).apply() }
     private val idleState by lazy { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("idle", 10).coerceIn(5, 60)) }
     var idleMinutes: Int
         get() = idleState.intValue

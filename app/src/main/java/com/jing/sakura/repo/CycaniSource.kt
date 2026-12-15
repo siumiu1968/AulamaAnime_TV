@@ -22,6 +22,7 @@ import com.jing.sakura.extend.getDocument
 import com.jing.sakura.extend.getHtml
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -86,29 +87,41 @@ class CycaniSource(
     override suspend fun fetchHomePageDataProgressively(
         onPartial: suspend (HomePageData) -> Unit
     ): HomePageData = coroutineScope {
+        suspend fun rows(fetch: suspend () -> List<NamedValue<List<AnimeData>>>) = try {
+            withTimeoutOrNull(12_000L) { fetch() }.orEmpty()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptyList()
+        }
         val timelineGroups = async {
-            fetchUpdateTimeline().timeline.mapNotNull { (name, animeList) ->
-                animeList.takeIf { it.isNotEmpty() }?.let { NamedValue(name, it) }
+            rows {
+                fetchUpdateTimeline().timeline.mapNotNull { (name, items) ->
+                    items.takeIf { it.isNotEmpty() }?.let { NamedValue(name, it) }
+                }
             }
         }
-        val catalogGroups = async {
-            try {
-                Result.success(fetchHomeCatalogGroups())
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                Result.failure(error)
-            }
+        val catalogGroups = async { rows { fetchHomeCatalogGroups() } }
+        // A slow schedule, catalogue or ratings request must not hold the other rows hostage.
+        val first = select {
+            timelineGroups.onAwait { it }
+            catalogGroups.onAwait { it }
         }
+        if (first.isNotEmpty()) onPartial(HomePageData(sourceId, first))
         val rawScheduleRows = timelineGroups.await()
         val ratedSchedule = authRepository?.withCatalogRatings(rawScheduleRows.flatMap { it.value })
             .orEmpty().associateBy { it.id }
         val scheduleRows = rawScheduleRows.map { row -> row.copy(value = row.value.map { ratedSchedule[it.id] ?: it }) }
         if (scheduleRows.isNotEmpty()) {
-            onPartial(HomePageData(sourceId = sourceId, seriesList = scheduleRows))
+            // If the catalogue arrived first, keep it visible while ratings load.
+            val visible = if (first === rawScheduleRows) scheduleRows else scheduleRows + first
+            onPartial(HomePageData(sourceId = sourceId, seriesList = visible))
         }
         val latestItems = scheduleRows.flatMap { it.value }
-        val rawCatalogRows = catalogGroups.await().getOrThrow()
+        val rawCatalogRows = catalogGroups.await()
+        if (first.isEmpty() && scheduleRows.isEmpty() && rawCatalogRows.isNotEmpty()) {
+            onPartial(HomePageData(sourceId, rawCatalogRows))
+        }
         val ratedCatalog = authRepository?.withCatalogRatings(rawCatalogRows.flatMap { it.value })
             .orEmpty().associateBy { it.id }
         val homeGroups = scheduleRows + rawCatalogRows.map { row ->
@@ -782,6 +795,30 @@ class CycaniSource(
 
     private suspend fun fetchNavItems(): List<NavItem> {
         navCache?.let { return it }
+
+        if (authRepository != null && (authRepository.session.value != null || authRepository.trialActive)) {
+            val categories = try {
+                authRepository.fetchCatalogCategories().asJsonObjects().mapNotNull { item ->
+                    fun values(key: String) = item.array(key).asJsonObjects().map { it.string("value") }
+                        .filter { it.isNotBlank() }.distinct()
+                    val id = item.string("id")
+                    val name = item.string("name")
+                    if (id.isBlank() || name.isBlank()) null
+                    else NavItem(id, trad(name), values("classes"), values("years"))
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (categories.isNotEmpty()) {
+                navCache = categories
+                return categories
+            }
+            // A failed filter request must not prevent the list request, or poison the cache.
+            return listOf(NavItem("20", "TV番組", emptyList(), emptyList()),
+                NavItem("21", "劇場番組", emptyList(), emptyList()))
+        }
 
         val data = apiGetDataArray("$API_BASE_URL/index/nav")
         val items = data.asJsonObjects().mapNotNull { item ->

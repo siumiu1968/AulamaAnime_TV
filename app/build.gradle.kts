@@ -15,8 +15,8 @@ android {
         applicationId = "com.codex.ciyuanbox.tv"
         minSdk = 21
         targetSdk = 34
-        versionCode = 1050
-        versionName = "3.4.0"
+        versionCode = 1051
+        versionName = "4.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     }
@@ -132,6 +132,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:$media3Version")
     implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
     implementation("androidx.media3:media3-effect:$media3Version")
+    implementation("de.sfuhrm:jaad:0.8.7")
     implementation(files("libs/mpv-android-lib-v0.1.10.aar"))
 
 

@@ -2,7 +2,6 @@ package com.jing.sakura.compose.screen
 
 import android.graphics.BitmapFactory
 import android.os.SystemClock
-import androidx.activity.compose.BackHandler
 import androidx.annotation.RawRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -62,13 +61,14 @@ internal fun SetupScene(
     time: () -> Float,
     audience: SupportAudience,
     onDismiss: () -> Unit,
+    animatePull: Boolean,
     language: @Composable () -> Unit
 ) {
-    val first = remember { choosing }
-    val animate = first && motion() > 0
-    val clock = sceneClock(!choosing && animate && interactive(), END)
-    val movingPage by remember(animate) { derivedStateOf { animate && clock() < PAGE_STOP } }
-    val reenter by remember(animate) { derivedStateOf { !animate || clock() >= REENTER } }
+    // Remove this clock on Back. A new confirmation starts its own pull from frame zero.
+    val animate = animatePull && !choosing
+    val clock = if (animate) sceneClock(interactive(), END) else { { END.toFloat() } }
+    val movingPage by remember(clock) { derivedStateOf { clock() < PAGE_STOP } }
+    val reenter by remember(clock) { derivedStateOf { clock() >= REENTER } }
     val page = { if (movingPage) smooth(clock(), 567, 2400) else 1f }
     if (choosing || movingPage) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (choosing) 1f else 1f - page() * .76f }) {
@@ -77,22 +77,23 @@ internal fun SetupScene(
         }
     }
     if (!choosing) {
-        BackHandler(enabled = movingPage) { }
         Box(Modifier.fillMaxSize().graphicsLayer { translationX = size.width * (1f - page()) }.background(Ink)) {
             WelcomeAurora(showStars = true)
             if (movingPage) {
                 Box(Modifier.width(2.dp).fillMaxHeight().background(
                     Brush.verticalGradient(listOf(Color.Transparent, Gold, Color.Transparent))))
             }
-            if (first && reenter) {
+            if (reenter) {
                 val guideTime = { if (animate) clock() - REENTER else 6000f }
                 SceneFilm(R.raw.tv_guide_frames, R.raw.tv_guide_rest, 144, 24, guideTime,
-                    height = .72f, top = .15f, moving = animate, idle = R.raw.tv_guide_idle_frames, centre = {
+                    height = .72f, top = .15f, moving = animate, idle = R.raw.tv_guide_idle_frames,
+                    // Keep the light coat behind the copy until she clears the left column.
+                    opacity = { .35f + .65f * smooth(guideTime(), 1480, 710) }, centre = {
                         val p = (guideTime() * 24f / 58000f).coerceIn(0f, 1f)
                         457f - 625f * (1f - p).pow(1.38f)
                     })
             }
-            FitWelcomeType(if (first) 1f else 1.3f) {
+            FitWelcomeType(1f) {
                 StarSupportScreen(audience, onDismiss = { if (!movingPage) onDismiss() })
             }
         }
@@ -118,7 +119,8 @@ internal fun SetupScene(
 internal fun SceneFilm(
     @RawRes frames: Int, @RawRes still: Int?, count: Int, fps: Int, time: () -> Float,
     height: Float = 1f, top: Float = 0f, moving: Boolean = true,
-    @RawRes idle: Int? = null, onReady: () -> Unit = {}, centre: () -> Float
+    @RawRes idle: Int? = null, onReady: () -> Unit = {},
+    opacity: () -> Float = { 1f }, centre: () -> Float
 ) {
     val resources = LocalContext.current.resources
     val ready by rememberUpdatedState(onReady)
@@ -186,6 +188,6 @@ internal fun SceneFilm(
         val w = h * current.width / current.height
         drawImage(current, dstOffset = IntOffset((size.width * centre() / 960f - w / 2).roundToInt(),
             (size.height * top).roundToInt()), dstSize = IntSize(w.roundToInt(), h.roundToInt()),
-            filterQuality = FilterQuality.Low)
+            alpha = opacity(), filterQuality = FilterQuality.Low)
     }
 }

@@ -41,7 +41,12 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             caption?.visibility = GONE
             val density = resources.displayMetrics.density
             val diameter = (40f*density).toInt()
-            layoutParams = layoutParams.apply { width = diameter; height = diameter }
+            layoutParams = layoutParams.apply {
+                width = diameter
+                height = diameter
+                // Leanback rewrites marginStart for both bars. Only tighten the transport buttons.
+                (this as? android.view.ViewGroup.MarginLayoutParams)?.marginEnd = -(26f * density).toInt()
+            }
             image?.let { it.layoutParams = it.layoutParams.apply { width = (23f*density).toInt(); height = width } }
         }
     }
@@ -71,8 +76,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
 
     private fun paintState() {
         val fg = if (isFocused) 0xff11121a.toInt() else Color.WHITE
-        shape.setColor(if (isFocused) Color.WHITE else 0xb311131a.toInt())
-        shape.setStroke(if (isFocused) 2 else 1, if (isFocused) 0x55000000 else 0x32ffffff)
+        shape.setColor(if (isFocused) Color.WHITE else 0x70232630)
         image?.setColorFilter(fg)
         caption?.setTextColor(fg)
     }

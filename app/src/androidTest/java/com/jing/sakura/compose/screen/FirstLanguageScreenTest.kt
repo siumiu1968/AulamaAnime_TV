@@ -35,12 +35,15 @@ class FirstLanguageScreenTest {
             compose.runOnIdle { current = language }
             compose.waitForIdle()
             names.values.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
-            compose.onNodeWithContentDescription(if (tag == "zh-CN") "请选择语言" else "請選擇語言").assertExists()
+            compose.onNodeWithContentDescription(when (tag) { "zh-CN" -> "请选择语言"; "zh-HK" -> "請揀語言"; else -> "請選擇語言" }).assertExists()
             compose.onNodeWithText(label).assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
             compose.runOnIdle { assertEquals(language, selected.last()) }
         }
+        compose.onNodeWithContentDescription("歡迎嚟到 Aulama Anime TV").assertExists()
         compose.onNodeWithText("廣東話").performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithContentDescription("請選擇語言").assertExists()
         compose.onNodeWithText("繁體中文").assertIsFocused().performKeyInput { pressKey(Key.Tab) }
+        compose.onNodeWithContentDescription("请选择语言").assertExists()
         compose.onNodeWithText("简体中文").assertIsFocused()
         compose.onNodeWithText("繁體中文").performTouchInput { click() }
         compose.runOnIdle { assertEquals(TvLanguage.Traditional, selected.last()) }

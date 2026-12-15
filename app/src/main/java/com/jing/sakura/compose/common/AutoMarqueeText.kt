@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -57,9 +58,8 @@ fun AutoMarqueeText(
         modifier = modifier
             .clipToBounds()
             .graphicsLayer {
-                if (shouldDrawMarqueeEdgeFade(scrolls, marqueeStarted)) {
-                    compositingStrategy = CompositingStrategy.Offscreen
-                }
+                compositingStrategy = if (shouldDrawMarqueeEdgeFade(scrolls, marqueeStarted))
+                    CompositingStrategy.Offscreen else CompositingStrategy.Auto
             }
             .drawWithContent {
                 drawContent()
@@ -110,10 +110,11 @@ fun AutoMarqueeText(
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
-                onTextLayout = { overflows = it.hasVisualOverflow },
+                onTextLayout = { overflows = it.didOverflowWidth },
                 style = style,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clearAndSetSemantics { }
                     .graphicsLayer { alpha = 0f }
             )
         }

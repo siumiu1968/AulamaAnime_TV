@@ -1,6 +1,8 @@
 package com.jing.sakura.search
 
 import android.content.Context
+import android.app.ActivityOptions
+import androidx.compose.ui.geometry.Rect
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -44,10 +46,20 @@ class SearchActivity : com.jing.sakura.CinemaActivity() {
     }
 
     companion object {
-        fun startActivity(context: Context, sourceId: String) {
+        fun startActivity(context: Context, sourceId: String, origin: Rect? = null) {
             Intent(context, SearchActivity::class.java).let {
                 it.putExtra("source", sourceId)
-                context.startActivity(it)
+                if (origin != null && !origin.isEmpty && context is ComponentActivity) {
+                    val root = context.window.decorView
+                    val x = origin.left.toInt()
+                    val y = origin.top.toInt()
+                    val w = origin.width.toInt()
+                    val h = origin.height.toInt()
+                    val reveal = if (android.os.Build.VERSION.SDK_INT >= 23)
+                        ActivityOptions.makeClipRevealAnimation(root, x, y, w, h)
+                    else ActivityOptions.makeScaleUpAnimation(root, x, y, w, h)
+                    context.startActivity(it, reveal.toBundle())
+                } else context.startActivity(it)
             }
         }
     }

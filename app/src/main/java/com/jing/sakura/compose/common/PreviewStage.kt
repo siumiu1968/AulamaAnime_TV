@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import com.jing.sakura.home.HeroPreviewSpec
+import com.jing.sakura.player.NavigateToPlayerArg
 import kotlinx.coroutines.flow.first
 
 /**
@@ -70,9 +71,11 @@ fun RetainedHeroPreview(
     reveal: State<Float>,
     retainWhileFading: Boolean,
     modifier: Modifier = Modifier,
+    playbackEnabled: Boolean = true,
     onReady: () -> Unit = {},
     onError: (String) -> Unit = {},
-    onEnded: () -> Unit = {}
+    onEnded: () -> Unit = {},
+    onContinuePlayback: ((NavigateToPlayerArg) -> Unit)? = null
 ) {
     var fadingSpec by remember { mutableStateOf<HeroPreviewSpec?>(null) }
     LaunchedEffect(spec, retainWhileFading) {
@@ -88,10 +91,14 @@ fun RetainedHeroPreview(
     val displayed = spec ?: fadingSpec?.takeIf { retainWhileFading } ?: return
     HeroPreviewPlayer(
         spec = displayed,
-        volume = { AulamaMotion.unit(reveal.value) },
-        onReady = onReady,
+        playbackEnabled = if (spec != null) playbackEnabled else retainWhileFading && reveal.value > 0.001f,
+        volume = { if (com.jing.sakura.TvOptions.muted) 0f else AulamaMotion.unit(reveal.value) },
+        onReady = { if (spec?.key == displayed.key) onReady() },
         onError = onError,
         onEnded = onEnded,
+        onContinuePlayback = onContinuePlayback.takeIf {
+            spec?.key == displayed.key && playbackEnabled
+        },
         modifier = modifier.graphicsLayer { alpha = AulamaMotion.unit(reveal.value) }
     )
 }

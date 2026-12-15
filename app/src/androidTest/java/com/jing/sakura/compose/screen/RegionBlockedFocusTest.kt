@@ -11,9 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import android.graphics.Bitmap
-import java.io.File
+import androidx.compose.ui.test.assertIsDisplayed
 import com.jing.sakura.TvSession
 import com.jing.sakura.compose.common.AulamaActionButton
 import com.jing.sakura.compose.common.LocalTvLanguage
@@ -58,10 +56,8 @@ class RegionBlockedFocusTest {
                 .performKeyInput { pressKey(Key.DirectionUp) }
             compose.onNodeWithText("重新嘗試").assertIsFocused()
         }
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val screenshot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
-        File(instrumentation.targetContext.getExternalFilesDir(null), "region-admin-actions.png")
-            .outputStream().use { screenshot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.onNodeWithText("重新嘗試").assertIsDisplayed()
+        compose.onNodeWithText("跳過限制").assertIsDisplayed()
         compose.onNodeWithText("重新嘗試").performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNodeWithText("跳過限制").performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle {

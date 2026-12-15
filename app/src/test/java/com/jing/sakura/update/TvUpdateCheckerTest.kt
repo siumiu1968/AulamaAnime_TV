@@ -114,6 +114,27 @@ class TvUpdateCheckerTest {
     }
 
     @Test
+    fun usesTheDeviceAbiOrderWhenNoUniversalApkIsAvailable() {
+        val release = githubRelease("4.0.1").replace("v4.0.1.apk", "v4.0.1-ARM32.apk")
+            .replace("\"assets\": [", "\"assets\": [{\"name\":\"tv-arm64-v8a.apk\"},")
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(jsonResponse(release))
+        val result = checker(abis = listOf("armeabi-v7a", "armeabi")).checkForUpdateDetailed()
+        assertTrue((result as TvUpdateCheckResult.Available).update.downloadUrl.endsWith("-ARM32.apk"))
+    }
+
+    @Test
+    fun refusesAnIncompatibleApkEvenWhenItIsTheOnlyAsset() {
+        for (suffix in listOf("ARM64", "arm64-v8a", "x86_64")) {
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.enqueue(jsonResponse(githubRelease("4.0.1").replace("v4.0.1.apk", "v4.0.1-$suffix.apk")))
+            assertThrows(IOException::class.java) {
+                checker(abis = listOf("armeabi-v7a", "x86")).checkForUpdateDetailed()
+            }
+        }
+    }
+
+    @Test
     fun retriesTransientPrimaryAtMostOnceThenUsesFallback() {
         server.enqueue(MockResponse().setResponseCode(429))
         server.enqueue(MockResponse().setResponseCode(500))
@@ -148,7 +169,8 @@ class TvUpdateCheckerTest {
     private fun checker(client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(2, TimeUnit.SECONDS)
         .readTimeout(2, TimeUnit.SECONDS)
-        .build()
+        .build(),
+        abis: List<String> = emptyList()
     ): TvUpdateChecker {
         val localhostPolicy = TvUpdateUrlPolicy(
             updateHosts = setOf("localhost"),
@@ -163,7 +185,8 @@ class TvUpdateCheckerTest {
             currentVersionName = "3.0.4",
             userAgent = "Aulama-Anime-TV/Test",
             urlPolicy = localhostPolicy,
-            retryDelayMillis = 0L
+            retryDelayMillis = 0L,
+            supportedAbis = abis
         )
     }
 

@@ -1,6 +1,8 @@
 package com.jing.sakura.compose.theme
 
 import androidx.activity.ComponentActivity
+import com.jing.sakura.compose.screen.LocalCardOrigin
+import com.jing.sakura.compose.screen.CardOrigin
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.Composable
@@ -34,7 +36,7 @@ internal fun AulamaTvRoot(content: @Composable () -> Unit) {
                 TvDisplayDensityPolicy.fontScale(system.fontScale)
             )
         }
-        CompositionLocalProvider(LocalDensity provides density) {
+        CompositionLocalProvider(LocalDensity provides density, LocalCardOrigin provides remember { CardOrigin() }) {
             SakuraTheme(content = content)
         }
     }

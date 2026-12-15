@@ -17,6 +17,46 @@ class DetailHistoryTest {
         override fun stableDeviceId() = "test-device"
     }
 
+    @Test fun aBrokenLibraryEndpointDoesNotEraseTheOtherPage() = runBlocking {
+        MockWebServer().use { server ->
+            var broken = "favorites"
+            server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty().substringAfterLast('/')
+                    if (path == broken) return MockResponse().setResponseCode(502)
+                    if (broken == "slow" && path == "history") {
+                        return MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE)
+                    }
+                    return when (path) {
+                        "history" -> MockResponse().setBody("""{"items":[{"animeId":"11","title":"動畫","rating":"7.1","sourceTypeId":20}]}""")
+                        "favorites" -> MockResponse().setBody("""{"items":[{"id":"12","title":"另一套動畫","rating":"8.1"}]}""")
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            server.start()
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                chain.proceed(request.newBuilder().url(server.url(request.url.encodedPath)).build())
+            }.build()
+            val repository = AulamaAuthRepository(client, Storage())
+            val record = repository.fetchTvLibrary(LibraryPage.History).historyItems.single()
+            assertEquals("cycani", record.playbackSourceId)
+            assertEquals(1, server.requestCount)
+            assertEquals("11", repository.fetchTvLibrary().continueWatching.single().id)
+            assertTrue(runCatching { repository.fetchTvLibrary(LibraryPage.Favorites) }.isFailure)
+            broken = "history"
+            assertEquals("12", repository.fetchTvLibrary(LibraryPage.Favorites).favorites.single().id)
+            assertEquals("12", repository.fetchTvLibrary().favorites.single().id)
+            assertTrue(runCatching { repository.fetchTvLibrary(LibraryPage.History) }.isFailure)
+            broken = "slow"
+            val items = kotlinx.coroutines.withTimeout(6_000L) {
+                repository.fetchTvLibrary(LibraryPage.Favorites).favorites
+            }
+            assertEquals("12", items.single().id)
+        }
+    }
+
     @Test fun webCompletionIsSharedAcrossTvSourcesWithoutLoadingFavoritesOrScores() = runBlocking {
         MockWebServer().use { server ->
             server.start()

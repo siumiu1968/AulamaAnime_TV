@@ -1,24 +1,24 @@
 package com.jing.sakura.home
 
-import android.app.DownloadManager
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.os.Build
 import android.os.Bundle
 import com.jing.sakura.extend.showShortToast
-import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import com.jing.sakura.compose.screen.ReturnOpening
+import com.jing.sakura.TvSession
 import androidx.lifecycle.lifecycleScope
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -53,17 +53,30 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
     private lateinit var updateManager: TvUpdateManager
     private val availableUpdate = mutableStateOf<TvUpdate?>(null)
     private val isCheckingForUpdate = mutableStateOf(false)
-    private val automaticUpdateCheckFinished = mutableStateOf(false)
-    private val supportAudience = mutableStateOf<SupportAudience?>(null)
-    private var receiverRegistered = false
+    private var deferredUpdate: TvUpdate? = null
     private var automaticUpdateCheck: Job? = null
-    private lateinit var firstLaunchSupportStore: FirstLaunchSupportStore
 
-    private val downloadReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
-            val downloadId = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-            updateManager.handleDownloadComplete(downloadId)
+    private var entry by mutableStateOf(0)
+    private var leaving = false
+    private var leftApp = false
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        leaving = true
+    }
+
+    override fun onStop() {
+        leftApp = leaving && availableUpdate.value == null && !isChangingConfigurations && TvSession.foreground.value == null
+        leaving = false
+        super.onStop()
+    }
+
+    override fun onRestart() {
+        super.onRestart()
+        if (leftApp) {
+            leftApp = false
+            TvSession.interact()
+            entry++
         }
     }
 
@@ -71,9 +84,8 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updateManager = TvUpdateManager(this)
-        firstLaunchSupportStore = FirstLaunchSupportStore(this)
-        supportAudience.value = firstLaunchSupportStore.pending()
-        runCatching { registerDownloadReceiver() }
+        val supportStore = FirstLaunchSupportStore(this)
+        val initialAudience = supportStore.pending()
         val viewModel: HomeViewModel by viewModel()
         val authViewModel: AuthViewModel by viewModel()
         setAulamaTvContent {
@@ -83,16 +95,30 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             val downloadState = updateManager.downloadState.collectAsState().value
             val authState = authViewModel.state.collectAsState().value
             val regionBlock = authRepository.regionBlock.collectAsState().value
-            val audience = supportAudience.value
+            var audience by rememberSaveable { mutableStateOf(initialAudience) }
+            val enteredApp = authState is AuthUiState.Guest || authState is AuthUiState.Authenticated
+            var canReturnToStar by rememberSaveable(enteredApp) { mutableStateOf(false) }
             val unobstructed = regionBlock == null && downloadState is TvUpdateDownloadState.Idle
-            val signingIn = authState !is AuthUiState.Guest && authState !is AuthUiState.Authenticated &&
-                authState !is AuthUiState.Checking
+            val signingIn = !enteredApp && authState !is AuthUiState.Checking
             SetupSoundtrack(
-                enabled = unobstructed && (audience == SupportAudience.NewInstall || (audience == null && signingIn)),
+                enabled = unobstructed && (audience != null || signingIn),
                 active = active
             )
-            LaunchedEffect(active) {
-                if (active) TvAudio.playOpeningOnce()
+            var played by rememberSaveable { mutableStateOf(-1) }
+            var finished by rememberSaveable { mutableStateOf(-1) }
+            var homeReady by remember(entry) { mutableStateOf(false) }
+            val opening = finished != entry && audience == null && unobstructed
+            LaunchedEffect(active, entry) {
+                if (active && played != entry) {
+                    played = entry
+                    if (audience != null || !unobstructed) finished = entry
+                    if (unobstructed) TvAudio.playOpening()
+                }
+            }
+            val reload = {
+                viewModel.reload()
+                entry++
+                Unit
             }
             val welcomeAnime = remember { mutableStateOf(emptyList<AnimeData>()) }
             val nowShowing = authState is AuthUiState.Welcome && unobstructed && audience != SupportAudience.Upgrade
@@ -110,20 +136,28 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                     delay(if (welcomeAnime.value.isEmpty()) 60_000L else WELCOME_CONTENT_REFRESH_INTERVAL_MS)
                 }
             }
-            if (audience != null && unobstructed) {
-                FirstLaunchSetup(audience, onExit = ::finish, onDismiss = ::dismissFirstLaunchSupport)
+            // Explicit Back can revisit Star during this setup, without resetting its one-time notice.
+            BackHandler(canReturnToStar && audience == null && authState is AuthUiState.Welcome &&
+                unobstructed && availableUpdate.value == null) {
+                TvAudio.effect()
+                audience = SupportAudience.NewInstall
+            }
+            val setup = audience
+            if (setup != null && unobstructed) {
+                FirstLaunchSetup(setup, enteredApp, supportStore.pendingLinks,
+                    onShowLinks = supportStore::markLinksPending, onExit = ::finish, onDismiss = {
+                    supportStore.markSeen()
+                    canReturnToStar = setup == SupportAudience.NewInstall
+                    audience = null
+                })
                 return@setAulamaTvContent
             }
             val regionRetrying = remember { mutableStateOf(false) }
             val composeScope = rememberCoroutineScope()
-            LaunchedEffect(downloadState) {
-                if (downloadState is TvUpdateDownloadState.Installing) {
-                    availableUpdate.value = null
-                }
-            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .onPreviewKeyEvent { opening }
                     .background(MaterialTheme.colorScheme.background)
             ) {
                 CompositionLocalProvider(
@@ -134,7 +168,8 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                         is AuthUiState.Authenticated -> HomeScreen(
                             viewModel = viewModel,
                             account = authState.account,
-                            overlaysAllowed = regionBlock == null && availableUpdate.value == null && audience == null,
+                            onReload = reload, opening = opening, onReady = { homeReady = true },
+                            overlaysAllowed = !opening && regionBlock == null && availableUpdate.value == null && audience == null,
                             onLogin = authViewModel::startLogin,
                             onLogout = authViewModel::logout,
                             isCheckingForUpdate = isCheckingForUpdate.value,
@@ -143,7 +178,8 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                         AuthUiState.Guest -> HomeScreen(
                             viewModel = viewModel,
                             account = null,
-                            overlaysAllowed = regionBlock == null && availableUpdate.value == null && audience == null,
+                            onReload = reload, opening = opening, onReady = { homeReady = true },
+                            overlaysAllowed = !opening && regionBlock == null && availableUpdate.value == null && audience == null,
                             onLogin = authViewModel::startLogin,
                             onLogout = authViewModel::logout,
                             isCheckingForUpdate = isCheckingForUpdate.value,
@@ -160,6 +196,9 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                             )
                         }
                     }
+                }
+                if (opening) androidx.compose.runtime.key(entry) {
+                    ReturnOpening(active, ready = if (enteredApp) homeReady else signingIn) { finished = entry }
                 }
                 when {
                     regionBlock != null -> {
@@ -188,53 +227,43 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                         )
                     }
 
-                    availableUpdate.value != null -> {
+                    !opening && availableUpdate.value != null -> {
                         val update = checkNotNull(availableUpdate.value)
+                        LaunchedEffect(update) { updateManager.resumePendingDownload(update) }
                         TvUpdateDialog(
                             update = update,
                             downloadState = downloadState,
-                            onDownload = {
-                                runCatching { updateManager.download(update) }
-                            },
-                            onLater = { availableUpdate.value = null }
+                            onDownload = { updateManager.download(update) },
+                            onLater = {
+                                deferredUpdate = update
+                                updateManager.defer()
+                                availableUpdate.value = null
+                            }
                         )
                     }
                 }
             }
         }
         refreshAvailableUpdate()
-        updateManager.resumePendingDownload()
     }
 
     override fun onResume() {
         super.onResume()
+        leaving = false
         if (::updateManager.isInitialized) {
-            updateManager.resumePendingDownload()
+            updateManager.onReturnToApp()
             refreshAvailableUpdate()
         }
     }
 
     override fun onDestroy() {
-        if (receiverRegistered) {
-            runCatching { unregisterReceiver(downloadReceiver) }
-        }
         if (::updateManager.isInitialized) updateManager.close()
         super.onDestroy()
     }
 
-    private fun registerDownloadReceiver() {
-        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(downloadReceiver, filter, Context.RECEIVER_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(downloadReceiver, filter)
-        }
-        receiverRegistered = true
-    }
-
     private fun checkForUpdateManually() {
         if (isCheckingForUpdate.value) return
+        automaticUpdateCheck?.cancel()
         isCheckingForUpdate.value = true
         lifecycleScope.launch {
             try {
@@ -255,21 +284,18 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
     }
 
     private fun refreshAvailableUpdate() {
-        if (availableUpdate.value != null || automaticUpdateCheck?.isActive == true) return
-        automaticUpdateCheckFinished.value = false
+        if (availableUpdate.value != null || automaticUpdateCheck?.isActive == true || isCheckingForUpdate.value) return
         automaticUpdateCheck = lifecycleScope.launch {
-            try {
-                delay(STARTUP_BACKGROUND_NETWORK_DELAY_MS)
-                availableUpdate.value = runCatching { updateManager.checkForUpdate() }.getOrNull()
-            } finally {
-                automaticUpdateCheckFinished.value = true
+            delay(STARTUP_BACKGROUND_NETWORK_DELAY_MS)
+            val update = try {
+                updateManager.checkForUpdate()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
             }
+            if (update != null && update.sha256 != deferredUpdate?.sha256) availableUpdate.value = update
         }
-    }
-
-    private fun dismissFirstLaunchSupport() {
-        firstLaunchSupportStore.markSeen()
-        supportAudience.value = null
     }
 
     private companion object {

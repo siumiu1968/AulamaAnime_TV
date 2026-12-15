@@ -51,7 +51,8 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
                         initialDescription = intent.getStringExtra(EXTRA_DESCRIPTION).orEmpty(),
                         initialTags = intent.getStringExtra(EXTRA_TAGS).orEmpty(),
                         initialEpisodeInfo = intent.getStringExtra(EXTRA_EPISODE_INFO).orEmpty(),
-                        initialResumeEpisode = intent.getStringExtra(EXTRA_RESUME_EPISODE).orEmpty()
+                        initialResumeEpisode = intent.getStringExtra(EXTRA_RESUME_EPISODE).orEmpty(),
+                        initialTitleTop = intent.getFloatExtra(EXTRA_TITLE_TOP, -1f)
                     )
                 }
             }
@@ -60,6 +61,7 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
 
     companion object {
         private const val EXTRA_TITLE = "title"
+        private const val EXTRA_TITLE_TOP = "title_top"
         private const val EXTRA_IMAGE_URL = "image_url"
         private const val EXTRA_DESCRIPTION = "description"
         private const val EXTRA_TAGS = "tags"
@@ -70,7 +72,8 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
             context: Context,
             anime: AnimeData,
             sourceId: String = anime.sourceId,
-            resumeEpisode: String = ""
+            resumeEpisode: String = "",
+            titleTop: Float = -1f
         ) {
             startActivity(
                 context = context,
@@ -81,7 +84,8 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
                 description = anime.description,
                 tags = anime.tags,
                 episodeInfo = anime.currentEpisode,
-                resumeEpisode = resumeEpisode
+                resumeEpisode = resumeEpisode,
+                titleTop = titleTop
             )
         }
 
@@ -94,12 +98,14 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
             description: String = "",
             tags: String = "",
             episodeInfo: String = "",
-            resumeEpisode: String = ""
+            resumeEpisode: String = "",
+            titleTop: Float = -1f
         ) {
             Intent(context, DetailActivity::class.java).apply {
                 putExtra("id", animeId)
                 putExtra("source", sourceId)
                 putExtra(EXTRA_TITLE, title)
+                putExtra(EXTRA_TITLE_TOP, titleTop)
                 putExtra(EXTRA_IMAGE_URL, imageUrl)
                 putExtra(EXTRA_DESCRIPTION, description)
                 putExtra(EXTRA_TAGS, tags)

@@ -107,7 +107,7 @@ import com.jing.sakura.repo.WebPageRepository
     Column(Modifier.fillMaxSize().background(Ink)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = Margin,vertical = 22.dp),horizontalArrangement = Arrangement.spacedBy(22.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Heading(words("發現","探索"))
+            PageTitle(words("發現","探索"))
             Caption(summary, Modifier.weight(1f))
             Action(words("篩選"),Modifier.focusRequester(filters),Icons.Rounded.Tune) { show = true }
         }
@@ -117,7 +117,8 @@ import com.jing.sakura.repo.WebPageRepository
     if (show) {
         val apply = remember { FocusRequester() }
         Dialog(onDismissRequest = { show = false },properties = DialogProperties(usePlatformDefaultWidth=false)) {
-            Column(Modifier.fillMaxSize().background(Ink.copy(.97f)).padding(vertical = 28.dp)) {
+            ClearVideoDim()
+            Column(Modifier.fillMaxSize().cardOpening().background(Ink.copy(.97f)).padding(vertical = 28.dp)) {
                 Row(Modifier.padding(horizontal = Margin),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Heading(words("篩選"),modifier = Modifier.weight(1f))
                     Action(words("套用","確定"),Modifier.focusRequester(apply),Icons.Rounded.Check) {

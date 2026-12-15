@@ -36,6 +36,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.Calendar
 
+internal enum class LibraryPage { Home, History, Favorites }
+
 class AulamaAuthRepository(
     initialClient: OkHttpClient,
     private val storage: AulamaAuthStorage,
@@ -305,20 +307,43 @@ class AulamaAuthRepository(
         authenticatedBody("/history")?.let(TvLibraryParser::parseHistoryItems)
             ?.firstOrNull { it.animeId == animeId || it.anime.id == animeId }
 
-    suspend fun fetchTvLibrary(): TvLibraryPayload {
-        val favorites = fetchFavorites()
-        val rawHistoryItems = authenticatedBody("/history")
-            ?.let(TvLibraryParser::parseHistoryItems)
-            ?.filterNot { isSuppressedAnime(it.anime) }
-            .orEmpty()
+    internal suspend fun fetchTvLibrary(page: LibraryPage = LibraryPage.Home): TvLibraryPayload = coroutineScope {
+        // A failed optional section must not make the other page look empty.
+        val saved = async {
+            if (page == LibraryPage.History) Result.success(emptyList()) else libraryResult { fetchFavorites() }
+        }
+        val recent = libraryResult {
+            val body = if (page == LibraryPage.Favorites) {
+                withTimeoutOrNull(3_500L) { authenticatedBody("/history") }
+            } else authenticatedBody("/history")
+            body?.let(TvLibraryParser::parseHistoryItems)
+                ?.filterNot { isSuppressedAnime(it.anime) }
+                .orEmpty()
+        }
+        val favorites = saved.await().getOrElse {
+            if (page == LibraryPage.Favorites || recent.isFailure) throw it
+            emptyList()
+        }
+        val rawHistoryItems = recent.getOrElse {
+            if (page == LibraryPage.History) throw it
+            emptyList()
+        }
         val scores = withCatalogRatings(favorites + rawHistoryItems.map(TvHistoryItem::anime)).associateBy { it.id }
         val historyItems = rawHistoryItems.map { it.copy(anime = it.anime.copy(rating = scores[it.anime.id]?.rating.orEmpty())) }
-        return TvLibraryPayload(
+        TvLibraryPayload(
             continueWatching = historyItems.filterNot(::isHistorySeriesCompleted).map(TvHistoryItem::anime),
             completedWatching = historyItems.filter(::isHistorySeriesCompleted).map(TvHistoryItem::anime),
             favorites = favorites.map { it.copy(rating = scores[it.id]?.rating.orEmpty()) },
             historyItems = historyItems
         )
+    }
+
+    private suspend fun <T> libraryResult(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (error: Exception) {
+        Result.failure(error)
     }
 
     suspend fun fetchTvAnimeDetail(animeId: String, coreOnly: Boolean = false): TvAnimeDetailPayload {
@@ -338,6 +363,11 @@ class AulamaAuthRepository(
                 recommendations = payload.recommendations.filterNot(::isSuppressedAnime)
             )
         }
+    }
+
+    internal suspend fun fetchCatalogCategories(): JsonArray {
+        val body = viewingBody("$API_BASE/categories".toHttpUrl()) ?: return JsonArray()
+        return JsonParser.parseString(body).asJsonObject.getAsJsonArray("categories") ?: JsonArray()
     }
 
     suspend fun fetchCatalogPage(

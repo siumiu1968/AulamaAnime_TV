@@ -1,5 +1,6 @@
 package com.jing.sakura.compose.screen
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -50,5 +51,10 @@ class HomeHeroMetadataTest {
                 tags = "電影 | 動作"
             )
         )
+    }
+    @Test fun synopsisExpandsBesidePortraitArtworkWithoutCoveringItsLeftEdge() {
+        assertEquals(516.dp, artworkCopyWidth(960.dp, 320.dp))
+        assertEquals(462.dp, artworkCopyWidth(960.dp, 432.dp))
+        assertEquals(362.dp, artworkCopyWidth(960.dp, 532.dp))
     }
 }

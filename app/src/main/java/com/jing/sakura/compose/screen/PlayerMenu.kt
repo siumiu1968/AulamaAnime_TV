@@ -45,9 +45,6 @@ import kotlinx.coroutines.launch
 @Composable internal fun PlayerChoices(title: String, labels: List<String>, chosen: Int, close: () -> Unit, choose: (Int) -> Unit) {
     val first = remember { FocusRequester() }
     val index = chosen.coerceIn(0,labels.lastIndex.coerceAtLeast(0))
-    val duration = motion(185)
-    val enter = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, tween(duration)) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         ClearVideoDim()
         Box(Modifier.fillMaxSize().onPreviewKeyEvent {
@@ -55,9 +52,7 @@ import kotlinx.coroutines.launch
             false
         }, contentAlignment = Alignment.CenterEnd) {
             Box(Modifier.fillMaxSize().focusProperties { canFocus = false }.clickable(remember { MutableInteractionSource() }, null, onClick = close))
-            Column(Modifier.padding(end = 24.dp, top = 18.dp, bottom = 18.dp).width(250.dp).graphicsLayer {
-                alpha = enter.value; translationX = (1f-enter.value)*size.width*.25f
-            }.floatingPanel().padding(horizontal = 16.dp, vertical = 18.dp)) {
+            Column(Modifier.padding(end = 24.dp, top = 18.dp, bottom = 18.dp).width(250.dp).cardOpening().floatingPanel().padding(horizontal = 16.dp, vertical = 18.dp)) {
                 Heading(title, 21, Modifier.padding(start = 10.dp))
                 Spacer(Modifier.height(16.dp))
                 LazyColumn(state = rememberLazyListState(index), contentPadding = PaddingValues(6.dp),

@@ -32,6 +32,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -48,6 +51,7 @@ import androidx.tv.material3.Text
 import coil.compose.SubcomposeAsyncImage
 import com.jing.sakura.R
 import com.jing.sakura.auth.AulamaAccount
+import com.jing.sakura.auth.AvatarTier
 
 object AulamaTvColors {
     val Background = Color(0xFF05070C)
@@ -294,6 +298,32 @@ fun AulamaActionButton(
     }
 }
 
+private fun Modifier.avatarRing(tier: AvatarTier?): Modifier {
+    if (tier == null) return this
+    return drawWithCache {
+        val stroke = Stroke(2.dp.toPx())
+        val radius = (size.minDimension - stroke.width) / 2f
+        val brush = when (tier) {
+            AvatarTier.PRO -> Brush.linearGradient(
+                0f to Color(0xFF16D8CD), .65f to Color(0xFF0899ED), 1f to Color(0xFF3986FF))
+            AvatarTier.PRO_X2 -> Brush.linearGradient(
+                0f to Color(0xFF43ACFF), .52f to Color(0xFF566BFF), 1f to Color(0xFFA061F6))
+            AvatarTier.PRO_X5 -> Brush.linearGradient(
+                0f to Color(0xFF824BFF), .52f to Color(0xFFC55BEA), 1f to Color(0xFFFF669E))
+            AvatarTier.MAX -> Brush.linearGradient(
+                0f to Color(0xFFFFDF74), .53f to Color(0xFFED9F1B), 1f to Color(0xFFFF692D))
+            AvatarTier.SUPER_ADMIN -> Brush.sweepGradient(listOf(
+                Color(0xFF16D7DC), Color(0xFF5495FF), Color(0xFFAA62FF), Color(0xFFFC4698),
+                Color(0xFFFF8C4F), Color(0xFFFFC94E), Color(0xFF16D7DC)))
+        }
+        onDrawBehind {
+            rotate(if (tier == AvatarTier.SUPER_ADMIN) -125f else 0f) {
+                drawCircle(brush, radius = radius, style = stroke)
+            }
+        }
+    }.padding(3.dp)
+}
+
 @Composable
 fun AulamaAccountAvatar(
     account: AulamaAccount,
@@ -310,6 +340,7 @@ fun AulamaAccountAvatar(
     }
     Box(
         modifier = modifier
+            .avatarRing(account.avatarTier)
             .clip(CircleShape)
             .background(AulamaTvColors.BackgroundTeal),
         contentAlignment = Alignment.Center

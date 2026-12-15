@@ -68,20 +68,25 @@ import com.jing.sakura.timeline.TimelineViewModel
     LaunchedEffect(selected?.id,top) {
         if (top && selected != null) { delay(160); viewModel.loadSynopsis(selected) }
     }
-    PreviewRequest(selected,viewModel::preparePreview,viewModel::cancelPreview)
+    val armed = PreviewRequest(selected?.takeIf { rail }, viewModel::preparePreview, viewModel::cancelPreview)
     BackHandler(rail) { tabs[day].requestFocus() }
     Box(Modifier.fillMaxSize().background(Ink)) {
-        if (selected!=null) {
-            CinematicArt(selected.imageUrl,Modifier.fillMaxWidth().height(361.dp),preview,selected.id)
+        var copyWidth by remember(selected?.imageUrl) { mutableStateOf(362.dp) }
+        val reveal = if (selected != null) CinematicArt(selected.imageUrl, Modifier.fillMaxSize(), preview, selected.id, armed) {
+            copyWidth = it
+        } else null
+        val playingPreview by remember(reveal) { derivedStateOf { (reveal?.value ?: 0f) > .02f } }
+        if (selected != null && reveal != null) {
             HeroText(selected,synopses[selected.id].orEmpty().ifBlank { selected.description },
-                Modifier.padding(start = Margin,top = 76.dp).width(407.dp).height(191.dp)) {
-                Spacer(Modifier.height(14.dp))
+                Modifier.padding(start = Margin,top = 70.dp).width(copyWidth).height(164.dp)) {
+                Spacer(Modifier.height(6.dp))
                 Caption(timelineDisplayStatus(selected.currentEpisode,selected.year),color = Color.White)
             }
-        } else Caption(words("當日暫無更新","呢日暫時未有更新"),Modifier.align(Alignment.Center),size = 19)
+        } else Caption(if (days.fromCache) words("當日沒有離線資料","呢日冇離線資料")
+            else words("當日暫無更新","呢日暫時未有更新"),Modifier.align(Alignment.Center),size = 19)
         Row(Modifier.padding(horizontal = Margin).height(77.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Heading(words("時間表"),24,Modifier.padding(end = 12.dp))
+            PageTitle(words("時間表"),24,Modifier.padding(end = 12.dp))
             days.timeline.forEachIndexed { i,pair ->
                 Action(pair.first, Modifier.weight(1f).focusRequester(tabs[i]).focusProperties {
                     if (list.isNotEmpty()) down = first
@@ -91,16 +96,11 @@ import com.jing.sakura.timeline.TimelineViewModel
             }
         }
         if (list.isNotEmpty()) key(day) {
-            Column(Modifier.padding(top = 292.dp)) {
-                Heading(if (day==days.current) words("今日更新") else days.timeline[day].first,18,Modifier.padding(start = Margin))
-                LazyRow(Modifier.fillMaxWidth(),contentPadding = PaddingValues(horizontal = Margin, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-                    itemsIndexed(list) { i,anime ->
-                        val m = if (i == 0) Modifier.focusRequester(first) else Modifier
-                        Poster(anime,m.size(124.dp,172.dp).focusProperties { up = tabs[day] },
-                            onFocus = { rail = true; item = anime }) { DetailActivity.startActivity(context,anime,viewModel.sourceId) }
-                    }
-                }
+            Column(Modifier.padding(top = 243.dp)) {
+                val label = if (day == days.current) words("今日更新") else days.timeline[day].first
+                Heading(if (days.fromCache) "$label  ·  ${words("離線資料")}" else label, 18, Modifier.padding(start = Margin))
+                PosterRail(list, 160.dp, 240.dp, Modifier.focusRequester(first).focusProperties { up = tabs[day] },
+                    preview = playingPreview, focus = { rail = true; item = it }) { DetailActivity.startActivity(context, it, viewModel.sourceId) }
             }
         }
         TakeFocus(tabs[day],days.current)

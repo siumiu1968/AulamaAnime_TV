@@ -1,5 +1,6 @@
 package com.jing.sakura.home
 
+import com.jing.sakura.history.toPreviewHistory
 import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -11,11 +12,9 @@ import com.jing.sakura.auth.applyFavoriteNewEpisodeBadges
 import com.jing.sakura.auth.toAnimeData
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimeDetailPageData
-import com.jing.sakura.data.AnimePlayListEpisode
 import com.jing.sakura.data.HomePageData
 import com.jing.sakura.data.NamedValue
 import com.jing.sakura.data.Resource
-import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.repo.AnimationSource
 import com.jing.sakura.repo.CycaniSource
 import com.jing.sakura.repo.WebPageRepository
@@ -28,7 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -106,6 +105,7 @@ class HomeViewModel(
     var lastHomePageData: HomePageData? = null
         private set
 
+    private val publicCatalog by lazy { HomeCatalogCache(SakuraApplication.context.cacheDir) }
     private var loadDataJob: Pair<String, Job>? = null
     private val homeLoadGeneration = AtomicLong(0L)
     private var syncedContentRefreshJob: Job? = null
@@ -116,15 +116,14 @@ class HomeViewModel(
 
     init {
         loadData(false)
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch {
+            var previous = authRepository.session.value
             combine(authRepository.session, guestLibraryStore.favorites) { session, favorites ->
                 session to favorites
-            }.collectLatest { (session, favorites) ->
-                if (session == null) {
-                    loadGuestContent(favorites)
-                } else {
-                    loadSyncedContent()
-                }
+            }.collect { (session, _) ->
+                if (previous != session) clearSyncedContent()
+                previous = session
+                refreshSyncedContent(force = true)
             }
         }
     }
@@ -183,6 +182,14 @@ class HomeViewModel(
             var publishedPartial = false
             try {
                 _homePageData.emit(Resource.Loading(silent = silent))
+                if (retainedHomeData == null) {
+                    publicCatalog.read(sourceId)?.let { cached ->
+                        if (homeLoadGeneration.get() == generation) {
+                            _homePageData.emit(Resource.Success(cached))
+                            publishedPartial = true
+                        }
+                    }
+                }
                 val homeData = repository.fetchHomePageProgressively(sourceId) { partialData ->
                     if (shouldPublishProgressiveHomePayload(
                             hasDisplayDataAtRequestStart = hasDisplayDataAtRequestStart,
@@ -204,7 +211,9 @@ class HomeViewModel(
                         currentSourceId = currentSourceId
                     )
                 ) {
-                    _homePageData.emit(Resource.Success(processHomePageData(homeData)))
+                    val page = processHomePageData(homeData)
+                    _homePageData.emit(Resource.Success(page))
+                    publicCatalog.save(page)
                 }
             } catch (ex: Exception) {
                 if (ex is CancellationException) {
@@ -219,8 +228,12 @@ class HomeViewModel(
                 ) {
                     return@launch
                 }
+                if (retainedHomeData != null) {
+                    _homePageData.emit(Resource.Success(retainedHomeData))
+                    return@launch
+                }
                 if (publishedPartial) {
-                    Log.w("homepage", "完整首頁資料載入失敗，保留已載入時間表", ex)
+                    Log.w("homepage", "完整首頁資料載入失敗，保留現有作品", ex)
                     return@launch
                 }
                 lastHomePageData = null
@@ -238,7 +251,24 @@ class HomeViewModel(
 
     fun getAllSources(): List<AnimationSource> = repository.animationSources
 
-    fun refreshSyncedContent() {
+    fun reload() {
+        homeLoadGeneration.incrementAndGet()
+        loadDataJob?.second?.cancel()
+        loadDataJob = null
+        requestedHeroDetails.clear()
+        _heroDescriptions.value = emptyMap()
+        nextNoticeCheck = 0L
+        cancelHeroPreview()
+        loadData()
+        refreshSyncedContent(force = true)
+    }
+
+    fun refreshSyncedContent(force: Boolean = false) {
+        if (force) {
+            syncedContentRefreshJob?.cancel()
+            syncedContentRefreshJob = null
+            lastSyncedContentStartedAtMs.set(0)
+        }
         val now = System.currentTimeMillis()
         if (
             syncedContentRefreshJob?.isActive == true ||
@@ -361,34 +391,7 @@ class HomeViewModel(
                 val spec = preparePreviewWithRetry {
                     val detail = repository.fetchDetailPage(anime.id, anime.sourceId)
                     val selection = selectPreviewEpisode(detail, anime.id, anime.sourceId)
-                    val response = repository.fetchVideoUrl(
-                        episodeId = selection.episode.episodeId,
-                        sourceId = anime.sourceId,
-                        animeId = anime.id
-                    )
-                    val video = when (response) {
-                        is Resource.Success -> response.data
-                        is Resource.Error -> throw PreviewPreparationException(response.message)
-                        is Resource.Loading -> throw PreviewPreparationException("預覽影片尚未準備好")
-                    }
-                    val playerArg = NavigateToPlayerArg(
-                        animeName = detail.animeName.ifBlank { anime.title },
-                        animeId = anime.id,
-                        coverUrl = detail.imageUrl.ifBlank { anime.imageUrl },
-                        playIndex = selection.playIndex,
-                        playlist = selection.playlist,
-                        sourceId = anime.sourceId,
-                        playlists = detail.playLists,
-                        playlistIndex = selection.playlistIndex
-                    )
-                    HeroPreviewSpec(
-                        key = "$requestKey:${selection.episode.episodeId}:$generation",
-                        url = video.url,
-                        headers = video.headers,
-                        startPositionMs = selection.startPositionMs,
-                        posterUrl = playerArg.coverUrl,
-                        navigateToPlayerArg = playerArg
-                    )
+                    repository.previewSpec(anime, detail, selection, requestKey, generation)
                 }
                 publishHeroPreview(
                     generation,
@@ -432,107 +435,55 @@ class HomeViewModel(
         animeId: String,
         sourceId: String
     ): PreviewEpisodeSelection {
-        val remoteHistory = remoteHeroPreviewHistory[previewRequestKey(animeId, sourceId)]
-        selectHistoryEpisode(
-            detail = detail,
-            episodeId = remoteHistory?.episodeId,
-            episodeIndex = remoteHistory?.episodeIndex,
-            positionMs = remoteHistory?.positionMs
-        )?.let { return it }
-
-        val localHistory = videoHistoryDao.queryLastHistoryOfAnimeId(animeId, sourceId)
-        selectHistoryEpisode(
-            detail = detail,
-            episodeId = localHistory?.episodeId,
-            episodeIndex = null,
-            positionMs = localHistory?.lastPlayTime
-        )?.let { return it }
-
-        val defaultPlaylist = detail.playLists
-            .getOrNull(detail.defaultPlayListIndex)
-            ?.takeIf { it.episodeList.isNotEmpty() }
-            ?: detail.playLists.firstOrNull { it.defaultPlayList && it.episodeList.isNotEmpty() }
-            ?: detail.playLists.firstOrNull { it.episodeList.isNotEmpty() }
+        val id = animeIdentity(animeId)
+        val local = videoHistoryDao.queryLatestForPreview(id, "cycani:$id", sourceId)
+        return previewEpisode(detail, remoteHeroPreviewHistory[previewRequestKey(animeId, sourceId)], local)
             ?: throw PreviewPreparationException("未有可播放集數")
-        return PreviewEpisodeSelection(
-            playlistIndex = detail.playLists.indexOf(defaultPlaylist),
-            playlist = defaultPlaylist.episodeList,
-            playIndex = 0,
-            episode = defaultPlaylist.episodeList.first(),
-            startPositionMs = 0L
-        )
     }
 
-    private fun selectHistoryEpisode(
-        detail: AnimeDetailPageData,
-        episodeId: String?,
-        episodeIndex: Int?,
-        positionMs: Long?
-    ): PreviewEpisodeSelection? {
-        if (!episodeId.isNullOrBlank()) {
-            detail.playLists.forEachIndexed { playlistIndex, playlist ->
-                val playIndex = playlist.episodeList.indexOfFirst { it.episodeId == episodeId }
-                if (playIndex >= 0) {
-                    return PreviewEpisodeSelection(
-                        playlistIndex = playlistIndex,
-                        playlist = playlist.episodeList,
-                        playIndex = playIndex,
-                        episode = playlist.episodeList[playIndex],
-                        startPositionMs = positionMs?.coerceAtLeast(0L) ?: 0L
-                    )
-                }
-            }
+    private suspend fun <T> homeSection(block: suspend () -> T): T? = try {
+        block()
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (error: Exception) {
+        Log.w("tv-home-sync", "暫時未能更新首頁內容", error)
+        null
+    }
+
+    private suspend fun loadHomeRows() = coroutineScope {
+        lastSyncedContentStartedAtMs.set(System.currentTimeMillis())
+        val home = homeSection { authRepository.fetchTvHome() }
+        // Recommendations and films can render while the daily schedule retries.
+        home?.recommendations?.takeIf { it.isNotEmpty() }?.let { _recommendations.value = it }
+        home?.theaterItems?.takeIf { it.isNotEmpty() }?.let { _theaterItems.value = it }
+        val schedule = home?.schedule?.takeIf { it.timeline.getOrNull(it.current)?.second?.isNotEmpty() == true }
+            ?: homeSection { authRepository.fetchPublicSchedule() } ?: home?.schedule
+        val all = schedule?.timeline.orEmpty().flatMap { it.second }
+        val today = home?.todayUpdates.orEmpty().ifEmpty {
+            schedule?.let { it.timeline.getOrNull(it.current)?.second }.orEmpty()
         }
-        val fallbackPlaylist = detail.playLists
-            .getOrNull(detail.defaultPlayListIndex)
-            ?.takeIf { it.episodeList.isNotEmpty() }
-            ?: detail.playLists.firstOrNull { it.defaultPlayList && it.episodeList.isNotEmpty() }
-            ?: detail.playLists.firstOrNull { it.episodeList.isNotEmpty() }
-            ?: return null
-        val fallbackIndex = episodeIndex
-            ?.coerceIn(0, fallbackPlaylist.episodeList.lastIndex)
-            ?: return null
-        return PreviewEpisodeSelection(
-            playlistIndex = detail.playLists.indexOf(fallbackPlaylist),
-            playlist = fallbackPlaylist.episodeList,
-            playIndex = fallbackIndex,
-            episode = fallbackPlaylist.episodeList[fallbackIndex],
-            startPositionMs = positionMs?.coerceAtLeast(0L) ?: 0L
-        )
+        // Publish whichever sections succeeded, retaining the last good rows on temporary errors.
+        val picks = home?.recommendations.orEmpty().ifEmpty { all.distinctBy { it.id }.take(20) }
+        if (picks.isNotEmpty()) _recommendations.value = withCurrentScheduleStatus(picks, all)
+        if (today.isNotEmpty()) _todayUpdates.value = withCurrentScheduleStatus(today, all)
+        val films = home?.theaterItems.orEmpty().ifEmpty {
+            homeSection { authRepository.fetchPublicTheaterItems() }.orEmpty()
+        }.ifEmpty {
+            homeSection { authRepository.fetchCatalogPage(mapOf("type_id" to "21"), 1, 18) }?.animeList.orEmpty()
+        }
+        if (films.isNotEmpty()) _theaterItems.value = withCurrentScheduleStatus(films, all)
+        schedule
     }
 
     private suspend fun loadSyncedContent() {
-        lastSyncedContentStartedAtMs.set(System.currentTimeMillis())
-        val (homeResult, freshSchedule) = coroutineScope {
-            val home = async { runCatching { authRepository.fetchTvHome() } }
-            val schedule = async { runCatching { authRepository.fetchPublicSchedule() }.getOrNull() }
-            home.await() to schedule.await()
-        }
-        val schedule = freshSchedule ?: homeResult.getOrNull()?.schedule
-        homeResult
-            .onSuccess { payload ->
-                val scheduledItems = schedule?.timeline.orEmpty().flatMap { it.second }
-                _recommendations.value = withCurrentScheduleStatus(payload.recommendations, scheduledItems)
-                _todayUpdates.value = withCurrentScheduleStatus(payload.todayUpdates, scheduledItems)
-                _theaterItems.value = withCurrentScheduleStatus(payload.theaterItems, scheduledItems)
-            }
-            .onFailure { Log.e("tv-home-sync", "載入首頁同步內容失敗", it) }
+        val schedule = loadHomeRows()
         val localHistory = videoHistoryDao.queryAllHistoryRecords()
 
         runCatching { authRepository.fetchTvLibrary() }
             .onSuccess { payload ->
                 replaceRemoteHeroPreviewHistory(
                     payload.historyItems.mapIndexed { index, history ->
-                        HeroPreviewHistory(
-                            animeId = history.animeId.ifBlank { history.anime.id },
-                            sourceId = history.sourceTypeId.ifBlank { history.anime.sourceId },
-                            episodeId = history.episodeId,
-                            episodeIndex = history.episodeIndex,
-                            positionMs = history.currentTimeSeconds.toPositionMs(),
-                            updatedAtMs = history.updatedAtEpochMs.coerceAtLeast(
-                                (payload.historyItems.size - index).toLong()
-                            )
-                        )
+                        history.toPreviewHistory((payload.historyItems.size - index).toLong())
                     }
                 )
                 val favorites = applyFavoriteNewEpisodeBadges(
@@ -571,14 +522,8 @@ class HomeViewModel(
     internal fun dismissNotice(n: TvNotice) { _sp.edit().putBoolean("notice." + n.id,true).apply() }
 
     private suspend fun loadGuestContent(favorites: List<com.jing.sakura.auth.FavoritePayload>) {
-        lastSyncedContentStartedAtMs.set(System.currentTimeMillis())
         replaceRemoteHeroPreviewHistory(emptyList())
-        val home = runCatching { authRepository.fetchTvHome() }.getOrNull()
-        val schedule = home?.schedule ?: runCatching { authRepository.fetchPublicSchedule() }.getOrNull()
-        val items = schedule?.timeline.orEmpty().flatMap { it.second }
-        _recommendations.value = withCurrentScheduleStatus(home?.recommendations.orEmpty(),items)
-        _todayUpdates.value = withCurrentScheduleStatus(home?.todayUpdates.orEmpty(),items)
-        _theaterItems.value = home?.theaterItems.orEmpty()
+        val schedule = loadHomeRows()
         val localHistory = videoHistoryDao.queryAllHistoryRecords()
         val recent = videoHistoryDao.queryRecentHistory(GUEST_CONTINUE_WATCHING_LIMIT)
             .map(VideoHistoryEntity::toLocalAnimeData)
@@ -596,9 +541,6 @@ class HomeViewModel(
         _syncedRows.value = buildList {
             if (upNext.isNotEmpty()) add(NamedValue(HOME_UP_NEXT_TITLE, upNext))
         }
-        if (_theaterItems.value.isEmpty()) runCatching { authRepository.fetchPublicTheaterItems() }
-            .onSuccess { _theaterItems.value = it }
-            .onFailure { Log.e("tv-theater-sync", "載入公開劇場版目錄失敗", it) }
     }
 
     private fun clearSyncedContent() {
@@ -609,25 +551,10 @@ class HomeViewModel(
         _theaterItems.value = emptyList()
     }
 
-    private data class PreviewEpisodeSelection(
-        val playlistIndex: Int,
-        val playlist: List<AnimePlayListEpisode>,
-        val playIndex: Int,
-        val episode: AnimePlayListEpisode,
-        val startPositionMs: Long
-    )
-
     private class PreviewPreparationException(message: String) : Exception(message)
 
     private fun previewRequestKey(animeId: String, sourceId: String): String =
-        "$sourceId:$animeId"
-
-    private fun Double.toPositionMs(): Long =
-        takeIf { it.isFinite() && it > 0.0 }
-            ?.times(1_000.0)
-            ?.coerceAtMost(Long.MAX_VALUE.toDouble())
-            ?.toLong()
-            ?: 0L
+        "$sourceId:${animeIdentity(animeId)}"
 
     private companion object {
         const val HERO_DESCRIPTION_PREFETCH_LIMIT = 12

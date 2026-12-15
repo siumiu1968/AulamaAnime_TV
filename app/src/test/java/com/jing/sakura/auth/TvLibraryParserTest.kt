@@ -138,6 +138,7 @@ class TvLibraryParserTest {
         assertEquals(1500.0, item.durationSeconds, 0.0)
         assertTrue(item.completed)
         assertEquals("7", item.sourceTypeId)
+        assertEquals(com.jing.sakura.repo.CycaniSource.SOURCE_ID, item.playbackSourceId)
         assertEquals("2026-07-14T10:00:00Z", item.updatedAt)
         assertTrue(item.updatedAtEpochMs > 0L)
         assertEquals(setOf(6, 8), item.viewedEpisodeIndexes)

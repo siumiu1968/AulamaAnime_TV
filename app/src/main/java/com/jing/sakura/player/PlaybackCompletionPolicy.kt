@@ -9,6 +9,9 @@ internal object PlaybackCompletionPolicy {
                 (durationMs <= 0L || durationMs - position >= RESUME_END_GUARD_MS)
         } ?: 0L
 
+    fun isComplete(positionMs: Long, durationMs: Long): Boolean =
+        positionMs > 0 && resumePosition(positionMs, durationMs) == 0L
+
     fun completedPosition(durationMs: Long): Long =
         durationMs.takeIf { it > 0L } ?: 0L
 

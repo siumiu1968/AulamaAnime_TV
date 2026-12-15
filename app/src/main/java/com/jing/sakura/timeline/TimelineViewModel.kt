@@ -10,6 +10,7 @@ import com.jing.sakura.data.Resource
 import com.jing.sakura.data.UpdateTimeLine
 import com.jing.sakura.home.HeroPreviewSpec
 import com.jing.sakura.home.HeroPreviewState
+import com.jing.sakura.home.HomeCatalogCache
 import com.jing.sakura.home.preparePreviewWithRetry
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.repo.CycaniSource
@@ -25,6 +26,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicLong
 
 class TimelineViewModel(
@@ -64,7 +69,13 @@ class TimelineViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 _timelines.emit(Resource.Loading)
-                val data = repository.fetchUpdateTimeline(sourceId)
+                val data = try {
+                    repository.fetchUpdateTimeline(sourceId)
+                } catch (error: IOException) {
+                    if (error !is UnknownHostException && error !is SocketException &&
+                        error !is SocketTimeoutException) throw error
+                    HomeCatalogCache(SakuraApplication.context.cacheDir).readTimeline(sourceId) ?: throw error
+                }
                 val initialCandidates = timelinePrefetchAnime(
                     data = data,
                     selectedDayIndex = data.current

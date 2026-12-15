@@ -54,7 +54,8 @@ internal class TvUpdateChecker(
     private val currentVersionName: String,
     private val userAgent: String,
     private val urlPolicy: TvUpdateUrlPolicy = PRODUCTION_TV_UPDATE_URL_POLICY,
-    private val retryDelayMillis: Long = 350L
+    private val retryDelayMillis: Long = 350L,
+    private val supportedAbis: List<String> = emptyList()
 ) {
     fun checkForUpdateDetailed(): TvUpdateCheckResult {
         val primaryFailure = try {
@@ -173,10 +174,15 @@ internal class TvUpdateChecker(
             ?.mapNotNull { it.takeIf { value -> value.isJsonObject }?.asJsonObject }
             ?.filter { item -> item.optionalString("name").endsWith(".apk", ignoreCase = true) }
             .orEmpty()
-        // Asset order is not guaranteed. Old releases only have one TV APK.
-        val asset = apkAssets.firstOrNull { it.optionalString("name").endsWith("-universal.apk", true) }
-            ?: apkAssets.firstOrNull { it.optionalString("name").contains("tv", ignoreCase = true) }
-            ?: apkAssets.singleOrNull() ?: throw IOException("Release 未包含通用 APK")
+        // Releases predating the split builds have a single, unqualified TV APK.
+        val candidates = apkAssets.filter { it.optionalString("name").contains("tv", true) }
+            .ifEmpty { listOfNotNull(apkAssets.singleOrNull()) }
+        val asset = candidates.firstOrNull { it.optionalString("name").endsWith("-universal.apk", true) }
+            ?: supportedAbis.firstNotNullOfOrNull { abi ->
+                candidates.firstOrNull { apkAbi(it.optionalString("name")) == abi }
+            }
+            ?: candidates.singleOrNull { apkAbi(it.optionalString("name")) == null }
+            ?: throw IOException("Release 未包含適用於此裝置的 APK")
         val downloadUrl = urlPolicy.requireDownloadUrl(asset.requiredString("browser_download_url")).toString()
         val sha256 = normalizeSha256(asset.requiredString("digest"))
 
@@ -204,6 +210,17 @@ internal class TvUpdateChecker(
         private const val MAX_ATTEMPTS = 2
         private const val MAX_RELEASE_NOTES_LENGTH = 4_000
         private val VERSION_PATTERN = Regex("\\d+(?:\\.\\d+)+")
+
+        private val ABI_SUFFIX = Regex(
+            """(?:^|[-_.])(arm64-v8a|arm64|arm32|armeabi-v7a|x86_64|x86)(?=[-_.]|$)""",
+            RegexOption.IGNORE_CASE
+        )
+
+        private fun apkAbi(name: String): String? = when (val abi = ABI_SUFFIX.find(name)?.groupValues?.get(1)?.lowercase()) {
+            "arm64" -> "arm64-v8a"
+            "arm32" -> "armeabi-v7a"
+            else -> abi
+        }
 
         private fun parseObject(value: String): JsonObject =
             JsonParser.parseString(value).takeIf { it.isJsonObject }?.asJsonObject

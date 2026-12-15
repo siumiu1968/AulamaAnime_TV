@@ -22,7 +22,6 @@ internal object TvAudio {
     private val samples = mutableMapOf<Int, Int>()
     private val ready = mutableSetOf<Int>()
     private var pending: Int? = null
-    private var openingHandled = false
     private var arrivalStream = 0
     private var previousPage: String? = null
     private var visible = false
@@ -51,12 +50,7 @@ internal object TvAudio {
         else if (visible && pool == null) loadEffects()
     }
 
-    // A cold launch gets one signature, even if the activity is recreated or the TV wakes up.
-    fun playOpeningOnce() {
-        if (!visible || openingHandled) return
-        openingHandled = true
-        effect(R.raw.tv_arrival)
-    }
+    fun playOpening() = effect(R.raw.tv_arrival)
 
     fun effect(res: Int = R.raw.tv_turn) {
         if (!visible || !TvOptions.effects) return
@@ -78,6 +72,7 @@ internal object TvAudio {
             R.raw.tv_arrival -> .38f
             R.raw.tv_turn -> .14f
             R.raw.tv_login -> .22f
+            R.raw.tv_favorite -> .20f
             else -> .24f
         }
         val stream = runCatching { pool?.play(sample, gain, gain, 1, 0, 1f) }.getOrNull()
@@ -97,8 +92,7 @@ internal object TvAudio {
                     pending?.let { if (samples[it] == sample) effect(it) }
                 }
             }
-            for (res in listOf(R.raw.tv_arrival, R.raw.tv_turn, R.raw.tv_language, R.raw.tv_star, R.raw.tv_login)) {
-                if (res == R.raw.tv_arrival && openingHandled) continue
+            for (res in listOf(R.raw.tv_arrival, R.raw.tv_turn, R.raw.tv_language, R.raw.tv_star, R.raw.tv_login, R.raw.tv_favorite)) {
                 val sample = sound.load(SakuraApplication.context, res, 1)
                 if (sample != 0) samples[res] = sample
             }

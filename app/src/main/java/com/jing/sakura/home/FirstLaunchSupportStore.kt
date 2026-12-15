@@ -12,20 +12,26 @@ internal class FirstLaunchSupportStore(context: Context) {
         val info = runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0) }
             .getOrNull() ?: return null
         return pendingSupportAudience(
-            dismissed = preferences.getBoolean(STAR_DISMISSED, false),
-            legacyNoticeSeen = preferences.getBoolean("seen", false),
+            dismissed = preferences.getBoolean(WELCOME_FINISHED, false),
+            legacyNoticeSeen = preferences.getBoolean("seen", false) || preferences.getBoolean("github_star_dismissed", false),
             firstInstallTime = info.firstInstallTime,
             lastUpdateTime = info.lastUpdateTime
         )
     }
 
+    val pendingLinks get() = preferences.getBoolean(LINKS_PENDING, false)
+
+    fun markLinksPending() {
+        preferences.edit().putBoolean(LINKS_PENDING, true).apply()
+    }
+
     fun markSeen() {
-        preferences.edit().putBoolean(STAR_DISMISSED, true).apply()
+        preferences.edit().putBoolean(WELCOME_FINISHED, true).remove(LINKS_PENDING).apply()
     }
 
     private companion object {
-        // The old welcome notice used "seen". The Star request is shown once across upgrades.
-        const val STAR_DISMISSED = "github_star_dismissed"
+        const val WELCOME_FINISHED = "welcome_v4_finished"
+        const val LINKS_PENDING = "welcome_v4_links"
     }
 }
 

@@ -56,12 +56,61 @@ internal class AuroraLight {
         canvas.drawPaint(color)
     }
 
+    // The luminous hem and the much longer wisps above it share a seam. Texture
+    // generation is paid only once. All movement below reuses a small vertex array.
+    private val curtain by lazy(LazyThreadSafetyMode.NONE) {
+        Bitmap.createBitmap(512, 128, Bitmap.Config.ARGB_8888).also { image ->
+            val canvas = Canvas(image)
+            val rays = Paint().apply {
+                shader = LinearGradient(0f, 0f, 0f, 128f,
+                    intArrayOf(0, 0x18ffffff, 0x55ffffff, 0xbaffffff.toInt(), 0x28ffffff, 0),
+                    floatArrayOf(0f, .23f, .58f, .73f, .84f, 1f), Shader.TileMode.CLAMP)
+            }
+            val rng = Random(104)
+            for (x in 0..511) {
+                rays.alpha = (112f + 34f * sin(x * .071f) + 14f * sin(x * .31f) + rng.nextInt(22)).toInt()
+                canvas.drawRect(x.toFloat(), 0f, x + 1f, 128f, rays)
+            }
+            rays.alpha = 255
+            rays.shader = LinearGradient(0f, 0f, 512f, 0f,
+                intArrayOf(0x0039f6ad, 0xff28eac4.toInt(), 0xff66dcff.toInt(), 0xff8685ff.toInt(),
+                    0xffec77dd.toInt(), 0x00ff6ba1), null, Shader.TileMode.CLAMP)
+            rays.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+            canvas.drawPaint(rays)
+        }
+    }
+
     fun draw(canvas: Canvas, width: Float, height: Float, phase: Float) {
-        for (pass in -1..1) {
-            val t = phase + pass - .27f
-            val fade = (1f - abs(t) / .83f).coerceIn(0f, 1f)
-            if (fade <= 0f) continue
-            drawMesh(canvas, width, height, t, 0f, fade * fade * (3 - 2 * fade))
+        val wave = phase * (2 * Math.PI).toFloat()
+        // Three waves per cycle. Adjacent waves overlap at the corners even when
+        // the moving dark trough between them passes through the centre.
+        val sweep = 3f * phase - .22f
+        val first = kotlin.math.floor(sweep).toInt()
+        for (pass in first - 1..first + 2) {
+            val travel = sweep - pass
+            val strength = ((1.08f - abs(travel)) * 1.48f).coerceIn(0f, 1f)
+            if (strength == 0f) continue
+            val turn = wave + pass * (2 * Math.PI / 3).toFloat()
+            for (layer in 0..1) {
+                paint.alpha = (strength * (if (layer == 0) 199 else 69)).toInt()
+                for (i in 0..COLUMNS) {
+                    val u = i.toFloat() / COLUMNS - .5f
+                    val x = .5f + 1.64f * u + travel * .22f + .035f * sin(7f * u - turn)
+                    val fold = sin(10f * u - 2f * turn)
+                    val ripple = sin(26f * u + 3f * turn + fold)
+                    val centre = .51f + travel * 1.06f - (x - .5f) * .81f +
+                        .076f * fold + .029f * ripple + layer * .014f * sin(47f * u - 4f * turn)
+                    val reach = .55f + .078f * sin(17f * u - 3f * turn) + .033f * ripple
+                    val tilt = .045f + .032f * sin(9f * u + 2f * turn)
+                    for (j in 0..ROWS) {
+                        val v = 2f * j / ROWS - (if (layer == 0) 1f else 1.38f)
+                        val index = (j * (COLUMNS + 1) + i) * 2
+                        vertices[index] = width * (x - v * tilt)
+                        vertices[index + 1] = height * (centre + v * reach * (if (layer == 0) 1f else .74f))
+                    }
+                }
+                canvas.drawBitmapMesh(if (layer == 0) texture else curtain, COLUMNS, ROWS, vertices, 0, null, 0, paint)
+            }
         }
     }
 
@@ -93,7 +142,7 @@ internal class AuroraLight {
     }
 
     private companion object {
-        const val COLUMNS = 48
+        const val COLUMNS = 72
         const val ROWS = 4
     }
 }

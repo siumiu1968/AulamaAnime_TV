@@ -51,3 +51,14 @@ internal fun timelineTimeBadge(
     val match = timelineTimePattern.find(value) ?: return "待定"
     return "${match.groupValues[1].padStart(2, '0')}:${match.groupValues[2]}"
 }
+
+internal fun posterStatus(value: String): String {
+    val raw = value.trim()
+    if (raw.isBlank()) return ""
+    val parts = raw.split('|', '｜', '·').map(String::trim).filter(String::isNotEmpty)
+    if (parts.any(completedTimelineTokens::contains)) return "已完結"
+    // Keep the actual air time readable even on narrow portrait cards.
+    val whenAiring = parts.firstOrNull { timelineTimePattern.containsMatchIn(it) }
+    if (whenAiring != null) return whenAiring
+    return if (raw.all(Char::isDigit)) "第${raw}集" else parts.joinToString(" · ")
+}

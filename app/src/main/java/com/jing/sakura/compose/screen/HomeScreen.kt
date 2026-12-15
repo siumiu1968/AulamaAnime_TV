@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -54,60 +56,33 @@ import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.Orientation
 
-private val ShelfAlignment = object : BringIntoViewSpec {
-    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
-        offset - (containerSize - size).coerceAtLeast(0f) * .45f
-}
+internal const val HomeLogoWidth = 128
+internal val HomeToolSize = 44.dp
+internal val HomeShelfHeight = 268.dp
 
 @Composable internal fun Shelves(
     rows: List<NamedValue<List<AnimeData>>>, modifier: Modifier,
     enter: FocusRequester, up: FocusRequester, focus: (AnimeData) -> Unit,
-    dimAfterDelay: Boolean = false, previewActive: Boolean = false, home: Boolean = false,
-    open: (AnimeData) -> Unit
+    previewActive: Boolean = false, home: Boolean = false, showFirst: Boolean = false, open: (AnimeData) -> Unit
 ) {
-    val list = rememberLazyListState()
     val density = LocalDensity.current
-    val horizontal = remember(density) {
-        val edge = with(density) { 8.dp.toPx() }
-        val inset = with(density) { 24.dp.toPx() }
+    val anchor = remember(density) {
+        val heading = with(density) { 26.dp.toPx() }
         object : BringIntoViewSpec {
-            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = when {
-                offset < edge -> offset - inset
-                offset + size > containerSize - edge -> offset + size - containerSize + inset
-                else -> 0f
-            }
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = offset - heading
         }
     }
-    CompositionLocalProvider(LocalBringIntoViewSpec provides ShelfAlignment) {
-        LazyColumn(modifier.focusRequester(enter).focusGroup(), state = list, contentPadding = PaddingValues(bottom = 36.dp)) {
+    val state = rememberLazyListState()
+    LaunchedEffect(showFirst) { if (showFirst && state.canScrollBackward) state.scrollToItem(0) }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides anchor) {
+        LazyColumn(modifier.focusRequester(enter).focusGroup(), state = state) {
             itemsIndexed(rows, key = { _, row -> row.name }) { index, row ->
-                var rowFocused by remember { mutableStateOf(false) }
-                var focusedCard by remember { mutableIntStateOf(-1) }
-                val header by animateFloatAsState(if (previewActive) .28f else 1f, tween(motion(260)), label="row-title")
-                // Leave space for the next heading, but keep its posters below the
-                // viewport even after focus scaling and fractional pixel rounding.
-                Column(Modifier.height(215.dp).onFocusChanged { rowFocused = it.hasFocus }.focusGroup()) {
-                    Heading(row.name, 18, Modifier.graphicsLayer { alpha = header }.padding(start = Margin, bottom = 2.dp))
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides horizontal) {
-                        LazyRow(Modifier.fillMaxWidth().focusGroup(), horizontalArrangement = Arrangement.spacedBy(13.dp),
-                            contentPadding = PaddingValues(horizontal = Margin, vertical = 8.dp)) {
-                            itemsIndexed(row.value, key = { i, a -> "$i:${a.id}" }) { i, anime ->
-                                val selected = rowFocused && focusedCard == i
-                                val target = if (home && !rowFocused) .48f else previewCardAlpha(
-                                    rowFocused, selected, dimAfterDelay, previewActive, home)
-                                val duration = when {
-                                    selected -> 85
-                                    previewActive -> 320
-                                    !rowFocused || !dimAfterDelay -> 360
-                                    else -> 620
-                                }
-                                val opacity by animateFloatAsState(target, tween(motion(duration)), label="poster-alpha")
-                                Poster(anime, Modifier.size(116.dp, 163.dp).graphicsLayer { alpha = opacity }
-                                    .focusProperties { if (index == 0) this.up = up },
-                                    onFocus = { focusedCard = i; focus(anime) }) { open(anime) }
-                            }
-                        }
-                    }
+                Column(Modifier.height(if (home) HomeShelfHeight else 237.dp)) {
+                    Heading(row.name, 18, Modifier.padding(start = Margin).height(26.dp)
+                        .graphicsLayer { alpha = if (previewActive) .38f else 1f })
+                    PosterRail(row.value, if (home) 149.dp else 127.dp, if (home) 212.dp else 180.dp,
+                        Modifier.focusProperties { if (index == 0) this.up = up },
+                        unfocused = if (home) .21f else .8f, preview = previewActive, focus = focus, open = open)
                 }
             }
         }
@@ -116,7 +91,7 @@ private val ShelfAlignment = object : BringIntoViewSpec {
 
 @Composable fun HomeScreen(
     viewModel: HomeViewModel, account: AulamaAccount?, isCheckingForUpdate: Boolean,
-    onCheckForUpdate: () -> Unit, onLogin: () -> Unit, onLogout: () -> Unit, overlaysAllowed: Boolean = true
+    onCheckForUpdate: () -> Unit, onLogin: () -> Unit, onLogout: () -> Unit, overlaysAllowed: Boolean = true, opening: Boolean = false, onReload: () -> Unit = viewModel::reload, onReady: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val state by viewModel.homePageData.collectAsState()
@@ -138,18 +113,8 @@ private val ShelfAlignment = object : BringIntoViewSpec {
         val count = minOf(7, maxOf(1,pool.size/2))
         (rec.take(3)+updates.take(2)+movies.take(2)+pool).distinctBy { it.id }.take(count)
     }
-    val rows = remember(pool,synced,featured,picks) {
-        val ids = featured.map { it.id }.toSet()
-        val filtered = rec.filterNot { it.id in ids }
-        val selection = filtered.ifEmpty { pool.filterNot { it.id in ids }.ifEmpty { pool } }
-        buildList {
-            add(NamedValue(picks, selection.take(40)))
-            addAll(synced)
-            if (updates.isNotEmpty()) add(NamedValue("今日更新", updates))
-            if (movies.isNotEmpty()) add(NamedValue("最新劇場版", movies))
-            addAll(catalog.filterNot { it.name.matches(Regex("[星期週周]{1,2}[一二三四五六日天]")) || it.name in listOf("為你推薦","為你推介","为你推荐") })
-        }.filter { it.value.isNotEmpty() }.distinctBy { it.name }.distinctBy { it.value.map(AnimeData::id) }
-            .map { it.copy(value = it.value.distinctBy(AnimeData::id)) }
+    val rows = remember(pool, synced, picks, rec, updates, movies, catalog) {
+        homeShelves(picks, rec, updates, movies, synced, catalog, pool)
     }
     val root = remember { FocusRequester() }
     val rail = remember { FocusRequester() }
@@ -170,69 +135,96 @@ private val ShelfAlignment = object : BringIntoViewSpec {
     }
     var featuredIndex by remember { mutableIntStateOf(0) }
     val position = featuredIndex.coerceIn(0,featured.lastIndex.coerceAtLeast(0))
-    fun rotate(delta: Int) {
-        val count = featured.size.coerceAtLeast(1)
-        featuredIndex = (position+delta+count)%count
+    var direction by remember { mutableIntStateOf(1) }
+    var manual by remember { mutableStateOf(false) }
+    fun rotate(delta: Int, byUser: Boolean = true) {
+        direction = delta
+        manual = byUser
+        featuredIndex = nextHeroIndex(position, delta, featured.size)
     }
-    val rotateOn = top && !settings && notice == null && overlaysAllowed && selected == null && featured.size > 1 && motion()>0
-    LaunchedEffect(position,rotateOn) {
-        if (rotateOn) { delay(20000L); rotate(1) }
+    val rotateOn = top && !settings && notice == null && overlaysAllowed && selected == null && featured.size > 1 && motion() > 0
+    LaunchedEffect(position, rotateOn, featured.size, manual) {
+        if (rotateOn) {
+            if (manual) delay(HERO_MANUAL_RESUME_DELAY_MS)
+            delay(HERO_ROTATION_INTERVAL_MS)
+            rotate(1, byUser = false)
+        }
     }
     val feature = featured.getOrNull(position)
     val target = selected ?: feature
     val item = hero ?: target
+    val ready = item != null || state is Resource.Error
+    LaunchedEffect(opening, ready) { if (opening && ready) onReady() }
     LaunchedEffect(top) { if (top) viewModel.refreshSyncedContent() }
     LaunchedEffect(target, top) {
         if (!top || target == null) return@LaunchedEffect
-        if (hero != null) delay(115)
+        if (hero != null && selected != null) delay(115)
         hero = target
         viewModel.loadHeroDescription(target)
     }
     val previews by TvPreviewPreferences.get(context).previewEnabled.collectAsState()
     val canPreview = previews && top && !settings && overlaysAllowed && notice == null && selected != null
-    var dimOthers by remember(selected, canPreview) { mutableStateOf(false) }
-    var showingVideo by remember { mutableStateOf(false) }
-    val active = showingVideo && canPreview && selected == item
-    LaunchedEffect(selected, canPreview) {
-        if (canPreview) {
-            delay(PREVIEW_DIM_DELAY_MS)
-            dimOthers = true
-        }
-    }
-    PreviewRequest(selected?.takeIf { canPreview }, { viewModel.prepareHeroPreview(it) }, viewModel::cancelHeroPreview,
-        PREVIEW_DIM_DELAY_MS + PREVIEW_START_AFTER_DIM_DELAY_MS)
-    val navOpacity by animateFloatAsState(if (active) .28f else 1f, tween(motion(320)), label = "navigation")
+    val armed = PreviewRequest(selected?.takeIf { canPreview }, { viewModel.prepareHeroPreview(it) }, viewModel::cancelHeroPreview)
     BackHandler(browsing && !settings) { selected = null; root.requestFocus() }
-    fun detail(anime: AnimeData) = DetailActivity.startActivity(context, anime)
+    val density = LocalDensity.current
+    var titleTop by remember { mutableFloatStateOf(-1f) }
+    fun detail(anime: AnimeData) = DetailActivity.startActivity(
+        context, anime.copy(description = resolveHeroDescription(anime.description, descriptions[homeDescriptionKey(anime)])),
+        titleTop = titleTop
+    )
     Box(Modifier.fillMaxSize().background(Ink)) {
-        if (item != null) {
+        var copyWidth by remember(item?.imageUrl) { mutableStateOf(362.dp) }
+        val reveal = if (item != null) CinematicArt(item.imageUrl, Modifier.fillMaxSize(),
+            preview.takeIf { canPreview && selected == item }, item.id, armed) { copyWidth = it } else null
+        if (item != null && reveal != null) {
+            val active by remember(reveal) { derivedStateOf { reveal.value > .02f } }
             val expanded = selected == null
             val expansion by animateFloatAsState(if (expanded) 1f else 0f,
                 tween(motion(235),easing=FastOutSlowInEasing), label="feature")
             val accent = artworkColor(item.imageUrl)
-            CinematicArt(item.imageUrl, Modifier.fillMaxSize(), preview.takeIf { canPreview && selected == item }, item.id) {
-                showingVideo = it
-            }
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f-expansion }.background(
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - expansion) * (1f - reveal.value) }.background(
                 Brush.verticalGradient(.44f to Color.Transparent,.59f to Ink.copy(.55f), .79f to Ink)))
-            val info = resolveHeroDescription(item.description, descriptions[homeDescriptionKey(item)])
-            val meta = remember(item) { buildHeroMetadata(item.year,item.currentEpisode,item.tags) }
-            Column(Modifier.padding(start=Margin,top=75.dp).width(397.dp)
-                .graphicsLayer { translationY = (expansion*40f-16f)*1.dp.toPx() }) {
-                Row(Modifier.height(25.dp).graphicsLayer { alpha = expansion },verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(21.dp,3.dp).background(accent,RoundedCornerShape(50)))
-                    Spacer(Modifier.width(9.dp))
-                    Caption(words("精選推介","精選推介","精选推荐"),color=accent,size=15)
+            val slide = motion(if (TvOptions.constrained) 180 else 280)
+            val exit = motion(165)
+            Column(Modifier.padding(start = Margin, top = 75.dp).width(516.dp)
+                .graphicsLayer { translationY = (expansion * 40f - 16f) * 1.dp.toPx() }) {
+                AnimatedContent(
+                    targetState = item, contentKey = { it.sourceId to it.id },
+                    transitionSpec = {
+                        val sign = if (expanded) direction else 1
+                        (slideInHorizontally(tween(slide, easing = FastOutSlowInEasing)) { sign * it / 12 } +
+                            fadeIn(tween(slide))).togetherWith(
+                            slideOutHorizontally(tween(slide, easing = FastOutSlowInEasing)) { -sign * it / 16 } +
+                                fadeOut(tween(exit)))
+                    }, label = "featured title"
+                ) { shown ->
+                    val tint = if (shown == item) accent else artworkColor(shown.imageUrl)
+                    val info = resolveHeroDescription(shown.description, descriptions[homeDescriptionKey(shown)])
+                    val meta = remember(shown) { buildHeroMetadata(shown.year, shown.currentEpisode, shown.tags) }
+                    val span = remember(shown.imageUrl) { mutableStateOf(copyWidth) }
+                    if (shown.imageUrl == item.imageUrl) SideEffect { span.value = copyWidth }
+                    Column(Modifier.width(516.dp)) {
+                        Row(Modifier.height(25.dp).graphicsLayer { alpha = expansion }, verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(21.dp, 3.dp).background(tint, RoundedCornerShape(50)))
+                            Spacer(Modifier.width(9.dp))
+                            Caption(words("精選推介", cn = "精选推荐"), color = tint, size = 15)
+                        }
+                        Spacer(Modifier.height(9.dp))
+                        Box(Modifier.width(span.value).height(44.dp), contentAlignment = Alignment.CenterStart) {
+                            ArtworkTitle(shown.title, span.value, tint, Modifier.onGloballyPositioned {
+                                if (shown == item) titleTop = it.boundsInWindow().top / density.density
+                            }, large = if (expanded) 35 else 31, moving = !opening && shown == item)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(Modifier.height(23.dp), horizontalArrangement = Arrangement.spacedBy(17.dp)) {
+                            meta.forEachIndexed { i, value -> Caption(value, color = if (i == 0) tint else Color.White) }
+                            if (shown.rating.isNotBlank()) Caption("★  " + shown.rating, color = Color(0xfff6cb65))
+                        }
+                        Spacer(Modifier.height(11.dp))
+                        Caption(info.ifBlank { shown.tags }.replace('\n',' '), Modifier.height(68.dp).width(span.value)
+                            .graphicsLayer { alpha = 1f - reveal.value }, 3, 15)
+                    }
                 }
-                Spacer(Modifier.height(9.dp))
-                Heading(item.title, if (item.title.length>14) 30 else 35,Modifier.fillMaxWidth(),true,accent)
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.height(23.dp),horizontalArrangement = Arrangement.spacedBy(17.dp)) {
-                    meta.forEachIndexed { i, value -> Caption(value,color=if(i==0) accent else Color.White) }
-                    if (item.rating.isNotBlank()) Caption("★  "+item.rating,color=Color(0xfff6cb65))
-                }
-                Spacer(Modifier.height(11.dp))
-                Caption(info.ifBlank { item.tags }.replace('\n',' '), Modifier.height(68.dp).fillMaxWidth(),3,15)
                 Spacer(Modifier.height(18.dp))
                 Row(Modifier.graphicsLayer { alpha = expansion },verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -261,13 +253,13 @@ private val ShelfAlignment = object : BringIntoViewSpec {
                     FeatureDots(featured.size, position, accent)
                 }
             }
-            Shelves(rows, Modifier.fillMaxWidth().padding(top=294.dp).height(246.dp)
-                .graphicsLayer { translationY=expansion*106.dp.toPx() }, rail,heroButton,
-                { selected=it; browsing=true }, dimOthers, active, home = true, open = ::detail)
-        } else ProgressScreen(state is Resource.Error) { viewModel.loadData() }
-        if (item != null) Row(Modifier.fillMaxWidth().graphicsLayer { alpha = navOpacity }.padding(horizontal = Margin).height(68.dp),
+            Shelves(rows, Modifier.fillMaxWidth().padding(top = 540.dp - HomeShelfHeight).height(HomeShelfHeight)
+                .graphicsLayer { translationY=expansion*128.dp.toPx() }, rail,heroButton,
+                { selected=it; browsing=true }, active, home = true, showFirst = expanded, open = ::detail)
+        } else if (!opening) ProgressScreen(state is Resource.Error) { viewModel.loadData() }
+        if (item != null) Row(Modifier.fillMaxWidth().graphicsLayer { alpha = 1f - .72f * (reveal?.value ?: 0f) }.padding(horizontal = Margin).height(68.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Logo(102)
+            if (opening) Spacer(Modifier.width(HomeLogoWidth.dp)) else Logo(HomeLogoWidth)
             Spacer(Modifier.width(19.dp))
             val navigation = Modifier.focusProperties { down = heroButton }
             NavDestination(words("首頁"), Icons.Rounded.Home, navigation.focusRequester(root),
@@ -281,16 +273,23 @@ private val ShelfAlignment = object : BringIntoViewSpec {
             NavDestination(words("時間表"), Icons.Rounded.CalendarMonth, navigation) {
                 UpdateTimelineActivity.startActivity(context, viewModel.currentSourceId)
             }
-            NavDestination(words("我的片庫","我嘅片庫"), Icons.Rounded.VideoLibrary, navigation) {
+            NavDestination(words("紀錄", cn = "记录"), Icons.Rounded.History, navigation) {
                 HistoryActivity.startActivity(context)
+            }
+            NavDestination(words("收藏"), Icons.Rounded.Bookmark, navigation) {
+                HistoryActivity.startActivity(context, favoritesOnly = true)
             }
             Spacer(Modifier.weight(1f))
             val toolsOpacity by animateFloatAsState(if (settings) 0f else 1f, tween(motion(155)), label = "avatar")
+            val searchButton = remember { CardOrigin() }
+            val animateSearch = motion() > 0
             HomeTools(account, navigation.graphicsLayer { alpha = toolsOpacity },
-                onSearch = { SearchActivity.startActivity(context, viewModel.currentSourceId) },
+                searchOrigin = searchButton,
+                onSearch = { SearchActivity.startActivity(context, viewModel.currentSourceId,
+                    searchButton.bounds.takeIf { animateSearch }) },
                 onSettings = { settings = true })
         }
-        if (item != null) TakeFocus(heroButton)
+        if (item != null && !opening) TakeFocus(heroButton)
     }
     if (top && overlaysAllowed && !settings) notice?.let { n ->
         val focus = remember { FocusRequester() }
@@ -315,23 +314,23 @@ private val ShelfAlignment = object : BringIntoViewSpec {
         val sources = viewModel.getAllSources()
         val index = sources.indexOfFirst { it.sourceId == viewModel.currentSourceId }.coerceAtLeast(0)
         Preferences(account, isCheckingForUpdate, onCheckForUpdate, { settings = false }, onLogin, onLogout,
-            refresh = { viewModel.loadData() },
+            refresh = { selected = null; hero = null; featuredIndex = 0; browsing = false; onReload() },
             source = if (sources.size > 1) sources[index].name else null,
             nextSource = { viewModel.changeSource(sources[(index + 1) % sources.size].sourceId) })
     }
 }
 
 @Composable internal fun HomeTools(
-    account: AulamaAccount?, modifier: Modifier = Modifier, onSearch: () -> Unit, onSettings: () -> Unit
+    account: AulamaAccount?, modifier: Modifier = Modifier, searchOrigin: CardOrigin? = null, onSearch: () -> Unit, onSettings: () -> Unit
 ) {
-    HomeTool(words("搜尋"), modifier, onSearch) { tint ->
-        Icon(Icons.Rounded.Search, null, Modifier.size(22.dp), tint = tint)
+    HomeTool(words("搜尋"), modifier.onGloballyPositioned { searchOrigin?.bounds = it.boundsInWindow() }, onSearch) { tint ->
+        Icon(Icons.Rounded.Search, null, Modifier.size(25.dp), tint = tint)
     }
     HomeTool(words("設定"), modifier, onSettings) { tint ->
         if (account == null) {
-            Icon(Icons.Rounded.Person, null, Modifier.size(22.dp), tint = tint)
+            Icon(Icons.Rounded.Person, null, Modifier.size(25.dp), tint = tint)
         } else {
-            AulamaAccountAvatar(account, Modifier.size(32.dp).clearAndSetSemantics {})
+            AulamaAccountAvatar(account, Modifier.size(if (account.avatarTier != null) 42.dp else 39.dp).clearAndSetSemantics {})
         }
     }
 }
@@ -341,7 +340,7 @@ private val ShelfAlignment = object : BringIntoViewSpec {
 ) {
     var focused by remember { mutableStateOf(false) }
     val amount by animateFloatAsState(if (focused) 1f else 0f, tween(motion(130)), label = "tool focus")
-    Box(modifier.size(38.dp)
+    Box(modifier.size(HomeToolSize)
         .onFocusChanged { focused = it.isFocused }
         .graphicsLayer { scaleX = 1f + .08f * amount; scaleY = scaleX }
         .clip(CircleShape)
@@ -369,8 +368,8 @@ private val ShelfAlignment = object : BringIntoViewSpec {
         if (it.isFocused) onFocus()
     }.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = amount))
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = open)
-        .height(38.dp).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, localizedText(name), Modifier.size(20.dp).graphicsLayer {
+        .height(45.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, localizedText(name), Modifier.size(26.dp).graphicsLayer {
             scaleX = 1f + amount * .08f
             scaleY = scaleX
         }, tint = tint)
@@ -382,7 +381,7 @@ private val ShelfAlignment = object : BringIntoViewSpec {
                 fadeOut(tween(duration / 2))
         ) {
             Text(localizedText(name), Modifier.clearAndSetSemantics {}.padding(start = 7.dp, end = 2.dp),
-                color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
+                color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
         }
     }
 }
@@ -390,43 +389,26 @@ private val ShelfAlignment = object : BringIntoViewSpec {
 /** Only the indicator redraws while moving. The row and the detail button stay still. */
 @Composable private fun FeatureDots(count: Int, index: Int, tint: Color) {
     if (count < 2) return
-    val duration = motion(if (TvOptions.constrained) 155 else 285)
-    val cursor = remember(count) { Animatable(index.toFloat()) }
+    val duration = motion(if (TvOptions.constrained) 150 else 235)
     val color = animateColorAsState(tint, tween(duration), label = "feature color")
-    LaunchedEffect(count, index, duration) {
-        val delta = index - cursor.value
-        val target = when {
-            delta > count * .5f -> index - count
-            delta < -count * .5f -> index + count
-            else -> index
+    val weights = List(count) { n ->
+        key(n) {
+            animateFloatAsState(if (n == index) 1f else 0f, tween(duration, easing = FastOutSlowInEasing),
+                label = "dot")
         }
-        cursor.animateTo(target.toFloat(), tween(duration, easing = FastOutSlowInEasing))
-        cursor.snapTo(index.toFloat())
     }
-    Canvas(Modifier.size((count * 17 + 3).dp, 8.dp).clipToBounds()) {
-        val step = 17.dp.toPx()
-        val radius = 3.dp.toPx()
-        val start = 10.dp.toPx()
-        val pos = cursor.value
-        repeat(count) { n ->
-            drawCircle(Fog.copy(.42f), radius, androidx.compose.ui.geometry.Offset(start + n*step, center.y))
-        }
-        val stretch = kotlin.math.abs(kotlin.math.sin(pos * Math.PI)).toFloat()
-        val half = (10f + 3.5f * stretch).dp.toPx()
-        for (offset in -1..1) {
-            // Draw a second end only while travelling across the wrap boundary.
-            if (offset != 0 && pos in 0f..(count - 1).toFloat()) continue
-            val beyond = when {
-                pos < 0f -> pos
-                pos > count - 1 -> pos - count + 1
-                else -> 0f
-            }
-            val x = start + (pos + offset * count) * step +
-                (beyond + offset) * (2f * start - step)
-            if (x + half <= 0f || x - half >= size.width) continue
-            drawLine(color.value, androidx.compose.ui.geometry.Offset(x - half + radius, center.y),
-                androidx.compose.ui.geometry.Offset(x + half - radius, center.y),
-                strokeWidth = radius * 2f, cap = StrokeCap.Round)
+    Canvas(Modifier.size((count * 17 + 8).dp, 10.dp)) {
+        // Give the active capsule its own width, keeping the gap identical on both sides.
+        var x = 1.dp.toPx()
+        weights.forEach { weight ->
+            val phase = weight.value
+            val r = (2.7f + .55f * phase).dp.toPx()
+            val width = (6f + 15f * phase).dp.toPx()
+            drawLine(lerp(Fog.copy(.45f), color.value, phase),
+                androidx.compose.ui.geometry.Offset(x + r, center.y),
+                androidx.compose.ui.geometry.Offset(x + width - r, center.y),
+                r * 2f, StrokeCap.Round)
+            x += width + 11.dp.toPx()
         }
     }
 }

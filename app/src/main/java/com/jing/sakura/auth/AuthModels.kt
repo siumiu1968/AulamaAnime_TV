@@ -10,8 +10,27 @@ data class AulamaAccount(
     val name: String,
     val role: String,
     val email: String = "",
-    val photoUrl: String = ""
-)
+    val photoUrl: String = "",
+    val plan: String? = null
+) {
+    // Older encrypted sessions only contain a role. This is a display hint, never an entitlement.
+    val avatarTier: AvatarTier?
+        get() {
+            val roleId = role.trim().lowercase()
+            if (roleId == "super_admin") return AvatarTier.SUPER_ADMIN
+            val tier = plan?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: roleId
+            return when (tier) {
+                "pro_x1", "pro", "premium" -> AvatarTier.PRO
+                "pro_x2" -> AvatarTier.PRO_X2
+                "pro_x5" -> AvatarTier.PRO_X5
+                "max", "admin", "管理員" -> AvatarTier.MAX
+                "super_admin" -> AvatarTier.SUPER_ADMIN
+                else -> null
+            }
+        }
+}
+
+enum class AvatarTier { PRO, PRO_X2, PRO_X5, MAX, SUPER_ADMIN }
 
 data class TvHomePayload(
     val recommendations: List<com.jing.sakura.data.AnimeData> = emptyList(),
@@ -42,7 +61,10 @@ data class TvHistoryItem(
     val updatedAtEpochMs: Long = 0L,
     val viewedEpisodeIndexes: Set<Int> = emptySet(),
     val episodeProgress: Map<Int, Float> = emptyMap()
-)
+) {
+    // Web sourceTypeId is a catalogue category (e.g. 20), not an Android playback provider.
+    val playbackSourceId: String get() = anime.sourceId
+}
 
 data class TvAnimeDetailPayload(
     val catalogItem: com.jing.sakura.data.AnimeData? = null,
@@ -186,6 +208,13 @@ data class DeviceCode(
     val expiresAtEpochMs: Long,
     val intervalSeconds: Long
 ) {
+    // The web app reads the code from the route after #device-approve.
+    val approvalUrl: String get() {
+        val route = verificationUri.substringAfter('#')
+        val separator = if ('?' in route) '&' else '?'
+        return verificationUri + separator + "code=" + java.net.URLEncoder.encode(userCode, "UTF-8")
+    }
+
     fun remainingSeconds(nowEpochMs: Long = System.currentTimeMillis()): Long =
         ceil((expiresAtEpochMs - nowEpochMs).coerceAtLeast(0L) / 1000.0).toLong()
 

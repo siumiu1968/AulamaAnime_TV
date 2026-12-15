@@ -1,5 +1,7 @@
 package com.jing.sakura.http
 
+import com.jing.sakura.compose.common.guestPosterUrl
+import com.jing.sakura.compose.common.posterDownloadUrl
 import java.net.URLEncoder
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -16,6 +18,17 @@ class PosterUrlPolicyTest {
         val encoded = URLEncoder.encode("https://img2.cycimg.me$coverPath", "UTF-8")
         assertEquals(canonical, canonicalPosterImageUrl("https://gimg2.baidu.com/gimg/app=2001&src=$encoded"))
         assertEquals(canonical, canonicalPosterImageUrl("https://gimg1.baidu.com/gimg/app=2001&src=//img1.cycapp.org$coverPath"))
+    }
+
+    @Test fun olderGuestDevicesCanUseTheImageServiceForReviewedCoverPathsOnly() {
+        val raw = "https://img2.cycimg.me$coverPath"
+        assertEquals(posterDownloadUrl(canonical, 720), guestPosterUrl(raw, 720, 21))
+        assertEquals(posterDownloadUrl(canonical, 420), guestPosterUrl(raw, 420, 25))
+        assertEquals(canonical, guestPosterUrl(raw, 420, 26))
+        assertEquals(canonical, guestPosterUrl(raw, 420, 36))
+        for (url in listOf("http://lain.bgm.tv$coverPath", "https://example.com$coverPath", "file:///local.jpg")) {
+            assertEquals(url, guestPosterUrl(url, 420, 21))
+        }
     }
 
     @Test fun guestCoverNeverGuessesAnotherPathOrRewritesUnreviewedOrigins() {

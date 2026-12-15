@@ -42,17 +42,17 @@ class UpdateDebugActivity : ComponentActivity() {
                         update = update,
                         downloadState = updateManager.downloadState.collectAsState().value,
                         onDownload = { runCatching { updateManager.download(update) } },
-                        onLater = { finish() }
+                        onLater = { updateManager.defer(); finish() }
                     )
                 }
             }
         }
-        updateManager.resumePendingDownload()
+        updateManager.resumePendingDownload(update)
     }
 
     override fun onResume() {
         super.onResume()
-        if (::updateManager.isInitialized) updateManager.resumePendingDownload()
+        if (::updateManager.isInitialized) updateManager.onReturnToApp()
     }
 
     override fun onDestroy() {

@@ -1,0 +1,75 @@
+package com.jing.sakura.compose.screen
+
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import com.jing.sakura.data.AnimeData
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(ExperimentalTestApi::class)
+class AnchoredRailTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun quickDirectionChangesKeepFocusFixedAndOpenLatestSelection() {
+        var opened = -1
+        compose.setContent {
+            val entry = remember { FocusRequester() }
+            AnchoredRail(35, 0, 98.dp, 42.dp, 12.dp, Modifier.focusRequester(entry), false,
+                { "episode $it" }, { Color.Cyan }, {}, { opened = it }) { i, _, _, _, modifier ->
+                Text("item $i", modifier)
+            }
+            TakeFocus(entry)
+        }
+        compose.onNodeWithContentDescription("episode 0").assertIsFocused().performKeyInput {
+            repeat(20) { pressKey(Key.DirectionRight) }
+            repeat(7) { pressKey(Key.DirectionLeft) }
+            pressKey(Key.DirectionCenter)
+        }
+        compose.mainClock.advanceTimeBy(1200)
+        compose.onNodeWithContentDescription("episode 13").assertIsFocused()
+        compose.onNodeWithText("item 13", useUnmergedTree = true).assertLeftPositionInRootIsEqualTo(Margin)
+        compose.runOnIdle { assertEquals(13, opened) }
+    }
+
+    @Test fun refreshKeepsTheSameShowFocusedAndFindsANewSelectionAfterRemoval() {
+        fun items(names: String) = names.map { AnimeData(it.toString(), "", it.toString(), sourceId = "test") }
+        val source = mutableStateOf(items("ABCDEFGH"))
+        var highlighted = ""
+        var opened = ""
+        compose.setContent {
+            val entry = remember { FocusRequester() }
+            PosterRail(source.value, 98.dp, 152.dp, Modifier.focusRequester(entry),
+                focus = { highlighted = it.id }, open = { opened = it.id })
+            TakeFocus(entry)
+        }
+        compose.onNodeWithContentDescription("A").assertIsFocused().performKeyInput {
+            repeat(2) { pressKey(Key.DirectionRight) }
+        }
+        compose.runOnIdle {
+            assertEquals("C", highlighted)
+            source.value = items("CDBEFAGH")
+        }
+        compose.mainClock.advanceTimeBy(700)
+        compose.onNodeWithContentDescription("C").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle {
+            assertEquals("C", opened)
+            source.value = items("ZB")
+        }
+        compose.mainClock.advanceTimeBy(700)
+        compose.onNodeWithContentDescription("Z").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle {
+            assertEquals("Z", highlighted)
+            assertEquals(highlighted, opened)
+        }
+    }
+}

@@ -5,8 +5,8 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jing.sakura.SakuraApplication
-import androidx.paging.*
 import com.jing.sakura.auth.AulamaAuthRepository
+import com.jing.sakura.auth.LibraryPage
 import com.jing.sakura.auth.GuestLibraryStore
 import com.jing.sakura.auth.TvLibraryPayload
 import com.jing.sakura.auth.applyFavoriteNewEpisodeBadges
@@ -14,11 +14,14 @@ import com.jing.sakura.auth.toAnimeData
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.home.HomeSynopsisCache
+import com.jing.sakura.home.HeroPreviewState
+import com.jing.sakura.home.previewEpisode
+import com.jing.sakura.home.previewSpec
+import com.jing.sakura.home.preparePreviewWithRetry
 import com.jing.sakura.home.resolveHeroDescription
 import com.jing.sakura.repo.WebPageRepository
 import com.jing.sakura.repo.CycaniSource
 import com.jing.sakura.player.NavigateToPlayerArg
-import com.jing.sakura.player.PlaybackCompletionPolicy
 import com.jing.sakura.room.VideoHistoryDao
 import com.jing.sakura.room.VideoHistoryEntity
 import kotlinx.coroutines.CancellationException
@@ -84,19 +87,10 @@ class HistoryViewModel(
         )
     )
 
-    @OptIn(ExperimentalPagingApi::class)
-    val pager = Pager(
-        config = PagingConfig(pageSize = 20),
-        remoteMediator = HistoryRemoteMediator()
-    ) {
-        videoHistoryDao.queryHistory()
-    }.flow
+    private val _records = MutableStateFlow<List<VideoHistoryEntity>>(emptyList())
+    val records: StateFlow<List<VideoHistoryEntity>> = _records
 
-    init {
-        refreshLibrary()
-    }
-
-    fun refreshLibrary() {
+    fun refreshLibrary(favoritesOnly: Boolean) {
         val job = synchronized(refreshLock) {
             if (refreshJob != null) return
             val generation = refreshGeneration.incrementAndGet()
@@ -110,21 +104,28 @@ class HistoryViewModel(
                     publishRefreshState(generation) { _guestMode.value = isGuest }
                     val payload = coroutineScope {
                         val libraryRequest = async {
-                            if (isGuest) guestLibraryPayload() else authRepository.fetchTvLibrary()
+                            if (isGuest) guestLibraryPayload()
+                            else authRepository.fetchTvLibrary(if (favoritesOnly) LibraryPage.Favorites else LibraryPage.History)
                         }
                         val scheduleRequest = async {
-                            runCatching { authRepository.fetchPublicSchedule() }.getOrNull()
+                            if (favoritesOnly) kotlinx.coroutines.withTimeoutOrNull(2_500) {
+                                try { authRepository.fetchPublicSchedule() }
+                                catch (cancel: CancellationException) { throw cancel }
+                                catch (_: Exception) { null }
+                            } else null
                         }
                         val localHistoryRequest = async {
                             videoHistoryDao.queryAllHistoryRecords()
                         }
+                        val localHistory = localHistoryRequest.await()
+                        publishRefreshState(generation) { _records.value = localHistory }
                         val library = libraryRequest.await()
                         library.copy(
                             favorites = applyFavoriteNewEpisodeBadges(
                                 favorites = library.favorites,
                                 schedule = scheduleRequest.await(),
                                 remoteHistory = library.historyItems,
-                                localHistory = localHistoryRequest.await()
+                                localHistory = localHistory
                             )
                         )
                     }
@@ -163,24 +164,57 @@ class HistoryViewModel(
         }
     }
 
+    private var previewJob: Job? = null
+    private var previewGeneration = 0L
+    private val _preview = MutableStateFlow<HeroPreviewState>(HeroPreviewState.Idle)
+    val preview: StateFlow<HeroPreviewState> = _preview
+
+    fun cancelPreview() {
+        previewJob?.cancel()
+        previewJob = null
+        _preview.value = HeroPreviewState.Idle
+    }
+
+    private suspend fun playbackDetails(anime: AnimeData): AnimeDetailPageData {
+        val key = libraryKey(anime.id, anime.sourceId)
+        // Share the detail request already running for the focused poster.
+        synchronized(detailRequestLock) { focusedDetailJob?.takeIf { focusedDetailKey == key } }?.join()
+        return synchronized(detailCache) { detailCache[key] }
+            ?: repository.fetchDetailPage(anime.id, anime.sourceId).also { synchronized(detailCache) { detailCache[key] = it } }
+    }
+
+    private fun selection(detail: AnimeDetailPageData, record: VideoHistoryEntity?) =
+        previewEpisode(detail, record?.let { library.value.historyItems.matchingRecord(it) }?.toPreviewHistory(), record)
+
+    fun preparePreview(anime: AnimeData, record: VideoHistoryEntity?) {
+        cancelPreview()
+        val key = libraryKey(anime.id, anime.sourceId)
+        val generation = ++previewGeneration
+        _preview.value = HeroPreviewState.Loading(key)
+        previewJob = viewModelScope.launch {
+            try {
+                val spec = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    preparePreviewWithRetry {
+                        val detail = playbackDetails(anime)
+                        val pick = selection(detail, record) ?: error("未有可預覽集數")
+                        repository.previewSpec(anime, detail, pick, key, generation)
+                    }
+                }
+                _preview.value = HeroPreviewState.Ready(spec)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                _preview.value = HeroPreviewState.Error(key, "暫時無法預覽")
+            }
+        }
+    }
+
     suspend fun resume(anime: AnimeData, record: VideoHistoryEntity): NavigateToPlayerArg? =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
-            val detail = synchronized(detailCache) { detailCache[libraryKey(anime.id, anime.sourceId)] }
-                ?: repository.fetchDetailPage(anime.id, anime.sourceId)
-            val lists = detail.playLists
-            val line = lists.indexOfFirst { line -> line.episodeList.any { it.episodeId == record.episodeId } }
-                .takeIf { it >= 0 } ?: detail.defaultPlayListIndex
-            val episodes = lists.getOrNull(line)?.episodeList ?: return@withContext null
-            val current = episodes.indexOfFirst { it.episodeId == record.episodeId }.takeIf { it >= 0 }
-                ?: episodes.indexOfFirst { it.episode == record.lastEpisodeName && it.episode.isNotBlank() }
-                    .takeIf { it >= 0 }
-                ?: record.episodeId.removePrefix("cloud:").toIntOrNull()
-                    ?.takeIf { record.episodeId.startsWith("cloud:") && it in episodes.indices }
-                ?: return@withContext null
-            val position = PlaybackCompletionPolicy.resumePosition(record.lastPlayTime, record.videoDuration)
-            val next = position == 0L && record.lastPlayTime > 0 && current < episodes.lastIndex
+            val detail = playbackDetails(anime)
+            val pick = selection(detail, record) ?: return@withContext null
             NavigateToPlayerArg(detail.animeName, detail.animeId, detail.imageUrl,
-                if (next) current + 1 else current, episodes, anime.sourceId, position, lists, line)
+                pick.playIndex, pick.playlist, anime.sourceId, pick.startPositionMs, detail.playLists, pick.playlistIndex)
         }
 
     fun loadAnimeDetail(anime: AnimeData) {
@@ -322,6 +356,7 @@ class HistoryViewModel(
     }
 
     private fun loadGuestLibrary() {
+        _records.value = videoHistoryDao.queryAllHistoryRecords()
         _library.value = guestLibraryPayload()
     }
 
@@ -334,18 +369,6 @@ class HistoryViewModel(
         )
     }
 
-    @OptIn(ExperimentalPagingApi::class)
-    private class HistoryRemoteMediator() :
-        RemoteMediator<Int, VideoHistoryEntity>() {
-
-        override suspend fun load(
-            loadType: LoadType,
-            state: PagingState<Int, VideoHistoryEntity>
-        ): MediatorResult {
-            return MediatorResult.Success(true)
-        }
-    }
-
     private companion object {
         const val GUEST_HISTORY_LIMIT = 50
         const val DETAIL_CACHE_LIMIT = 24
@@ -355,7 +378,7 @@ class HistoryViewModel(
 
 private fun libraryKey(animeId: String, sourceId: String): String = "$sourceId:$animeId"
 
-private fun VideoHistoryEntity.toGuestAnimeData(): AnimeData = AnimeData(
+internal fun VideoHistoryEntity.toGuestAnimeData(): AnimeData = AnimeData(
     id = animeId,
     url = "",
     title = animeName,

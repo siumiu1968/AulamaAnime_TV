@@ -44,6 +44,9 @@ interface VideoHistoryDao {
     )
     fun queryRecentHistory(limit: Int): List<VideoHistoryEntity>
 
+    @Query("select * from video_history where animeId in (:id, :prefixed) and sourceId = :source order by updateTime desc limit 1")
+    fun queryLatestForPreview(id: String, prefixed: String, source: String): VideoHistoryEntity?
+
     @Query("select * from video_history where animeId = :animeId and sourceId = :sourceId order by updateTime desc limit 1")
     fun queryLastHistoryOfAnimeId(animeId: String, sourceId: String): VideoHistoryEntity?
 

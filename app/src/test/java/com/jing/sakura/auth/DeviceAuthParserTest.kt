@@ -5,6 +5,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeviceAuthParserTest {
+    @Test fun pairingCodeBelongsToTheWebRouteAndNotTheOuterQuery() {
+        val code = DeviceCode("device", "ABCD-EFGH", "https://aulama.org/anime/#device-approve", 1000, 1)
+        assertEquals("https://aulama.org/anime/#device-approve?code=ABCD-EFGH", code.approvalUrl)
+        assertEquals("https://aulama.org/anime/#device-approve?locale=zh&code=ABCD-EFGH",
+            code.copy(verificationUri = code.verificationUri + "?locale=zh").approvalUrl)
+        assertEquals("https://aulama.org/device?code=ABCD-EFGH",
+            code.copy(verificationUri = "https://aulama.org/device").approvalUrl)
+    }
+
+    @Test
+    fun avatarTierUsesLivePlanWithoutChangingAccountPrivileges() {
+        fun parse(fields: String) = DeviceAuthParser.parseAccountPayload("""{"account":{$fields}}""")
+        assertEquals(null, parse(""""role":"free"""").avatarTier)
+        assertEquals(null, parse(""""role":"premium","plan":"free"""").avatarTier)
+        assertEquals(null, parse(""""role":"user","plan":"unknown"""").avatarTier)
+        assertEquals(AvatarTier.PRO, parse(""""role":"premium"""").avatarTier)
+        assertEquals(AvatarTier.PRO_X2, parse(""""policy":{"plan":"pro_x2"}""").avatarTier)
+        assertEquals(AvatarTier.PRO_X5, parse(""""role":"premium","plan":"pro_x5"""").avatarTier)
+        assertEquals(AvatarTier.MAX, parse(""""role":"admin"""").avatarTier)
+        assertEquals(AvatarTier.SUPER_ADMIN, parse(""""role":"super_admin","plan":"max"""").avatarTier)
+        val legacy = parse(""""role":"member","is_super_admin":true""")
+        assertEquals(AvatarTier.SUPER_ADMIN, legacy.avatarTier)
+        assertEquals("member", legacy.role)
+    }
+
     @Test
     fun deviceCodeExpiresAtBackendDeadline() {
         val result = DeviceAuthParser.parseDeviceCode(

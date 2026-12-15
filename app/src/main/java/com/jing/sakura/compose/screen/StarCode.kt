@@ -48,15 +48,15 @@ internal fun StarCode() {
 
 // Never cache or log single-use pairing data. Leave the centre of the login QR intact.
 @Composable
-internal fun PairingCode(url: String) {
+internal fun ScanCode(url: String, size: Int = 284, description: String = "QR Code") {
     val code by produceState<Bitmap?>(null, url) {
         value = null
         value = withContext(Dispatchers.Default) { runCatching { qrBitmap(url, false) }.getOrNull() }
     }
-    Box(Modifier.size(284.dp).clip(RoundedCornerShape(23.dp)), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size.dp).clip(RoundedCornerShape(23.dp)), contentAlignment = Alignment.Center) {
         if (code == null) LoadingLight(Modifier.size(108.dp, 46.dp))
         AnimatedVisibility(code != null, enter = fadeIn(tween(motion(230)))) {
-            code?.let { Image(it.asImageBitmap(), "QR Code", Modifier.size(284.dp)) }
+            code?.let { Image(it.asImageBitmap(), description, Modifier.size(size.dp)) }
         }
     }
 }

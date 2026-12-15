@@ -94,7 +94,7 @@ import com.jing.sakura.search.*
     Row(Modifier.fillMaxSize().background(Ink).padding(horizontal = Margin, vertical = 40.dp),
         horizontalArrangement = Arrangement.spacedBy(56.dp)) {
         Column(Modifier.weight(1f)) {
-            Heading(words("搜尋","搵動漫"),32)
+            PageTitle(words("搜尋","搵動漫"),32)
             Spacer(Modifier.height(22.dp))
             OutlinedTextField(query, { query = it.take(120) }, Modifier.fillMaxWidth().focusRequester(input)
                 .focusProperties { down = search }, singleLine = true, shape = RoundedCornerShape(50),

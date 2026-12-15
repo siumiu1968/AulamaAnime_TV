@@ -2,6 +2,13 @@ package com.jing.sakura.compose.screen
 
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.flow.first
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -15,12 +22,20 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -76,21 +91,53 @@ internal fun SetupSoundtrack(enabled: Boolean, active: Boolean) {
 }
 
 @Composable
-internal fun FirstLaunchSetup(audience: SupportAudience, onExit: () -> Unit, onDismiss: () -> Unit) {
+internal fun FirstLaunchSetup(
+    audience: SupportAudience, enteredApp: Boolean, pendingLinks: Boolean,
+    onShowLinks: () -> Unit, onExit: () -> Unit, onDismiss: () -> Unit
+) {
     val languages = TvLanguagePreferences.get(LocalContext.current)
-    var choosing by remember(audience) {
-        mutableStateOf(audience == SupportAudience.NewInstall && !languages.hasSelection)
+    val upgrade = audience == SupportAudience.Upgrade
+    var links by rememberSaveable(audience) { mutableStateOf(upgrade && pendingLinks) }
+    var choosing by rememberSaveable(audience) { mutableStateOf(if (upgrade) !links else !languages.hasSelection) }
+    var introduced by rememberSaveable(audience) { mutableStateOf(!choosing) }
+    BackHandler {
+        if (choosing) onExit() else {
+            TvAudio.effect()
+            if (links) links = false else choosing = true
+        }
     }
-    val finish = {
-        TvAudio.effect(R.raw.tv_star)
-        onDismiss()
-    }
-    BackHandler { if (choosing) onExit() else finish() }
-    FirstLaunchPages(choosing, audience, finish) { choice ->
-        if (choosing) {
-            TvAudio.effect(R.raw.tv_language)
-            languages.setLanguage(choice)
-            choosing = false
+    val duration = motion(315)
+    AnimatedContent(links, transitionSpec = {
+        val direction = if (targetState) 1 else -1
+        (fadeIn(tween(duration)) + slideInHorizontally(tween(duration)) { it / 5 * direction })
+            .togetherWith(fadeOut(tween(duration)) + slideOutHorizontally(tween(duration)) { -it / 8 * direction })
+    }, label = "setup links") { showingLinks ->
+        if (showingLinks) {
+            FitWelcomeType(1.12f) {
+                AppLinksScreen(back = {
+                    if (links) {
+                        TvAudio.effect()
+                        onDismiss()
+                    }
+                }, nextLabel = if (enteredApp) words("進入首頁", "入首頁", "进入首页") else words("繼續"))
+            }
+        } else {
+            FirstLaunchPages(choosing, audience, onDismiss = {
+                if (!choosing && !links) {
+                    TvAudio.effect(R.raw.tv_star)
+                    if (upgrade) {
+                        onShowLinks()
+                        links = true
+                    } else onDismiss()
+                }
+            }, skipIntro = introduced && choosing) { choice ->
+                if (choosing) {
+                    TvAudio.effect(R.raw.tv_language)
+                    if (!upgrade) languages.setLanguage(choice)
+                    introduced = true
+                    choosing = false
+                }
+            }
         }
     }
 }
@@ -106,15 +153,19 @@ internal fun FirstLaunchPages(
     audience: SupportAudience,
     onDismiss: () -> Unit,
     animate: Boolean = motion() > 0,
+    skipIntro: Boolean = false,
     onChoose: (TvLanguage) -> Unit
 ) {
-    val start = CHOICES_START + WALK_MS
-    val clock = sceneClock(choosing && animate && interactive(), start)
-    val time = remember(choosing, animate) {
-        { if (!choosing || !animate) INTRO_MS.toFloat() else clock().coerceAtMost(INTRO_MS.toFloat()) }
+    val intro = animate && !skipIntro
+    val clock = sceneClock(choosing && intro && interactive(), CHOICES_START + WALK_MS)
+    val time = remember(choosing, intro) {
+        { if (!choosing || !intro) INTRO_MS.toFloat() else clock().coerceAtMost(INTRO_MS.toFloat()) }
     }
-    val walk = remember { { (clock() - CHOICES_START).coerceAtLeast(0f) } }
-    var ready by remember { mutableStateOf(!animate) }
+    val walk = remember(intro) {
+        { if (intro) (clock() - CHOICES_START).coerceAtLeast(0f) else WALK_MS.toFloat() }
+    }
+    var ready by remember(intro) { mutableStateOf(!intro) }
+    var pull by remember { mutableStateOf(false) }
     var blockedKey by remember { mutableStateOf<Key?>(null) }
     Box(Modifier.fillMaxSize().background(Ink).onPreviewKeyEvent { event ->
         val navigation = when (event.key) {
@@ -131,9 +182,12 @@ internal fun FirstLaunchPages(
         } else false
     }) {
         FitWelcomeType(1.3f) {
-            SetupScene(choosing, time, audience, onDismiss) {
-                FirstLanguageScreen(time, walk, choosing, animate, ready, { ready = true }) {
-                    if (ready && choosing) onChoose(it)
+            SetupScene(choosing, time, audience, onDismiss, animatePull = animate && pull) {
+                FirstLanguageScreen(time, walk, choosing, animate, ready, audience == SupportAudience.Upgrade, { ready = true }) {
+                    if (ready && choosing) {
+                        pull = true
+                        onChoose(it)
+                    }
                 }
             }
         }
@@ -142,15 +196,21 @@ internal fun FirstLaunchPages(
 
 @Composable
 private fun FirstLanguageScreen(time: () -> Float, walk: () -> Float, choosing: Boolean, animate: Boolean,
-                                ready: Boolean, onReady: () -> Unit, onChoose: (TvLanguage) -> Unit) {
+                                ready: Boolean, upgrade: Boolean, onReady: () -> Unit, onChoose: (TvLanguage) -> Unit) {
     val brightness by animateFloatAsState(if (ready) 1f else .48f, tween(motion(230)), label = "ready")
+    val selected = LocalTvLanguage.current
+    var preview by remember(selected, choosing) { mutableStateOf(selected) }
     var greeting by remember { mutableStateOf(Rect.Zero) }
     var title by remember { mutableStateOf(Rect.Zero) }
     Box(Modifier.fillMaxSize()) {
         IntroArtwork(time)
         Row(Modifier.fillMaxSize().padding(start = 78.dp, end = 218.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                val welcome = words("歡迎使用", "歡迎使用", "欢迎使用")
+                val welcome = if (upgrade) words("歡迎回來", "歡迎返嚟", "欢迎回来") else when (preview) {
+                    TvLanguage.Cantonese -> "歡迎嚟到"
+                    TvLanguage.Traditional -> "歡迎使用"
+                    TvLanguage.Simplified -> "欢迎使用"
+                }
                 Column(Modifier.clearAndSetSemantics { contentDescription = "$welcome Aulama Anime TV" }) {
                     TypedLine(welcome, 32, WELCOME_START, time,
                         modifier = Modifier.onGloballyPositioned { greeting = it.boundsInRoot() },
@@ -173,23 +233,56 @@ private fun FirstLanguageScreen(time: () -> Float, walk: () -> Float, choosing: 
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                TypedLine(words("請選擇語言", "請選擇語言", "请选择语言"), 23, WELCOME_START + 835, time,
+                val prompt = if (upgrade) words("4.0 更新亮點", "4.0 有咩新嘢？", "4.0 更新亮点") else when (preview) {
+                    TvLanguage.Cantonese -> "請揀語言"
+                    TvLanguage.Traditional -> "請選擇語言"
+                    TvLanguage.Simplified -> "请选择语言"
+                }
+                TypedLine(prompt, 23, WELCOME_START + 835, time,
                     from = Color(0xffc3c5eb), to = Color(0xffc3c5eb))
             }
-            LanguageChoices(LocalTvLanguage.current, Modifier.width(210.dp).graphicsLayer {
+            val panel = Modifier.width(210.dp).graphicsLayer {
                 val shown = FastOutSlowInEasing.transform(progress(time(), CHOICES_START, 430))
-                alpha = shown * brightness
+                alpha = shown * if (upgrade) 1f else brightness
                 translationX = (1f - shown) * 24.dp.toPx()
-            }, onChoose)
+            }
+            if (upgrade) UpgradeHighlights(panel, choosing, brightness, time) { onChoose(selected) }
+            else LanguageChoices(selected, preview, choosing, panel, onPreview = { preview = it }, onChoose = onChoose)
         }
         if (choosing) WelcomeTraveller(greeting, title, animate, walk, onReady) { progress(time(), CHOICES_START, 430) }
     }
 }
 
+@Composable
+private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, brightness: Float, time: () -> Float, next: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    val items = listOf(
+        Triple(Icons.Rounded.AutoAwesome, Color(0xff6cecff), words("全新介面設計", "全新介面設計", "全新界面设计")),
+        Triple(Icons.Rounded.Speed, Color(0xffc8adff), words("動畫更流暢", "動畫更順暢", "动画更流畅")),
+        Triple(Icons.Rounded.ChatBubbleOutline, Color(0xffff9bc8), words("新增彈幕功能", "加入彈幕功能", "新增弹幕功能"))
+    )
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        items.forEachIndexed { index, (image, tint, text) ->
+            Row(Modifier.graphicsLayer {
+                val p = FastOutSlowInEasing.transform(progress(time(), CHOICES_START + 65 * index, 300))
+                alpha = p
+                translationY = (1f - p) * 9.dp.toPx()
+            }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(image, null, Modifier.size(23.dp), tint = tint)
+                Heading(text, 19)
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        Action(words("下一步"), Modifier.width(166.dp).graphicsLayer { alpha = brightness }
+            .focusRequester(focus).focusProperties { canFocus = choosing }, Icons.AutoMirrored.Rounded.ArrowForward, onClick = next)
+    }
+    if (choosing) TakeFocus(focus)
+}
+
 private fun dock(time: Float) = FastOutSlowInEasing.transform(progress(time, DOCK_START, 680))
 
 @Composable
-internal fun WelcomeAurora(time: () -> Float = { INTRO_MS.toFloat() }, showStars: Boolean) {
+internal fun WelcomeAurora(time: () -> Float = { INTRO_MS.toFloat() }, showStars: Boolean, twinCodes: Boolean = false) {
     val light = remember { AuroraLight() }
     val moving = interactive() && motion() > 0
     val cycle = remember { Animatable(0f) }
@@ -203,22 +296,25 @@ internal fun WelcomeAurora(time: () -> Float = { INTRO_MS.toFloat() }, showStars
     Box(Modifier.fillMaxSize().graphicsLayer().drawBehind {
         light.drawWelcome(drawContext.canvas.nativeCanvas, size.width, size.height, cycle.value, dock(time()))
     })
-    if (showStars) StarSky { cycle.value }
+    if (showStars) StarSky(twinCodes) { cycle.value }
 }
 
 @Composable
-private fun IntroArtwork(time: () -> Float) {
+private fun IntroArtwork(time: () -> Float, home: Boolean = false) {
     val context = LocalContext.current
     val trace = remember { WordmarkTrace(BitmapFactory.decodeResource(context.resources, R.drawable.aulama_anime_wordmark)) }
     Box(Modifier.fillMaxSize().drawBehind {
         val now = time()
         val travel = dock(now)
         val canvas = drawContext.canvas.nativeCanvas
-        val width = (366f - 239f * travel).dp.toPx()
+        val targetWidth = if (home) HomeLogoWidth.toFloat() else 127f
+        val width = (392f + (targetWidth - 392f) * travel).dp.toPx()
+        val destinationX = if (home) Margin.toPx() else 74.dp.toPx()
+        val destinationY = if (home) (34f - targetWidth * 235f / 1080f).dp.toPx() else 47.dp.toPx()
         val left = (size.width - width) / 2f
         val top = (size.height - width * 470 / 1080) / 2f
         canvas.withSave {
-            translate(left + (74.dp.toPx() - left) * travel, top + (47.dp.toPx() - top) * travel)
+            translate(left + (destinationX - left) * travel, top + (destinationY - top) * travel)
             scale(width / 1080f, width / 1080f)
             trace.draw(this, now)
         }
@@ -244,10 +340,12 @@ private fun TypedLine(value: String, size: Int, start: Int, time: () -> Float, s
 }
 
 @Composable
-private fun LanguageChoices(initial: TvLanguage, modifier: Modifier, onChoose: (TvLanguage) -> Unit) {
+private fun LanguageChoices(
+    initial: TvLanguage, focused: TvLanguage, choosing: Boolean, modifier: Modifier,
+    onPreview: (TvLanguage) -> Unit, onChoose: (TvLanguage) -> Unit
+) {
     val focus = remember { FocusRequester() }
-    var focused by remember { mutableIntStateOf(initial.ordinal) }
-    val position = animateFloatAsState(focused.toFloat(), tween(motion(145)), label = "language focus")
+    val position = animateFloatAsState(focused.ordinal.toFloat(), tween(motion(145)), label = "language focus")
     val rowHeight = 54.dp
     val gap = 8.dp
     Box(modifier) {
@@ -268,7 +366,8 @@ private fun LanguageChoices(initial: TvLanguage, modifier: Modifier, onChoose: (
                 Row(
                     Modifier.fillMaxWidth().height(rowHeight)
                         .then(if (language == initial) Modifier.focusRequester(focus) else Modifier)
-                        .onFocusChanged { if (it.isFocused) focused = index }
+                        .focusProperties { canFocus = choosing }
+                        .onFocusChanged { if (it.isFocused) onPreview(language) }
                         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { onChoose(language) }
                         .padding(horizontal = 24.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -279,7 +378,7 @@ private fun LanguageChoices(initial: TvLanguage, modifier: Modifier, onChoose: (
             }
         }
     }
-    TakeFocus(focus)
+    if (choosing) TakeFocus(focus)
 }
 
 @Composable
@@ -311,4 +410,26 @@ internal fun FitWelcomeType(limit: Float, content: @Composable () -> Unit) {
         if (density.fontScale <= limit) density else Density(density.density, limit)
     }
     CompositionLocalProvider(LocalDensity provides fitted, content = content)
+}
+
+@Composable
+internal fun ReturnOpening(active: Boolean, ready: Boolean = true, done: () -> Unit) {
+    val animate = motion() > 0
+    val end = if (animate) DOCK_START + 680 else 600
+    // Hold the fully drawn wordmark until the destination is ready. Do not
+    // flash a second centred loading logo after docking on a slow connection.
+    val time = sceneClock(active, if (ready || !animate) end else DOCK_START)
+    val finish by rememberUpdatedState(done)
+    LaunchedEffect(end, ready) {
+        if (!ready) return@LaunchedEffect
+        snapshotFlow { time() }.first { it >= end }
+        finish()
+    }
+    Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) {}) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (animate) 1f - dock(time()) else 1f }.background(Ink)) {
+            Aurora()
+        }
+        if (animate) IntroArtwork(time, home = true)
+        else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Logo(LoadingLogoWidth) }
+    }
 }

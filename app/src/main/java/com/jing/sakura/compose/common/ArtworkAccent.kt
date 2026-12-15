@@ -31,8 +31,10 @@ private object ArtworkAccentCache {
     private const val MAX_ENTRIES = 160
     private val colors = ConcurrentHashMap<String, Int>()
 
+    fun peek(key: String): Color? = colors[key]?.let { Color(it) }
+
     fun get(context: Context, key: String): Color? {
-        colors[key]?.let { return Color(it) }
+        peek(key)?.let { return it }
         val storageKey = storageKey(key)
         val preferences = context.applicationContext.getSharedPreferences(
             PREFERENCES_NAME,
@@ -80,7 +82,7 @@ private object ArtworkAccentCache {
 @Composable
 fun rememberArtworkAccent(imageUrl: String, enabled: Boolean = true): Color {
     val context = LocalContext.current
-    val fallback = remember(imageUrl) { fallbackArtworkAccent(imageUrl) }
+    val fallback = remember(imageUrl) { ArtworkAccentCache.peek(imageUrl) ?: fallbackArtworkAccent(imageUrl) }
     var accent by remember(imageUrl) { mutableStateOf(fallback) }
     val animatedAccent by animateColorAsState(
         targetValue = accent,

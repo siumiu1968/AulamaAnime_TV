@@ -39,8 +39,11 @@
         android:layout_gravity="start|top"
         android:layout_marginStart="48dp"
         android:layout_marginTop="30dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:gravity="start"
+        android:layout_marginEnd="48dp"
+        android:clipToPadding="false"
+        android:clipChildren="false"
         android:visibility="gone">
 
         <TextView
@@ -51,18 +54,18 @@
             android:fontFamily="@font/resource_han_rounded_hk_heavy"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:maxWidth="620dp"
+            android:maxWidth="720dp"
             android:shadowColor="#F5000000"
             android:shadowDy="1.6"
             android:shadowRadius="6"
             android:textColor="#FFFFFFFF"
-            android:textSize="21sp" />
+            android:textSize="26sp" />
 
         <TextView
             android:id="@+id/player_header_episode"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="14dp"
+            android:layout_marginTop="3dp"
             android:maxWidth="185dp"
             android:ellipsize="end"
             android:fontFamily="@font/resource_han_rounded_hk_heavy"
@@ -72,7 +75,7 @@
             android:shadowDy="1.6"
             android:shadowRadius="4"
             android:textColor="#FFFFFFFF"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
     </LinearLayout>
 
     <com.jing.sakura.player.SpeedBoostOverlay

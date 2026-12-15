@@ -6,8 +6,25 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.jing.sakura.data.AnimeData
+import com.jing.sakura.data.NamedValue
 
 class HomeUxPolicyTest {
+    @Test fun sharedTitlesDoNotEraseGuestRowsWhenListsArriveSeparately() {
+        val item = AnimeData("7", "", "Series", imageUrl = "7.jpg", sourceId = "test")
+        val one = listOf(item)
+        val rows = homeShelves("為你推介", one + one, one, one, emptyList(), emptyList(), one)
+        assertEquals(listOf("為你推介", "今日更新", "最新劇場版"), rows.map { it.name })
+        assertTrue(rows.all { it.value == one })
+    }
+
+    @Test fun catalogCanFillMissingRowsWithoutLosingPersonalContent() {
+        fun series(id: String) = listOf(AnimeData(id, "", id, imageUrl = "$id.jpg", sourceId = "test"))
+        val rows = homeShelves("為你推介", emptyList(), emptyList(), emptyList(),
+            listOf(NamedValue("繼續觀看", series("watch"))),
+            listOf(NamedValue("今日更新", series("today")), NamedValue("劇場版", series("film"))), series("pick"))
+        assertEquals(listOf("pick", "watch", "today", "film"), rows.map { it.value.single().id })
+    }
+
     @Test
     fun blocksOnlyWhileTheFirstRenderableHomePayloadIsMissing() {
         assertTrue(shouldBlockForInitialHomeLoad(isLoading = true, hasDisplayData = false))
