@@ -18,9 +18,7 @@
 
 今次我由頭到尾執過成個介面。撳實方向掣，成排封面就滑過嚟。一放手，個焦點框就貼住封面啲圓角停低，片名同背景都會跟住轉色。撳入詳情，簡介會向上移，播放掣同集數再逐行彈出嚟。
 
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/cover.png"><img src="./docs/screenshots/home-featured.webp" width="100%" alt="撳方向鍵之後，吉祥物退場，封面滑入，再切去另一套精選"></picture>
-
-喺「精選推介」唔郁個遙控，等佢自己輪播 **3 分鐘**，吉祥物就會走出嚟陪你揀戲。你一郁個遙控，佢就會走返埋一邊。
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/cover.png"><img src="./docs/screenshots/home-featured.webp" width="100%" alt="由推介封面切返精選，再用遙控揀另一套"></picture>
 
 試吓撳實右掣掃過幾套，再即刻撳左。啲封面會即刻跟你轉方向，唔使等上一段動畫播完。**講遙控有幾跟手、介面有幾流暢，呢個係我心目中同類電視 App 入面做得最好嘅一個。**
 

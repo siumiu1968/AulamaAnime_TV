@@ -18,9 +18,7 @@
 
 這次我重新打磨了每個頁面的細節。按住方向鍵，整排封面就滑到眼前。鬆開時，焦點框貼著封面的圓角停下，片名和背景也跟著換色。打開詳情，簡介往上移，播放鍵和集數依次浮現。
 
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/cover.png"><img src="./docs/screenshots/home-featured.webp" width="100%" alt="吉祥物退場、封面滑入與精選作品切換的實際操作"></picture>
-
-讓「精選推介」自己輪播 **3 分鐘**，吉祥物就會跑出來陪你選片。再按一下方向鍵，牠就把畫面讓回給你。
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/cover.png"><img src="./docs/screenshots/home-featured.webp" width="100%" alt="從推薦列表回到首頁，切換精選作品"></picture>
 
 試著按住右鍵快速瀏覽，再立刻往回選。封面會順著你轉向，不必等上一段動畫播完。**單論遙控手感和介面流暢度，這是我心目中同類電視 App 裡最好的一款。**
 

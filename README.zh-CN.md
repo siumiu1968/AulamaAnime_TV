@@ -18,9 +18,7 @@
 
 这次我把整个界面从头到尾打磨了一遍。按住方向键，一整排封面就滑到眼前。松手时，焦点框紧贴着封面的圆角停下，片名和背景也跟着换色。打开详情，简介向上移动，播放按钮和剧集列表依次出现。
 
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/cover.png"><img src="./docs/screenshots/home-featured.webp" width="100%" alt="吉祥物退场、封面滑入与切换精选作品的实际操作"></picture>
-
-停在「精选推荐」让它自动轮播 **3 分钟**，吉祥物就会跑出来陪你选片。再按一下方向键，它就会让开。
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/cover.png"><img src="./docs/screenshots/home-featured.webp" width="100%" alt="从推荐列表回到首页，切换精选作品"></picture>
 
 试着按住右键快速浏览，再立刻往回选。封面会跟着你转向，不用等上一段动画播完。**单论遥控手感和界面流畅度，这是我心目中同类电视应用里做得最好的一款。**
 
