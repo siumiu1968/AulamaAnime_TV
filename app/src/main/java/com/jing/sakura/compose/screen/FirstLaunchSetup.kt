@@ -1,6 +1,7 @@
 package com.jing.sakura.compose.screen
 
 import android.graphics.BitmapFactory
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.flow.first
 import androidx.compose.animation.AnimatedContent
@@ -63,6 +64,7 @@ import androidx.core.graphics.withSave
 import com.jing.sakura.R
 import com.jing.sakura.SetupMusic
 import com.jing.sakura.TvAudio
+import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvLanguagePreferences
@@ -143,7 +145,7 @@ internal fun FirstLaunchSetup(
     }
 }
 
-private const val DOCK_START = WordmarkTrace.DURATION + 120
+internal const val DOCK_START = WordmarkTrace.DURATION + 120
 private const val WELCOME_START = DOCK_START + 510
 private const val CHOICES_START = WELCOME_START + 1160
 private const val INTRO_MS = CHOICES_START + 430
@@ -158,7 +160,8 @@ internal fun FirstLaunchPages(
     onChoose: (TvLanguage) -> Unit
 ) {
     val intro = animate && !skipIntro
-    val clock = sceneClock(choosing && intro && interactive(), CHOICES_START + WALK_MS)
+    val clock = sceneClock(choosing && intro && interactive(), CHOICES_START + WALK_MS,
+        smoothUntilMs = DOCK_START + DOCK_DURATION)
     val time = remember(choosing, intro) {
         { if (!choosing || !intro) INTRO_MS.toFloat() else clock().coerceAtMost(INTRO_MS.toFloat()) }
     }
@@ -287,6 +290,11 @@ private const val DOCK_DURATION = 680
 // the first icon, then dissolve the backdrop while the logo settles.
 private const val HOME_REVEAL = DOCK_START + DOCK_DURATION - 100
 private const val HOME_REVEAL_DURATION = 220
+internal const val OPENING_END = HOME_REVEAL + HOME_REVEAL_DURATION
+
+internal fun openingLightAlpha(time: Float) =
+    1f - FastOutSlowInEasing.transform(progress(time, HOME_REVEAL, HOME_REVEAL_DURATION))
+
 private fun dock(time: Float) = FastOutSlowInEasing.transform(progress(time, DOCK_START, DOCK_DURATION))
 
 @Composable
@@ -312,21 +320,26 @@ private fun IntroArtwork(time: () -> Float, home: Boolean = false) {
     val context = LocalContext.current
     val trace = remember { WordmarkTrace(BitmapFactory.decodeResource(context.resources, R.drawable.aulama_anime_wordmark)) }
     Box(Modifier.fillMaxSize().drawBehind {
-        val now = time()
-        val travel = dock(now)
-        val canvas = drawContext.canvas.nativeCanvas
-        val targetWidth = if (home) HomeLogoWidth.toFloat() else 127f
-        val width = (392f + (targetWidth - 392f) * travel).dp.toPx()
-        val destinationX = if (home) Margin.toPx() else 74.dp.toPx()
-        val destinationY = if (home) (34f - targetWidth * 235f / 1080f).dp.toPx() else 47.dp.toPx()
-        val left = (size.width - width) / 2f
-        val top = (size.height - width * 470 / 1080) / 2f
-        canvas.withSave {
-            translate(left + (destinationX - left) * travel, top + (destinationY - top) * travel)
-            scale(width / 1080f, width / 1080f)
-            trace.draw(this, now)
-        }
+        trace.drawOpening(drawContext.canvas.nativeCanvas, time(), density, size.width, size.height, home)
     })
+}
+
+internal fun WordmarkTrace.drawOpening(
+    canvas: android.graphics.Canvas, now: Float, density: Float, viewportWidth: Float,
+    viewportHeight: Float, home: Boolean
+) {
+    val travel = dock(now)
+    val targetWidth = if (home) HomeLogoWidth.toFloat() else 127f
+    val width = (392f + (targetWidth - 392f) * travel) * density
+    val destinationX = (if (home) Margin.value else 74f) * density
+    val destinationY = (if (home) 34f - targetWidth * 235f / 1080f else 47f) * density
+    val left = (viewportWidth - width) / 2f
+    val top = (viewportHeight - width * 470 / 1080) / 2f
+    canvas.withSave {
+        translate(left + (destinationX - left) * travel, top + (destinationY - top) * travel)
+        scale(width / 1080f, width / 1080f)
+        draw(this, now)
+    }
 }
 
 @Composable
@@ -421,27 +434,46 @@ internal fun FitWelcomeType(limit: Float, content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun ReturnOpening(active: Boolean, ready: Boolean = true, done: () -> Unit) {
+internal fun ReturnOpening(active: Boolean, ready: Boolean, onPrepare: (draw: Boolean) -> Unit, done: () -> Unit) {
     val animate = motion() > 0
-    val end = if (animate) HOME_REVEAL + HOME_REVEAL_DURATION else 600
+    var fallback by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) {}) {
+        if (animate && !fallback && Build.VERSION.SDK_INT >= 26 && !TvOptions.constrained) {
+            SurfaceOpening(active, ready, onPrepare, done, onFailure = { fallback = true })
+        } else {
+            ComposedOpening(active, ready, { onPrepare(true) }, animate, done)
+        }
+    }
+}
+
+@Composable
+internal fun ComposedOpening(
+    active: Boolean, ready: Boolean, onPrepare: () -> Unit, animate: Boolean, done: () -> Unit
+) {
+    val end = if (animate) OPENING_END else 600
     // Hold the fully drawn wordmark until the destination is ready. Do not
     // flash a second centred loading logo after docking on a slow connection.
-    val time = sceneClock(active, if (ready || !animate) end else DOCK_START)
+    val time = sceneClock(active, if (ready || !animate) end else DOCK_START,
+        smoothUntilMs = if (animate) DOCK_START + DOCK_DURATION else 0)
+    val prepare by rememberUpdatedState(onPrepare)
+    LaunchedEffect(animate) {
+        if (animate) {
+            snapshotFlow { time() >= WordmarkTrace.DURATION }.first { it }
+            withFrameNanos { } // Submit the finished logo before mounting the first home row.
+        }
+        prepare()
+    }
     val finish by rememberUpdatedState(done)
     LaunchedEffect(end, ready) {
         if (!ready) return@LaunchedEffect
-        snapshotFlow { time() }.first { it >= end }
+        snapshotFlow { time() >= end }.first { it }
         finish()
     }
-    Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) {}) {
-        Box(Modifier.fillMaxSize().graphicsLayer {
-            alpha = if (animate) 1f - FastOutSlowInEasing.transform(
-                progress(time(), HOME_REVEAL, HOME_REVEAL_DURATION)
-            ) else 1f
-        }.background(Ink)) {
-            Aurora()
-        }
-        if (animate) IntroArtwork(time, home = true)
-        else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Logo(LoadingLogoWidth) }
+    Box(Modifier.fillMaxSize().graphicsLayer {
+        alpha = if (animate) openingLightAlpha(time()) else 1f
+    }.background(Ink)) {
+        Aurora()
     }
+    if (animate) IntroArtwork(time, home = true)
+    else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Logo(LoadingLogoWidth) }
 }

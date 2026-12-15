@@ -132,10 +132,17 @@ object TvOptions {
     var muted: Boolean
         get() = mutedState.value
         set(v) { mutedState.value = v; prefs.edit().putBoolean("muted", v).apply() }
-    private val effectsState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("effects", true)) }
+    // Start 4.0 with sound on even if a previous build had effects disabled.
+    // Only an explicit choice in this version or later overrides that default.
+    private const val EFFECTS_KEY = "effects_v4"
+    private val effectsState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean(EFFECTS_KEY, true)) }
     var effects: Boolean
         get() = effectsState.value
-        set(v) { effectsState.value = v; prefs.edit().putBoolean("effects", v).apply(); TvAudio.refresh() }
+        set(v) {
+            effectsState.value = v
+            prefs.edit().putBoolean(EFFECTS_KEY, v).apply()
+            TvAudio.refresh()
+        }
     private val hideStarState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("hideStarEntry", false)) }
     var hideStarEntry: Boolean
         get() = hideStarState.value

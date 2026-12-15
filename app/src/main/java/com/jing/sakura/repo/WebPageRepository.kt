@@ -10,16 +10,18 @@ import com.jing.sakura.auth.AulamaAuthRepository
 import okhttp3.OkHttpClient
 
 class WebPageRepository(
-    okHttpClient: OkHttpClient,
-    authRepository: AulamaAuthRepository? = null
+    private val okHttpClient: OkHttpClient,
+    private val authRepository: AulamaAuthRepository? = null
 ) {
+    private fun createSources() = listOf(CycaniSource(okHttpClient, authRepository)).associateBy { it.sourceId }
 
-    val animationSources =
-        listOf(
-            CycaniSource(okHttpClient, authRepository),
-        )
+    @Volatile private var animationSourceMap = createSources()
+    val animationSources get() = animationSourceMap.values.toList()
 
-    private val animationSourceMap = animationSources.associateBy { it.sourceId }
+    internal fun resetSources() {
+        // In-flight responses can only refill the old navigation and artwork caches.
+        animationSourceMap = createSources()
+    }
 
     fun requireAnimationSource(sourceId: String): AnimationSource =
         animationSourceMap[sourceId] ?: throw RuntimeException("数据源不存在:$sourceId")

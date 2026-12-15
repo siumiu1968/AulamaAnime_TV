@@ -259,16 +259,12 @@ class HomeViewModel(
 
     fun getAllSources(): List<AnimationSource> = repository.animationSources
 
-    fun reload() {
+    fun prepareForRestart() {
         homeLoadGeneration.incrementAndGet()
         loadDataJob?.second?.cancel()
-        loadDataJob = null
-        requestedHeroDetails.clear()
-        _heroDescriptions.value = emptyMap()
-        nextNoticeCheck = 0L
+        syncedContentRefreshJob?.cancel()
         cancelHeroPreview()
-        loadData()
-        refreshSyncedContent(force = true)
+        repository.resetSources()
     }
 
     fun refreshSyncedContent(force: Boolean = false) {

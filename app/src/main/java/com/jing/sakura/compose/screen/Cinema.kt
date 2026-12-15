@@ -360,13 +360,15 @@ internal fun ArtworkTitle(
     return if (base.luminance() < .29f) androidx.compose.ui.graphics.lerp(base,Color.White,.30f) else base
 }
 
+internal const val AURORA_PERIOD_MS = 13_800
+
 @Composable internal fun Aurora() {
     val moving = interactive() && motion() > 0
     val phase = remember { Animatable(0f) }
     LaunchedEffect(moving) {
         if (moving) {
             phase.snapTo(0f)
-            phase.animateTo(1f, infiniteRepeatable(tween(13800, easing = LinearEasing)))
+            phase.animateTo(1f, infiniteRepeatable(tween(AURORA_PERIOD_MS, easing = LinearEasing)))
         }
     }
     val light = remember { AuroraLight() }

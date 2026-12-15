@@ -134,7 +134,9 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
 
 @Composable fun HomeScreen(
     viewModel: HomeViewModel, account: AulamaAccount?, isCheckingForUpdate: Boolean,
-    onCheckForUpdate: () -> Unit, onLogin: () -> Unit, onLogout: () -> Unit, overlaysAllowed: Boolean = true, opening: Boolean = false, onReload: () -> Unit = viewModel::reload, onReady: () -> Unit = {}
+    onCheckForUpdate: () -> Unit, onLogin: () -> Unit, onLogout: () -> Unit, onReload: () -> Unit,
+    overlaysAllowed: Boolean = true, opening: Boolean = false, drawHome: Boolean = true,
+    onReadyChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val state by viewModel.homePageData.collectAsState()
@@ -197,7 +199,7 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
     val target = selected ?: feature
     val item = hero ?: target
     val ready = item != null || state is Resource.Error
-    LaunchedEffect(opening, ready) { if (opening && ready) onReady() }
+    LaunchedEffect(ready) { onReadyChanged(ready) }
     LaunchedEffect(top) { if (top) viewModel.refreshSyncedContent() }
     LaunchedEffect(target, top) {
         if (!top || target == null) return@LaunchedEffect
@@ -215,7 +217,9 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
         context, anime.copy(description = resolveHeroDescription(anime.description, descriptions[homeDescriptionKey(anime)])),
         titleTop = titleTop
     )
-    Box(Modifier.fillMaxSize().background(Ink)) {
+    // Lay out the shelves behind the opening, but leave the shared GPU free
+    // for the pen until the complete wordmark is stationary.
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (drawHome) 1f else 0f }.background(Ink)) {
         var copyWidth by remember(item?.imageUrl) { mutableStateOf(362.dp) }
         val reveal = if (item != null) CinematicArt(item.imageUrl, Modifier.fillMaxSize(),
             preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true) { copyWidth = it } else null
@@ -373,7 +377,7 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
         val sources = viewModel.getAllSources()
         val index = sources.indexOfFirst { it.sourceId == viewModel.currentSourceId }.coerceAtLeast(0)
         Preferences(account, isCheckingForUpdate, onCheckForUpdate, { settings = false }, onLogin, onLogout,
-            refresh = { selected = null; hero = null; featuredIndex = 0; browsing = false; onReload() },
+            refresh = onReload,
             source = if (sources.size > 1) sources[index].name else null,
             nextSource = { viewModel.changeSource(sources[(index + 1) % sources.size].sourceId) })
     }

@@ -1,5 +1,7 @@
 package com.jing.sakura.home
 
+import android.app.ActivityOptions
+import android.content.Intent
 import android.os.Bundle
 import com.jing.sakura.extend.showShortToast
 import androidx.activity.compose.BackHandler
@@ -60,6 +62,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
     private var entry by mutableStateOf(0)
     private var leaving = false
     private var leftApp = false
+    private var restarting = false
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
@@ -108,7 +111,9 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             )
             var played by rememberSaveable { mutableStateOf(-1) }
             var finished by rememberSaveable { mutableStateOf(-1) }
-            var homeReady by remember(entry) { mutableStateOf(false) }
+            // Home stays mounted on a quick Home-key round trip. Its readiness
+            // belongs to that screen, not to the new playback of the opening.
+            var homeReady by remember(enteredApp) { mutableStateOf(false) }
             val opening = finished != entry && audience == null && unobstructed
             LaunchedEffect(active, entry) {
                 if (active && played != entry) {
@@ -117,11 +122,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                     if (unobstructed) TvAudio.playOpening()
                 }
             }
-            val reload = {
-                viewModel.reload()
-                entry++
-                Unit
-            }
+            val reload = { restartFromSettings(viewModel) }
             val welcomeAnime = remember { mutableStateOf(emptyList<AnimeData>()) }
             val nowShowing = authState is AuthUiState.Welcome && unobstructed && audience != SupportAudience.Upgrade
             LaunchedEffect(nowShowing, active) {
@@ -154,6 +155,12 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 })
                 return@setAulamaTvContent
             }
+            // Fetch as soon as the session is known. Only mount a new screen when the
+            // opening can keep drawing independently, or once the pen has stopped.
+            // A warm return keeps the mounted screen and its focus.
+            val home = if (enteredApp) viewModel else null
+            var showDestination by remember { mutableStateOf(!opening) }
+            var drawDestination by remember { mutableStateOf(!opening) }
             val regionRetrying = remember { mutableStateOf(false) }
             val composeScope = rememberCoroutineScope()
             Box(
@@ -166,21 +173,13 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                     androidx.tv.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurface,
                     androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurface
                 ) {
-                    when (authState) {
-                        is AuthUiState.Authenticated -> HomeScreen(
-                            viewModel = viewModel,
-                            account = authState.account,
-                            onReload = reload, opening = opening, onReady = { homeReady = true },
-                            overlaysAllowed = !opening && regionBlock == null && availableUpdate.value == null && audience == null && guestPrompt == null,
-                            onLogin = authViewModel::startLogin,
-                            onLogout = authViewModel::logout,
-                            isCheckingForUpdate = isCheckingForUpdate.value,
-                            onCheckForUpdate = ::checkForUpdateManually
-                        )
-                        AuthUiState.Guest -> HomeScreen(
-                            viewModel = viewModel,
-                            account = null,
-                            onReload = reload, opening = opening, onReady = { homeReady = true },
+                    when {
+                        opening && (!showDestination || authState is AuthUiState.Checking) -> Unit
+                        home != null -> HomeScreen(
+                            viewModel = home,
+                            account = (authState as? AuthUiState.Authenticated)?.account,
+                            onReload = reload, opening = opening, onReadyChanged = { homeReady = it },
+                            drawHome = !opening || drawDestination,
                             overlaysAllowed = !opening && regionBlock == null && availableUpdate.value == null && audience == null && guestPrompt == null,
                             onLogin = authViewModel::startLogin,
                             onLogout = authViewModel::logout,
@@ -200,7 +199,14 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                     }
                 }
                 if (opening) androidx.compose.runtime.key(entry) {
-                    ReturnOpening(active, ready = if (enteredApp) homeReady else signingIn) { finished = entry }
+                    ReturnOpening(
+                        active = active,
+                        ready = showDestination && (if (enteredApp) homeReady else signingIn),
+                        onPrepare = { draw ->
+                            showDestination = true
+                            if (draw) drawDestination = true
+                        }
+                    ) { finished = entry }
                 }
                 when {
                     regionBlock != null -> {
@@ -269,6 +275,18 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
     override fun onDestroy() {
         if (::updateManager.isInitialized) updateManager.close()
         super.onDestroy()
+    }
+
+    private fun restartFromSettings(home: HomeViewModel) {
+        if (restarting || isFinishing || isDestroyed) return
+        restarting = true
+        home.prepareForRestart()
+        // A new task re-runs account bootstrap, catalogue loading, update checks
+        // and the normal logo + sound sequence, without restoring the old screen.
+        startActivity(
+            Intent.makeRestartActivityTask(componentName),
+            ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle()
+        )
     }
 
     private fun checkForUpdateManually() {

@@ -5,6 +5,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.filters.SdkSuppress
+import java.util.concurrent.atomic.AtomicBoolean
 import com.jing.sakura.compose.common.ChineseText
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
@@ -47,6 +49,86 @@ class FirstLanguageScreenTest {
         compose.onNodeWithText("简体中文").assertIsFocused()
         compose.onNodeWithText("繁體中文").performTouchInput { click() }
         compose.runOnIdle { assertEquals(TvLanguage.Traditional, selected.last()) }
+    }
+
+    @SdkSuppress(minSdkVersion = 26)
+    @Test fun independentOpeningPreparesTheLayoutBeforeRevealingAndWaitsForHome() {
+        val prepared = AtomicBoolean()
+        val drawn = AtomicBoolean()
+        val done = AtomicBoolean()
+        val failed = AtomicBoolean()
+        var ready by mutableStateOf(false)
+        compose.setContent {
+            SurfaceOpening(
+                active = true, ready = ready,
+                onPrepare = { show ->
+                    if (show) {
+                        assertEquals(true, prepared.get())
+                        drawn.set(true)
+                    } else prepared.set(true)
+                },
+                done = { done.set(true) }, onFailure = { failed.set(true) }
+            )
+        }
+        compose.waitUntil(8000) { drawn.get() || failed.get() }
+        assertEquals(false, failed.get())
+        assertEquals(false, done.get())
+        compose.runOnIdle { ready = true }
+        compose.waitUntil(5000) { done.get() || failed.get() }
+        assertEquals(true, done.get())
+    }
+
+    @Test fun returnOpeningKeepsTheTraceClearAndWaitsForTheDestinationBeforeDocking() {
+        var active by mutableStateOf(true)
+        var ready by mutableStateOf(false)
+        var prepared = 0
+        var finished = 0
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            ComposedOpening(active, ready, onPrepare = { prepared++ }, animate = true) { finished++ }
+        }
+        compose.mainClock.advanceTimeBy(1150)
+        compose.runOnIdle { active = false }
+        compose.mainClock.advanceTimeBy(4000)
+        compose.runOnIdle {
+            assertEquals(0, prepared)
+            active = true
+        }
+        compose.mainClock.advanceTimeBy(1300)
+        compose.runOnIdle { assertEquals(0, prepared) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { assertEquals(1, prepared) }
+        compose.mainClock.advanceTimeBy(2500)
+        compose.runOnIdle {
+            assertEquals(0, finished)
+            ready = true
+        }
+        compose.mainClock.advanceTimeBy(250)
+        compose.runOnIdle { assertEquals(0, finished) }
+        compose.mainClock.advanceTimeBy(900)
+        compose.runOnIdle {
+            assertEquals(1, prepared)
+            assertEquals(1, finished)
+        }
+    }
+
+    @Test fun reducedMotionPreparesTheScreenImmediatelyButNeverSkipsReadiness() {
+        var ready by mutableStateOf(false)
+        var prepared = 0
+        var finished = 0
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            ComposedOpening(true, ready, onPrepare = { prepared++ }, animate = false) { finished++ }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle { assertEquals(1, prepared) }
+        compose.mainClock.advanceTimeBy(1000)
+        compose.runOnIdle {
+            assertEquals(0, finished)
+            ready = true
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.runOnIdle { assertEquals(1, finished) }
     }
 
     @Test fun openingDoesNotAcceptKeysOrTouchBeforeTheTravellerIsReady() {

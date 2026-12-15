@@ -36,18 +36,31 @@ internal const val PAGE_STOP = 2967
 private const val REENTER = PAGE_STOP + 350
 private const val END = REENTER + 6000
 
-// Use one clock for both the transparent frames and the UI. Skip missed frames without
-// accumulating delay, and suspend the clock when the TV loses foreground or sleeps.
+// A late frame should not jump over an entire pen stroke. Recover gradually
+// on subsequent frames, keeping the visual lag behind the cue below 100 ms.
+internal fun openingFrameTime(previous: Float, target: Float, interval: Float): Float {
+    val step = minOf(interval * 1.15f, 1000f / 24f)
+    return (previous + step).coerceIn(target - 96f, target)
+}
+
+// The mascot film and its UI use unadjusted timestamps. Pause both on sleep.
 @Composable
-internal fun sceneClock(running: Boolean, end: Int): () -> Float {
+internal fun sceneClock(running: Boolean, end: Int, smoothUntilMs: Int = 0): () -> Float {
     val elapsed = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(running, end) {
+    LaunchedEffect(running, end, smoothUntilMs) {
         if (running && elapsed.floatValue < end) {
             val offset = elapsed.floatValue
             val start = withFrameNanos { it }
+            var lastFrame = start
             while (elapsed.floatValue < end) {
-                elapsed.floatValue = withFrameNanos {
-                    (offset + (it - start) / 1_000_000f).coerceAtMost(end.toFloat())
+                withFrameNanos { now ->
+                    val target = offset + (now - start) / 1_000_000f
+                    val previous = elapsed.floatValue
+                    val visible = if (previous < smoothUntilMs) {
+                        openingFrameTime(previous, target, (now - lastFrame) / 1_000_000f)
+                    } else target
+                    elapsed.floatValue = visible.coerceAtMost(end.toFloat())
+                    lastFrame = now
                 }
             }
         }

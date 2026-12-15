@@ -80,6 +80,11 @@ internal class AuroraLight {
         }
     }
 
+    fun prepare() {
+        texture.prepareToDraw()
+        curtain.prepareToDraw()
+    }
+
     fun draw(canvas: Canvas, width: Float, height: Float, phase: Float) {
         val wave = phase * (2 * Math.PI).toFloat()
         // Three waves per cycle. Adjacent waves overlap at the corners even when

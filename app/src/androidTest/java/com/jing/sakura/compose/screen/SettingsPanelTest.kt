@@ -19,6 +19,35 @@ import org.junit.Test
 class SettingsPanelTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun reloadRespectsTheViewersSoundChoiceAndDoesNotChangePreviewMute() {
+        val effects = TvOptions.effects
+        val muted = TvOptions.muted
+        val reloads = mutableListOf<Boolean>()
+        try {
+            TvOptions.effects = true
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                    Preferences(null, false, {}, {}, {}, {}, { reloads.add(TvOptions.effects) }, null, {})
+                }
+            }
+            compose.onNodeWithText("介面與音效").performTouchInput { click() }
+            val sound = compose.onNodeWithText("介面音效")
+            sound.assertIsOn().performTouchInput { click() }
+            sound.assertIsOff()
+            compose.onNodeWithText("返回設定").performTouchInput { click() }
+            compose.onNodeWithText("系統與更新").performTouchInput { click() }
+            compose.onNodeWithText("閒置休眠", substring = true).performKeyInput { pressKey(Key.DirectionDown) }
+            compose.onNodeWithText("重新載入").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            compose.runOnIdle {
+                assertEquals(listOf(false), reloads)
+                assertEquals(false, TvOptions.effects)
+                assertEquals(muted, TvOptions.muted)
+            }
+        } finally {
+            compose.runOnIdle { TvOptions.effects = effects }
+        }
+    }
+
     @Test fun automaticEntryIsIndependentOfPreviewsAndMute() {
         val prefs = TvPreviewPreferences.get(InstrumentationRegistry.getInstrumentation().targetContext)
         val previews = prefs.previewEnabled.value

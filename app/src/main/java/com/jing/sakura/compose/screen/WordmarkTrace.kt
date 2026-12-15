@@ -21,7 +21,9 @@ internal class WordmarkTrace(private val bitmap: Bitmap) {
     }
 
     private class Stroke(val start: Int, val duration: Int, val width: Float, path: String) {
-        val measure = PathMeasure(PathParser.createPathFromPathData(path), false)
+        val fullPath = PathParser.createPathFromPathData(path)!!
+        val measure = PathMeasure(fullPath, false)
+        val length = measure.length
     }
 
     private val strokes = listOf(
@@ -70,6 +72,8 @@ internal class WordmarkTrace(private val bitmap: Bitmap) {
     private val point = FloatArray(2)
     private val trail = Path()
 
+    fun prepare() = bitmap.prepareToDraw()
+
     fun draw(canvas: Canvas, time: Float) {
         if (time >= DURATION) {
             fill.alpha = 255
@@ -90,9 +94,14 @@ internal class WordmarkTrace(private val bitmap: Bitmap) {
             if (index < 2 && time >= 1112f) return@forEachIndexed
             val t = progress(time, stroke.start, stroke.duration)
             if (t == 0f) return@forEachIndexed
-            val length = stroke.measure.length * t
-            trail.rewind()
-            stroke.measure.getSegment(0f, length, trail, true)
+            // Only the moving tip needs a new segment. Reuse finished curves so
+            // the renderer can cache their geometry as the word slides left.
+            val length = stroke.length * t
+            val path = if (t == 1f) stroke.fullPath else {
+                trail.rewind()
+                stroke.measure.getSegment(0f, length, trail, true)
+                trail
+            }
             ink.strokeWidth = stroke.width
             canvas.withSave {
                 when (index) {
@@ -104,7 +113,7 @@ internal class WordmarkTrace(private val bitmap: Bitmap) {
                     7 -> clipPath(e)
                     else -> clipPath(underline)
                 }
-                drawPath(trail, ink)
+                drawPath(path, ink)
             }
             if (t < 1f && stroke.measure.getPosTan(length, point, null)) {
                 spark.alpha = (255 * minOf(1f, t * 9, (1 - t) * 7)).toInt()
