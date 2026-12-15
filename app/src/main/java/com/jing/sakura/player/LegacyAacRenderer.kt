@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DecoderAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import com.jing.sakura.player.sr.SrSupport
 import net.sourceforge.jaad.aac.Decoder
 import net.sourceforge.jaad.aac.SampleBuffer
 
@@ -28,8 +29,8 @@ import net.sourceforge.jaad.aac.SampleBuffer
 internal fun tvPlayerBuilder(context: Context): ExoPlayer.Builder =
     when {
         Build.VERSION.SDK_INT == 21 -> ExoPlayer.Builder(context, LegacyRenderers(context))
-        Build.HARDWARE.equals("rtd2885p", ignoreCase = true) ->
-            ExoPlayer.Builder(context, RealtekRenderers(context).setEnableDecoderFallback(true))
+        Build.HARDWARE.equals("rtd2885p", ignoreCase = true) || SrSupport.streamer ->
+            ExoPlayer.Builder(context, TvRenderers(context).setEnableDecoderFallback(true))
         else -> ExoPlayer.Builder(context)
     }
 

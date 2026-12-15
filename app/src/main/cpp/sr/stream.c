@@ -121,6 +121,7 @@ JNIEXPORT jint JNICALL METHOD(receive)(JNIEnv *env, jclass cls, jlong h, jint sl
         f->pts == AV_NOPTS_VALUE || f->decode_error_flags ||
         (f->flags & (AV_FRAME_FLAG_CORRUPT | AV_FRAME_FLAG_INTERLACED)) ||
         f->color_range == AVCOL_RANGE_JPEG ||
+        (f->color_primaries != AVCOL_PRI_BT709 && f->color_primaries != AVCOL_PRI_UNSPECIFIED) ||
         (f->colorspace != AVCOL_SPC_BT709 && f->colorspace != AVCOL_SPC_UNSPECIFIED) ||
         (f->color_trc != AVCOL_TRC_BT709 && f->color_trc != AVCOL_TRC_UNSPECIFIED))
         return -1;

@@ -34,7 +34,6 @@ import androidx.leanback.widget.PlaybackSeekUi
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.media3.common.ColorInfo
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -53,6 +52,8 @@ import androidx.media3.effect.Presentation
 import androidx.media3.ui.leanback.LeanbackPlayerAdapter
 import com.jing.sakura.R
 import com.jing.sakura.player.sr.SrSupport
+import com.jing.sakura.player.sr.StreamerPlayback
+import com.jing.sakura.player.sr.streamerFilter
 import com.jing.sakura.SakuraApplication
 import com.jing.sakura.auth.favoriteEpisodeNumber
 import com.jing.sakura.compose.common.TvLanguage
@@ -120,6 +121,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private val drops = DropWindow()
     private var srCheck: kotlinx.coroutines.Job? = null
     private var announceSr = false
+    private var streamer: StreamerPlayback? = null
     private var appliedPlan = Tv4kMode.OFF.effectPlan
     private var last4kDowngradeAtMs = -5_000L
     private var handledEndedEpisodeIndex = -1
@@ -187,14 +189,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
         ) {
             val now = SystemClock.elapsedRealtime()
             if (
-                current4kMode.isEnabled &&
+                current4kMode.isEnabled && streamer == null &&
                 drops.overloaded(now, droppedFrames, elapsedMs, current4kMode) &&
                 now - last4kDowngradeAtMs >= FOUR_K_DOWNGRADE_COOLDOWN_MS
             ) {
                 last4kDowngradeAtMs = now
                 val overloaded = current4kMode
                 view?.post {
-                    if (player != null && current4kMode == overloaded) downgrade4kMode()
+                    if (player != null && streamer == null && current4kMode == overloaded) downgrade4kMode()
                 }
             }
         }
@@ -253,7 +255,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     selector.setParameters(selector.buildUponParameters()
                         .setMaxVideoSize(constraint.maxWidth, constraint.maxHeight)
                         .setMaxVideoBitrate(constraint.maxBitrate)
-                        .setExceedVideoConstraintsIfNecessary(false))
+                        .setExceedVideoConstraintsIfNecessary(allowNativeUhd()))
                 }
             }
         }
@@ -262,7 +264,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
             (activity as? PlaybackActivity)?.clearPreviewSnapshot()
             Log.e(TAG, "playerError=${error.errorCodeName}: ${error.message}", error)
             val local = player
-            val srFailed = local?.srRoute()?.requested == true && error.errorCode !in 2000..3999
+            val srFailed = (local?.srRoute()?.requested == true || streamer != null) &&
+                error.errorCode !in 2000..3999
             if (local != null && current4kMode.isEnabled && (srFailed || error.isVideoEffectFailure())) {
                 // Keep the same MediaSource, stream headers, audio state and comment timeline.
                 val position = local.currentPosition.coerceAtLeast(0L)
@@ -284,17 +287,18 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
             if (com.jing.sakura.BuildConfig.DEBUG) Log.d(TAG, "speed=${playbackParameters.speed}")
-            if (playbackParameters.speed != 1f && player?.srRoute()?.requested == true) {
+            if (playbackParameters.speed != 1f && (player?.srRoute()?.requested == true || streamer != null)) {
                 apply4kMode(Tv4kMode.OFF, announce = false)
             }
         }
 
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
             val local = player ?: return
-            if (local.srRoute()?.requested != true) return
+            if (local.srRoute()?.requested != true && streamer == null) return
             val video = local.videoFormat ?: return
-            val audio = local.audioFormat ?: return
-            if (!SrSupport.video(video) || !SrSupport.audio(audio)) {
+            val audio = local.audioFormat
+            if (!SrSupport.video(video) || audio != null &&
+                (if (streamer != null) !SrSupport.clear(audio) else !SrSupport.audio(audio))) {
                 apply4kMode(Tv4kMode.OFF, announce = false)
             }
         }
@@ -592,6 +596,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
         }
 
+        // A new episode or source must pass its own decoder and colour checks.
+        if (streamer != null || localPlayer.srRoute()?.requested == true)
+            apply4kMode(Tv4kMode.OFF, announce = false)
         localPlayer.setMediaSource(mediaSource, startPositionMs)
         localPlayer.playWhenReady = payload.sourceSwitchPlaying ?: true
         localPlayer.prepare()
@@ -617,7 +624,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 buildUponParameters()
                     .setMaxVideoSize(initialConstraint.maxWidth, initialConstraint.maxHeight)
                     .setMaxVideoBitrate(initialConstraint.maxBitrate)
-                    .setExceedVideoConstraintsIfNecessary(false)
+                    .setExceedVideoConstraintsIfNecessary(allowNativeUhd())
             )
         }
         trackSelector = selector
@@ -692,6 +699,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun destroyPlayer() {
+        closeStreamer()
         srCheck?.cancel()
         srCheck = null
         announceSr = false
@@ -764,20 +772,82 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun planFor(local: ExoPlayer, mode: Tv4kMode): Tv4kEffectPlan {
         // Use the decoder format, not post-effect VideoSize, to avoid an upscale/bypass loop.
         val input = local.videoFormat
-        if (mode == Tv4kMode.QUALITY && local.srRoute() != null) return Tv4kMode.OFF.effectPlan
+        if (SrSupport.streamer || mode == Tv4kMode.QUALITY && local.srRoute() != null)
+            return Tv4kMode.OFF.effectPlan
         return mode.planFor(input?.width ?: 0, input?.height ?: 0, TvOptions.constrained,
-            androidx.media3.common.ColorInfo.isTransferHdr(input?.colorInfo))
+            input != null && SrSupport.passthroughOnly(input))
+    }
+
+    private fun closeStreamer() {
+        if (Build.VERSION.SDK_INT >= 34) streamer?.close()
+        streamer = null
+    }
+
+    @androidx.annotation.RequiresApi(34)
+    private fun applyStreamerMode(local: ExoPlayer, mode: Tv4kMode, announce: Boolean): Tv4kMode {
+        if (streamer != null && current4kMode == mode) return mode
+        closeStreamer()
+        drops.reset()
+        fun select(actual: Tv4kMode) {
+            current4kMode = actual
+            glue?.update4kAction(actual)
+        }
+        fun toast(message: String) = requireContext().showShortToast(playerText(message))
+
+        // The direct decoder and the GL worker share the same SurfaceView. Do not
+        // install Media3 effects or reselect the audio/video tracks on a mode switch.
+        if (mode.streamerFilter == 0) {
+            select(mode)
+            if (announce) toast(getString(R.string.player_4k_mode_applied, getString(mode.labelRes)))
+            return mode
+        }
+        val video = local.videoFormat
+        val uhd = supports4kOutput()
+        val holder = surfaceView?.holder
+        if (!uhd || holder == null || video == null || !SrSupport.video(video) ||
+            local.audioFormat?.let { !SrSupport.clear(it) } == true ||
+            local.playbackParameters.speed != 1f || local.isTunnelingEnabled || !SrSupport.resourcesAvailable(requireContext())) {
+            select(Tv4kMode.OFF)
+            if (announce) toast(getString(if (uhd) R.string.player_sr_unavailable
+                else R.string.player_fast_4k_requires_4k_output))
+            return Tv4kMode.OFF
+        }
+        // Keep the enhancement icon off until a 4K frame has been submitted and
+        // the decoded timestamps confirm a supported frame rate.
+        current4kMode = mode
+        glue?.update4kAction(Tv4kMode.OFF)
+        val playback = StreamerPlayback(local, holder, mode) { actual ->
+            if (player !== local || streamer == null) return@StreamerPlayback
+            val previous = current4kMode
+            if (actual == Tv4kMode.OFF) closeStreamer()
+            select(actual)
+            when {
+                actual == Tv4kMode.OFF -> toast(getString(R.string.player_sr_fallback))
+                actual != previous -> toast(getString(R.string.player_4k_mode_downgraded, getString(actual.labelRes)))
+                announce -> toast(getString(R.string.player_sr_ready))
+            }
+        }
+        streamer = playback
+        try {
+            playback.start()
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Could not start the UHD output", error)
+            closeStreamer()
+            select(Tv4kMode.OFF)
+            if (announce) toast(getString(R.string.player_sr_unavailable))
+        }
+        return current4kMode
     }
 
     private fun apply4kMode(mode: Tv4kMode, announce: Boolean = true): Tv4kMode {
         val localPlayer = player ?: return current4kMode
+        if (Build.VERSION.SDK_INT >= 34 && SrSupport.streamer)
+            return applyStreamerMode(localPlayer, mode, announce)
         val supports4kOutput = supports4kOutput()
         val route = localPlayer.srRoute()
         val input = localPlayer.videoFormat
-        val direct = input != null && (input.width >= 3840 || input.height >= 2160 ||
-            ColorInfo.isTransferHdr(input.colorInfo))
-        val trySr = route != null && mode == Tv4kMode.QUALITY && supports4kOutput && !direct
-        val useSr = trySr && input != null && SrSupport.video(input) &&
+        val trySr = route != null && mode == Tv4kMode.QUALITY && supports4kOutput
+        val useSr = trySr && input != null && route?.canStart(input) == true &&
             SrSupport.audio(localPlayer.audioFormat) && localPlayer.playbackParameters.speed == 1f &&
             SrSupport.resourcesAvailable(requireContext())
         val effectiveMode = when {
@@ -889,6 +959,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         (requireContext().getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
             ?.isLowRamDevice == true
 
+    // Keep the normal HD preference, but do not discard the only available track
+    // when a native UHD or HDR source exceeds that preference.
+    private fun allowNativeUhd() = (SrSupport.streamer || SrSupport.target) && supports4kOutput()
+
     // TrackSelector reselects adaptive streams in place. Seeking here also
     // resets the skip/next-episode state and can trigger a second decoder flush.
     private fun applyTrackConstraint(constraint: Tv4kTrackConstraint, tunnel: Boolean = false) {
@@ -898,7 +972,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 .setTunnelingEnabled(tunnel)
                 .setMaxVideoSize(constraint.maxWidth, constraint.maxHeight)
                 .setMaxVideoBitrate(constraint.maxBitrate)
-                .setExceedVideoConstraintsIfNecessary(false)
+                .setExceedVideoConstraintsIfNecessary(allowNativeUhd())
         )
     }
 

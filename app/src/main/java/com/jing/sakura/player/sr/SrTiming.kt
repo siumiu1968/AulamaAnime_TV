@@ -62,6 +62,8 @@ internal class SrTiming {
 
 /** Validate timestamps as well as metadata. HLS streams often omit FRAME-RATE. */
 internal class SrCadence {
+    var verified = false
+        private set
     private var base = 0L
     private var last = Long.MIN_VALUE
     private var intervals = 0
@@ -69,6 +71,7 @@ internal class SrCadence {
     fun accept(timeUs: Long): Boolean {
         if (last != Long.MIN_VALUE && timeUs <= last) return false
         if (last == Long.MIN_VALUE || timeUs - last > 100_000) {
+            verified = false
             base = timeUs
             intervals = 0
         } else {
@@ -79,6 +82,7 @@ internal class SrCadence {
         val average = (timeUs - base) / intervals
         intervals = 0
         base = timeUs
-        return average in 41_350L..42_000L
+        verified = average in 41_350L..42_000L
+        return verified
     }
 }
