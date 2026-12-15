@@ -115,6 +115,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var speedBeforeBoost = 1f
     private var wasPlayingBeforeBoost = true
     private val drops = DropWindow()
+    private var enhancement: AniLumaOutput? = null
     private var appliedPlan = Tv4kMode.OFF.effectPlan
     private var last4kDowngradeAtMs = -5_000L
     private var handledEndedEpisodeIndex = -1
@@ -175,6 +176,17 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private val analyticsListener = object : AnalyticsListener {
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: androidx.media3.common.Format,
+            decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?
+        ) {
+            if (current4kMode.isEnabled) view?.post {
+                val local = player ?: return@post
+                refreshEnhancement(local)
+            }
+        }
+
         override fun onDroppedVideoFrames(
             eventTime: AnalyticsListener.EventTime,
             droppedFrames: Int,
@@ -182,7 +194,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         ) {
             val now = SystemClock.elapsedRealtime()
             if (
-                current4kMode.isEnabled &&
+                current4kMode.isEnabled && !appliedPlan.bypass &&
                 drops.overloaded(now, droppedFrames, elapsedMs, current4kMode) &&
                 now - last4kDowngradeAtMs >= FOUR_K_DOWNGRADE_COOLDOWN_MS
             ) {
@@ -212,6 +224,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            enhancement?.updateRate()
             overlay?.setPlaying(isPlaying)
             if (isResumed) com.jing.sakura.TvSession.playback(isPlaying)
             val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -235,13 +248,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 previewQualityPromotionPending = false
                 // Lift preview's 720p cap after the new surface has displayed a frame. No seek,
                 // source replacement or prepare call: adaptive streams can upgrade in place.
-                val constraint = current4kMode.trackConstraint
-                trackSelector?.let { selector ->
-                    selector.setParameters(selector.buildUponParameters()
-                        .setMaxVideoSize(constraint.maxWidth, constraint.maxHeight)
-                        .setMaxVideoBitrate(constraint.maxBitrate)
-                        .setExceedVideoConstraintsIfNecessary(false))
-                }
+                applyTrackConstraint(current4kMode.trackConstraint)
             }
         }
 
@@ -249,13 +256,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
             (activity as? PlaybackActivity)?.clearPreviewSnapshot()
             Log.e(TAG, "playerError=${error.errorCodeName}: ${error.message}", error)
             if (current4kMode.isEnabled && error.isVideoEffectFailure()) {
+                val resumePlaying = player?.playWhenReady == true
                 val resumePosition = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
                 apply4kMode(Tv4kMode.OFF, announce = false)
                 requireContext().showShortToast(getString(R.string.player_fast_4k_overload))
                 player?.apply {
                     prepare()
                     if (resumePosition > 0L) seekTo(resumePosition)
-                    play()
+                    playWhenReady = resumePlaying
                 }
                 return
             }
@@ -265,14 +273,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
 
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
+            enhancement?.updateRate()
             if (com.jing.sakura.BuildConfig.DEBUG) Log.d(TAG, "speed=${playbackParameters.speed}")
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
-            val local = player ?: return
-            if (current4kMode.isEnabled && planFor(local, current4kMode) != appliedPlan) {
-                apply4kMode(current4kMode, announce = false)
-            }
+            player?.let(::refreshEnhancement)
         }
 
         override fun onPositionDiscontinuity(
@@ -384,7 +390,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                         viewModel.playIndex, close) { viewModel.playEpisodeOfIndex(it) }
                     "quality" -> com.jing.sakura.compose.screen.PlayerChoices(
                         getString(R.string.player_4k_picker_title), Tv4kMode.entries.map { getString(it.labelRes) },
-                        current4kMode.ordinal, close) { apply4kMode(Tv4kMode.entries[it]) }
+                        current4kMode.displayedFor(appliedPlan).ordinal, close) { apply4kMode(Tv4kMode.entries[it]) }
                     "speed" -> {
                         val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
                         com.jing.sakura.compose.screen.PlayerChoices("播放速度",
@@ -573,16 +579,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 playWhenReady = true
             }
         }
-        val initialConstraint = current4kMode.trackConstraint
-        val selector = DefaultTrackSelector(requireContext()).apply {
-            setParameters(
-                buildUponParameters()
-                    .setMaxVideoSize(initialConstraint.maxWidth, initialConstraint.maxHeight)
-                    .setMaxVideoBitrate(initialConstraint.maxBitrate)
-                    .setExceedVideoConstraintsIfNecessary(false)
-            )
-        }
+        val selector = DefaultTrackSelector(requireContext())
         trackSelector = selector
+        applyTrackConstraint(current4kMode.trackConstraint)
         return tvPlayerBuilder(requireContext())
             .setTrackSelector(selector)
             .setSeekBackIncrementMs(SEEK_INCREMENT_MS)
@@ -660,6 +659,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
             it.pause()
             it.release()
         }
+        enhancement?.release()
+        enhancement = null
         player = null
         scrubbing = false
         adoptedPreviewHandoffId = null
@@ -707,11 +708,61 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
     }
 
+    private fun refreshEnhancement(local: ExoPlayer) {
+        if (!current4kMode.isEnabled || local.videoFormat == null) return
+        enhancement?.updateRate()
+        if (planFor(local, current4kMode) != appliedPlan) {
+            apply4kMode(current4kMode, announce = false)
+        }
+    }
+
+    private val useAniLuma by lazy {
+        Build.VERSION.SDK_INT >= 26 &&
+            (requireContext().getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
+                .deviceConfigurationInfo.reqGlEsVersion >= 0x30000
+    }
+
     private fun planFor(local: ExoPlayer, mode: Tv4kMode): Tv4kEffectPlan {
         // Use the decoder format, not post-effect VideoSize, to avoid an upscale/bypass loop.
         val input = local.videoFormat
+        if (useAniLuma) {
+            if (input == null || input.drmInitData != null || input.rotationDegrees != 0 ||
+                input.pixelWidthHeightRatio != 1f) return Tv4kMode.OFF.effectPlan
+            return mode.tvPlan(input.width, input.height,
+                androidx.media3.common.ColorInfo.isTransferHdr(input.colorInfo), input.frameRate)
+        }
         return mode.planFor(input?.width ?: 0, input?.height ?: 0, TvOptions.constrained,
             androidx.media3.common.ColorInfo.isTransferHdr(input?.colorInfo))
+    }
+
+    private fun createOutput(local: ExoPlayer) = AniLumaOutput(
+        local, surfaceView,
+        failure = { failed ->
+            view?.post {
+                if (player === local && appliedPlan == failed) {
+                    apply4kMode(Tv4kMode.OFF, announce = false)
+                    requireContext().showShortToast(getString(R.string.player_fast_4k_overload))
+                }
+            }
+        },
+        overload = { busy ->
+            if (player === local && appliedPlan == busy && isAdded) {
+                last4kDowngradeAtMs = SystemClock.elapsedRealtime()
+                downgrade4kMode()
+            }
+        }
+    )
+
+    private fun legacyEffects(plan: Tv4kEffectPlan): List<Effect> = when (plan.strategy) {
+        Tv4kEffectStrategy.ANILUMA -> error("Expected a TV render surface")
+        Tv4kEffectStrategy.NONE -> emptyList()
+        Tv4kEffectStrategy.MATRIX, Tv4kEffectStrategy.LINES -> buildList {
+            if (plan.strategy == Tv4kEffectStrategy.LINES) add(AnimeLineEffect)
+            add(Presentation.createForWidthAndHeight(
+                plan.targetWidth, plan.targetHeight, Presentation.LAYOUT_SCALE_TO_FIT
+            ))
+        }
+        Tv4kEffectStrategy.LANCZOS -> listOf(LanczosResample.scaleToFit(plan.targetWidth, plan.targetHeight))
     }
 
     private fun apply4kMode(mode: Tv4kMode, announce: Boolean = true): Tv4kMode {
@@ -720,7 +771,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val effectiveMode = Tv4kRuntimePolicy.effectiveMode(
             requested = mode,
             supports4kOutput = supports4kOutput,
-            isLowRamDevice = isLowRamDevice()
+            // A source format refresh already has the memory-adjusted mode.
+            isLowRamDevice = mode != current4kMode && isLowRamDevice()
         )
         if (mode.isEnabled && !supports4kOutput) {
             requireContext().showShortToast(getString(R.string.player_fast_4k_requires_4k_output))
@@ -729,18 +781,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
             val previousMode = current4kMode
             val plan = planFor(localPlayer, effectiveMode)
             if (appliedPlan != plan) {
-                val effects: List<Effect> = when (plan.strategy) {
-                    Tv4kEffectStrategy.NONE -> emptyList()
-                    Tv4kEffectStrategy.MATRIX, Tv4kEffectStrategy.LINES -> buildList {
-                        if (plan.strategy == Tv4kEffectStrategy.LINES) add(AnimeLineEffect)
-                        add(Presentation.createForWidthAndHeight(plan.targetWidth, plan.targetHeight,
-                            Presentation.LAYOUT_SCALE_TO_FIT))
-                    }
-                    Tv4kEffectStrategy.LANCZOS -> listOf(
-                        LanczosResample.scaleToFit(plan.targetWidth, plan.targetHeight)
-                    )
+                if (useAniLuma) {
+                    val output = enhancement ?: createOutput(localPlayer).also { enhancement = it }
+                    output.show(plan)
+                } else {
+                    localPlayer.setVideoEffects(legacyEffects(plan))
                 }
-                localPlayer.setVideoEffects(effects)
                 appliedPlan = plan
             }
             current4kMode = effectiveMode
@@ -748,28 +794,28 @@ class AnimePlayerFragment : VideoSupportFragment() {
             if (previousMode.trackConstraint != effectiveMode.trackConstraint) {
                 applyTrackConstraint(effectiveMode.trackConstraint)
             }
-            glue?.update4kAction(effectiveMode)
+            val displayedMode = effectiveMode.displayedFor(plan)
+            glue?.update4kAction(displayedMode)
             Log.i(
                 TAG,
                 "TV effect mode=$effectiveMode strategy=${plan.strategy} " +
                     "target=${plan.targetWidth}x${plan.targetHeight} bypass=${plan.bypass}"
             )
-            if (announce && mode.isEnabled && effectiveMode != mode && supports4kOutput) {
-                requireContext().showShortToast(
-                    getString(
-                        R.string.player_4k_mode_downgraded,
-                        getString(effectiveMode.labelRes)
+            if (announce && (supports4kOutput || !mode.isEnabled)) {
+                val message = when {
+                    mode.isEnabled && plan.bypass -> getString(R.string.player_fast_4k_disabled)
+                    mode != effectiveMode -> getString(
+                        R.string.player_4k_mode_downgraded, getString(displayedMode.labelRes)
                     )
-                )
-            } else if (announce && effectiveMode == mode) {
-                requireContext().showShortToast(
-                    getString(R.string.player_4k_mode_applied, getString(effectiveMode.labelRes))
-                )
+                    else -> getString(R.string.player_4k_mode_applied, getString(displayedMode.labelRes))
+                }
+                requireContext().showShortToast(message)
             }
             effectiveMode
         }.getOrElse { error ->
             Log.w(TAG, "Unable to apply TV quality mode $mode", error)
-            if (!appliedPlan.bypass) runCatching { localPlayer.setVideoEffects(emptyList()) }
+            if (useAniLuma) runCatching { enhancement?.show(Tv4kMode.OFF.effectPlan) }
+            else if (!appliedPlan.bypass) runCatching { localPlayer.setVideoEffects(emptyList()) }
             current4kMode = Tv4kMode.OFF
             appliedPlan = Tv4kMode.OFF.effectPlan
             drops.reset()
@@ -781,8 +827,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun downgrade4kMode() {
-        val fallback = current4kMode.fallback()
-        if (!current4kMode.isEnabled) return
+        val active = current4kMode.displayedFor(appliedPlan)
+        if (!active.isEnabled) return
+        val fallback = active.fallback()
         val applied = apply4kMode(fallback, announce = false)
         requireContext().showShortToast(
             getString(R.string.player_4k_mode_downgraded, getString(applied.labelRes))
@@ -806,17 +853,26 @@ class AnimePlayerFragment : VideoSupportFragment() {
     // resets the skip/next-episode state and can trigger a second decoder flush.
     private fun applyTrackConstraint(constraint: Tv4kTrackConstraint) {
         val selector = trackSelector ?: return
+        val uhd = supports4kOutput()
+        // Prefer the configured rendition on adaptive streams. A supported UHD-only
+        // input must still reach the decoder even when processing is switched off.
         selector.setParameters(
             selector.buildUponParameters()
                 .setMaxVideoSize(constraint.maxWidth, constraint.maxHeight)
                 .setMaxVideoBitrate(constraint.maxBitrate)
-                .setExceedVideoConstraintsIfNecessary(false)
+                .setExceedVideoConstraintsIfNecessary(uhd)
+                .apply { if (uhd) setExceedRendererCapabilitiesIfNecessary(false) }
         )
     }
 
     private fun PlaybackException.isVideoEffectFailure(): Boolean =
         errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
-            errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
+            errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED ||
+            (appliedPlan.strategy == Tv4kEffectStrategy.ANILUMA &&
+                this is androidx.media3.exoplayer.ExoPlaybackException &&
+                rendererFormat?.sampleMimeType?.startsWith("video/") == true &&
+                (errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED))
 
     private fun showPlaybackFailure(message: String) {
         val episodeLabel = viewModel.currentEpisodeLabel()
