@@ -34,12 +34,17 @@ internal object PlayerProgressStyler {
             params.marginStart = maxOf(params.marginStart, inset)
             params.marginEnd = maxOf(params.marginEnd, inset)
             seekBar.layoutParams = params
-            // Leanback draws the track half a bar-height inside the SeekBar bounds.
-            // Keep the duration's trailing edge on that visible endpoint as well.
+            // Leanback draws the track half a bar-height inside the view, even
+            // when focused. Use its integer pixel inset for the whole row.
+            val cap = root.resources.getDimensionPixelSize(
+                R.dimen.lb_playback_transport_progressbar_bar_height
+            ) / 2
+            val end = params.marginEnd + cap
+            root.findViewById<View>(R.id.transport_actions)
+                ?.setPaddingRelative(params.marginStart + cap, 0, end, 0)
             val timeRow = root.findViewById<View>(androidx.leanback.R.id.total_time)?.parent as? View
             (timeRow?.layoutParams as? ViewGroup.MarginLayoutParams)?.let { timeParams ->
-                timeParams.marginEnd = params.marginEnd +
-                    root.resources.getDimensionPixelSize(R.dimen.lb_playback_transport_progressbar_bar_height) / 2
+                timeParams.marginEnd = end
                 timeRow.layoutParams = timeParams
             }
         }

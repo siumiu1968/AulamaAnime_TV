@@ -110,6 +110,7 @@
             android:defaultFocusHighlightEnabled="false"
             android:focusable="true" />
         <LinearLayout
+            android:id="@+id/transport_actions"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layoutDirection="ltr" android:gravity="center_vertical"
             android:clipChildren="false" android:clipToPadding="false"

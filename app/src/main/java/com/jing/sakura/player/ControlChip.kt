@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
@@ -45,10 +46,23 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
                 width = diameter
                 height = diameter
                 // Leanback rewrites marginStart for both bars. Only tighten the transport buttons.
-                (this as? android.view.ViewGroup.MarginLayoutParams)?.marginEnd = -(26f * density).toInt()
+                (this as? ViewGroup.MarginLayoutParams)?.marginEnd = -(26f * density).toInt()
             }
             image?.let { it.layoutParams = it.layoutParams.apply { width = (23f*density).toInt(); height = width } }
         }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        val bar = parent as? ViewGroup ?: return
+        // Pin the two outside edges through every frame of focus scaling.
+        val dock = (bar.parent as? ViewGroup)?.id
+        pivotX = when {
+            dock == R.id.controls_dock && bar.getChildAt(0) === this -> 0f
+            dock == R.id.secondary_controls_dock && bar.getChildAt(bar.childCount - 1) === this -> width.toFloat()
+            else -> width / 2f
+        }
+        pivotY = height / 2f
     }
 
     override fun setContentDescription(description: CharSequence?) {

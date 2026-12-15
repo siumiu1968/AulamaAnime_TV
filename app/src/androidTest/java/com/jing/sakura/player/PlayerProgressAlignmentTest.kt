@@ -1,5 +1,6 @@
 package com.jing.sakura.player
 
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.RectF
 import android.view.ContextThemeWrapper
@@ -8,8 +9,14 @@ import android.view.Gravity
 import com.jing.sakura.R
 import kotlin.math.roundToInt
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.leanback.widget.Action
+import androidx.leanback.widget.ArrayObjectAdapter
+import androidx.leanback.widget.ControlButtonPresenterSelector
+import androidx.leanback.widget.PlaybackControlsRow
+import androidx.leanback.widget.PlaybackTransportRowPresenter
 import androidx.leanback.widget.SeekBar
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -60,6 +67,52 @@ class PlayerProgressAlignmentTest {
                         (height - margin - prompts.paddingBottom)
                     assertEquals("width=$width, offset=$offset", (9 * density).roundToInt(), gap)
                 }
+            }
+        }
+    }
+
+    @Test fun outerButtonsStayOnTrackEndsThroughoutFocusScaling() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            for ((width, dpi) in listOf(1280 to 213, 1920 to 320, 3840 to 640)) {
+                val config = Configuration().apply { densityDpi = dpi }
+                val context = ContextThemeWrapper(instrumentation.targetContext.createConfigurationContext(config),
+                    androidx.leanback.R.style.Theme_Leanback)
+                val host = FrameLayout(context)
+                val presenter = PlaybackTransportRowPresenter()
+                val holder = presenter.onCreateViewHolder(host)
+                host.addView(holder.view)
+                fun buttons(count: Int) = ArrayObjectAdapter(ControlButtonPresenterSelector()).apply {
+                    repeat(count) { add(Action(it.toLong(), "ABC")) }
+                }
+                presenter.onBindViewHolder(holder, PlaybackControlsRow().apply {
+                    primaryActionsAdapter = buttons(5)
+                    secondaryActionsAdapter = buttons(4)
+                })
+                PlayerProgressStyler.apply(host)
+                val height = width * 9 / 16
+                host.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                host.layout(0, 0, width, height)
+                fun bar(dockId: Int) = host.findViewById<ViewGroup>(dockId).findViewById<ViewGroup>(R.id.control_bar)
+                val first = bar(R.id.controls_dock).getChildAt(0) as ControlChip
+                val last = bar(R.id.secondary_controls_dock).getChildAt(3) as ControlChip
+                val seek = host.findViewById<SeekBar>(R.id.playback_progress)
+                val track = SeekBar::class.java.getDeclaredField("mBackgroundRect")
+                    .apply { isAccessible = true }.get(seek) as RectF
+                val seekLeft = requireNotNull(PlayerProgressStyler.restingTransportBounds(seek, host)).left
+                for (scale in listOf(1f, 1.045f, 1.09f, 1.02f, 1f)) {
+                    fun bounds(button: View): RectF {
+                        button.scaleX = scale
+                        val rect = RectF(0f, 0f, button.width.toFloat(), button.height.toFloat())
+                        button.matrix.mapRect(rect)
+                        rect.offset(requireNotNull(PlayerProgressStyler.restingTransportBounds(button, host)).left.toFloat(), 0f)
+                        return rect
+                    }
+                    assertEquals(seekLeft + track.left, bounds(first).left, 0.01f)
+                    assertEquals(seekLeft + track.right, bounds(last).right, 0.01f)
+                }
+                presenter.onUnbindViewHolder(holder)
             }
         }
     }
