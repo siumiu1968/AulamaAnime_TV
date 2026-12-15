@@ -152,7 +152,7 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
         val daily = (0 until 4).flatMap { i -> sets.mapNotNull { it.getOrNull(i) } }
         (rec+updates+movies+daily).distinctBy { it.id }
     }
-    val featured = remember(pool) {
+    val featured = remember(pool, rec, updates, movies) {
         val count = minOf(7, maxOf(1,pool.size/2))
         (rec.take(3)+updates.take(2)+movies.take(2)+pool).distinctBy { it.id }.take(count)
     }
@@ -256,7 +256,8 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
                         Box(Modifier.width(span.value).height(44.dp), contentAlignment = Alignment.CenterStart) {
                             ArtworkTitle(shown.title, span.value, tint, Modifier.onGloballyPositioned {
                                 if (shown == item) titleTop = it.boundsInWindow().top / density.density
-                            }, large = if (expanded) 35 else 31, moving = !opening && shown == item)
+                            }, large = if (expanded) 35 else 31, moving = !opening && shown == item,
+                                velocity = if (expanded) 30.dp else 24.dp)
                         }
                         Spacer(Modifier.height(10.dp))
                         Row(Modifier.height(23.dp), horizontalArrangement = Arrangement.spacedBy(17.dp)) {

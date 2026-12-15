@@ -89,7 +89,7 @@ import com.jing.sakura.timeline.TimelineViewModel
             days.timeline.forEachIndexed { i,pair ->
                 Action(pair.first, Modifier.weight(1f).focusRequester(tabs[i]).focusProperties {
                     if (list.isNotEmpty()) down = first
-                },selected = i == day,compact = true,onFocus = { day = i;rail = false }) {
+                }, selected = rail && i == day, compact = true, onFocus = { day = i; rail = false }) {
                     if (list.isNotEmpty()) first.requestFocus()
                 }
             }

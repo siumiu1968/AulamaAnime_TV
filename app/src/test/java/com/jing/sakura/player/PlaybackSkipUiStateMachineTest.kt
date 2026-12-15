@@ -180,6 +180,18 @@ class PlaybackSkipUiStateMachineTest {
     }
 
     @Test
+    fun visibleControlsKeepArrowsAndConfirmEvenAfterTheSkipPromptTimesOut() {
+        val controller = PlaybackSkipPromptKeyController()
+        for (prompt in PlaybackSkipPromptState.entries) {
+            for (key in PlaybackSkipPromptKeyKind.entries) {
+                assertEquals(PlaybackSkipPromptKeyAction.PASS_THROUGH,
+                    controller.onKeyDown(CONFIRM_KEY, key, prompt, playerControlsVisible = true, repeatCount = 0))
+                assertEquals(PlaybackSkipPromptKeyAction.PASS_THROUGH, controller.onKeyUp(CONFIRM_KEY))
+            }
+        }
+    }
+
+    @Test
     fun hiddenPromptConfirmRevealsOnDownAndSkipsOnUp() {
         val controller = PlaybackSkipPromptKeyController()
 

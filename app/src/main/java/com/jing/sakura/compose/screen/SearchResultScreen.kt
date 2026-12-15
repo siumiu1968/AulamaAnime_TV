@@ -75,7 +75,8 @@ import androidx.paging.compose.*
 }
 
 @Composable internal fun CatalogGrid(data: LazyPagingItems<AnimeData>, saved: Set<String> = emptySet(),
-    header: FocusRequester? = null, hold: ((AnimeData)->Unit)? = null, open: (AnimeData)->Unit) {
+    header: DiscoverFilter? = null,
+    hold: ((AnimeData)->Unit)? = null, open: (AnimeData)->Unit) {
     val refresh = data.loadState.refresh
     val first = remember { FocusRequester() }
     if (data.itemCount == 0) {
@@ -83,14 +84,27 @@ import androidx.paging.compose.*
             Caption(words("找不到符合的作品","搵唔到相符嘅作品"),size = 19)
         } else if (refresh is LoadState.Error) ProgressScreen(true) { data.retry() }
         else CatalogWaiting()
-    } else {
+    } else BoxWithConstraints(Modifier.fillMaxSize()) {
+        // The grid distributes leftover pixels between columns. Use one shared height
+        // so changing column never changes the vertical focus target.
+        val gap = 15.dp
+        val cardHeight = (maxWidth - Margin * 2 - gap * (CatalogColumns - 1)) / CatalogColumns / .71f
         val entrance = rememberPosterEntrance(minOf(12, data.itemCount))
-        LazyVerticalGrid(GridCells.Fixed(6), Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = Margin,vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(15.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+        val state = rememberLazyGridState()
+        val top = if (header != null) DiscoverHeaderHeight else 0.dp
+        val grid = if (header != null) Modifier.discoverHeaderFade(state, header) else Modifier
+        LazyVerticalGrid(GridCells.Fixed(CatalogColumns), grid.fillMaxSize(), state = state,
+            contentPadding = PaddingValues(start = Margin, end = Margin, top = top + 12.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
             items(data.itemCount) { i ->
                 data[i]?.let { item ->
-                    val m = if (i==0) Modifier.focusRequester(first) else Modifier
-                    Poster(item,m.aspectRatio(.71f).enterPoster(entrance, i).focusProperties { if (i < 6 && header != null) up = header },
+                    val m = when {
+                        header != null && i < CatalogColumns -> Modifier.focusRequester(header.firstRow[i])
+                        i == 0 -> Modifier.focusRequester(first)
+                        else -> Modifier
+                    }
+                    Poster(item,m.height(cardHeight).enterPoster(entrance, i).focusProperties { if (i < CatalogColumns && header != null) up = header.button },
+                        onFocus = { if (i < CatalogColumns && header != null) header.column = i },
                         badge = if (item.id in saved) words("已收藏") else item.newEpisodeBadge,
                         onLongClick = hold?.let { { it(item) } }) { open(item) }
                 }

@@ -52,10 +52,6 @@ class CountdownActionButton @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : TextView(context, attrs, defStyleAttr) {
     private val surfacePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = dp(1f)
-    }
     private val bounds = RectF()
     private val capsulePath = Path()
     private var progress = 0f
@@ -123,15 +119,13 @@ class CountdownActionButton @JvmOverloads constructor(
     }
 
     override fun onDraw(canvas: Canvas) {
-        val focusedStrokeWidth = dp(if (isFocused) 2f else 1f)
-        val inset = focusedStrokeWidth / 2f
         val countdownActive = animator != null || progress > 0f
         val visualStyle = CountdownActionVisualPolicy.resolve(
             isFocused = isFocused,
             isPressed = isPressed,
             countdownActive = countdownActive
         )
-        bounds.set(inset, inset, width - inset, height - inset)
+        bounds.set(0f, 0f, width.toFloat(), height.toFloat())
         val radius = bounds.height() / 2f
         capsulePath.reset()
         capsulePath.addRoundRect(bounds, radius, radius, Path.Direction.CW)
@@ -156,10 +150,6 @@ class CountdownActionButton @JvmOverloads constructor(
             canvas.restoreToCount(save)
             surfacePaint.shader = null
         }
-
-        strokePaint.color = if (isFocused) 0xFFFFFFFF.toInt() else 0x52FFFFFF
-        strokePaint.strokeWidth = focusedStrokeWidth
-        canvas.drawPath(capsulePath, strokePaint)
 
         val label = text.toString()
         val labelPaint = paint

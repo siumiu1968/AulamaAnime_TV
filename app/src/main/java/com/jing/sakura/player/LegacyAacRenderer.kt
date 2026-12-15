@@ -26,8 +26,12 @@ import net.sourceforge.jaad.aac.SampleBuffer
 // even after release. Keep the platform path on newer systems and vendor codecs.
 @UnstableApi
 internal fun tvPlayerBuilder(context: Context): ExoPlayer.Builder =
-    if (Build.VERSION.SDK_INT == 21) ExoPlayer.Builder(context, LegacyRenderers(context))
-    else ExoPlayer.Builder(context)
+    when {
+        Build.VERSION.SDK_INT == 21 -> ExoPlayer.Builder(context, LegacyRenderers(context))
+        Build.HARDWARE.equals("rtd2885p", ignoreCase = true) ->
+            ExoPlayer.Builder(context, RealtekRenderers(context).setEnableDecoderFallback(true))
+        else -> ExoPlayer.Builder(context)
+    }
 
 @UnstableApi
 private class LegacyRenderers(context: Context) : DefaultRenderersFactory(context) {

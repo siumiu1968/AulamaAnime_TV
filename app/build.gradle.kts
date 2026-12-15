@@ -6,32 +6,20 @@ plugins {
 }
 
 val tvKeystorePath = providers.environmentVariable("TV_KEYSTORE_PATH").orNull
-val tvLite = providers.gradleProperty("tvLite").isPresent
 
 android {
     namespace = "com.jing.sakura"
     compileSdk = 34
-    if (!tvLite) sourceSets["main"].assets.srcDir("src/bundled/assets")
 
     defaultConfig {
         applicationId = "com.codex.ciyuanbox.tv"
         minSdk = 21
         targetSdk = 34
-        versionCode = 1051
+        versionCode = 1052
         versionName = "4.0.0"
-        buildConfigField("boolean", "TV_LITE", tvLite.toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
 
-    }
-    // Keep debug installs and test APKs single-file. Release builds opt in with -PtvSplitApks.
-    splits {
-        abi {
-            isEnable = providers.gradleProperty("tvSplitApks").isPresent
-            reset()
-            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-            isUniversalApk = true
-        }
-    }
     packaging {
         jniLibs {
             excludes.add("META-INF/*")

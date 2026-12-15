@@ -74,7 +74,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:id="@+id/transport_row"
-        android:translationY="20dp"
+        android:translationY="12dp"
         android:orientation="vertical"
         android:paddingStart="37dp"
         android:paddingEnd="37dp"

@@ -8,7 +8,7 @@ import com.jing.sakura.repo.SakuraSource
 
 @Database(
     entities = [VideoHistoryEntity::class, SearchHistoryEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class SakuraDatabase : RoomDatabase() {
@@ -154,5 +154,31 @@ abstract class SakuraDatabase : RoomDatabase() {
             }
         }
 
+        fun migration5To6(previouslySignedIn: Boolean) = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE video_history_scoped (
+                        episodeId TEXT NOT NULL, sourceId TEXT NOT NULL, animeName TEXT NOT NULL,
+                        animeId TEXT NOT NULL, lastEpisodeName TEXT NOT NULL, updateTime INTEGER NOT NULL,
+                        lastPlayTime INTEGER NOT NULL, videoDuration INTEGER NOT NULL, coverUrl TEXT NOT NULL,
+                        accountKey TEXT NOT NULL, episodeIndex INTEGER NOT NULL, episodeCount INTEGER NOT NULL,
+                        PRIMARY KEY(accountKey, animeId, episodeId, sourceId)
+                    )
+                    """.trimIndent()
+                )
+                // v5 wrote guest and signed-in playback to the same table without recording the owner.
+                // Keep ambiguous rows private. Signed-in users restore their own history from the server.
+                val owner = if (previouslySignedIn) "legacy" else GUEST_HISTORY
+                db.execSQL(
+                    """INSERT INTO video_history_scoped
+                       SELECT episodeId, sourceId, animeName, animeId, lastEpisodeName, updateTime,
+                              lastPlayTime, videoDuration, coverUrl, ?, -1, 0 FROM video_history""",
+                    arrayOf(owner)
+                )
+                db.execSQL("DROP TABLE video_history")
+                db.execSQL("ALTER TABLE video_history_scoped RENAME TO video_history")
+            }
+        }
     }
 }

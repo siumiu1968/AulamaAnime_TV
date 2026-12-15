@@ -21,6 +21,8 @@ import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
@@ -101,22 +103,31 @@ import com.jing.sakura.repo.WebPageRepository
         }.flow
     }
     val pagingItems = pagerFlow.collectAsLazyPagingItems()
-    val filters = remember { FocusRequester() }
+    val filters = remember { DiscoverFilter() }
     var show by remember { mutableStateOf(false) }
     val summary = categoryGroups.mapNotNull { wrapper ->
         val group = wrapper.group
         group.categories.firstOrNull { it.value.isNotBlank() && it.value == appliedValues[group.key] }?.label
     }.joinToString("   ·   ")
-    Column(Modifier.fillMaxSize().background(Ink)) {
-        Row(Modifier.fillMaxWidth().height(80.dp).padding(horizontal = Margin), horizontalArrangement = Arrangement.spacedBy(22.dp),
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides rememberDiscoverScroll()) {
+            key(appliedFilterSnapshot) {
+                CatalogGrid(pagingItems, header = filters) { DetailActivity.startActivity(context, it, viewModel.sourceId) }
+            }
+        }
+        Row(Modifier.fillMaxWidth().height(DiscoverHeaderHeight).padding(horizontal = Margin), horizontalArrangement = Arrangement.spacedBy(22.dp),
             verticalAlignment = Alignment.CenterVertically) {
             PageTitle(title)
             Caption(summary, Modifier.weight(1f))
-            Action(words("篩選"),Modifier.focusRequester(filters),Icons.Rounded.Tune) { show = true }
+            Action(words("篩選"), Modifier.focusRequester(filters.button).onGloballyPositioned {
+                filters.bounds = it.boundsInRoot()
+            }.focusProperties {
+                // The grid extends under this button, so point explicitly to the first row.
+                if (pagingItems.itemCount > 0) down = filters.firstRow[minOf(filters.column, pagingItems.itemCount - 1)]
+            }, Icons.Rounded.Tune, idleColor = Color.White.copy(alpha = 0f)) { show = true }
         }
-        key(appliedFilterSnapshot) { CatalogGrid(pagingItems,header = filters) { DetailActivity.startActivity(context,it,viewModel.sourceId) } }
     }
-    TakeFocus(filters)
+    TakeFocus(filters.button)
     if (show) {
         val apply = remember { FocusRequester() }
         TvDialog({ show = false }) {

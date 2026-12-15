@@ -207,7 +207,7 @@ fun DetailScreen(
                     fun index(i: Int) = if (reversed) episodes.lastIndex - i else i
                     val destination = if (reversed == reverse) Modifier.focusRequester(rail) else Modifier.focusProperties { canFocus = false }
                     AnchoredRail(episodes.size, if (reversed) 0 else resume, 102.dp, 44.dp, 9.dp,
-                        destination.then(revealRelated), false, { episodes[index(it)].episode }, { accent }, {},
+                        destination.then(revealRelated), false, { episodes[index(it)].episode }, {},
                         { play(index(it)) }) { i, distance, focused, idle, m ->
                         val idx = index(i)
                         val ep = episodes[idx]
@@ -216,11 +216,17 @@ fun DetailScreen(
                         val opacity = animateFloatAsState(
                             if (distance < 3 || (focused && !idle)) 1f else (1f - (distance - 2) * .16f).coerceAtLeast(.26f),
                             tween(motion(if (idle) 430 else 115)), label = "episode light")
-                        Box(m.graphicsLayer { alpha = opacity.value }.clip(RoundedCornerShape(50))
-                            .background(if (current) accent else Tile)
+                        val emphasis = animateFloatAsState(if (current) 1f else 0f,
+                            tween(motion(if (current) 130 else 95)), label = "episode selection")
+                        Box(m.graphicsLayer {
+                            alpha = opacity.value
+                            scaleX = 1f + .035f * emphasis.value
+                            scaleY = scaleX
+                        }.clip(RoundedCornerShape(50))
+                            .drawBehind { drawRect(lerp(Tile, accent, emphasis.value)) }
                             .clickable(remember { MutableInteractionSource() }, null) { play(idx) }) {
                             Caption(ep.episode, Modifier.align(Alignment.Center).padding(horizontal = 6.dp),
-                                color = if (current) Ink else if (idx == resume) accent else Color.White)
+                                color = lerp(if (idx == resume) accent else Color.White, Ink, emphasis.value))
                             if (fraction > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(fraction)
                                 .height(4.dp).background(if (current) Ink.copy(.6f) else accent))
                         }

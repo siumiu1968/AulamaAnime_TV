@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jing.sakura.SakuraApplication
 import com.jing.sakura.auth.AulamaAuthRepository
+import com.jing.sakura.auth.historyKey
 import com.jing.sakura.auth.LibraryPage
 import com.jing.sakura.auth.GuestLibraryStore
 import com.jing.sakura.auth.TvLibraryPayload
@@ -22,6 +23,7 @@ import com.jing.sakura.home.resolveHeroDescription
 import com.jing.sakura.repo.WebPageRepository
 import com.jing.sakura.repo.CycaniSource
 import com.jing.sakura.player.NavigateToPlayerArg
+import com.jing.sakura.room.GUEST_HISTORY
 import com.jing.sakura.room.VideoHistoryDao
 import com.jing.sakura.room.VideoHistoryEntity
 import kotlinx.coroutines.CancellationException
@@ -45,6 +47,7 @@ class HistoryViewModel(
 ) :
     ViewModel() {
 
+    private val historyOwner = authRepository.session.value.historyKey
     private val _library = MutableStateFlow(TvLibraryPayload())
     val library: StateFlow<TvLibraryPayload> = _library
 
@@ -100,7 +103,8 @@ class HistoryViewModel(
                         _libraryLoading.value = true
                         _libraryError.value = null
                     }
-                    val isGuest = authRepository.session.value == null
+                    if (authRepository.session.value.historyKey != historyOwner) return@launch
+                    val isGuest = historyOwner == GUEST_HISTORY
                     publishRefreshState(generation) { _guestMode.value = isGuest }
                     val payload = coroutineScope {
                         val libraryRequest = async {
@@ -115,7 +119,7 @@ class HistoryViewModel(
                             } else null
                         }
                         val localHistoryRequest = async {
-                            videoHistoryDao.queryAllHistoryRecords()
+                            videoHistoryDao.queryAllHistoryRecords(historyOwner)
                         }
                         val localHistory = localHistoryRequest.await()
                         publishRefreshState(generation) { _records.value = localHistory }
@@ -150,7 +154,8 @@ class HistoryViewModel(
 
     fun deleteAllHistory() {
         viewModelScope.launch(Dispatchers.IO) {
-            videoHistoryDao.deleteAll()
+            if (historyOwner != GUEST_HISTORY || authRepository.session.value != null) return@launch
+            videoHistoryDao.deleteAll(GUEST_HISTORY)
             if (authRepository.session.value == null) loadGuestLibrary()
         }
     }
@@ -159,7 +164,8 @@ class HistoryViewModel(
 
     fun deleteHistoryByAnimeId(animeId: String, sourceId: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            videoHistoryDao.deleteHistoryByAnimeId(animeId, sourceId)
+            if (historyOwner != GUEST_HISTORY || authRepository.session.value != null) return@launch
+            videoHistoryDao.deleteHistoryByAnimeId(GUEST_HISTORY, animeId, sourceId)
             if (authRepository.session.value == null) loadGuestLibrary()
         }
     }
@@ -351,17 +357,17 @@ class HistoryViewModel(
 
     private inline fun publishRefreshState(generation: Long, publish: () -> Unit) {
         synchronized(refreshLock) {
-            if (refreshGeneration.get() == generation) publish()
+            if (refreshGeneration.get() == generation && authRepository.session.value.historyKey == historyOwner) publish()
         }
     }
 
     private fun loadGuestLibrary() {
-        _records.value = videoHistoryDao.queryAllHistoryRecords()
+        _records.value = videoHistoryDao.queryAllHistoryRecords(historyOwner)
         _library.value = guestLibraryPayload()
     }
 
     private fun guestLibraryPayload(): TvLibraryPayload {
-        val continueWatching = videoHistoryDao.queryRecentHistory(GUEST_HISTORY_LIMIT)
+        val continueWatching = videoHistoryDao.queryRecentHistory(GUEST_HISTORY, GUEST_HISTORY_LIMIT)
             .map(VideoHistoryEntity::toGuestAnimeData)
         return TvLibraryPayload(
             continueWatching = continueWatching,

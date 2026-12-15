@@ -26,6 +26,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +51,7 @@ import kotlinx.coroutines.launch
 import com.jing.sakura.compose.common.AutoMarqueeText
 import com.jing.sakura.compose.common.PosterRatingBadge
 import com.jing.sakura.compose.common.PosterShape
+import com.jing.sakura.compose.common.selectionRing
 import com.jing.sakura.compose.common.NewEpisodeBadge
 import com.jing.sakura.compose.common.PreviewLegibilityScrim
 import com.jing.sakura.compose.common.RetainedHeroPreview
@@ -100,10 +102,10 @@ private val PageAurora = Brush.horizontalGradient(
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
-@Composable internal fun Heading(value: String, size: Int = 26, modifier: Modifier = Modifier, scroll: Boolean = false, color: Color = Color.White) {
+@Composable internal fun Heading(value: String, size: Int = 26, modifier: Modifier = Modifier, scroll: Boolean = false, color: Color = Color.White, velocity: Dp = 24.dp) {
     val animate = scroll && motion() > 0 && interactive()
     val style = LocalTextStyle.current.copy(fontSize = size.sp, fontWeight = FontWeight.Black, lineHeight = (size * 1.25).sp)
-    if (animate) AutoMarqueeText(localizedText(value), modifier, color, style)
+    if (animate) AutoMarqueeText(localizedText(value), modifier, color, style, velocity = velocity)
     else Text(localizedText(value), modifier, color = color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
@@ -124,7 +126,8 @@ internal val InPanel = staticCompositionLocalOf { false }
 @Composable internal fun Action(
     label: String, modifier: Modifier = Modifier, icon: ImageVector? = null,
     selected: Boolean = false, compact: Boolean = false, onFocus: () -> Unit = {},
-    opacity: Float = 1f, labelModifier: Modifier = Modifier, onClick: () -> Unit
+    opacity: Float = 1f, labelModifier: Modifier = Modifier, idleColor: Color? = null,
+    showCheck: Boolean = false, onClick: () -> Unit
 ) {
     var focus by remember { mutableStateOf(false) }
     val track = if (compact) LocalPillTrack.current else null
@@ -133,7 +136,7 @@ internal val InPanel = staticCompositionLocalOf { false }
         tween(motion(140), easing = LinearOutSlowInEasing), label = "focus")
     val shape = RoundedCornerShape(50)
     val fg = if (progress > .46f) Ink else if (selected) Rose else Color.White
-    val idle = if (compact) Color.Transparent else if (InPanel.current) Color.White.copy(.09f) else Color(0xe62c2c32)
+    val idle = idleColor ?: if (compact) Color.Transparent else if (InPanel.current) Color.White.copy(.09f) else Color(0xe62c2c32)
     val scaleOnFocus = track == null && (!compact || !InPanel.current)
     val origin = LocalCardOrigin.current
     val button = remember { CardOrigin() }
@@ -154,8 +157,16 @@ internal val InPanel = staticCompositionLocalOf { false }
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         if (icon != null) Icon(icon, null, Modifier.size(if (large) 22.dp else 19.dp).padding(end = 2.dp), tint = fg)
         if (icon != null) Spacer(Modifier.width(5.dp))
-        Text(localizedText(label), labelModifier, color = fg, fontSize = if (large) 17.sp else if (compact) 14.sp else 15.sp,
-            fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (showCheck) {
+            Box(Modifier.fillMaxWidth().semantics { this.selected = selected }, contentAlignment = Alignment.Center) {
+                if (selected) Icon(Icons.Rounded.Check, null, Modifier.align(Alignment.CenterStart).size(19.dp), tint = fg)
+                Text(localizedText(label), labelModifier.padding(horizontal = 22.dp), color = fg, fontSize = 15.sp,
+                    fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            Text(localizedText(label), labelModifier, color = fg, fontSize = if (large) 17.sp else if (compact) 14.sp else 15.sp,
+                fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -170,12 +181,17 @@ internal val InPanel = staticCompositionLocalOf { false }
     val origin = LocalCardOrigin.current
     val button = remember { CardOrigin() }
     val target = if (onLongClick != null) modifier.onGloballyPositioned { button.bounds = it.boundsInWindow() } else modifier
+    val border = when {
+        !focus -> Modifier
+        accentUrl != null -> Modifier.selectionRing(ring, shape)
+        else -> Modifier.border(2.5.dp, ring, shape)
+    }
     Box(target.onFocusChanged { focus = it.isFocused; if (focus) onFocus() }
-        .graphicsLayer { scaleX = 1 + pop * .045f; scaleY = scaleX }
-        .clip(shape).background(Tile)
-        .border(if (focus) 2.5.dp else 0.dp, if (focus) ring else Color.Transparent, shape)
+        // Keep focus geometry independent of the animated image bounds.
         .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
-            onLongClick = onLongClick?.let { run -> { origin?.activate(button.bounds); run() } }, onClick = onClick)) { content(focus) }
+            onLongClick = onLongClick?.let { run -> { origin?.activate(button.bounds); run() } }, onClick = onClick)
+        .graphicsLayer { scaleX = 1 + pop * .045f; scaleY = scaleX }
+        .then(border).clip(shape).background(Tile)) { content(focus) }
 }
 
 @Composable internal fun Poster(
@@ -306,7 +322,7 @@ internal fun artworkCopyWidth(viewport: Dp, cover: Dp): Dp =
 @Composable
 internal fun ArtworkTitle(
     value: String, width: Dp, accent: Color, modifier: Modifier = Modifier,
-    large: Int = 35, small: Int = 29, moving: Boolean = true
+    large: Int = 35, small: Int = 29, moving: Boolean = true, velocity: Dp = 24.dp
 ) {
     val text = localizedText(value)
     val layout = rememberTextMeasurer(cacheSize = 2)
@@ -316,7 +332,7 @@ internal fun ArtworkTitle(
         layout.measure(text, style, softWrap = false, maxLines = 1).size.width
     }
     val fit = (large * with(density) { width.toPx() } / measured.coerceAtLeast(1)).toInt()
-    Heading(text, fit.coerceIn(small, large), modifier.fillMaxWidth(), moving, accent)
+    Heading(text, fit.coerceIn(small, large), modifier.fillMaxWidth(), moving, accent, velocity)
 }
 
 @Composable internal fun HeroText(anime: AnimeData, description: String, modifier: Modifier, airing: String = "") {
@@ -378,16 +394,16 @@ internal fun ArtworkTitle(
     }
 }
 
-@Composable internal fun Panel(title: String, close: () -> Unit, overVideo: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun Panel(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     TvDialog(close) {
         ClearVideoDim()
-        Box(Modifier.fillMaxSize().background(if (overVideo) Color.Transparent else Color.Black.copy(.12f)).focusProperties { canFocus = false }.clickable(remember { MutableInteractionSource() }, null, onClick = close))
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(.12f)).focusProperties { canFocus = false }.clickable(remember { MutableInteractionSource() }, null, onClick = close))
         Box(Modifier.fillMaxSize().onPreviewKeyEvent {
             if (it.type == KeyEventType.KeyDown) TvSession.interact()
             false
         }, contentAlignment = Alignment.CenterEnd) {
             Column(Modifier.padding(end = 24.dp, top = 18.dp, bottom = 18.dp)
-                .width(if (overVideo) 250.dp else 310.dp).cardOpening().floatingPanel().padding(horizontal = 19.dp, vertical = 20.dp)
+                .width(310.dp).cardOpening().floatingPanel().padding(horizontal = 19.dp, vertical = 20.dp)
                 .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Heading(title, 21, Modifier.padding(start = 7.dp))
                 Spacer(Modifier.height(2.dp))
@@ -458,8 +474,8 @@ private val HERO_EPISODE_PATTERN = Regex(
     "^(?:更新至\\s*)?(?:第\\s*)?(\\d{1,4})(?:\\s*(?:集|話|话))?$"
 )
 
-internal fun Modifier.floatingPanel(): Modifier {
+internal fun Modifier.floatingPanel(outline: Boolean = true): Modifier {
     val shape = RoundedCornerShape(26.dp)
     return clip(shape).background(Brush.linearGradient(listOf(Color(0xb21a1c29), Color(0xc00a0a12))))
-        .border(1.dp, Color.White.copy(.16f), shape)
+        .then(if (outline) Modifier.border(1.dp, Color.White.copy(.16f), shape) else Modifier)
 }

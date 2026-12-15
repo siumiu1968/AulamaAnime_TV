@@ -201,6 +201,13 @@ data class AuthSession(
         expiresAtEpochMs <= nowEpochMs
 }
 
+internal val AuthSession?.historyKey: String
+    get() = when {
+        this == null -> com.jing.sakura.room.GUEST_HISTORY
+        account.email.isNotBlank() -> searchHistoryCacheKey(account.email)
+        else -> "session-" + searchHistoryCacheKey(accessToken)
+    }
+
 data class DeviceCode(
     val deviceCode: String,
     val userCode: String,

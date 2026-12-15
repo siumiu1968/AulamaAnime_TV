@@ -8,5 +8,6 @@ data class EpisodeUrlAndHistory(
     val lastPlayPosition: Long,
     val headers: Map<String, String> = emptyMap(),
     val episode: AnimePlayListEpisode,
-    val previewHandoffId: String? = null
+    val previewHandoffId: String? = null,
+    val sourceSwitchPlaying: Boolean? = null
 )

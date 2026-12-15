@@ -16,6 +16,7 @@ import com.jing.sakura.remote.RemotePlaybackCommand
 import com.jing.sakura.remote.RemotePlaybackCommandParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -100,6 +101,7 @@ class AulamaAuthRepository(
         }
     }
 
+    @Synchronized
     fun authorize(result: DeviceTokenPollResult.Authorized, nowEpochMs: Long) {
         val session = AuthSession(
             accessToken = result.accessToken,
@@ -118,8 +120,12 @@ class AulamaAuthRepository(
                 200 -> {
                     val account = DeviceAuthParser.parseAccountPayload(responseBody)
                     val updated = session.copy(account = account)
-                    storage.saveSession(updated)
-                    _session.value = updated
+                    synchronized(this) {
+                        if (_session.value == session) {
+                            storage.saveSession(updated)
+                            _session.value = updated
+                        }
+                    }
                     AccountValidationResult.Valid(account)
                 }
                 401 -> AccountValidationResult.Unauthorized
@@ -489,7 +495,7 @@ class AulamaAuthRepository(
             try {
                 return executeResponseOnIo(request.get().build()) { response, responseBody ->
                     if (response.code == 401 && session != null) {
-                        clearSession()
+                        clearSessionFor(request.build())
                         return@executeResponseOnIo null
                     }
                     if (response.code == 403 && recordRegionBlock(response, responseBody)) {
@@ -516,14 +522,26 @@ class AulamaAuthRepository(
         return buildCycaniManifestBridgeUrl(API_BASE, sectionId)
     }
 
+    internal suspend fun existingFavoriteIds(owner: String): Set<String>? {
+        if (_session.value.historyKey != owner) return null
+        val body = authenticatedBody("/favorites") ?: return null
+        val root = JsonParser.parseString(body).asJsonObject
+        if (root.get("ok")?.asBoolean != true || _session.value.historyKey != owner) return null
+        return root.getAsJsonArray("items")?.mapNotNullTo(mutableSetOf()) { it.asJsonObject["id"]?.asString }
+    }
+
     suspend fun fetchFavorites(): List<AnimeData> =
         authenticatedBody("/favorites")
             ?.let(TvLibraryParser::parseFavorites)
             ?.filterNot(::isSuppressedAnime)
             .orEmpty()
 
-    suspend fun saveFavorite(payload: FavoritePayload): Boolean {
-        val session = _session.value ?: return false
+    suspend fun saveFavorite(
+        payload: FavoritePayload,
+        expectedOwner: String = _session.value.historyKey,
+        requireReceipt: Boolean = false
+    ): Boolean {
+        val session = _session.value?.takeIf { it.historyKey == expectedOwner } ?: return false
         val body = JsonObject().apply {
             addProperty("id", payload.id)
             addProperty("title", payload.title)
@@ -539,7 +557,7 @@ class AulamaAuthRepository(
             payload.updatedAt.takeIf(String::isNotBlank)?.let { addProperty("updatedAt", it) }
         }.toString().toRequestBody(JSON_MEDIA_TYPE)
         val request = authenticatedRequest("$API_BASE/favorites", session).post(body).build()
-        return executeAuthenticatedMutation(request)
+        return executeAuthenticatedMutation(request, requireReceipt)
     }
 
     /** The viewer's stars, zero when unrated, or null when signed out/unavailable. */
@@ -579,8 +597,8 @@ class AulamaAuthRepository(
         return saved
     }
 
-    suspend fun deleteFavorite(animeId: String): Boolean {
-        val session = _session.value ?: return false
+    suspend fun deleteFavorite(animeId: String, expectedOwner: String = _session.value.historyKey): Boolean {
+        val session = _session.value?.takeIf { it.historyKey == expectedOwner } ?: return false
         val url = API_BASE.toHttpUrl().newBuilder()
             .addPathSegment("favorites")
             .addPathSegment(animeId)
@@ -589,8 +607,13 @@ class AulamaAuthRepository(
         return executeAuthenticatedMutation(request)
     }
 
-    suspend fun syncPlaybackHistory(payload: PlaybackHistoryPayload): Boolean {
-        val session = _session.value ?: return false
+    suspend fun syncPlaybackHistory(
+        payload: PlaybackHistoryPayload,
+        expectedEmail: String,
+        requireReceipt: Boolean = false
+    ): Boolean {
+        if (expectedEmail.isBlank()) return false
+        val session = _session.value?.takeIf { it.account.email.trim().equals(expectedEmail.trim(), true) } ?: return false
         val body = JsonObject().apply {
             addProperty("animeId", payload.animeId)
             addProperty("animeTitle", payload.animeTitle)
@@ -607,14 +630,7 @@ class AulamaAuthRepository(
             addProperty("updatedAt", payload.updatedAt)
         }.toString().toRequestBody(JSON_MEDIA_TYPE)
         val request = authenticatedRequest("$API_BASE/history", session).post(body).build()
-        return executeResponseOnIo(request) { response, responseBody ->
-            if (response.code == 401) {
-                clearSession()
-                return@executeResponseOnIo false
-            }
-            if (response.code == 403) recordRegionBlock(response, responseBody)
-            response.isSuccessful
-        }
+        return executeAuthenticatedMutation(request, requireReceipt)
     }
 
     suspend fun fetchSearchHistory(): List<SearchHistorySyncItem>? {
@@ -672,7 +688,7 @@ class AulamaAuthRepository(
         val request = authenticatedRequest("$API_BASE/device/heartbeat", session).post(body).build()
         return executeResponseOnIo(request) { response, responseBody ->
             if (response.code == 401) {
-                clearSession()
+                clearSessionFor(request)
                 return@executeResponseOnIo false
             }
             if (response.code == 403) recordRegionBlock(response, responseBody)
@@ -685,7 +701,7 @@ class AulamaAuthRepository(
         val request = authenticatedRequest("$API_BASE/device/commands/next", session).get().build()
         return executeResponseOnIo(request) { response, responseBody ->
             if (response.code == 401) {
-                clearSession()
+                clearSessionFor(request)
                 return@executeResponseOnIo null
             }
             if (response.code == 403) {
@@ -713,7 +729,7 @@ class AulamaAuthRepository(
         ).post(body).build()
         return executeResponseOnIo(request) { response, responseBody ->
             if (response.code == 401) {
-                clearSession()
+                clearSessionFor(request)
                 return@executeResponseOnIo false
             }
             if (response.code == 403) recordRegionBlock(response, responseBody)
@@ -722,22 +738,29 @@ class AulamaAuthRepository(
     }
 
     suspend fun logout() {
-        val existing = _session.value
-        try {
-            if (existing != null) {
-                val request = authenticatedRequest("$API_BASE/device/session", existing).delete().build()
-                val transport = regionRouteTransport
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        transport.client.executeWithCoroutine(request.taggedFor(transport)).close()
-                    }
-                }
+        val existing = _session.value ?: return
+        val transport = regionRouteTransport
+        // End the local session first. An offline TV must not reopen the previous
+        // viewer's library while the remote device-session request is in flight.
+        withContext(Dispatchers.IO + NonCancellable) {
+            synchronized(this@AulamaAuthRepository) {
+                if (_session.value?.accessToken == existing.accessToken) clearSession()
             }
-        } finally {
-            clearSession()
+        }
+        val request = authenticatedRequest("$API_BASE/device/session", existing).delete().build()
+        withContext(Dispatchers.IO) {
+            runCatching { transport.client.executeWithCoroutine(request.taggedFor(transport)).close() }
         }
     }
 
+    // A late 401 for the previous viewer must not log out a newly paired account.
+    @Synchronized
+    private fun clearSessionFor(request: Request) {
+        val session = _session.value ?: return
+        if (request.header("Authorization") == "${session.tokenType} ${session.accessToken}") clearSession()
+    }
+
+    @Synchronized
     fun clearSession() {
         storage.clearSession()
         _session.value = null
@@ -786,7 +809,7 @@ class AulamaAuthRepository(
         val request = authenticatedRequest(url.toString(), session).get().build()
         return executeResponseOnIo(request) { response, responseBody ->
             if (response.code == 401) {
-                clearSession()
+                clearSessionFor(request)
                 return@executeResponseOnIo null
             }
             if (response.code == 403 && recordRegionBlock(response, responseBody)) {
@@ -799,20 +822,23 @@ class AulamaAuthRepository(
         }
     }
 
-    private suspend fun executeAuthenticatedMutation(request: Request): Boolean =
+    private suspend fun executeAuthenticatedMutation(request: Request, requireReceipt: Boolean = false): Boolean =
         executeResponseOnIo(request) { response, responseBody ->
             if (response.code == 401) {
-                clearSession()
+                clearSessionFor(request)
                 return@executeResponseOnIo false
             }
             if (response.code == 403) recordRegionBlock(response, responseBody)
-            response.isSuccessful
+            response.isSuccessful && (!requireReceipt || runCatching {
+                val receipt = JsonParser.parseString(responseBody).asJsonObject
+                receipt.get("ok")?.asBoolean == true && receipt.get("item")?.isJsonObject == true
+            }.getOrDefault(false))
         }
 
     private suspend fun executeSearchHistoryMutation(request: Request): List<SearchHistorySyncItem>? =
         executeResponseOnIo(request) { response, responseBody ->
             if (response.code == 401) {
-                clearSession()
+                clearSessionFor(request)
                 return@executeResponseOnIo null
             }
             if (response.code == 403 && recordRegionBlock(response, responseBody)) {

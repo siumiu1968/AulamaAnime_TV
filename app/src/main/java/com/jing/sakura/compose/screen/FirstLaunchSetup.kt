@@ -186,7 +186,7 @@ internal fun FirstLaunchPages(
             SetupScene(choosing, time, audience, onDismiss, animatePull = animate && pull) {
                 FirstLanguageScreen(time, walk, choosing, animate, ready, audience == SupportAudience.Upgrade, { ready = true }) {
                     if (ready && choosing) {
-                        pull = SetupFilm.Pull.available
+                        pull = true
                         onChoose(it)
                     }
                 }
@@ -282,7 +282,12 @@ private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, brightness:
     if (choosing) TakeFocus(focus)
 }
 
-private fun dock(time: Float) = FastOutSlowInEasing.transform(progress(time, DOCK_START, 680))
+private const val DOCK_DURATION = 680
+// Keep the navigation under the aurora until the moving wordmark clears
+// the first icon, then dissolve the backdrop while the logo settles.
+private const val HOME_REVEAL = DOCK_START + DOCK_DURATION - 100
+private const val HOME_REVEAL_DURATION = 220
+private fun dock(time: Float) = FastOutSlowInEasing.transform(progress(time, DOCK_START, DOCK_DURATION))
 
 @Composable
 internal fun WelcomeAurora(time: () -> Float = { INTRO_MS.toFloat() }, showStars: Boolean, twinCodes: Boolean = false) {
@@ -418,7 +423,7 @@ internal fun FitWelcomeType(limit: Float, content: @Composable () -> Unit) {
 @Composable
 internal fun ReturnOpening(active: Boolean, ready: Boolean = true, done: () -> Unit) {
     val animate = motion() > 0
-    val end = if (animate) DOCK_START + 680 else 600
+    val end = if (animate) HOME_REVEAL + HOME_REVEAL_DURATION else 600
     // Hold the fully drawn wordmark until the destination is ready. Do not
     // flash a second centred loading logo after docking on a slow connection.
     val time = sceneClock(active, if (ready || !animate) end else DOCK_START)
@@ -429,7 +434,11 @@ internal fun ReturnOpening(active: Boolean, ready: Boolean = true, done: () -> U
         finish()
     }
     Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) {}) {
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (animate) 1f - dock(time()) else 1f }.background(Ink)) {
+        Box(Modifier.fillMaxSize().graphicsLayer {
+            alpha = if (animate) 1f - FastOutSlowInEasing.transform(
+                progress(time(), HOME_REVEAL, HOME_REVEAL_DURATION)
+            ) else 1f
+        }.background(Ink)) {
             Aurora()
         }
         if (animate) IntroArtwork(time, home = true)

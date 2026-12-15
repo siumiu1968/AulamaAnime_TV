@@ -42,6 +42,27 @@ class GuestLibraryStore(context: Context) {
         return persist(next)
     }
 
+    @Synchronized
+    internal fun removeImported(payload: FavoritePayload): Boolean {
+        if (payload !in _favorites.value) return true
+        return persist(_favorites.value - payload)
+    }
+
+    internal fun separatedAt(owner: String, type: String): Long =
+        preferences.getLong("separate.$owner.$type", -1L)
+
+    @Synchronized
+    internal fun keepSeparate(batch: GuestBatch): Boolean {
+        val edit = preferences.edit()
+        batch.records.maxOfOrNull { it.updateTime }?.let {
+            edit.putLong("separate.${batch.owner}.history", maxOf(it, separatedAt(batch.owner, "history")))
+        }
+        batch.favorites.maxOfOrNull { CloudTimestamp.parseEpochMs(it.updatedAt) }?.let {
+            edit.putLong("separate.${batch.owner}.favorites", maxOf(it, separatedAt(batch.owner, "favorites")))
+        }
+        return edit.commit()
+    }
+
     private fun readFavorites(): List<FavoritePayload> {
         val raw = preferences.getString(KEY_FAVORITES, null) ?: return emptyList()
         return runCatching {

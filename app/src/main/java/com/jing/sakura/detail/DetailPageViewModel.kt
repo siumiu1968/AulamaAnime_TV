@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jing.sakura.auth.AnimeRatingPayload
 import com.jing.sakura.auth.AulamaAuthRepository
+import com.jing.sakura.auth.historyKey
 import com.jing.sakura.auth.FavoritePayload
 import com.jing.sakura.auth.GuestLibraryStore
 import com.jing.sakura.auth.TvHistoryItem
@@ -45,6 +46,7 @@ class DetailPageViewModel constructor(
     private val expectedEpisodes: Int = 0
 ) : ViewModel() {
 
+    private val historyOwner = authRepository.session.value.historyKey
     private var _detailPageData = MutableStateFlow<Resource<AnimeDetailPageData>>(
         detailCache.peek(sourceId, animeId)?.takeUnless { it.isBehind(expectedEpisodes) }
             ?.let { Resource.Success(it.detail) } ?: Resource.Loading
@@ -108,7 +110,7 @@ class DetailPageViewModel constructor(
             _latestProgress.emit(Resource.Loading)
             try {
                 val localHistoryJob = async {
-                    videoHistoryDao.queryLastHistoryOfAnimeId(animeId, sourceId)
+                    videoHistoryDao.queryLastHistoryOfAnimeId(historyOwner, animeId, sourceId)
                 }
                 launch {
                     localHistoryJob.await()?.let {
@@ -321,7 +323,7 @@ class DetailPageViewModel constructor(
     fun fetchHistory() {
         historyRefreshJob?.cancel()
         historyRefreshJob = viewModelScope.launch(Dispatchers.IO) {
-            videoHistoryDao.queryLastHistoryOfAnimeId(animeId, sourceId)?.let {
+            videoHistoryDao.queryLastHistoryOfAnimeId(historyOwner, animeId, sourceId)?.let {
                 _latestProgress.emit(Resource.Success(it))
             }
             refreshEpisodeProgress()
@@ -336,8 +338,9 @@ class DetailPageViewModel constructor(
     }
 
     private fun applyCloudHistory(detail: AnimeDetailPageData, remote: TvHistoryItem?): VideoHistoryEntity? {
+        if (authRepository.session.value.historyKey != historyOwner) return null
         if (remote != null) remoteHistoryItem = remote
-        val local = videoHistoryDao.queryLastHistoryOfAnimeId(animeId, sourceId)
+        val local = videoHistoryDao.queryLastHistoryOfAnimeId(historyOwner, animeId, sourceId)
         val mapped = remote?.toLocalHistory(detail)
         if (mapped != null && (local == null || mapped.updateTime > local.updateTime)) {
             videoHistoryDao.saveHistory(mapped)
@@ -350,7 +353,7 @@ class DetailPageViewModel constructor(
 
     private fun refreshEpisodeProgress() {
         _episodeProgress.value = buildEpisodeProgress(
-            localHistory = videoHistoryDao.queryHistoryOfAnime(animeId, sourceId),
+            localHistory = videoHistoryDao.queryHistoryOfAnime(historyOwner, animeId, sourceId),
             remoteHistory = remoteHistoryItem
         )
     }
@@ -397,6 +400,7 @@ class DetailPageViewModel constructor(
     }
 
     fun toggleFavorite(detail: AnimeDetailPageData) {
+        if (authRepository.session.value.historyKey != historyOwner) return
         val current = _favoriteUiState.value
         if (current.isLoading || current.isUpdating) return
 
@@ -404,7 +408,7 @@ class DetailPageViewModel constructor(
         _favoriteUiState.value = current.copy(isUpdating = true)
         favoriteJob = viewModelScope.launch(Dispatchers.IO) {
             val result = runCatching {
-                if (authRepository.session.value == null) {
+                if (historyOwner == com.jing.sakura.room.GUEST_HISTORY) {
                     if (shouldFavorite) {
                         guestLibraryStore.save(detail.toFavoritePayload())
                     } else {
@@ -412,9 +416,9 @@ class DetailPageViewModel constructor(
                     }
                 } else {
                     if (shouldFavorite) {
-                        authRepository.saveFavorite(detail.toFavoritePayload())
+                        authRepository.saveFavorite(detail.toFavoritePayload(), historyOwner)
                     } else {
-                        authRepository.deleteFavorite(detail.animeId)
+                        authRepository.deleteFavorite(detail.animeId, historyOwner)
                     }
                 }
             }
@@ -508,6 +512,9 @@ class DetailPageViewModel constructor(
             episodeIndex.coerceIn(0, indexedPlaylist.episodeList.lastIndex)
         ) ?: return null
         return VideoHistoryEntity(
+            accountKey = historyOwner,
+            episodeIndex = episodeIndex,
+            episodeCount = episodeCount,
             animeId = animeId.ifBlank { anime.id },
             animeName = anime.title.ifBlank { detail.animeName },
             episodeId = mappedEpisode.episodeId,

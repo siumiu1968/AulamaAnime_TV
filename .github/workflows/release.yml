@@ -36,9 +36,7 @@ jobs:
         run: |
           chmod a+x ./gradlew
           ./gradlew -Dorg.gradle.java.home="$JAVA_HOME" :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
-          ./gradlew -Dorg.gradle.java.home="$JAVA_HOME" -PtvLite :app:assembleRelease
-          mv app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/tv-lite.apk"
-          ./gradlew -Dorg.gradle.java.home="$JAVA_HOME" -PtvSplitApks :app:assembleRelease
+          ./gradlew -Dorg.gradle.java.home="$JAVA_HOME" :app:assembleRelease
       - name: Verify and rename APK
         id: apk
         env:
@@ -51,21 +49,13 @@ jobs:
           test -n "$APP_VERSION"
           VERSION="v${APP_VERSION}"
           if [[ "$REF_TYPE" == "tag" ]]; then VERSION="$REF_NAME"; fi
-          # Older apps look for "tv" in the filename. Only the universal APK should match.
-          for ABI in universal armeabi-v7a arm64-v8a lite; do
-            APK="app/build/outputs/apk/release/app-${ABI}-release.apk"
-            if [[ "$ABI" == lite ]]; then APK="$RUNNER_TEMP/tv-lite.apk"; fi
-            "$APKSIGNER" verify --verbose --print-certs "$APK" | tee /tmp/apk-signature.txt
-            grep -qi 'f75ce15910009cf9735dfb2d32fbc586c01f52d0cacb73d51f1e2801a33b6dce' /tmp/apk-signature.txt
-            case "$ABI" in
-              universal)   OUT="aulama-anime-tv-${VERSION}-universal.apk"; KEY=apk_name ;;
-              armeabi-v7a) OUT="aulama-anime-${VERSION}-arm32.apk"; KEY=arm32 ;;
-              arm64-v8a)   OUT="aulama-anime-${VERSION}-arm64.apk"; KEY=arm64 ;;
-              lite)        OUT="aulama-anime-${VERSION}-lite.apk"; KEY=lite ;;
-            esac
-            mv "$APK" "$OUT"
-            printf '%s=%s\n' "$KEY" "$OUT" >> "$GITHUB_OUTPUT"
-          done
+          # Keep the TV and universal markers for existing update clients.
+          APK="app/build/outputs/apk/release/app-release.apk"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/apk-signature.txt"
+          grep -qi 'f75ce15910009cf9735dfb2d32fbc586c01f52d0cacb73d51f1e2801a33b6dce' "$RUNNER_TEMP/apk-signature.txt"
+          OUT="aulama-anime-tv-${VERSION}-universal.apk"
+          mv "$APK" "$OUT"
+          printf 'apk_name=%s\n' "$OUT" >> "$GITHUB_OUTPUT"
       - name: Enable Android emulator acceleration
         run: sudo chmod a+rw /dev/kvm
       - name: Smoke-test signed release APK on Android TV
@@ -85,7 +75,7 @@ jobs:
             adb install -r -t app/build/outputs/apk/debug/app-debug.apk
             adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w -r -e class com.jing.sakura.compose.screen.RegionBlockedFocusTest,com.jing.sakura.player.PlayerProgressAlignmentTest com.codex.ciyuanbox.tv.test/androidx.test.runner.AndroidJUnitRunner | tee app/build/release-startup-smoke/focus-tests.log
-            grep -q 'OK (3 tests)' app/build/release-startup-smoke/focus-tests.log
+            grep -q 'OK (4 tests)' app/build/release-startup-smoke/focus-tests.log
             adb pull /sdcard/Android/data/com.codex.ciyuanbox.tv/files/region-admin-actions.png app/build/release-startup-smoke/region-admin-actions.png
             adb uninstall com.codex.ciyuanbox.tv
             python3 scripts/smoke_release_apk.py "$SMOKE_APK"
@@ -101,15 +91,12 @@ jobs:
             app/build/test-results/testDebugUnitTest/
           if-no-files-found: ignore
           retention-days: 14
-      - name: Upload verified APKs
+      - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
           name: aulama-anime-tv-${{ github.run_id }}
-          path: |
-            ${{ steps.apk.outputs.apk_name }}
-            ${{ steps.apk.outputs.arm32 }}
-            ${{ steps.apk.outputs.arm64 }}
-            ${{ steps.apk.outputs.lite }}
+          path: ${{ steps.apk.outputs.apk_name }}
+          if-no-files-found: error
           retention-days: 14
       - name: Release
         if: github.ref_type == 'tag'
@@ -118,9 +105,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REF_NAME: ${{ github.ref_name }}
           APK_NAME: ${{ steps.apk.outputs.apk_name }}
-          ARM32: ${{ steps.apk.outputs.arm32 }}
-          ARM64: ${{ steps.apk.outputs.arm64 }}
-          LITE: ${{ steps.apk.outputs.lite }}
         run: |
           RELEASE_FLAGS=()
           MANIFEST_FLAGS=()
@@ -136,12 +120,11 @@ jobs:
           fi
           python3 scripts/create_update_manifest.py \
             --apk "$APK_NAME" \
-            --lite-apk "$LITE" \
             --repository "$GITHUB_REPOSITORY" \
             --tag "$REF_NAME" \
             "${MANIFEST_FLAGS[@]}"
           gh release create "$REF_NAME" \
-            "$APK_NAME" "$ARM32" "$ARM64" "$LITE" \
+            "$APK_NAME" \
             tv-update-manifest.json \
             --title "Aulama Anime TV ${REF_NAME}" \
             "${RELEASE_FLAGS[@]}"

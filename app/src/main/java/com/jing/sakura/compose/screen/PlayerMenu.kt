@@ -1,82 +1,164 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 package com.jing.sakura.compose.screen
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.runtime.*
-import androidx.compose.ui.*
-import androidx.compose.ui.draw.*
-import androidx.compose.ui.focus.*
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.*
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.*
-import com.jing.sakura.compose.theme.TvDialog
-import coil.compose.AsyncImage
-import com.jing.sakura.R
-import com.jing.sakura.TvOptions
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import com.jing.sakura.TvSession
-import com.jing.sakura.compose.common.LocalTvLanguage
-import com.jing.sakura.compose.common.TvLanguage
-import com.jing.sakura.compose.common.localizedText
-import com.jing.sakura.compose.common.rememberPosterImageRequest
-import com.jing.sakura.compose.common.rememberReducedMotion
-import com.jing.sakura.data.*
-import com.jing.sakura.detail.DetailActivity
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.jing.sakura.compose.theme.TvDialog
+import com.jing.sakura.player.PlaybackSourceFallback
 
-@Composable internal fun PlayerChoices(title: String, labels: List<String>, chosen: Int, close: () -> Unit, choose: (Int) -> Unit) {
-    val first = remember { FocusRequester() }
-    val index = chosen.coerceIn(0,labels.lastIndex.coerceAtLeast(0))
-    TvDialog(close) {
-        ClearVideoDim()
-        Box(Modifier.fillMaxSize().onPreviewKeyEvent {
-            if (it.type == KeyEventType.KeyDown) TvSession.interact()
-            false
-        }, contentAlignment = Alignment.CenterEnd) {
-            Box(Modifier.fillMaxSize().focusProperties { canFocus = false }.clickable(remember { MutableInteractionSource() }, null, onClick = close))
-            Column(Modifier.padding(end = 24.dp, top = 18.dp, bottom = 18.dp).width(250.dp).cardOpening().floatingPanel().padding(horizontal = 16.dp, vertical = 18.dp)) {
-                Heading(title, 21, Modifier.padding(start = 10.dp))
-                Spacer(Modifier.height(16.dp))
-                LazyColumn(state = rememberLazyListState(index), contentPadding = PaddingValues(6.dp),
+@Composable
+internal fun PlayerChoices(
+    title: String, labels: List<String>, chosen: Int, close: () -> Unit,
+    sources: List<PlaybackSourceFallback> = emptyList(), currentSource: Int = -1,
+    switch: (PlaybackSourceFallback) -> Unit = {}, showControls: () -> Unit = {}, choose: (Int) -> Unit
+) {
+    val current = sources.indexOfFirst { it.playlistIndex == currentSource }
+    val canSwitch = current >= 0 && sources.size > 1
+    var selectingSource by remember(canSwitch) { mutableStateOf(false) }
+    var returnToSource by remember { mutableStateOf(false) }
+    val backToEpisodes = {
+        selectingSource = false
+        returnToSource = true
+    }
+    val index = chosen.coerceIn(0, labels.lastIndex.coerceAtLeast(0))
+    val episodes = rememberLazyListState((index - 2).coerceAtLeast(0))
+    PlayerPanel(close, showControls, if (selectingSource) backToEpisodes else null) { finish ->
+        val move = motion(280)
+        AnimatedContent(
+            targetState = selectingSource,
+            transitionSpec = {
+                val sign = if (targetState) 1 else -1
+                // Keep the panel moving, but never draw the two sets of labels
+                // on top of each other. The short slide stays inside the gutter.
+                val handoff = move * 5 / 14
+                val enter = fadeIn(tween(move - handoff, handoff, LinearOutSlowInEasing)) +
+                    slideInHorizontally(tween(move - handoff, handoff, LinearOutSlowInEasing)) { it * sign / 18 }
+                val exit = fadeOut(tween(handoff, easing = LinearEasing)) +
+                    slideOutHorizontally(tween(handoff)) { -it * sign / 18 }
+                (enter togetherWith exit).using(SizeTransform(clip = false) { _, _ -> tween(move) })
+            },
+            label = "Episode and source selection"
+        ) { sourcePage ->
+            val sourceFocus = remember { FocusRequester() }
+            val first = remember { FocusRequester() }
+            val isCurrent = sourcePage == selectingSource
+            Column(Modifier.fillMaxWidth().focusProperties { if (!isCurrent) canFocus = false }
+                .padding(horizontal = 16.dp, vertical = 18.dp)) {
+                Heading(if (sourcePage) words("選擇線路") else title, 21, Modifier.padding(start = 10.dp))
+                Spacer(Modifier.height(12.dp))
+                if (!sourcePage && canSwitch) {
+                    Action(sources[current].sourceName, Modifier.padding(horizontal = 6.dp)
+                        .fillMaxWidth().focusRequester(sourceFocus), Icons.Rounded.SwapHoriz) {
+                        if (isCurrent) {
+                            returnToSource = false
+                            selectingSource = true
+                        }
+                    }
+                    Spacer(Modifier.height(7.dp))
+                }
+                val rows = if (sourcePage) sources.map { it.sourceName } else labels
+                val active = if (sourcePage) current else index
+                val list = if (sourcePage) rememberLazyListState(active) else episodes
+                LazyColumn(state = list, contentPadding = PaddingValues(6.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(labels.size) { i ->
-                        CompositionLocalProvider(InPanel provides true) {
-                        Action(labels[i], Modifier.fillMaxWidth().then(if (i==index) Modifier.focusRequester(first) else Modifier),
-                            if (i==index) Icons.Rounded.Check else null, selected = i==index) { close(); choose(i) }
+                    items(rows.size) { i ->
+                        val entry = if (i == active) Modifier.focusRequester(first) else Modifier
+                        Action(rows[i], Modifier.fillMaxWidth().then(entry).then(
+                            if (!sourcePage && canSwitch) Modifier.focusProperties { left = sourceFocus }
+                            else Modifier
+                        ), selected = i == active, showCheck = true) {
+                            if (isCurrent) when {
+                                !sourcePage -> finish { choose(i) }
+                                i == active -> backToEpisodes()
+                                else -> finish { switch(sources[i]) }
+                            }
                         }
                     }
                 }
+                if (isCurrent) TakeFocus(if (!sourcePage && returnToSource) sourceFocus else first)
             }
         }
-        TakeFocus(first)
     }
 }
 
-@Composable internal fun CommentControls(allowComments: Boolean, close: () -> Unit, changed: () -> Unit) {
+@Composable internal fun CommentControls(
+    allowComments: Boolean, close: () -> Unit, showControls: () -> Unit = {}, changed: () -> Unit
+) {
     val first = remember { FocusRequester() }
-    Panel(words("彈幕"), close, overVideo = true) {
-        if (allowComments) {
-            CommentChoices(first, changed)
-        } else Caption(words("登入 Aulama ID 即可開啟彈幕。","登入 Aulama ID 就可以睇彈幕。"), lines = 2)
-        Action(words("返回播放"), Modifier.fillMaxWidth().then(if (!allowComments) Modifier.focusRequester(first) else Modifier), onClick = close)
-        TakeFocus(first)
+    PlayerPanel(close, showControls) { finish ->
+        Column(Modifier.padding(horizontal = 19.dp, vertical = 20.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Heading(words("彈幕"), 21, Modifier.padding(start = 7.dp))
+            Spacer(Modifier.height(2.dp))
+            if (allowComments) {
+                CommentChoices(first, changed)
+            } else Caption(words("登入 Aulama ID 即可開啟彈幕。","登入 Aulama ID 就可以睇彈幕。"), lines = 2)
+            Action(words("返回播放"), Modifier.fillMaxWidth().then(if (!allowComments) Modifier.focusRequester(first) else Modifier)) {
+                finish {}
+            }
+            TakeFocus(first)
+        }
+    }
+}
+
+private typealias FinishPanel = (() -> Unit) -> Unit
+
+@Composable
+private fun PlayerPanel(
+    close: () -> Unit,
+    showControls: () -> Unit,
+    popPage: (() -> Unit)? = null,
+    content: @Composable (FinishPanel) -> Unit
+) {
+    // Keep the dialog alive until the return flight ends. A second press must not
+    // run a second selection or pass through to the playback controls underneath.
+    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val finish: FinishPanel = { action ->
+        if (pending == null) {
+            pending = action
+            showControls()
+        }
+    }
+    val back = { if (pending == null) { if (popPage != null) popPage() else finish {} } }
+    TvDialog(back) {
+        ClearVideoDim()
+        Box(Modifier.fillMaxSize().onPreviewKeyEvent {
+            if (it.type == KeyEventType.KeyDown) TvSession.interact()
+            pending != null
+        }, contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.fillMaxSize().focusProperties { canFocus = false }
+                .clickable(remember { MutableInteractionSource() }, null, onClick = back))
+            Box(Modifier.padding(end = 24.dp, top = 18.dp, bottom = 18.dp).width(250.dp)
+                .playerPanelMotion(pending != null) {
+                    close()
+                    pending?.invoke()
+                }.floatingPanel(outline = false)) {
+                CompositionLocalProvider(InPanel provides true) { content(finish) }
+            }
+            if (pending != null) Box(Modifier.fillMaxSize().focusProperties { canFocus = false }
+                .clickable(remember { MutableInteractionSource() }, null) {})
+        }
     }
 }
 

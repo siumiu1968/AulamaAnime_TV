@@ -24,6 +24,7 @@ import com.jing.sakura.auth.AulamaAuthRepository
 import com.jing.sakura.auth.AuthViewModel
 import com.jing.sakura.auth.withAulamaApiSession
 import com.jing.sakura.auth.GuestLibraryStore
+import com.jing.sakura.auth.GuestLibraryTransfer
 import com.jing.sakura.auth.GuestModeStorage
 import com.jing.sakura.auth.PlaybackHistorySyncQueue
 import com.jing.sakura.auth.PlaybackHistorySyncScheduler
@@ -31,6 +32,7 @@ import com.jing.sakura.auth.SecureAuthStorage
 import com.jing.sakura.auth.SearchHistorySyncQueue
 import com.jing.sakura.auth.SearchHistorySyncScheduler
 import com.jing.sakura.compose.common.ChineseText
+import com.jing.sakura.compose.screen.clearLegacySetupFilms
 import com.jing.sakura.detail.DetailPageViewModel
 import com.jing.sakura.detail.DetailPageCache
 import com.jing.sakura.extend.WebViewCompatibleCookieJar
@@ -112,6 +114,7 @@ class SakuraApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         context = this
         ChineseText.warmUpAsync()
+        startupScope.launch { clearLegacySetupFilms(cacheDir) }
         applicationKoin = startKoin {
             androidContext(this@SakuraApplication)
             androidLogger()
@@ -232,6 +235,7 @@ class SakuraApplication : Application(), ImageLoaderFactory {
         single { SecureAuthStorage(get()) }
         single { GuestModeStorage(get()) }
         single { GuestLibraryStore(get()) }
+        single { GuestLibraryTransfer(get(), get(), get()) }
         single { DetailPageCache(java.io.File(context.cacheDir, "anime-detail-v1")) }
         single {
             AulamaAuthRepository(
@@ -258,11 +262,12 @@ class SakuraApplication : Application(), ImageLoaderFactory {
                     SakuraDatabase.MIGRATION_1_2,
                     SakuraDatabase.MIGRATION_2_3,
                     SakuraDatabase.MIGRATION_3_4,
-                    SakuraDatabase.MIGRATION_4_5
+                    SakuraDatabase.MIGRATION_4_5,
+                    SakuraDatabase.migration5To6(get<SecureAuthStorage>().previouslySignedIn)
                 )
             if (BuildConfig.DEBUG) {
-                builder.setQueryCallback({ sqlQuery, bindArgs ->
-                    Log.d("RoomQuery", "sql: $sqlQuery, args: $bindArgs")
+                builder.setQueryCallback({ sqlQuery, _ ->
+                    Log.d("RoomQuery", sqlQuery)
                 }, Executors.newSingleThreadExecutor())
             }
             builder.build()
@@ -395,13 +400,13 @@ class SakuraApplication : Application(), ImageLoaderFactory {
         .allowHardware(true)
         .memoryCache {
             MemoryCache.Builder(this)
-                .maxSizePercent(if (BuildConfig.TV_LITE || TvOptions.constrained) 0.16 else 0.25)
+                .maxSizePercent(if (TvOptions.constrained) 0.16 else 0.25)
                 .build()
         }
         .diskCache {
             DiskCache.Builder()
                 .directory(cacheDir.resolve("anime_posters"))
-                .maxSizeBytes(posterCacheLimit(cacheDir.usableSpace, BuildConfig.TV_LITE || TvOptions.constrained))
+                .maxSizeBytes(posterCacheLimit(cacheDir.usableSpace, TvOptions.constrained))
                 .build()
         }
         .build()

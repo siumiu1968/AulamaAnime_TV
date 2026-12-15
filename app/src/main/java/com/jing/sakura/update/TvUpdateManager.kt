@@ -128,7 +128,6 @@ class TvUpdateManager(private val activity: ComponentActivity) {
             currentVersionCode = BuildConfig.VERSION_CODE,
             currentVersionName = BuildConfig.VERSION_NAME,
             supportedAbis = Build.SUPPORTED_ABIS.toList(),
-            preferLite = BuildConfig.TV_LITE,
             userAgent = "Aulama-Anime-TV/${BuildConfig.VERSION_NAME} (${channel.storageValue})"
         ).checkForUpdateDetailed().also {
             if (channelPreferences.channel.value != channel) throw CancellationException("Update channel changed")

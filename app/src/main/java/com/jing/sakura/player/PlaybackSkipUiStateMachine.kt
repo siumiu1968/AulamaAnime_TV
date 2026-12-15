@@ -41,7 +41,8 @@ internal class PlaybackSkipPromptKeyController {
         repeatCount: Int
     ): PlaybackSkipPromptKeyAction {
         if (capturedKeyId != null) return PlaybackSkipPromptKeyAction.CONSUME
-        if (repeatCount > 0) {
+        // A timed-out intro prompt must never steal OK or arrows from a visible chip.
+        if (playerControlsVisible || repeatCount > 0) {
             return PlaybackSkipPromptKeyAction.PASS_THROUGH
         }
         return when {
@@ -63,7 +64,7 @@ internal class PlaybackSkipPromptKeyController {
             }
             (promptState == PlaybackSkipPromptState.VISIBLE ||
                 promptState == PlaybackSkipPromptState.REVEALED) &&
-                keyKind == PlaybackSkipPromptKeyKind.CONFIRM && !playerControlsVisible -> {
+                keyKind == PlaybackSkipPromptKeyKind.CONFIRM -> {
                 capture(keyId, PlaybackSkipPromptKeyAction.ACTIVATE_SKIP)
                 PlaybackSkipPromptKeyAction.CONSUME
             }

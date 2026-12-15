@@ -21,6 +21,7 @@ import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.TextView
 import androidx.annotation.OptIn
+import androidx.compose.ui.graphics.toComposeRect
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.graphics.drawable.toDrawable
@@ -356,40 +357,47 @@ class AnimePlayerFragment : VideoSupportFragment() {
         requireActivity().findViewById<ComposeView>(R.id.player_menu).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setAulamaTvContent {
+                val restoreControls: () -> Unit = { glue?.host?.showControlsOverlay(true) }
                 val close = {
                     menu = null
-                    glue?.host?.showControlsOverlay(true)
                     val target = menuTrigger
                     menuTrigger = null
                     target?.postOnAnimation {
-                        if (menu == null && target.isAttachedToWindow && !seasonFinaleVisible) target.requestFocus()
+                        if (menu == null && target.isAttachedToWindow && !seasonFinaleVisible) {
+                            target.requestFocus()
+                            renderSkipSegment(player?.currentPosition ?: 0L)
+                            refreshTransientSkipAutoHideForRemoteInteraction()
+                        }
                     }
                     scheduleControlsAutoHide()
                 }
                 val source = com.jing.sakura.compose.screen.LocalCardOrigin.current
                 androidx.compose.runtime.remember(menu) {
                     menuTrigger?.let { button ->
-                        val pos = IntArray(2)
-                        button.getLocationInWindow(pos)
-                        source?.activate(androidx.compose.ui.geometry.Rect(pos[0].toFloat(), pos[1].toFloat(),
-                            (pos[0] + button.width).toFloat(), (pos[1] + button.height).toFloat()))
+                        source?.activate(PlayerProgressStyler.restingTransportBounds(button)?.toComposeRect())
                     }
                 }
                 when (menu) {
-                    "comments" -> com.jing.sakura.compose.screen.CommentControls(viewModel.allowComments, close) {
+                    "comments" -> com.jing.sakura.compose.screen.CommentControls(viewModel.allowComments, close, restoreControls) {
                         if (!TvOptions.comments || commentJob == null) loadComments(true) else this@AnimePlayerFragment.overlay?.reset()
                     }
                     "episode" -> com.jing.sakura.compose.screen.PlayerChoices(
                         getString(R.string.player_episode_picker_title), viewModel.playList.map { it.episode },
-                        viewModel.playIndex, close) { viewModel.playEpisodeOfIndex(it) }
+                        viewModel.playIndex, close,
+                        sources = PlaybackSourceFallbackPolicy.choices(viewModel.anime.playlists,
+                            viewModel.currentPlaylistIndex(), viewModel.playIndex),
+                        currentSource = viewModel.currentPlaylistIndex(),
+                        showControls = restoreControls,
+                        switch = { switchSource(it, manual = true) }
+                    ) { viewModel.playEpisodeOfIndex(it) }
                     "quality" -> com.jing.sakura.compose.screen.PlayerChoices(
                         getString(R.string.player_4k_picker_title), Tv4kMode.entries.map { getString(it.labelRes) },
-                        current4kMode.ordinal, close) { apply4kMode(Tv4kMode.entries[it]) }
+                        current4kMode.ordinal, close, showControls = restoreControls) { apply4kMode(Tv4kMode.entries[it]) }
                     "speed" -> {
                         val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
                         com.jing.sakura.compose.screen.PlayerChoices("播放速度",
                             speeds.map { it.toString().removeSuffix(".0")+"×" },
-                            speeds.indexOf(player?.playbackParameters?.speed ?: 1f), close) {
+                            speeds.indexOf(player?.playbackParameters?.speed ?: 1f), close, showControls = restoreControls) {
                             player?.setPlaybackSpeed(speeds[it])
                             glue?.updateSpeedAction(speeds[it])
                         }
@@ -537,11 +545,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
             .build()
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
         val mediaSource = mediaSourceFactory.createMediaSource(mediaItem)
-        val startPositionMs = PlaybackCompletionPolicy.resumePosition(
+        val startPositionMs = if (payload.sourceSwitchPlaying != null) payload.lastPlayPosition else PlaybackCompletionPolicy.resumePosition(
             payload.lastPlayPosition,
             payload.videoDuration
         )
-        if (payload.lastPlayPosition > 0L) {
+        if (payload.lastPlayPosition > 0L && payload.sourceSwitchPlaying == null) {
             if (startPositionMs == 0L) {
                 requireContext().showShortToast(getString(R.string.player_finished_restart))
             } else {
@@ -555,8 +563,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
 
         localPlayer.setMediaSource(mediaSource, startPositionMs)
+        localPlayer.playWhenReady = payload.sourceSwitchPlaying ?: true
         localPlayer.prepare()
-        localPlayer.playWhenReady = true
     }
 
     private fun buildPlayer(): ExoPlayer {
@@ -674,7 +682,18 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun openMenu(name: String) {
         applyCenterKeyAction(centerKeyController.cancel())
         cancelControlsAutoHide()
-        menuTrigger = activity?.currentFocus
+        // A menu shortcut and a pointer click need not focus the clicked chip.
+        val bar = view?.findViewById<ViewGroup>(LeanbackR.id.secondary_controls_dock)
+            ?.findViewById<ViewGroup>(LeanbackR.id.control_bar)
+        val slot = when (name) {
+            "episode" -> 0
+            "comments" -> 1
+            "speed" -> 2
+            else -> 3
+        }
+        menuTrigger = bar?.getChildAt(slot) ?: activity?.currentFocus
+        cancelAutoNextForRemoteInteraction()
+        if (areSkipActionsShown()) hideSkipUi(allowPlayerControlsRestore = false)
         glue?.host?.hideControlsOverlay(true)
         hidePlayerHeaderNow()
         menu = name
@@ -842,12 +861,23 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun confirmSourceFallback() {
-        val fallback = pendingSourceFallback ?: return
-        val resumePositionMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        pendingSourceFallback?.let { switchSource(it, manual = false) }
+    }
+
+    private fun switchSource(fallback: PlaybackSourceFallback, manual: Boolean) {
+        val current = player ?: return
+        if (viewModel.sourceFallbackCandidates().none {
+            it.playlistIndex == fallback.playlistIndex && it.episodeIndex == fallback.episodeIndex
+        }) return
+        val resumePositionMs = current.currentPosition.coerceAtLeast(0L)
+        val resumePlaying = !manual || current.playWhenReady || current.playerError != null
+        if (manual) failedPlaylistIndexes.clear()
         snapshotPlaybackPosition()
+        current.pause()
+        clearSkipState()
         pendingSourceFallback = null
         glue?.showSourceFallbackAction(false)
-        if (viewModel.switchToSourceFallback(fallback, resumePositionMs)) {
+        if (viewModel.switchToSourceFallback(fallback, resumePositionMs, resumePlaying)) {
             progressBarManager.show()
             playerHeaderEpisode?.text = playerText(getString(R.string.player_loading_episode))
             showPlayerHeader()
@@ -1371,6 +1401,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
         cancelScheduledSkipUiExit()
         val decision = skipUiState.update(active)
         activePlaybackSkip = decision.active
+        if (menu != null) {
+            // Keep tracking the segment behind the sheet without stealing focus or counting down.
+            skipUiState.onRemoteInteraction()
+            return
+        }
         if (!decision.isVisible) {
             if (areSkipActionsShown()) hideSkipUi(allowPlayerControlsRestore = false)
             return
@@ -1387,7 +1422,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
         val actions = skipSegmentActions ?: return
         if (!areSkipActionsShown()) revealSkipActions(actions, button)
-        if (decision.shouldRequestInitialFocus && menu == null && !centerKeyController.isActive) {
+        if (decision.shouldRequestInitialFocus && !centerKeyController.isActive) {
             lastTransportFocus = requireActivity().currentFocus
             skipFocusWasAutomatic = true
             setSkipActionsFocusable(true)
@@ -1440,6 +1475,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     /** Rises into place on a decelerating curve, like a tvOS prompt, instead of popping in. */
     private fun revealSkipActions(actions: View, button: CountdownActionButton) {
+        PlayerProgressStyler.positionPrompts(actions)
         actions.animate().cancel()
         button.clearIdleProgress()
         if (actions.visibility != View.VISIBLE) {

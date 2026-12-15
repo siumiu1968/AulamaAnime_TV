@@ -20,7 +20,7 @@
     <dimen name="lb_playback_transport_thumbs_bottom_margin">14dp</dimen>
     <dimen name="lb_playback_transport_time_margin">12dp</dimen>
     <dimen name="lb_playback_transport_time_margin_top">4dp</dimen>
-    <dimen name="lb_playback_transport_progressbar_bar_height">5dp</dimen>
-    <dimen name="lb_playback_transport_progressbar_active_bar_height">9dp</dimen>
+    <dimen name="lb_playback_transport_progressbar_bar_height">4dp</dimen>
+    <dimen name="lb_playback_transport_progressbar_active_bar_height">8dp</dimen>
     <dimen name="lb_playback_transport_progressbar_active_radius">7dp</dimen>
 </resources>

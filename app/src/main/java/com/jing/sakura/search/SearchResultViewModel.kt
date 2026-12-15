@@ -7,6 +7,7 @@ import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
 import com.jing.sakura.repo.WebPageRepository
 import com.jing.sakura.auth.AulamaAuthRepository
+import com.jing.sakura.auth.historyKey
 import com.jing.sakura.auth.GuestLibraryStore
 import com.jing.sakura.auth.FavoritePayload
 import com.jing.sakura.data.AnimeData
@@ -59,6 +60,7 @@ class SearchResultViewModel(
     }
 
     fun toggleFavorite(anime: AnimeData) {
+        val owner = authRepository.session.value.historyKey
         if (!_favoritesReady.value || anime.id in _busyIds.value) return
         _busyIds.update { it + anime.id }
         viewModelScope.launch(Dispatchers.IO) {
@@ -69,9 +71,9 @@ class SearchResultViewModel(
                     summary = anime.description, sourceTypeId = sourceId,
                     providerRating = anime.rating.toDoubleOrNull() ?: 0.0)
                 val success = runCatching {
-                    if (authRepository.session.value == null) {
+                    if (owner == com.jing.sakura.room.GUEST_HISTORY) {
                         if (removing) guestLibraryStore.delete(anime.id, sourceId) else guestLibraryStore.save(payload)
-                    } else if (removing) authRepository.deleteFavorite(anime.id) else authRepository.saveFavorite(payload)
+                    } else if (removing) authRepository.deleteFavorite(anime.id, owner) else authRepository.saveFavorite(payload, owner)
                 }.getOrDefault(false)
                 if (success) {
                     _favoriteIds.update { if (removing) it - anime.id else it + anime.id }

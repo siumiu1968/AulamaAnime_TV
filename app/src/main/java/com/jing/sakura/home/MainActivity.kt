@@ -32,10 +32,10 @@ import com.jing.sakura.compose.screen.DeviceLoginScreen
 import com.jing.sakura.compose.screen.FirstLaunchSetup
 import com.jing.sakura.compose.screen.FitWelcomeType
 import com.jing.sakura.compose.screen.HomeScreen
+import com.jing.sakura.compose.screen.GuestImportDialog
 import com.jing.sakura.compose.screen.RegionBlockedScreen
 import com.jing.sakura.compose.theme.setAulamaTvContent
 import com.jing.sakura.compose.screen.SetupSoundtrack
-import com.jing.sakura.compose.screen.SetupFilms
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.update.TvUpdate
 import com.jing.sakura.update.TvUpdateDialog
@@ -95,6 +95,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             val active = awake && top
             val downloadState = updateManager.downloadState.collectAsState().value
             val authState = authViewModel.state.collectAsState().value
+            val guestPrompt = authViewModel.guestPrompt.collectAsState().value
             val regionBlock = authRepository.regionBlock.collectAsState().value
             var audience by rememberSaveable { mutableStateOf(initialAudience) }
             val enteredApp = authState is AuthUiState.Guest || authState is AuthUiState.Authenticated
@@ -144,7 +145,6 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 audience = SupportAudience.NewInstall
             }
             val setup = audience
-            SetupFilms(pending = setup != null, visible = active && unobstructed)
             if (setup != null && unobstructed) {
                 FirstLaunchSetup(setup, enteredApp, supportStore.pendingLinks,
                     onShowLinks = supportStore::markLinksPending, onExit = ::finish, onDismiss = {
@@ -171,7 +171,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                             viewModel = viewModel,
                             account = authState.account,
                             onReload = reload, opening = opening, onReady = { homeReady = true },
-                            overlaysAllowed = !opening && regionBlock == null && availableUpdate.value == null && audience == null,
+                            overlaysAllowed = !opening && regionBlock == null && availableUpdate.value == null && audience == null && guestPrompt == null,
                             onLogin = authViewModel::startLogin,
                             onLogout = authViewModel::logout,
                             isCheckingForUpdate = isCheckingForUpdate.value,
@@ -181,7 +181,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                             viewModel = viewModel,
                             account = null,
                             onReload = reload, opening = opening, onReady = { homeReady = true },
-                            overlaysAllowed = !opening && regionBlock == null && availableUpdate.value == null && audience == null,
+                            overlaysAllowed = !opening && regionBlock == null && availableUpdate.value == null && audience == null && guestPrompt == null,
                             onLogin = authViewModel::startLogin,
                             onLogout = authViewModel::logout,
                             isCheckingForUpdate = isCheckingForUpdate.value,
@@ -227,6 +227,14 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                                 }
                             }
                         )
+                    }
+
+                    !opening && guestPrompt != null && authState is AuthUiState.Authenticated &&
+                        downloadState is TvUpdateDownloadState.Idle -> {
+                        val refresh = { viewModel.refreshSyncedContent(force = true) }
+                        GuestImportDialog(authState.account.name, guestPrompt,
+                            decide = { authViewModel.decideGuestImport(it, refresh) },
+                            pause = { authViewModel.pauseImport(refresh) })
                     }
 
                     !opening && availableUpdate.value != null -> {

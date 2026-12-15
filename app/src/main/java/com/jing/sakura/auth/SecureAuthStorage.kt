@@ -31,6 +31,8 @@ interface AulamaAuthStorage {
 class SecureAuthStorage(private val context: Context) : AulamaAuthStorage {
     private val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     private val gson = Gson()
+    // Capture this before the first login or key recovery can change the old install's state.
+    internal val previouslySignedIn = preferences.contains(KEY_SESSION) || preferences.contains(KEY_WRAPPED_DATA_KEY)
 
     override fun loadSession(): AuthSession? {
         val encrypted = preferences.getString(KEY_SESSION, null) ?: return null
@@ -43,11 +45,12 @@ class SecureAuthStorage(private val context: Context) : AulamaAuthStorage {
     }
 
     override fun saveSession(session: AuthSession) {
-        preferences.edit().putString(KEY_SESSION, encrypt(gson.toJson(session))).apply()
+        // The process may be replaced immediately after pairing or signing out.
+        preferences.edit().putString(KEY_SESSION, encrypt(gson.toJson(session))).commit()
     }
 
     override fun clearSession() {
-        preferences.edit().remove(KEY_SESSION).apply()
+        if (preferences.contains(KEY_SESSION)) preferences.edit().remove(KEY_SESSION).commit()
     }
 
     private fun resetCryptoMaterial() {

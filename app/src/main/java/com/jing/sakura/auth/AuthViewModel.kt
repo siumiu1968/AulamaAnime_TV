@@ -4,25 +4,88 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
+internal data class GuestImportPrompt(
+    val historyCount: Int,
+    val favoriteCount: Int,
+    val progress: Int? = null,
+    val interrupted: Boolean = false
+)
+
 class AuthViewModel(
     private val repository: AulamaAuthRepository,
-    private val guestModeStorage: GuestModeStorage
+    private val guestModeStorage: GuestModeStorage,
+    private val transfer: GuestLibraryTransfer
 ) : ViewModel() {
     private val _state = MutableStateFlow<AuthUiState>(AuthUiState.Checking)
     val state: StateFlow<AuthUiState> = _state
     private var loginJob: Job? = null
     private var returnToGuestAfterLogin = false
+    private var batch: GuestBatch? = null
+    private val _guestPrompt = MutableStateFlow<GuestImportPrompt?>(null)
+    internal val guestPrompt: StateFlow<GuestImportPrompt?> = _guestPrompt
+    private var importing: Job? = null
+
+    private fun showBatch(value: GuestBatch?, interrupted: Boolean = false) {
+        batch = value
+        _guestPrompt.value = value?.let {
+            GuestImportPrompt(it.records.size, it.favorites.size, interrupted = interrupted)
+        }
+    }
+
+    private suspend fun signedIn(account: AulamaAccount) {
+        val session = repository.session.value ?: return
+        val pending = try { transfer.pending() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        if (repository.session.value.historyKey != session.historyKey) return
+        showBatch(pending)
+        _state.value = AuthUiState.Authenticated(account)
+    }
+
+    internal fun decideGuestImport(move: Boolean, refresh: () -> Unit) {
+        val pending = batch ?: return
+        if (importing?.isActive == true || pending.owner != repository.session.value.historyKey) return
+        importing = viewModelScope.launch {
+            if (move) _guestPrompt.update { it?.copy(progress = 0) }
+            val remaining = if (move) transfer.move(pending) { done ->
+                _guestPrompt.update { it?.copy(progress = done) }
+            } else if (transfer.keepSeparate(pending)) null else pending
+            if (pending.owner == repository.session.value.historyKey) {
+                showBatch(remaining, interrupted = remaining != null)
+                if (move) refresh()
+            }
+        }
+    }
+
+    internal fun pauseImport(refresh: () -> Unit) {
+        val job = importing ?: return
+        if (_guestPrompt.value?.progress == null || !job.isActive) return
+        job.cancel()
+        importing = viewModelScope.launch {
+            job.join()
+            val pending = transfer.pending()
+            if (repository.session.value != null) {
+                showBatch(pending, interrupted = true)
+                refresh()
+            }
+        }
+    }
 
     init {
         viewModelScope.launch {
             repository.session.drop(1).collect { session ->
                 if (session == null && _state.value is AuthUiState.Authenticated) {
+                    importing?.cancel()
+                    showBatch(null)
                     _state.value = AuthUiState.Welcome
                 }
             }
@@ -60,14 +123,14 @@ class AuthViewModel(
     }
 
     fun logout() {
+        importing?.cancel()
+        showBatch(null)
         loginJob?.cancel()
-        loginJob = viewModelScope.launch {
-            _state.value = AuthUiState.Checking
-            guestModeStorage.setEnabled(false)
-            returnToGuestAfterLogin = false
-            repository.logout()
-            _state.value = AuthUiState.Welcome
-        }
+        guestModeStorage.setEnabled(false)
+        returnToGuestAfterLogin = false
+        // The session observer opens Welcome as soon as the local logout is durable.
+        // A delayed server response must never replace a newer login or guest mode.
+        viewModelScope.launch { repository.logout() }
     }
 
     private fun bootstrap() {
@@ -75,17 +138,17 @@ class AuthViewModel(
             val startedAtMs = System.currentTimeMillis()
             val session = repository.session.value
             if (session == null || session.isExpired()) {
-                repository.clearSession()
+                withContext(Dispatchers.IO) { repository.clearSession() }
                 showEntryAfterBrandMoment(startedAtMs)
                 return@launch
             }
             when (val validation = repository.validateAccount(session)) {
                 is AccountValidationResult.Valid -> {
                     guestModeStorage.setEnabled(false)
-                    _state.value = AuthUiState.Authenticated(validation.account)
+                    signedIn(validation.account)
                 }
                 AccountValidationResult.Unauthorized -> {
-                    repository.clearSession()
+                    withContext(Dispatchers.IO) { repository.clearSession() }
                     showEntryAfterBrandMoment(startedAtMs)
                 }
                 AccountValidationResult.RegionBlocked -> {
@@ -184,10 +247,10 @@ class AuthViewModel(
                     _state.value = AuthUiState.RateLimited(code, remaining, result.retryAfterSeconds)
                 }
                 is DeviceTokenPollResult.Authorized -> {
-                    repository.authorize(result, now)
+                    withContext(Dispatchers.IO) { repository.authorize(result, now) }
                     guestModeStorage.setEnabled(false)
                     returnToGuestAfterLogin = false
-                    _state.value = AuthUiState.Authenticated(result.account)
+                    signedIn(result.account)
                     return
                 }
                 is DeviceTokenPollResult.Failed -> {

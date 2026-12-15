@@ -23,6 +23,19 @@ class PlaybackSourceFallbackPolicyTest {
     }
 
     @Test
+    fun manualSwitchKeepsSourceOrderAndMatchesNumbersInsteadOfOffsets() {
+        val lines = playlists + AnimePlayList("副線", listOf(
+            AnimePlayListEpisode("特別篇", "special"), AnimePlayListEpisode("EP. 017", "other-17")
+        ))
+        assertEquals(listOf(
+            PlaybackSourceFallback(0, "線路 A", 0), PlaybackSourceFallback(1, "線路 B", 0),
+            PlaybackSourceFallback(3, "副線", 1)
+        ), PlaybackSourceFallbackPolicy.choices(lines, 1, 0))
+        assertTrue(PlaybackSourceFallbackPolicy.choices(lines, 1, 88).isEmpty())
+        assertTrue(PlaybackSourceFallbackPolicy.choices(lines, -1, 0).isEmpty())
+    }
+
+    @Test
     fun failedRoutesAreNotSuggestedAgain() {
         assertTrue(
             PlaybackSourceFallbackPolicy.candidates(

@@ -12,6 +12,19 @@ internal data class PlaybackSourceFallback(
 )
 
 internal object PlaybackSourceFallbackPolicy {
+    fun choices(
+        playlists: List<AnimePlayList>,
+        currentPlaylistIndex: Int,
+        currentEpisodeIndex: Int
+    ): List<PlaybackSourceFallback> {
+        val playlist = playlists.getOrNull(currentPlaylistIndex) ?: return emptyList()
+        val episode = playlist.episodeList.getOrNull(currentEpisodeIndex) ?: return emptyList()
+        val active = PlaybackSourceFallback(currentPlaylistIndex, playlist.name, currentEpisodeIndex)
+        return (candidates(playlists, currentPlaylistIndex, episode) + active)
+            .sortedBy { it.playlistIndex }
+            .map { it.copy(sourceName = it.sourceName.ifBlank { "線路 ${it.playlistIndex + 1}" }) }
+    }
+
     fun candidates(
         playlists: List<AnimePlayList>,
         currentPlaylistIndex: Int,
@@ -19,6 +32,7 @@ internal object PlaybackSourceFallbackPolicy {
         excludedPlaylistIndexes: Set<Int> = emptySet()
     ): List<PlaybackSourceFallback> {
         val episodeKey = episodeKey(currentEpisode.episode)
+        if (episodeKey.isBlank()) return emptyList()
         return playlists.mapIndexedNotNull { playlistIndex, playlist ->
             if (playlistIndex == currentPlaylistIndex || playlistIndex in excludedPlaylistIndexes) {
                 return@mapIndexedNotNull null
@@ -40,7 +54,7 @@ internal object PlaybackSourceFallbackPolicy {
     }
 
     private val EPISODE_NUMBER = Regex(
-        "^(?:ep(?:isode)?\\s*[:#._-]?|第\\s*)?0*(\\d+(?:\\.\\d+)?)\\s*(?:集|話|话)?$",
+        "^(?:ep(?:isode)?\\s*[:#._-]?\\s*|第\\s*)?0*(\\d+(?:\\.\\d+)?)\\s*(?:集|話|话)?$",
         RegexOption.IGNORE_CASE
     )
 }

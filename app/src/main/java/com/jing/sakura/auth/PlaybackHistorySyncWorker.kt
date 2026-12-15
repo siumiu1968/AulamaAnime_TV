@@ -25,7 +25,7 @@ class PlaybackHistorySyncWorker(
         val queue = koin.get<PlaybackHistorySyncQueue>()
         var failed = false
         queue.pendingForAccount(accountKey).forEach { queued ->
-            if (repository.syncPlaybackHistory(queued.payload)) {
+            if (repository.syncPlaybackHistory(queued.payload, accountKey)) {
                 queue.removeIfCurrent(accountKey, queued.payload)
             } else {
                 failed = true

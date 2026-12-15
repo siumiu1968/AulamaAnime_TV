@@ -4,6 +4,9 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
+import android.view.Gravity
+import com.jing.sakura.R
+import kotlin.math.roundToInt
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -16,6 +19,51 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PlayerProgressAlignmentTest {
+    @Test fun promptsTrackTheTimerWhenTransportIsHiddenOrTranslated() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val context = ContextThemeWrapper(instrumentation.targetContext, androidx.leanback.R.style.Theme_Leanback)
+            val density = context.resources.displayMetrics.density
+            for (width in listOf(1280, 1920, 3840)) {
+                val height = width * 9 / 16
+                val host = FrameLayout(context).apply { id = R.id.playback_root }
+                val prompts = View(context).apply {
+                    id = R.id.player_skip_actions
+                    setPadding(8, 8, 8, 8)
+                }
+                host.addView(prompts, FrameLayout.LayoutParams(300, 86, Gravity.BOTTOM))
+                val row = LayoutInflater.from(context).inflate(
+                    androidx.leanback.R.layout.lb_playback_transport_controls_row, host, false)
+                row.findViewById<View>(R.id.controls_dock).minimumHeight = (58 * density).roundToInt()
+                val chip = View(context)
+                row.findViewById<FrameLayout>(R.id.secondary_controls_dock)
+                    .addView(chip, FrameLayout.LayoutParams(132, 58))
+                host.addView(row, FrameLayout.LayoutParams(width, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+                val time = row.findViewById<TextView>(R.id.total_time).apply { text = "23:42" }
+                host.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                host.layout(0, 0, width, height)
+                val bounds = Rect(0, 0, time.width, time.height)
+                host.offsetDescendantRectToMyCoords(time, bounds)
+                val chipBounds = Rect(0, 0, chip.width, chip.height)
+                host.offsetDescendantRectToMyCoords(chip, chipBounds)
+                chipBounds.offset(0, row.findViewById<View>(R.id.transport_row).translationY.roundToInt())
+                chip.scaleX = 1.09f
+                chip.translationY = -1.5f * density
+                for (offset in listOf(0f, 30f, 180f)) {
+                    row.translationY = offset
+                    assertEquals("chip width=$width offset=$offset",
+                        chipBounds, PlayerProgressStyler.restingTransportBounds(chip))
+                    PlayerProgressStyler.positionPrompts(time)
+                    val margin = (prompts.layoutParams as FrameLayout.LayoutParams).bottomMargin
+                    val gap = bounds.top + row.findViewById<View>(R.id.transport_row).translationY.roundToInt() -
+                        (height - margin - prompts.paddingBottom)
+                    assertEquals("width=$width, offset=$offset", (9 * density).roundToInt(), gap)
+                }
+            }
+        }
+    }
+
     @Test fun durationStaysAlignedWithVisibleTrackAfterFocusAndRepeatedStyling() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {

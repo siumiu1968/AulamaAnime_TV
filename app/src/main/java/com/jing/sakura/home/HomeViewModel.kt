@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jing.sakura.SakuraApplication
 import com.jing.sakura.auth.AulamaAuthRepository
+import com.jing.sakura.auth.historyKey
 import com.jing.sakura.auth.GuestLibraryStore
 import com.jing.sakura.auth.applyFavoriteNewEpisodeBadges
 import com.jing.sakura.auth.toAnimeData
@@ -18,6 +19,7 @@ import com.jing.sakura.data.Resource
 import com.jing.sakura.repo.AnimationSource
 import com.jing.sakura.repo.CycaniSource
 import com.jing.sakura.repo.WebPageRepository
+import com.jing.sakura.room.GUEST_HISTORY
 import com.jing.sakura.room.VideoHistoryDao
 import com.jing.sakura.room.VideoHistoryEntity
 import kotlinx.coroutines.CancellationException
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -119,9 +122,14 @@ class HomeViewModel(
         viewModelScope.launch {
             var previous = authRepository.session.value
             combine(authRepository.session, guestLibraryStore.favorites) { session, favorites ->
-                session to favorites
-            }.collect { (session, _) ->
-                if (previous != session) clearSyncedContent()
+                // Importing a guest library can remove many entries. Refresh the
+                // signed-in home once on completion, not after every server receipt.
+                session to if (session == null) favorites else emptyList()
+            }.distinctUntilChanged().collect { (session, _) ->
+                if (previous != session) {
+                    cancelHeroPreview()
+                    clearSyncedContent()
+                }
                 previous = session
                 refreshSyncedContent(force = true)
             }
@@ -275,10 +283,11 @@ class HomeViewModel(
             now - lastSyncedContentStartedAtMs.get() < SYNCED_CONTENT_REFRESH_DEBOUNCE_MS
         ) return
         syncedContentRefreshJob = viewModelScope.launch(Dispatchers.IO) {
-            if (authRepository.session.value == null) {
+            val session = authRepository.session.value
+            if (session == null) {
                 loadGuestContent(guestLibraryStore.favorites.value)
             } else {
-                loadSyncedContent()
+                loadSyncedContent(session.historyKey)
             }
         }.also { job ->
             job.invokeOnCompletion {
@@ -436,7 +445,7 @@ class HomeViewModel(
         sourceId: String
     ): PreviewEpisodeSelection {
         val id = animeIdentity(animeId)
-        val local = videoHistoryDao.queryLatestForPreview(id, "cycani:$id", sourceId)
+        val local = videoHistoryDao.queryLatestForPreview(authRepository.session.value.historyKey, id, "cycani:$id", sourceId)
         return previewEpisode(detail, remoteHeroPreviewHistory[previewRequestKey(animeId, sourceId)], local)
             ?: throw PreviewPreparationException("未有可播放集數")
     }
@@ -475,12 +484,14 @@ class HomeViewModel(
         schedule
     }
 
-    private suspend fun loadSyncedContent() {
+    private suspend fun loadSyncedContent(owner: String) {
         val schedule = loadHomeRows()
-        val localHistory = videoHistoryDao.queryAllHistoryRecords()
+        if (owner != authRepository.session.value.historyKey) return
+        val localHistory = videoHistoryDao.queryAllHistoryRecords(owner)
 
         runCatching { authRepository.fetchTvLibrary() }
             .onSuccess { payload ->
+                if (owner != authRepository.session.value.historyKey) return
                 replaceRemoteHeroPreviewHistory(
                     payload.historyItems.mapIndexed { index, history ->
                         history.toPreviewHistory((payload.historyItems.size - index).toLong())
@@ -524,8 +535,8 @@ class HomeViewModel(
     private suspend fun loadGuestContent(favorites: List<com.jing.sakura.auth.FavoritePayload>) {
         replaceRemoteHeroPreviewHistory(emptyList())
         val schedule = loadHomeRows()
-        val localHistory = videoHistoryDao.queryAllHistoryRecords()
-        val recent = videoHistoryDao.queryRecentHistory(GUEST_CONTINUE_WATCHING_LIMIT)
+        val localHistory = videoHistoryDao.queryAllHistoryRecords(GUEST_HISTORY)
+        val recent = videoHistoryDao.queryRecentHistory(GUEST_HISTORY, GUEST_CONTINUE_WATCHING_LIMIT)
             .map(VideoHistoryEntity::toLocalAnimeData)
         val favoriteAnime = applyFavoriteNewEpisodeBadges(
             favorites = favorites.map { it.toAnimeData() },
@@ -538,6 +549,7 @@ class HomeViewModel(
             favorites = favoriteAnime,
             lastWatchedAt = lastWatchedLookup(emptyList(), localHistory)
         )
+        if (authRepository.session.value != null) return
         _syncedRows.value = buildList {
             if (upNext.isNotEmpty()) add(NamedValue(HOME_UP_NEXT_TITLE, upNext))
         }

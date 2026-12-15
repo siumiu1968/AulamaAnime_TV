@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jing.sakura.auth.AnimeRatingPayload
 import com.jing.sakura.auth.AulamaAuthRepository
+import com.jing.sakura.auth.historyKey
 import com.jing.sakura.auth.CloudTimestamp
 import com.jing.sakura.auth.PlaybackHistoryPayload
 import com.jing.sakura.auth.PlaybackHistorySyncQueue
@@ -39,6 +40,9 @@ class VideoPlayerViewModel(
 ) : ViewModel() {
 
     private val TAG = VideoPlayerViewModel::class.java.simpleName
+    // An in-flight write always belongs to the player that started it, even after logout.
+    private val playbackAccount = authRepository.session.value
+    private val historyOwner = playbackAccount.historyKey
 
     internal val allowComments get() = authRepository.session.value != null || authRepository.trialActive
     internal suspend fun comments(index: Int, language: TvLanguage) = withContext(Dispatchers.IO) {
@@ -89,10 +93,12 @@ class VideoPlayerViewModel(
     private var forcedCompletedEpisodeId: String? = null
 
     private var loadVideoJob: Pair<AnimePlayListEpisode, Job>? = null
-    @Volatile private var videoLoadGeneration = 0L
     private var playbackSegmentsJob: Job? = null
 
-    private var pendingRemoteResumeMs = anime.resumePositionMs
+    private data class PendingStart(
+        val episodeId: String, val positionMs: Long, val playWhenReady: Boolean? = null
+    )
+    private var pendingStart: PendingStart? = null
     private var previewSourceConsumed = false
 
     private val _seasonFinale = MutableStateFlow<SeasonFinaleContent?>(null)
@@ -135,7 +141,11 @@ class VideoPlayerViewModel(
                 ?.takeIf { it.isNotEmpty() }
             this@VideoPlayerViewModel._playList = initialPlaylist ?: anime.playlist
             if (initialPlaylist == null) currentPlaylistIndex = -1
-            _playIndex.emit(anime.playIndex.coerceIn(_playList.indices))
+            val start = anime.playIndex.coerceIn(_playList.indices)
+            if (anime.resumePositionMs >= 0) {
+                pendingStart = PendingStart(_playList[start].episodeId, anime.resumePositionMs)
+            }
+            _playIndex.emit(start)
         }
     }
 
@@ -146,65 +156,59 @@ class VideoPlayerViewModel(
             return
         }
         job?.second?.cancel()
-        val generation = ++videoLoadGeneration
-        val nextJob = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+        // Keep a switch (including a paused position) through a failed lookup. A
+        // different episode must never inherit its position or its play state.
+        pendingStart = pendingStart?.takeIf { it.episodeId == episode.episodeId }
+        val start = pendingStart
+        val nextJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            _videoUrl.value = Resource.Loading
             try {
-                _videoUrl.emit(Resource.Loading)
-                // Only the initial preview episode can consume its already-resolved stream.
-                // Retries and subsequent episode changes always resolve a fresh URL.
-                val preparedPreview = if (!previewSourceConsumed) {
+                val preview = if (!previewSourceConsumed) {
                     previewSourceConsumed = true
                     PreviewPlaybackHandoff.source(anime, episode.episodeId)
                 } else null
-                val resp = if (preparedPreview != null) null else repository.fetchVideoUrl(
-                    episode.episodeId, animeId = anime.animeId, sourceId = anime.sourceId)
-                val history = videoHistoryDao.queryHistoryByEpisodeId(
-                    animeId = anime.animeId,
-                    episodeId = episode.episodeId,
-                    sourceId = anime.sourceId
-                )
-                if (videoLoadGeneration != generation) return@launch
-                val remoteResumeMs = pendingRemoteResumeMs
-                    .takeIf { it >= 0L }
-                if (remoteResumeMs != null) {
-                    pendingRemoteResumeMs = NavigateToPlayerArg.NO_REMOTE_RESUME_POSITION
-                }
-                if (preparedPreview != null) {
-                    _videoUrl.emit(Resource.Success(EpisodeUrlAndHistory(
-                        videoUrl = preparedPreview.url,
-                        videoDuration = preparedPreview.durationMs,
-                        lastPlayPosition = preparedPreview.positionMs,
-                        headers = preparedPreview.headers,
+                val result = if (preview != null) {
+                    Resource.Success(EpisodeUrlAndHistory(
+                        videoUrl = preview.url,
+                        videoDuration = preview.durationMs,
+                        lastPlayPosition = preview.positionMs,
+                        headers = preview.headers,
                         episode = episode,
                         previewHandoffId = anime.previewHandoffId
-                    )))
-                } else when (resp) {
-                    is Resource.Error -> _videoUrl.emit(Resource.Error(resp.message))
-                    is Resource.Success -> _videoUrl.emit(
-                        Resource.Success(
-                            EpisodeUrlAndHistory(
-                                videoUrl = resp.data.url,
-                                videoDuration = history?.videoDuration ?: 0L,
-                                lastPlayPosition = remoteResumeMs
-                                    ?.coerceAtLeast(0L)
-                                    ?: history?.lastPlayTime
-                                    ?: 0L,
-                                headers = resp.data.headers,
-                                episode = episode
+                    ))
+                } else withContext(Dispatchers.IO) {
+                    when (val response = repository.fetchVideoUrl(
+                        episode.episodeId, animeId = anime.animeId, sourceId = anime.sourceId
+                    )) {
+                        is Resource.Error -> Resource.Error(response.message)
+                        is Resource.Success -> {
+                            val history = videoHistoryDao.queryHistoryByEpisodeId(
+                                accountKey = historyOwner,
+                                animeId = anime.animeId,
+                                episodeId = episode.episodeId,
+                                sourceId = anime.sourceId
                             )
-                        )
-                    )
-
-                    else -> {}
+                            Resource.Success(EpisodeUrlAndHistory(
+                                videoUrl = response.data.url,
+                                videoDuration = history?.videoDuration ?: 0L,
+                                lastPlayPosition = start?.positionMs ?: history?.lastPlayTime ?: 0L,
+                                headers = response.data.headers,
+                                episode = episode,
+                                sourceSwitchPlaying = start?.playWhenReady
+                            ))
+                        }
+                        else -> Resource.Loading
+                    }
                 }
+                if (result is Resource.Success) pendingStart = null
+                _videoUrl.value = result
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (e is CancellationException) {
-                    throw e
-                }
-                Log.e(TAG, "fetchVideoUrl: ${e.message}", e)
-                _videoUrl.emit(Resource.Error(e.message ?: ""))
+                Log.e(TAG, "Episode lookup failed: ${e.javaClass.simpleName}")
+                _videoUrl.value = Resource.Error(e.message.orEmpty())
             } finally {
-                if (videoLoadGeneration == generation) loadVideoJob = null
+                if (loadVideoJob?.second === coroutineContext[Job]) loadVideoJob = null
             }
         }
         loadVideoJob = episode to nextJob
@@ -346,20 +350,22 @@ class VideoPlayerViewModel(
 
     internal fun switchToSourceFallback(
         fallback: PlaybackSourceFallback,
-        resumePositionMs: Long
+        resumePositionMs: Long,
+        resumePlaying: Boolean = true
     ): Boolean {
         val targetPlaylist = playbackPlaylists.getOrNull(fallback.playlistIndex) ?: return false
         val targetEpisode = targetPlaylist.episodeList.getOrNull(fallback.episodeIndex) ?: return false
         val previousIndex = _playIndex.value
-        pendingRemoteResumeMs = resumePositionMs.coerceAtLeast(0L)
+        pendingStart = PendingStart(targetEpisode.episodeId, resumePositionMs.coerceAtLeast(0L), resumePlaying)
         _playList = targetPlaylist.episodeList
         currentPlaylistIndex = fallback.playlistIndex
         viewModelScope.launch {
             if (previousIndex == fallback.episodeIndex) {
                 _playerSubTitle.emit(targetEpisode.episode)
                 _playbackSegments.emit(null)
-                fetchVideoUrl(targetEpisode)
+                fetchVideoUrl(targetEpisode, force = true)
                 fetchPlaybackSegments(targetEpisode, fallback.episodeIndex)
+                prepareSeasonFinale(fallback.episodeIndex)
             } else {
                 _playIndex.emit(fallback.episodeIndex)
             }
@@ -421,6 +427,9 @@ class VideoPlayerViewModel(
             currentPlayPosition.coerceAtLeast(0L)
         }
         val entity = VideoHistoryEntity(
+                accountKey = historyOwner,
+                episodeIndex = _playIndex.value.coerceAtLeast(0),
+                episodeCount = _playList.size.coerceAtLeast(1),
                 animeId = anime.animeId,
                 animeName = anime.animeName,
                 episodeId = episode.episodeId,
@@ -437,8 +446,8 @@ class VideoPlayerViewModel(
             poster = anime.coverUrl,
             episodeId = episode.episodeId,
             episodeLabel = episode.episode,
-            episodeIndex = _playIndex.value.coerceAtLeast(0),
-            episodeCount = _playList.size.coerceAtLeast(1),
+            episodeIndex = entity.episodeIndex,
+            episodeCount = entity.episodeCount,
             currentTimeSeconds = position / 1000.0,
             durationSeconds = duration / 1000.0,
             completed = completed ||
@@ -448,7 +457,7 @@ class VideoPlayerViewModel(
             updatedAt = CloudTimestamp.formatEpochMs(now)
         )
         return HistorySnapshot(
-            accountKey = authRepository.session.value?.account?.email.orEmpty(),
+            accountKey = playbackAccount?.account?.email.orEmpty(),
             entity = entity,
             payload = payload,
             capturedAt = now
@@ -466,7 +475,7 @@ class VideoPlayerViewModel(
         PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context)
 
         val synced = runCatching {
-            authRepository.syncPlaybackHistory(snapshot.payload)
+            authRepository.syncPlaybackHistory(snapshot.payload, snapshot.accountKey)
         }.getOrDefault(false)
         if (synced) {
             lastRemoteSyncAt = snapshot.capturedAt

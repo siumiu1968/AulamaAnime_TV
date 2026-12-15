@@ -44,20 +44,18 @@ class TvUpdateCheckerTest {
     }
 
     @Test
-    fun liteAndFullKeepTheMatchingDownloadAndHash() {
+    fun legacyManifestUsesThePrimaryDownloadAndHash() {
         val liteHash = "1".repeat(64)
         val body = aulamaManifest("4.0.1", 1052).replace("\"notes\":",
             """ "lite": {"apk":"/v4-lite.apk","sha256":"$liteHash"}, "notes": """)
-        for (lite in listOf(false, true)) {
-            server.enqueue(jsonResponse(body))
-            val result = checker(lite = lite).checkForUpdateDetailed() as TvUpdateCheckResult.Available
-            assertEquals(lite, result.update.downloadUrl.endsWith("-lite.apk"))
-            assertEquals(if (lite) liteHash else TEST_SHA256, result.update.sha256)
-        }
+        server.enqueue(jsonResponse(body))
+        val result = checker().checkForUpdateDetailed() as TvUpdateCheckResult.Available
+        assertEquals(server.url("/anime/downloads/aulama-anime-tv.apk").toString(), result.update.downloadUrl)
+        assertEquals(TEST_SHA256, result.update.sha256)
     }
 
     @Test
-    fun liteCanFindItsReleaseThroughAnOlderMirrorAndNeverDownloadsFull() {
+    fun selectsUniversalFromMixedReleasesOnEverySupportedCpu() {
         val release = githubRelease("4.0.1").replace("v4.0.1.apk", "v4.0.1-universal.apk")
         val withLite = release.replace("\"assets\": [", """
             "assets": [{
@@ -66,15 +64,19 @@ class TvUpdateCheckerTest {
                 "digest":"sha256:$TEST_SHA256"
             },
         """)
-        for (lite in listOf(true, false)) {
+        for (abi in listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")) {
             server.enqueue(MockResponse().setResponseCode(404))
             server.enqueue(jsonResponse(withLite))
-            val result = checker(lite = lite).checkForUpdateDetailed() as TvUpdateCheckResult.Available
-            assertTrue(result.update.downloadUrl.endsWith(if (lite) "-lite.apk" else "-universal.apk"))
+            val result = checker(abis = listOf(abi)).checkForUpdateDetailed() as TvUpdateCheckResult.Available
+            assertTrue(result.update.downloadUrl.endsWith("-universal.apk"))
         }
-        server.enqueue(jsonResponse(aulamaManifest("4.0.1", 1052)))
-        server.enqueue(jsonResponse(release))
-        assertEquals(TvUpdateCheckResult.UpToDate, checker(lite = true).checkForUpdateDetailed())
+    }
+
+    @Test
+    fun refusesRetiredBuildEvenWhenItIsTheOnlyDownload() {
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(jsonResponse(githubRelease("4.0.1").replace("v4.0.1.apk", "v4.0.1-lite.apk")))
+        assertThrows(IOException::class.java) { checker().checkForUpdateDetailed() }
     }
 
     @Test
@@ -204,8 +206,7 @@ class TvUpdateCheckerTest {
         .connectTimeout(2, TimeUnit.SECONDS)
         .readTimeout(2, TimeUnit.SECONDS)
         .build(),
-        abis: List<String> = emptyList(),
-        lite: Boolean = false
+        abis: List<String> = emptyList()
     ): TvUpdateChecker {
         val localhostPolicy = TvUpdateUrlPolicy(
             updateHosts = setOf("localhost"),
@@ -221,8 +222,7 @@ class TvUpdateCheckerTest {
             userAgent = "Aulama-Anime-TV/Test",
             urlPolicy = localhostPolicy,
             retryDelayMillis = 0L,
-            supportedAbis = abis,
-            preferLite = lite
+            supportedAbis = abis
         )
     }
 

@@ -10,7 +10,6 @@ import com.jing.sakura.data.NamedValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -51,12 +50,12 @@ class AnchoredRailTest {
         compose.runOnIdle { assertEquals("0-2", opened) }
     }
 
-    @Test fun quickDirectionChangesKeepFocusFixedAndOpenLatestSelection() {
+    @Test fun quickDirectionChangesBringTheSelectedItemInAndOpenIt() {
         var opened = -1
         compose.setContent {
             val entry = remember { FocusRequester() }
             AnchoredRail(35, 0, 98.dp, 42.dp, 12.dp, Modifier.focusRequester(entry), false,
-                { "episode $it" }, { Color.Cyan }, {}, { opened = it }) { i, _, _, _, modifier ->
+                { "episode $it" }, {}, { opened = it }) { i, _, _, _, modifier ->
                 Text("item $i", modifier)
             }
             TakeFocus(entry)
