@@ -1,63 +1,152 @@
-# Aulama Anime TV
+<p align="right"><a href="./README.md"><img src="./docs/assets/lang-zh-active.svg" height="36" alt="繁體中文（目前語言）"></a><a href="./README.yue-Hant.md"><img src="./docs/assets/lang-yue.svg" height="36" alt="廣東話"></a><a href="./README.zh-CN.md"><img src="./docs/assets/lang-cn.svg" height="36" alt="简体中文"></a></p>
 
-**繁體中文** · [廣東話](./README.yue-Hant.md) · [简体中文](./README.zh-CN.md)
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/opening-zh.webp"><img src="./docs/assets/opening-zh.svg" width="100%" alt="Aulama Anime TV · Android TV / Google TV"></picture>
+
+**Aulama Anime TV** 專為 Android TV 和 Google TV 設計。拿起遙控器，看看今天哪部更新了，或從昨晚停下的那一幕繼續看。
 
 <p align="center">
-  <img src="./docs/assets/cover.png" width="760" alt="Aulama Anime TV Android TV 動漫 App 首頁介面">
+  <a href="https://github.com/siumiu1968/AulamaAnime_TV/releases/latest"><picture><source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/download-zh.webp"><img src="./docs/assets/download-zh.svg" width="222" alt="下載正式版 APK"></picture></a>
+  <br>
+  需 Android 5.0 或以上 · <a href="https://github.com/siumiu1968/AulamaAnime_TV/releases">所有版本</a>
 </p>
 
-用遙控器搜尋動漫、查看每日時間表、播放預覽及接續上次進度。支援 Android TV 和 Google TV，最低系統版本為 Android 5.0。
+[安裝與登入](#安裝與登入) · [遙控器指南](#遙控器指南) · [播放設定](#播放設定) · [版本里程碑](#版本里程碑)
 
-[下載最新正式版 APK](https://github.com/siumiu1968/AulamaAnime_TV/releases/latest) · [所有版本](https://github.com/siumiu1968/AulamaAnime_TV/releases)
+## 4.0.0 介面搶先看
 
-<a href="https://github.com/siumiu1968/AulamaAnime_TV/releases/latest"><img alt="最新正式版" src="https://img.shields.io/github/v/release/siumiu1968/AulamaAnime_TV?display_name=tag&sort=semver&label=%E6%AD%A3%E5%BC%8F%E7%89%88&color=16a085"></a>
-  <img alt="支援 Android 5.0 或以上" src="https://img.shields.io/badge/Android-5.0%2B-3DDC84?logo=android&logoColor=white">
-  <img alt="GitHub 累計下載次數" src="https://img.shields.io/github/downloads/siumiu1968/AulamaAnime_TV/total?label=%E7%B4%AF%E8%A8%88%E4%B8%8B%E8%BC%89&color=4f8ad9">
+**4.0.0 仍在測試。** 下方展示新版實際畫面，與上方可下載的正式版略有不同。
 
-## 4.0.0 功能預覽（測試中）
+這次我重新打磨了每個頁面的細節。按住方向鍵，整排封面就滑到眼前。鬆開時，焦點框貼著封面的圓角停下，片名和背景也跟著換色。打開詳情，簡介往上移，播放鍵和集數依次浮現。
 
-4.0.0 提供一個通用 APK，支援 32 位元和 64 位元電視。將檔案傳到電視並開啟安裝即可。開場動畫已內建，可離線播放。
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/cover.png"><img src="./docs/screenshots/home-featured.webp" width="100%" alt="吉祥物退場、封面滑入與精選作品切換的實際操作"></picture>
 
-首次安裝時先確認介面語言，再選擇訪客模式或登入 Aulama ID。從舊版升級會保留原有設定，首次開啟時會顯示 4.0 更新介紹。訪客試用期由首次安裝起計一個月，更新不會重設期限。登入後可跨裝置同步進度和收藏。
+讓「精選推介」自己輪播 **3 分鐘**，吉祥物就會跑出來陪你選片。再按一下方向鍵，牠就把畫面讓回給你。
 
-| 操作 | 遙控器 |
+試著按住右鍵快速瀏覽，再立刻往回選。封面會順著你轉向，不必等上一段動畫播完。**單論遙控手感和介面流暢度，這是我心目中同類電視 App 裡最好的一款。**
+
+## 安裝與登入
+
+Android 電視盒也可以安裝。4.0.0 採用通用 APK，32 位元和 64 位元裝置使用同一個安裝檔。
+
+1. 在[最新正式版](https://github.com/siumiu1968/AulamaAnime_TV/releases/latest)的 **Assets** 下載副檔名為 `.apk` 的安裝檔，透過 USB 隨身碟或區域網路傳到電視。
+2. 用電視的檔案管理器開啟 APK，依畫面提示安裝。升級時直接覆蓋安裝，保留原有資料。
+3. 開啟 App。選「登入 Aulama ID」，用手機掃描電視上的 QR Code，再於手機確認登入。部分作品需要登入才能查看詳情或播放。
+
+| 選擇介面語言 | 登入或試用 |
+| :---: | :---: |
+| ![選擇介面語言](./docs/screenshots/welcome.webp) | ![登入或試用](./docs/screenshots/sign-in.webp) |
+
+**4.0.0 可以先選「訪客試用」。** 試用期從首次安裝起算一個月，更新不會重新計時。觀看紀錄和收藏先留在這部電視。登入時若看到匯入提示，可選「匯入帳戶」同步到自己的帳戶，或選「分開保留」讓資料留在訪客模式。與家人共用電視時，先確認登入的是誰的帳戶。
+
+## 今晚看什麼？
+
+**打開首頁**，把焦點移到「查看詳情」。按左右鍵換一部精選，往下按就能瀏覽「為你推介」、「今日更新」和「最新劇場版」。封面左上角有評分，下方標示更新時間或完結狀態。
+
+![首頁「為你推介」的焦點框、評分與更新時間](./docs/screenshots/home-updates.webp)
+
+**只記得播出日？** 在「時間表」左右切換星期，再往下選作品。想慢慢挑，就打開「發現」，按「篩選」選擇電視動畫或劇場版，再按題材和年份縮小範圍。「發現」不會自動播放預覽。
+
+| 按星期找新集數 | 依題材和年份篩選 |
+| :---: | :---: |
+| ![按星期找新集數](./docs/screenshots/timeline.webp) | ![依題材和年份篩選](./docs/screenshots/discover.webp) |
+
+**片名太長，不想用遙控器逐字輸入？** 讓手機與電視連上同一個 Wi-Fi，掃描「搜尋」頁的 QR Code，直接在手機打字。也可以試試別名、簡繁體片名或日文原名。支援語音輸入的電視還能用語音搜尋。
+
+**找到想看的作品後，按 OK 查看詳情。** 選「簡介」展開故事內容，把「正序」切換成「倒序」，讓最新一集排到前面。從集數列再往下按，就能找到相關作品。
+
+| 選集、收藏與展開簡介 | 往下看相關作品 |
+| :---: | :---: |
+| ![選集、收藏與展開簡介](./docs/screenshots/detail.webp) | ![往下看相關作品](./docs/screenshots/related-anime.webp) |
+
+## 遙控器指南
+
+播放時先等控制列和跳過提示收起，再用 **OK／確認鍵** 控制速度。
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/ok-zh.webp"><img src="./docs/assets/ok-zh.svg" width="100%" alt="長按 OK 暫時加速，按滿三秒鎖定兩倍速，再按一下還原"></picture>
+
+| 想做什麼 | 遙控器操作 |
 | --- | --- |
-| 切換精選作品 | 聚焦「查看詳情」後按左右鍵。按下鍵前往「為你推介」。 |
-| 預覽作品 | 預設停留 5 秒開始預覽，播放滿 60 秒後進入播放器。在「設定 → 預覽與播放」按左右鍵調整停留時間（3 至 30 秒）和預覽播放時間（15 至 180 秒），或關閉「自動進入播放器」。「發現」頁不會自動預覽。 |
-| 跳過片頭或片尾 | 有時間資料時，提示出現後按 OK。 |
-| 暫時加速 | 控制列收起後長按 OK。鬆開還原，按住三秒可鎖定 2 倍速，再按一次解除。 |
-| 自訂彈幕 | 在播放控制列選「彈幕」，切換開關、字體大小、不透明度和行數。 |
-| 接續觀看 | 在「紀錄」按日期尋找作品，按「繼續觀看」接續進度。已收藏的作品可在「收藏」找到。 |
-| 回報問題 | 開啟「設定 → 回報問題」，用手機掃碼或寄電郵至 support@aulama.org。 |
+| 暫停或繼續 | 短按一次 <kbd>OK</kbd>。 |
+| 暫時加速 | 按住 <kbd>OK</kbd> 約 0.5 秒開始 2× 播放。未滿 3 秒就鬆手，會回到原本的速度。 |
+| 鎖定兩倍速 | 從按下 <kbd>OK</kbd> 起算，持續按滿 **3 秒**，放手後仍會以 2× 播放。再按一次解除。 |
+| 跳過片頭或片尾 | 有片頭、片尾時間資料時，選取「跳過片頭」或「跳過片尾」並按 <kbd>OK</kbd>。提示收起後可按方向鍵喚回。 |
+| 看下一集或留下看彩蛋 | 片尾倒數時選「下一集」就能接著看。想聽完片尾曲或等彩蛋，選「繼續播放」。 |
+| 快退或快進 | 按方向鍵叫出控制列，選快退或快進。片長 30 分鐘以內每次跳 5 秒，超過 30 分鐘每次跳 10 秒。 |
+| 指定播放速度 | 選控制列的倍速按鈕，從 **0.5× 到 2×** 共七種速度中挑選。 |
+| 調整畫質 | 選「畫質」查看增強模式。播放不順時，選「畫質・關閉」切回原畫。 |
+| 回到上一層 | 按返回鍵收起選單或控制列，再按返回離開播放器。 |
 
-在「設定」切換廣東話、繁體中文或簡體中文，調整預覽、精簡動畫與閒置休眠時間。支援 4K 輸出的裝置可在播放器調整畫質。平衡模式先在原始解像度處理動畫線條，減少高解像度運算。實際流暢度取決於裝置與片源。
+| 進度條與播放控制 | 片頭跳過提示 |
+| :---: | :---: |
+| ![進度條與播放控制](./docs/screenshots/player.webp) | ![片頭跳過提示](./docs/screenshots/skip-intro.webp) |
 
-## 介面預覽
+### 看到一半，怎樣換集或換線路？
 
-| 為你推介 | 發現 |
+在控制列選「集數」，用上下鍵選集，按 OK 播放。在 **4.0.0**，如果作品有多條線路，從集數清單按左鍵，焦點就會移到上方的線路名稱。按 OK 換線路，按返回鍵回到集數清單。
+
+| 從集數清單按左鍵 | 選擇可用線路 |
+| :---: | :---: |
+| ![從集數清單按左鍵](./docs/screenshots/episodes.webp) | ![選擇可用線路](./docs/screenshots/sources.webp) |
+
+## 找回上次看到的那一幕
+
+- **繼續觀看**　首頁會列出尚未看完的作品，以及追到最新一集後又有更新的收藏。還沒看完的那一集，連預覽也會從上次停下的位置開始。
+- **紀錄**　忘記片名，只記得上星期六看過？開啟「月曆」，選那一天就能找回作品。最近看過的也可以直接選「今日」或「昨日」。
+- **收藏**　在詳情頁按「收藏」。作品有新集數時，封面會顯示提示。登入同一個 Aulama ID，收藏與進度就能跨裝置同步。
+
+| 近期觀看與續播 | 收藏的新集數提示 |
+| :---: | :---: |
+| ![近期觀看與續播](./docs/screenshots/history.webp) | ![收藏的新集數提示](./docs/screenshots/library.webp) |
+
+<details>
+<summary>看看怎樣用月曆找作品</summary>
+
+![月曆上的標記代表當天有觀看紀錄](./docs/screenshots/calendar.webp)
+
+</details>
+
+## 播放設定
+
+從右上角頭像進入「設定」。**4.0.0** 可以分別調整開始預覽和進入播放器的時間。
+
+- **預覽與播放**　封面預設停留 **5 秒** 開始預覽，可調成 3 至 30 秒。預覽實際播放滿 **60 秒** 後會進入播放器，可調成 15 至 180 秒。用左右鍵調整時間。只想看片段，就關閉「自動進入播放器」。想安靜選片，開啟「預覽靜音」即可。
+- **彈幕**　登入後可在播放控制列開啟彈幕。覺得擋住畫面，可以調低不透明度、縮小字體或減少行數。
+- **介面與音效**　切換繁體中文、廣東話或簡體中文，調整介面音效，或開啟「精簡動畫」。
+- **系統與更新**　在「更新頻道」選「正式版」只接收正式更新，選「搶先版」也會收到較新的測試版本。
+
+| 預覽時間與靜音 | 彈幕字體、透明度與行數 |
+| :---: | :---: |
+| ![預覽時間與靜音](./docs/screenshots/preview.webp) | ![彈幕字體、透明度與行數](./docs/screenshots/danmaku.webp) |
+
+## 換個螢幕，接著看
+
+出門用 [Android 手機版](https://aulama.org/anime/downloads/)，在電腦打開 [Aulama Anime 網頁版](https://aulama.org/anime/)。電視上也可以到「設定 → 網頁版與 Android App」，用手機掃描對應的 QR Code。
+
+**在電腦看到一半，想換到客廳？** 先在電視上打開 Aulama Anime TV，用和網頁相同的 Aulama ID 登入。在網頁播放器選「投放至電視」，再選這部電視，就能從同一集、同一個位置接著看。
+
+如果你也喜歡研究畫質，可以看看獨立專案 **[AniLuma4K](https://github.com/siumiu1968/AniLuma4K)**。它在瀏覽器中即時提升動畫解析度，還能把 SDR 轉成 HDR，兩項功能可以分開使用。
+
+## 技術簡介
+
+- **介面**　使用 Kotlin 和 Jetpack Compose 製作電視介面、遙控器焦點與轉場動畫。
+- **播放與資料**　以 Media3 ExoPlayer 播放 HLS 串流，Coil 載入封面，Room 儲存本機紀錄。
+
+## 開發與致謝
+
+由 [siumiu1968](https://github.com/siumiu1968) 設計與開發，OpenAI Codex 協助撰寫程式、測試遙控器操作與整理使用說明。專案參考並延伸自 [sakura-animation](https://github.com/peacefulprogram/sakura-animation)。
+
+影片由第三方提供，播放可能受片源、網路及所在地區影響。遇到問題可[在 GitHub 回報](https://github.com/siumiu1968/AulamaAnime_TV/issues/new)或來信 [support@aulama.org](mailto:support@aulama.org)，附上電視型號、App 版本和操作步驟。請勿公開帳戶資料或登入 QR Code。
+
+## 版本里程碑
+
+| 版本 | 這一代的改變 |
 | --- | --- |
-| ![為你推介](./docs/screenshots/home-updates.webp) | ![發現](./docs/screenshots/discover.webp) |
+| **4.0.0** | **測試中**　全面打磨介面細節，讓封面滑動、焦點切換、選集和選單開合更絲滑流暢。新增彈幕，分開紀錄與收藏，加入月曆和自訂預覽時間。 |
+| **3.3** | 讓海報自然過渡到影片預覽，按時間整理片庫，改善逐集進度同步、續播與評分顯示。 |
+| **3.2** | 支援多條播放線路與自動回退，加入收藏新集提示。長按 OK 可鎖定兩倍速，片頭片尾更容易跳過。 |
+| **2.9–3.1** | 片名跟著封面換色，長標題平滑捲動，轉場也跟著遙控器方向滑動。搜尋開始支援別名和日文原名。 |
+| **2.6–2.8** | 電視支援 Aulama ID 和個人化推介。網頁看了一半的作品，可以投放到電視接著看。 |
 
-| 時間表 | 我的片庫 |
-| --- | --- |
-| ![時間表](./docs/screenshots/timeline.webp) | ![我的片庫](./docs/screenshots/library.webp) |
+[查看所有版本](https://github.com/siumiu1968/AulamaAnime_TV/releases) · [下載最新正式版 APK](https://github.com/siumiu1968/AulamaAnime_TV/releases/latest)
 
-| 作品詳情 | 相關作品 |
-| --- | --- |
-| ![作品詳情](./docs/screenshots/detail.webp) | ![相關作品](./docs/screenshots/related-anime.webp) |
-
-| 播放控制 | 彈幕設定 |
-| --- | --- |
-| ![播放控制](./docs/screenshots/player.webp) | ![彈幕設定](./docs/screenshots/danmaku.webp) |
-
-影片由第三方來源提供，播放可能受片源、網絡或所在地區影響。
-
-[回報問題](https://github.com/siumiu1968/AulamaAnime_TV/issues/new) · 請附上電視型號、系統和 App 版本及重現步驟，切勿公開帳戶資料。
-
-## 致謝
-
-本專案參考並延伸 [peacefulprogram/sakura-animation](https://github.com/peacefulprogram/sakura-animation)，並針對 Aulama 品牌介面、中文搜尋、來源協調、播放穩定性與 Android TV 遙控操作持續調整。
-
----
-
-若 Aulama Anime TV 對您有所幫助，按下一顆 **Star** 就是最直接的支持，也能讓更多想在 Android TV／Google TV 觀看動漫的用戶找到本專案。
+如果這個 App 讓你在電視上追番更方便，歡迎在 GitHub 點一顆 **Star**，支持我繼續開發。
