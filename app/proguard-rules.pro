@@ -20,9 +20,27 @@
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
 
--keep class kotlin.reflect.jvm.internal.** { *; }
--keep class kotlin.text.RegexOption { *; }
 -keep class com.jing.sakura.http.** {*;}
+
+# These names are part of the existing on-disk JSON format. Retain fields read
+# through Gson even when upgrading from a build that did not use R8.
+-keep,allowoptimization class com.jing.sakura.data.** { <fields>; }
+-keep,allowoptimization class com.jing.sakura.detail.DetailPageCache$Entry { <fields>; }
+-keep,allowoptimization class com.jing.sakura.detail.DetailPageCache$Rating { <fields>; }
+-keep,allowoptimization class com.jing.sakura.auth.AuthSession { <fields>; }
+-keep,allowoptimization class com.jing.sakura.auth.AulamaAccount { <fields>; }
+-keep,allowoptimization class com.jing.sakura.auth.FavoritePayload { <fields>; }
+-keep,allowoptimization class com.jing.sakura.auth.QueuedPlaybackHistory { <fields>; }
+-keep,allowoptimization class com.jing.sakura.auth.PlaybackHistoryPayload { <fields>; }
+-keep,allowoptimization class com.jing.sakura.auth.QueuedSearchHistoryMutation { <fields>; }
+-keep enum com.jing.sakura.auth.SearchHistoryMutationType { *; }
+-keep,allowoptimization class kotlin.Pair { <fields>; }
+
+# Android uses JAAD's AAC decoder directly. Its optional Java Sound desktop
+# plugin is excluded from the APK and cannot be loaded on TV.
+-dontwarn javax.sound.sampled.AudioFileFormat$Type
+-dontwarn javax.sound.sampled.AudioFormat$Encoding
+-dontwarn javax.sound.sampled.spi.AudioFileReader
 
 # Gson uses generic type information stored in a class file when working with
 # fields. Proguard removes such information by default, keep it.

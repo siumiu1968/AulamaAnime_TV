@@ -85,8 +85,8 @@ internal fun SetupScene(
             }
             if (reenter) {
                 val guideTime = { if (animate) clock() - REENTER else 6000f }
-                SceneFilm(R.raw.tv_guide_frames, R.raw.tv_guide_rest, 144, 24, guideTime,
-                    height = .72f, top = .15f, moving = animate, idle = R.raw.tv_guide_idle_frames,
+                SceneFilm(SetupFilm.Guide, R.raw.tv_guide_rest, guideTime,
+                    height = .72f, top = .15f, moving = animate, idle = SetupFilm.GuideIdle,
                     // Keep the light coat behind the copy until she clears the left column.
                     opacity = { .35f + .65f * smooth(guideTime(), 1480, 710) }, centre = {
                         val p = (guideTime() * 24f / 58000f).coerceIn(0f, 1f)
@@ -103,7 +103,7 @@ internal fun SetupScene(
         }
         if (movingPage) {
             // Start from exactly the pose and position used for the language selection.
-            SceneFilm(R.raw.tv_pull_frames, null, 90, 30, clock, centre = {
+            SceneFilm(SetupFilm.Pull, null, clock, centre = {
                 val t = clock()
                 val grip = progress(t, 567, 2400)
                 val hand = 135f - 11f * smooth(t, 0, 500) - 25f * sin(PI.toFloat() * grip)
@@ -113,13 +113,21 @@ internal fun SetupScene(
     }
 }
 
+internal enum class SetupFilm(val path: String, val count: Int, val fps: Int) {
+    Peek("setup/tv_peek_frames.zip", 90, 30),
+    Pull("setup/tv_pull_frames.zip", 90, 30),
+    Guide("setup/tv_guide_frames.zip", 144, 24),
+    PeekIdle("setup/tv_peek_idle_frames.zip", 120, 20),
+    GuideIdle("setup/tv_guide_idle_frames.zip", 120, 20)
+}
+
 // Compressed, pre-rendered WebP frames in order. Only the current frame and the one
 // being decoded are live. Old TVs use the same path, with smaller or static frames.
 @Composable
 internal fun SceneFilm(
-    @RawRes frames: Int, @RawRes still: Int?, count: Int, fps: Int, time: () -> Float,
+    frames: SetupFilm, @RawRes still: Int?, time: () -> Float,
     height: Float = 1f, top: Float = 0f, moving: Boolean = true,
-    @RawRes idle: Int? = null, onReady: () -> Unit = {},
+    idle: SetupFilm? = null, onReady: () -> Unit = {},
     opacity: () -> Float = { 1f }, centre: () -> Float
 ) {
     val resources = LocalContext.current.resources
@@ -136,15 +144,16 @@ internal fun SceneFilm(
         if (moving) {
             try {
                 withContext(Dispatchers.IO) {
-                    ZipInputStream(resources.openRawResource(frames).buffered()).use { stream ->
+                    ZipInputStream(resources.assets.open(frames.path).buffered()).use { stream ->
                         var frame = -1
-                        snapshotFlow { (clock() * fps / 1000).toInt().coerceIn(0, count - 1) }.first { target ->
+                        val last = frames.count - 1
+                        snapshotFlow { (clock() * frames.fps / 1000).toInt().coerceIn(0, last) }.first { target ->
                             while (frame < target) {
                                 checkNotNull(stream.nextEntry)
                                 frame++
                             }
                             image.value = checkNotNull(BitmapFactory.decodeStream(stream, null, options)).asImageBitmap()
-                            frame == count - 1
+                            frame == last
                         }
                     }
                 }
@@ -153,20 +162,21 @@ internal fun SceneFilm(
                 ready()
                 if (idle != null) withContext(Dispatchers.IO) {
                     while (isActive) {
-                        ZipInputStream(resources.openRawResource(idle).buffered()).use { film ->
+                        ZipInputStream(resources.assets.open(idle.path).buffered()).use { film ->
                             val start = SystemClock.uptimeMillis()
                             var frame = 0
+                            val interval = 1000L / idle.fps
                             while (film.nextEntry != null) {
-                                val target = start + frame * 50L // 20 fps
+                                val target = start + frame * interval
                                 val show = options.inSampleSize == 1 || frame % 2 == 0
                                 frame++
-                                if (!show || SystemClock.uptimeMillis() >= target + 50) continue
+                                if (!show || SystemClock.uptimeMillis() >= target + interval) continue
                                 val next = checkNotNull(BitmapFactory.decodeStream(film, null, options))
                                 delay(target - SystemClock.uptimeMillis())
                                 image.value = next.asImageBitmap()
                             }
-                            check(frame > 0)
-                            delay(start + frame * 50L - SystemClock.uptimeMillis())
+                            check(frame == idle.count)
+                            delay(start + frame * interval - SystemClock.uptimeMillis())
                         }
                     }
                 }

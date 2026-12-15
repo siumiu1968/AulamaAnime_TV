@@ -10,6 +10,7 @@ val tvKeystorePath = providers.environmentVariable("TV_KEYSTORE_PATH").orNull
 android {
     namespace = "com.jing.sakura"
     compileSdk = 34
+    sourceSets["main"].assets.srcDir("src/bundled/assets")
 
     defaultConfig {
         applicationId = "com.codex.ciyuanbox.tv"
@@ -34,7 +35,8 @@ android {
             excludes.add("META-INF/*")
         }
         resources {
-            excludes.add("META-INF/*")
+            // JAAD's desktop service provider has no Android implementation.
+            excludes.add("META-INF/services/javax.sound.sampled.spi.AudioFileReader")
         }
     }
     signingConfigs {
@@ -54,8 +56,9 @@ android {
             } else {
                 signingConfigs.getByName("release")
             }
-            isMinifyEnabled = false
-            proguardFiles("proguard-rules.pro")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -109,8 +112,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended:1.5.4")
 
-    implementation("com.google.accompanist:accompanist-permissions:0.30.1")
-
     // paging
     implementation("androidx.paging:paging-compose:3.3.0-alpha02")
 
@@ -119,7 +120,6 @@ dependencies {
 
     // room
     implementation("androidx.room:room-runtime:$roomVersion")
-    annotationProcessor("androidx.room:room-compiler:$roomVersion")
     ksp("androidx.room:room-compiler:$roomVersion")
     implementation("androidx.room:room-paging:$roomVersion")
 
@@ -133,8 +133,6 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
     implementation("androidx.media3:media3-effect:$media3Version")
     implementation("de.sfuhrm:jaad:0.8.7")
-    implementation(files("libs/mpv-android-lib-v0.1.10.aar"))
-
 
     implementation("io.coil-kt:coil:2.4.0")
     implementation("io.coil-kt:coil-compose:2.4.0")

@@ -33,8 +33,8 @@ internal fun WelcomeTraveller(greeting: Rect, title: Rect, moving: Boolean, time
     val exited by remember(time) { derivedStateOf { time() >= EXIT_MS } }
     if (!moving || exited) {
         if (moving) SetupVoice("wave", EXIT_MS + 550, time)
-        SceneFilm(R.raw.tv_peek_frames, R.raw.tv_peek_rest, 90, 30, { time() - EXIT_MS },
-            moving = moving, idle = R.raw.tv_peek_idle_frames, onReady = onReady, centre = { 825f })
+        SceneFilm(SetupFilm.Peek, R.raw.tv_peek_rest, { time() - EXIT_MS },
+            moving = moving, idle = SetupFilm.PeekIdle, onReady = onReady, centre = { 825f })
     } else if (!title.isEmpty && !greeting.isEmpty) {
         // The small frames are released after the jump. The film only runs once.
         val resources = LocalContext.current.resources
