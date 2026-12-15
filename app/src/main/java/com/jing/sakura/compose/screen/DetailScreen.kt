@@ -61,7 +61,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 fun DetailScreen(
     viewModel: DetailPageViewModel, initialTitle: String = "", initialImageUrl: String = "",
     initialDescription: String = "", initialTags: String = "", initialEpisodeInfo: String = "",
-    initialResumeEpisode: String = "", initialTitleTop: Float = -1f, initialTitleInset: Float = 0f
+    initialResumeEpisode: String = "", initialTitleTop: Float = -1f, fromFeatured: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -74,8 +74,7 @@ fun DetailScreen(
     LaunchedEffect(viewModel) { viewModel.favoriteErrors.collect(context::showShortToast) }
     LaunchedEffect(active) { if (active) viewModel.fetchHistory() }
     val data = state.getOrNull()
-    val titleInset = initialTitleInset.dp.coerceIn(0.dp, FeaturedCopyStart - Margin)
-    var copyWidth by remember(initialImageUrl) { mutableStateOf(362.dp - titleInset) }
+    var copyWidth by remember(initialImageUrl) { mutableStateOf(362.dp) }
     val focus = remember { FocusRequester() }
     val selector = remember { FocusRequester() }
     val panelFocus = remember { FocusRequester() }
@@ -89,10 +88,10 @@ fun DetailScreen(
     if (data == null) {
         if (state is Resource.Error || initialTitle.isBlank()) ProgressScreen(state is Resource.Error, retry = viewModel::loadData)
         else Box(Modifier.fillMaxSize().background(Ink)) {
-            CinematicArt(initialImageUrl, Modifier.fillMaxSize(), copyStart = Margin + titleInset) { copyWidth = it }
+            CinematicArt(initialImageUrl, Modifier.fillMaxSize()) { copyWidth = it }
             val accent = artworkColor(initialImageUrl)
             DetailHeading(initialTitle, listOf(initialEpisodeInfo, initialTags).filter { it.isNotBlank() }.joinToString("   ·   "),
-                initialDescription, accent, initialTitleTop, titleInset, copyWidth)
+                initialDescription, accent, initialTitleTop, copyWidth, fromFeatured = fromFeatured)
         }
         return
     }
@@ -166,7 +165,7 @@ fun DetailScreen(
             alpha = 1f - rel.value
         }) {
             Box(Modifier.graphicsLayer { alpha = headerAlpha.value }) {
-                DetailHeading(data.animeName, meta, description, accent, initialTitleTop, titleInset, copyWidth, entrance.asState())
+                DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance.asState())
             }
             Row(Modifier.padding(start = Margin).arrive(0).graphicsLayer {
                 compositingStrategy = CompositingStrategy.ModulateAlpha
@@ -347,7 +346,8 @@ private val DetailHeaderHeight = 300.dp
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun DetailHeading(title: String, meta: String, description: String, accent: Color,
-                          initialTop: Float, initialInset: Dp, copyWidth: Dp, entrance: State<Float>? = null) {
+                          initialTop: Float, copyWidth: Dp, entrance: State<Float>? = null,
+                          fromFeatured: Boolean = false) {
     val text = localizedText(title)
     val profile = remember(text) { DetailTitleLayoutPolicy.forTitle(text) }
     val measure = rememberTextMeasurer(cacheSize = 6)
@@ -380,10 +380,9 @@ private fun DetailHeading(title: String, meta: String, description: String, acce
             val landing = (DetailHeaderHeight.toPx() - size.height) / 2f
             val start = if (initialTop >= 0f) initialTop.dp.toPx() else (540.dp.toPx() - size.height) / 2f
             val p = FastOutSlowInEasing.transform(((entrance?.value ?: 0f) / .68f).coerceIn(0f, 1f))
-            translationX = initialInset.toPx() * (1f - p)
             translationY = (start - landing) * (1f - p)
         }) {
-            if (entrance == null && initialInset > 0.dp) {
+            if (fromFeatured) {
                 // Keep the same one-line fit as the featured title until the details arrive.
                 Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterStart) {
                     ArtworkTitle(title, copyWidth, accent, velocity = 30.dp)

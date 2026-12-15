@@ -135,7 +135,7 @@ internal fun SceneFilm(
     frames: SetupFilm, @RawRes still: Int?, time: () -> Float,
     height: Float = 1f, top: Float = 0f, moving: Boolean = true,
     idle: SetupFilm? = null, onReady: () -> Unit = {},
-    playing: Boolean = true, sampleSize: Int = 1,
+    playing: Boolean = true,
     opacity: () -> Float = { 1f }, centre: () -> Float
 ) {
     val resources = LocalContext.current.resources
@@ -143,11 +143,11 @@ internal fun SceneFilm(
     val clock by rememberUpdatedState(time)
     val image = remember(frames) { mutableStateOf<ImageBitmap?>(null) }
     val active = !moving || (interactive() && playing)
-    LaunchedEffect(frames, idle, moving, active, sampleSize) {
+    LaunchedEffect(frames, idle, moving, active) {
         if (!active) return@LaunchedEffect
         val options = BitmapFactory.Options().apply {
             inScaled = false
-            inSampleSize = if (TvOptions.constrained) maxOf(2, sampleSize) else sampleSize
+            inSampleSize = if (TvOptions.constrained) 2 else 1
         }
         if (moving) {
             try {

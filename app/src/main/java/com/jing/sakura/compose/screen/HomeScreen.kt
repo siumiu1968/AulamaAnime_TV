@@ -64,6 +64,13 @@ internal const val HomeLogoWidth = 128
 internal val HomeToolSize = 44.dp
 internal val HomeShelfHeight = 268.dp
 
+@Composable
+private fun HeroTextContrast(overMascot: Boolean, content: @Composable () -> Unit) {
+    val style = LocalTextStyle.current
+    val shadow = with(LocalDensity.current) { Shadow(Color.Black, Offset(0f, 1.dp.toPx()), 3.dp.toPx()) }
+    ProvideTextStyle(if (overMascot) style.copy(shadow = shadow) else style, content)
+}
+
 // Fade the moving edges only. At rest even the first heading and the last outline stay sharp.
 private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLayer {
     compositingStrategy = if (state.firstVisibleItemScrollOffset == 0) CompositingStrategy.Auto
@@ -120,8 +127,10 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                     alpha = if (reduced) 1f else 1f - distance * distance * distance
                 }) {
-                    Heading(row.name, 18, Modifier.padding(start = Margin).height(26.dp)
-                        .graphicsLayer { alpha = if (previewActive) .38f else 1f })
+                    HeroTextContrast(home && showFirst && index == 0) {
+                        Heading(row.name, 18, Modifier.padding(start = Margin).height(26.dp)
+                            .graphicsLayer { alpha = if (previewActive) .38f else 1f })
+                    }
                     PosterRail(row.value, if (home) 149.dp else 127.dp, if (home) 212.dp else 180.dp,
                         Modifier.focusProperties { if (index == 0) this.up = up },
                         unfocused = if (home) .21f else .8f, preview = previewActive, entrance = entrance,
@@ -220,18 +229,16 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean)
     var titleTop by remember { mutableFloatStateOf(-1f) }
     fun detail(anime: AnimeData) = DetailActivity.startActivity(
         context, anime.copy(description = resolveHeroDescription(anime.description, descriptions[homeDescriptionKey(anime)])),
-        titleTop = titleTop, titleInset = if (expanded) (FeaturedCopyStart - Margin).value else 0f
+        titleTop = titleTop, featured = expanded
     )
     // Lay out the shelves behind the opening, but leave the shared GPU free
     // for the pen until the complete wordmark is stationary.
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (drawHome) 1f else 0f }.background(Ink)) {
-        val copyStart = if (displayed?.featured == true) FeaturedCopyStart else Margin
-        var copyWidth by remember(item?.imageUrl, copyStart) {
-            mutableStateOf(artworkCopyWidth(960.dp, 532.dp, copyStart))
+        var copyWidth by remember(item?.imageUrl) {
+            mutableStateOf(artworkCopyWidth(960.dp, 532.dp))
         }
         val reveal = if (item != null) CinematicArt(item.imageUrl, Modifier.fillMaxSize(),
-            preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true,
-            copyStart = copyStart) { copyWidth = it } else null
+            preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true) { copyWidth = it } else null
         if (item != null && reveal != null) {
             val active by remember(reveal) { derivedStateOf { reveal.value > .02f } }
             val expansion by animateFloatAsState(if (expanded) 1f else 0f,
@@ -246,7 +253,6 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean)
             val exit = if (drawHome) motion(165) else 0
             Column(Modifier.padding(start = Margin, top = 75.dp).width(516.dp)
                 .graphicsLayer {
-                    translationX = expansion * (FeaturedCopyStart - Margin).toPx()
                     translationY = (expansion * 40f - 16f) * 1.dp.toPx()
                 }) {
                 AnimatedContent(
@@ -269,27 +275,29 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean)
                     val meta = remember(shown) { buildHeroMetadata(shown.year, shown.currentEpisode, shown.tags) }
                     val span = remember(shown.imageUrl) { mutableStateOf(copyWidth) }
                     if (frame == displayed) SideEffect { span.value = copyWidth }
-                    Column(Modifier.width(516.dp)) {
-                        Row(Modifier.height(25.dp).graphicsLayer { alpha = expansion }, verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(21.dp, 3.dp).background(tint, RoundedCornerShape(50)))
-                            Spacer(Modifier.width(9.dp))
-                            Caption(words("精選推介", cn = "精选推荐"), color = tint, size = 15)
+                    HeroTextContrast(frame.featured) {
+                        Column(Modifier.width(516.dp)) {
+                            Row(Modifier.height(25.dp).graphicsLayer { alpha = expansion }, verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(21.dp, 3.dp).background(tint, RoundedCornerShape(50)))
+                                Spacer(Modifier.width(9.dp))
+                                Caption(words("精選推介", cn = "精选推荐"), color = tint, size = 15)
+                            }
+                            Spacer(Modifier.height(9.dp))
+                            Box(Modifier.width(span.value).height(44.dp), contentAlignment = Alignment.CenterStart) {
+                                ArtworkTitle(shown.title, span.value, tint, Modifier.onGloballyPositioned {
+                                    if (frame == displayed) titleTop = it.boundsInWindow().top / density.density
+                                }, large = if (frame.featured) 35 else 31, moving = !opening && frame == displayed,
+                                    velocity = if (frame.featured) 30.dp else 24.dp)
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(Modifier.height(23.dp), horizontalArrangement = Arrangement.spacedBy(17.dp)) {
+                                meta.forEachIndexed { i, value -> Caption(value, color = if (i == 0) tint else Color.White) }
+                                if (shown.rating.isNotBlank()) Caption("★  " + shown.rating, color = Color(0xfff6cb65))
+                            }
+                            Spacer(Modifier.height(11.dp))
+                            Caption(info.ifBlank { shown.tags }.replace('\n',' '), Modifier.height(68.dp).width(span.value)
+                                .graphicsLayer { alpha = 1f - reveal.value }, 3, 15)
                         }
-                        Spacer(Modifier.height(9.dp))
-                        Box(Modifier.width(span.value).height(44.dp), contentAlignment = Alignment.CenterStart) {
-                            ArtworkTitle(shown.title, span.value, tint, Modifier.onGloballyPositioned {
-                                if (frame == displayed) titleTop = it.boundsInWindow().top / density.density
-                            }, large = if (frame.featured) 35 else 31, moving = !opening && frame == displayed,
-                                velocity = if (frame.featured) 30.dp else 24.dp)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Row(Modifier.height(23.dp), horizontalArrangement = Arrangement.spacedBy(17.dp)) {
-                            meta.forEachIndexed { i, value -> Caption(value, color = if (i == 0) tint else Color.White) }
-                            if (shown.rating.isNotBlank()) Caption("★  " + shown.rating, color = Color(0xfff6cb65))
-                        }
-                        Spacer(Modifier.height(11.dp))
-                        Caption(info.ifBlank { shown.tags }.replace('\n',' '), Modifier.height(68.dp).width(span.value)
-                            .graphicsLayer { alpha = 1f - reveal.value }, 3, 15)
                     }
                 }
                 Spacer(Modifier.height(18.dp))

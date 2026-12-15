@@ -15,6 +15,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.*
 import androidx.test.filters.SdkSuppress
+import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.theme.AulamaTvRoot
 import com.jing.sakura.compose.theme.TvDialog
 import com.jing.sakura.data.AnimeData
@@ -25,6 +26,40 @@ import org.junit.Test
 
 class TvViewportTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    @SdkSuppress(minSdkVersion = 26)
+    fun homeMascotRestsAgainstLeftEdgeBelowLogoWithFeetAtScreenBottom() {
+        val before = TvOptions.simpleMotion
+        try {
+            TvOptions.simpleMotion = true
+            compose.setContent {
+                AulamaTvRoot {
+                    Box(Modifier.fillMaxSize().background(Ink)) {
+                        HomeTraveller(playing = false) { 1f }
+                    }
+                }
+            }
+            // The resting frame is decoded asynchronously. Use the visible silhouette,
+            // since the transparent margins of the film are part of its layout.
+            compose.waitUntil(5_000) {
+                val pixels = compose.onRoot().captureToImage().toPixelMap()
+                val w = pixels.width
+                val h = pixels.height
+                fun visible(x: Int, y: Int): Boolean {
+                    val p = pixels[x, y]
+                    return maxOf(p.red, p.green, p.blue) > .15f
+                }
+                fun row(y: Int) = (0 until w / 5 step 3).any { visible(it, y) }
+                (h / 3..h * 3 / 5).any { visible(0, it) } &&
+                    (h * 12 / 100..h * 15 / 100).any(::row) &&
+                    (h * 97 / 100 until h).any(::row) &&
+                    (0 until h / 10 step 3).none(::row)
+            }
+        } finally {
+            compose.runOnIdle { TvOptions.simpleMotion = before }
+        }
+    }
 
     @Test fun settingsDialogKeepsTheTvScaleWhenSystemDpiDoesNotMatchTheWindow() {
         val width = mutableIntStateOf(1280)

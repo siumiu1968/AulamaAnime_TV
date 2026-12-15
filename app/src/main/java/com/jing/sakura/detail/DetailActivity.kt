@@ -55,7 +55,7 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
                         initialEpisodeInfo = intent.getStringExtra(EXTRA_EPISODE_INFO).orEmpty(),
                         initialResumeEpisode = intent.getStringExtra(EXTRA_RESUME_EPISODE).orEmpty(),
                         initialTitleTop = intent.getFloatExtra(EXTRA_TITLE_TOP, -1f),
-                        initialTitleInset = intent.getFloatExtra(EXTRA_TITLE_INSET, 0f)
+                        fromFeatured = intent.getBooleanExtra(EXTRA_FEATURED, false)
                     )
                 }
             }
@@ -65,7 +65,7 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
     companion object {
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_TITLE_TOP = "title_top"
-        private const val EXTRA_TITLE_INSET = "title_inset"
+        private const val EXTRA_FEATURED = "from_featured"
         private const val EXTRA_IMAGE_URL = "image_url"
         private const val EXTRA_DESCRIPTION = "description"
         private const val EXTRA_TAGS = "tags"
@@ -78,7 +78,7 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
             sourceId: String = anime.sourceId,
             resumeEpisode: String = "",
             titleTop: Float = -1f,
-            titleInset: Float = 0f
+            featured: Boolean = false
         ) {
             startActivity(
                 context = context,
@@ -91,7 +91,7 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
                 episodeInfo = anime.currentEpisode,
                 resumeEpisode = resumeEpisode,
                 titleTop = titleTop,
-                titleInset = titleInset
+                featured = featured
             )
         }
 
@@ -106,20 +106,20 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
             episodeInfo: String = "",
             resumeEpisode: String = "",
             titleTop: Float = -1f,
-            titleInset: Float = 0f
+            featured: Boolean = false
         ) {
             Intent(context, DetailActivity::class.java).apply {
                 putExtra("id", animeId)
                 putExtra("source", sourceId)
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_TITLE_TOP, titleTop)
-                putExtra(EXTRA_TITLE_INSET, titleInset)
+                putExtra(EXTRA_FEATURED, featured)
                 putExtra(EXTRA_IMAGE_URL, imageUrl)
                 putExtra(EXTRA_DESCRIPTION, description)
                 putExtra(EXTRA_TAGS, tags)
                 putExtra(EXTRA_EPISODE_INFO, episodeInfo)
                 putExtra(EXTRA_RESUME_EPISODE, resumeEpisode)
-                if (titleInset > 0f && !TvOptions.simpleMotion) {
+                if (featured && !TvOptions.simpleMotion) {
                     // A horizontal activity slide would double the aligned title during the fade.
                     val fade = ActivityOptions.makeCustomAnimation(context, R.anim.tv_feature_fade, R.anim.tv_hold)
                     context.startActivity(this, fade.toBundle())
