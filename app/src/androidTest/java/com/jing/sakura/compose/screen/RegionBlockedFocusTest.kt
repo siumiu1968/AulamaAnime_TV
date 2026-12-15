@@ -9,10 +9,14 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.pressKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.compose.ui.test.assertIsDisplayed
 import com.jing.sakura.TvSession
+import com.jing.sakura.auth.RegionAccessProbeResult
+import com.jing.sakura.compose.theme.AulamaTvRoot
 import com.jing.sakura.compose.common.AulamaActionButton
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
@@ -27,6 +31,40 @@ import org.junit.runner.RunWith
 class RegionBlockedFocusTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun japaneseNoticeShowsRetryResultAndRestoresFocusIfPermissionIsLost() {
+        val result = mutableStateOf<RegionAccessProbeResult?>(null)
+        val canSkip = mutableStateOf(true)
+        val skipping = mutableStateOf(false)
+        var tries = 0
+        compose.setContent {
+            AulamaTvRoot {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                    RegionBlockedScreen("JP", false, onRetry = {
+                        tries++
+                        result.value = if (tries == 1) RegionAccessProbeResult.Blocked else RegionAccessProbeResult.Unavailable
+                    }, onExit = {}, canSkip = canSkip.value, onSkip = {
+                        skipping.value = true
+                        canSkip.value = false
+                        result.value = RegionAccessProbeResult.Blocked
+                    }, skipping = skipping.value, result = result.value)
+                }
+            }
+        }
+        compose.onNodeWithText("接続制限 403").assertIsDisplayed()
+        compose.onNodeWithText("連線提示").assertIsDisplayed()
+        compose.onNodeWithText("VPN", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("再試行").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("目前的連線地區仍未開放", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("再試行").performTouchInput { click() }
+        compose.onNodeWithText("暫時無法連線至伺服器", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("再試行").performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNodeWithText("跳過限制").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("伺服器未授權", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("跳過限制").assertDoesNotExist()
+        compose.onNodeWithText("再試行").assertIsFocused()
+    }
 
     @Test
     fun skipIsHiddenUntilAuthorizedAndFocusStaysInsideAuthorizedActions() {

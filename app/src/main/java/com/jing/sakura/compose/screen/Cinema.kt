@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 package com.jing.sakura.compose.screen
 
+import android.app.Activity
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -83,7 +85,14 @@ internal const val LoadingLogoWidth = 246
 @Composable internal fun interactive(): Boolean {
     val awake by TvSession.awake.collectAsState()
     val top by TvSession.foreground.collectAsState()
-    return awake && top === LocalContext.current
+    // Android wraps a dialog's activity in a themed context.
+    val window = LocalContext.current
+    val owner = remember(window) {
+        var context = window
+        while (context is ContextWrapper && context !is Activity) context = context.baseContext
+        context
+    }
+    return awake && top === owner
 }
 
 @Composable internal fun Logo(width: Int = 91) {
@@ -127,7 +136,7 @@ internal val InPanel = staticCompositionLocalOf { false }
     label: String, modifier: Modifier = Modifier, icon: ImageVector? = null,
     selected: Boolean = false, compact: Boolean = false, onFocus: () -> Unit = {},
     opacity: Float = 1f, labelModifier: Modifier = Modifier, idleColor: Color? = null,
-    showCheck: Boolean = false, onClick: () -> Unit
+    showCheck: Boolean = false, iconModifier: Modifier = Modifier, onClick: () -> Unit
 ) {
     var focus by remember { mutableStateOf(false) }
     val track = if (compact) LocalPillTrack.current else null
@@ -155,7 +164,7 @@ internal val InPanel = staticCompositionLocalOf { false }
         .height(if (compact && !large) 34.dp else 40.dp)
         .padding(horizontal = if (large) 15.dp else if (compact) 12.dp else 17.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-        if (icon != null) Icon(icon, null, Modifier.size(if (large) 22.dp else 19.dp).padding(end = 2.dp), tint = fg)
+        if (icon != null) Icon(icon, null, iconModifier.size(if (large) 22.dp else 19.dp).padding(end = 2.dp), tint = fg)
         if (icon != null) Spacer(Modifier.width(5.dp))
         if (showCheck) {
             Box(Modifier.fillMaxWidth().semantics { this.selected = selected }, contentAlignment = Alignment.Center) {

@@ -5,10 +5,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -16,11 +19,14 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.*
 import androidx.test.filters.SdkSuppress
 import com.jing.sakura.TvOptions
+import com.jing.sakura.TvSession
 import com.jing.sakura.compose.theme.AulamaTvRoot
 import com.jing.sakura.compose.theme.TvDialog
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.NamedValue
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -29,14 +35,14 @@ class TvViewportTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 26)
-    fun homeMascotRestsAgainstLeftEdgeBelowLogoWithFeetAtScreenBottom() {
+    fun reducedMotionKeepsTheIdleMascotBetweenCopyAndPosterUnderTheHeader() {
         val before = TvOptions.simpleMotion
         try {
             TvOptions.simpleMotion = true
             compose.setContent {
                 AulamaTvRoot {
                     Box(Modifier.fillMaxSize().background(Ink)) {
-                        HomeTraveller(playing = false) { 1f }
+                        HomeTraveller(remember { HomeVisit(moving = false) })
                     }
                 }
             }
@@ -50,14 +56,79 @@ class TvViewportTest {
                     val p = pixels[x, y]
                     return maxOf(p.red, p.green, p.blue) > .15f
                 }
-                fun row(y: Int) = (0 until w / 5 step 3).any { visible(it, y) }
-                (h / 3..h * 3 / 5).any { visible(0, it) } &&
+                fun row(y: Int) = (w * 36 / 100 until w * 60 / 100 step 3).any { visible(it, y) }
+                (h / 4..h * 3 / 5 step 5).none { y ->
+                    (0 until w / 3 step 5).any { x -> visible(x, y) }
+                } &&
                     (h * 12 / 100..h * 15 / 100).any(::row) &&
                     (h * 97 / 100 until h).any(::row) &&
                     (0 until h / 10 step 3).none(::row)
             }
         } finally {
             compose.runOnIdle { TvOptions.simpleMotion = before }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 26)
+    fun longCaptionsStayClearOfTheHandsAsTheyPushLeft() {
+        val visit = HomeVisit(moving = true)
+        compose.setContent {
+            AulamaTvRoot {
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    // A full-width white strip represents the widest incoming title.
+                    Box(Modifier.padding(start = Margin).width(516.dp).height(110.dp)
+                        .graphicsLayer { translationX = visit.copyShift.dp.toPx() }
+                        .clearPalms(visit).background(Color.White))
+                }
+            }
+        }
+        fun checkEdge(ms: Int, right: Int) {
+            compose.runOnIdle { runBlocking { visit.entrance.snapTo(ms.toFloat()) } }
+            val pixels = compose.onRoot().captureToImage().toPixelMap()
+            fun brightness(x: Int) = pixels[x * pixels.width / 960, pixels.height / 10].red
+            assertTrue(brightness(right - 22) > .9f)
+            assertTrue(brightness(right - 8) in 0.15f..0.86f)
+            assertTrue(brightness(right + 4) < .05f)
+        }
+        checkEdge(667, 448)
+        checkEdge(1_000, 385)
+        compose.runOnIdle { visit.leave() }
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        assertTrue(pixels[pixels.width / 2, pixels.height / 10].red > .9f)
+    }
+
+    @Test fun theDialogFollowsItsHostingActivityWhenItWakesAndSleeps() {
+        val previous = TvSession.foreground.value
+        val awake = TvSession.awake.value
+        var moving: Boolean? = null
+        try {
+            compose.setContent {
+                val host = LocalContext.current as android.app.Activity
+                LaunchedEffect(host) {
+                    TvSession.foreground.value = host
+                    TvSession.awake.value = true
+                }
+                TvDialog(onDismissRequest = {}) {
+                    val active = interactive()
+                    SideEffect { moving = active }
+                }
+            }
+            compose.runOnIdle {
+                assertEquals(true, moving)
+                TvSession.awake.value = false
+            }
+            compose.runOnIdle {
+                assertEquals(false, moving)
+                TvSession.foreground.value = null
+                TvSession.awake.value = true
+            }
+            compose.runOnIdle { assertEquals(false, moving) }
+        } finally {
+            compose.runOnIdle {
+                TvSession.foreground.value = previous
+                TvSession.awake.value = awake
+            }
         }
     }
 

@@ -161,7 +161,6 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             val home = if (enteredApp) viewModel else null
             var showDestination by remember { mutableStateOf(!opening) }
             var drawDestination by remember { mutableStateOf(!opening) }
-            val regionRetrying = remember { mutableStateOf(false) }
             val composeScope = rememberCoroutineScope()
             Box(
                 modifier = Modifier
@@ -210,28 +209,48 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 }
                 when {
                     regionBlock != null -> {
-                        RegionBlockedScreen(
-                            countryCode = regionBlock.countryCode,
-                            retrying = regionRetrying.value,
-                            onExit = { finish() },
-                            onRetry = {
-                                if (!regionRetrying.value) {
-                                    composeScope.launch {
-                                        regionRetrying.value = true
-                                        try {
-                                            val probeResult = authRepository.probeRegionAccess(
-                                                forceFreshConnection = true
-                                            )
-                                            if (probeResult == RegionAccessProbeResult.Allowed) {
-                                                authViewModel.resumeAfterRegionAccess()
-                                                viewModel.loadData(silent = false)
-                                            }
-                                        } finally {
-                                            regionRetrying.value = false
-                                        }
+                        val session by authRepository.session.collectAsState()
+                        var canSkip by remember(session, regionBlock) { mutableStateOf(false) }
+                        var retrying by remember { mutableStateOf(false) }
+                        var skipping by remember { mutableStateOf(false) }
+                        var result by remember { mutableStateOf<RegionAccessProbeResult?>(null) }
+                        LaunchedEffect(session, regionBlock, active, retrying) {
+                            if (active && session != null && !retrying) {
+                                canSkip = authRepository.canSkipRegion()
+                            }
+                        }
+                        fun attempt(skip: Boolean) {
+                            if (retrying) return
+                            retrying = true
+                            skipping = skip
+                            result = null
+                            composeScope.launch {
+                                try {
+                                    val started = android.os.SystemClock.uptimeMillis()
+                                    val outcome = if (skip) authRepository.skipRegionRestriction()
+                                        else authRepository.probeRegionAccess(forceFreshConnection = true)
+                                    if (outcome == RegionAccessProbeResult.Allowed) {
+                                        authViewModel.resumeAfterRegionAccess()
+                                        viewModel.loadData(silent = false)
+                                    } else {
+                                        delay(420L - (android.os.SystemClock.uptimeMillis() - started))
+                                        if (skip && outcome == RegionAccessProbeResult.Blocked) canSkip = false
+                                        result = outcome
                                     }
+                                } finally {
+                                    retrying = false
                                 }
                             }
+                        }
+                        RegionBlockedScreen(
+                            countryCode = regionBlock.countryCode,
+                            retrying = retrying,
+                            onExit = { finish() },
+                            onRetry = { attempt(false) },
+                            canSkip = canSkip,
+                            onSkip = { attempt(true) },
+                            skipping = skipping,
+                            result = result
                         )
                     }
 

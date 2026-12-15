@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
@@ -69,6 +71,23 @@ private fun HeroTextContrast(overMascot: Boolean, content: @Composable () -> Uni
     val style = LocalTextStyle.current
     val shadow = with(LocalDensity.current) { Shadow(Color.Black, Offset(0f, 1.dp.toPx()), 3.dp.toPx()) }
     ProvideTextStyle(if (overMascot) style.copy(shadow = shadow) else style, content)
+}
+
+// The carousel can replace a short synopsis with a wide one mid-push.
+// Feather its moving right edge in the draw phase instead of rewrapping every frame.
+internal fun Modifier.clearPalms(visit: HomeVisit?): Modifier {
+    if (visit == null || !visit.guiding) return this
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithCache {
+        val feather = 15.dp.toPx()
+        val mask = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), endX = feather)
+        onDrawWithContent {
+            drawContent()
+            val edge = (visit.palmEdge - Margin.value - visit.copyShift).dp.toPx()
+            translate(left = edge - feather) {
+                drawRect(mask, alpha = smooth(visit.entrance.value, 0, 95), blendMode = BlendMode.DstOut)
+            }
+        }
+    }
 }
 
 // Fade the moving edges only. At rest even the first heading and the last outline stay sharp.
@@ -142,7 +161,7 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
 }
 
 // Bind the text layout to the displayed artwork, including while a shelf pick settles.
-private data class HomeHero(val item: AnimeData, val featured: Boolean)
+private data class HomeHero(val item: AnimeData, val featured: Boolean, val compact: Boolean = false)
 
 @Composable fun HomeScreen(
     viewModel: HomeViewModel, account: AulamaAccount?, isCheckingForUpdate: Boolean,
@@ -231,9 +250,24 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean)
         context, anime.copy(description = resolveHeroDescription(anime.description, descriptions[homeDescriptionKey(anime)])),
         titleTop = titleTop, featured = expanded
     )
+    var heroFocused by remember { mutableStateOf(false) }
+    var input by remember { mutableIntStateOf(0) }
+    val visit = if (top && drawHome && !opening && overlaysAllowed && !settings && notice == null && item != null) {
+        rememberHomeVisit(heroFocused && expanded, input)
+    } else null
     // Lay out the shelves behind the opening, but leave the shared GPU free
     // for the pen until the complete wordmark is stationary.
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (drawHome) 1f else 0f }.background(Ink)) {
+    Box(Modifier.fillMaxSize().onPreviewKeyEvent {
+        if (heroFocused && it.type == KeyEventType.KeyDown) input++
+        false
+    }.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (heroFocused && event.changes.any { it.pressed || it.position != it.previousPosition }) input++
+            }
+        }
+    }.graphicsLayer { alpha = if (drawHome) 1f else 0f }.background(Ink)) {
         var copyWidth by remember(item?.imageUrl) {
             mutableStateOf(artworkCopyWidth(960.dp, 532.dp))
         }
@@ -247,18 +281,23 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean)
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - expansion) * (1f - reveal.value) }.background(
                 Brush.verticalGradient(.44f to Color.Transparent,.59f to Ink.copy(.55f), .79f to Ink)))
             // Keep the greeting outside the carousel so title changes do not restart it.
-            if (!opening) HomeTraveller(expanded && top && overlaysAllowed && !settings && notice == null) { expansion }
+            // Step in front of the dim shelf and slip behind it when the user browses.
+            val posing = visit != null && !visit.leaving
+            if (visit != null) Box(Modifier.zIndex(if (posing) 1f else 0f)) { HomeTraveller(visit) }
+            val current = if (visit?.compact == true) displayed.copy(compact = true) else displayed
             // Bind hidden artwork at its final colour and position before the logo docks.
             val slide = if (drawHome) motion(if (TvOptions.constrained) 180 else 280) else 0
             val exit = if (drawHome) motion(165) else 0
-            Column(Modifier.padding(start = Margin, top = 75.dp).width(516.dp)
+            Column(Modifier.zIndex(if (posing) 2f else 0f).padding(start = Margin, top = 75.dp).width(516.dp)
                 .graphicsLayer {
+                    translationX = (visit?.copyShift ?: 0f).dp.toPx()
                     translationY = (expansion * 40f - 16f) * 1.dp.toPx()
                 }) {
                 AnimatedContent(
-                    targetState = displayed, contentKey = { Triple(it.item.sourceId, it.item.id, it.featured) },
+                    modifier = Modifier.clearPalms(visit),
+                    targetState = current, contentKey = { Triple(it.item.sourceId, it.item.id, it.featured to it.compact) },
                     transitionSpec = {
-                        if (initialState.featured != targetState.featured) {
+                        if (initialState.featured != targetState.featured || initialState.compact != targetState.compact) {
                             // The whole column already moves when travelling between rows.
                             return@AnimatedContent fadeIn(tween(exit)) togetherWith fadeOut(tween(exit))
                         }
@@ -274,7 +313,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean)
                     val info = resolveHeroDescription(shown.description, descriptions[homeDescriptionKey(shown)])
                     val meta = remember(shown) { buildHeroMetadata(shown.year, shown.currentEpisode, shown.tags) }
                     val span = remember(shown.imageUrl) { mutableStateOf(copyWidth) }
-                    if (frame == displayed) SideEffect { span.value = copyWidth }
+                    if (frame == current) SideEffect { span.value = copyWidth }
+                    val width = if (frame.compact) minOf(span.value, 288.dp) else span.value
                     HeroTextContrast(frame.featured) {
                         Column(Modifier.width(516.dp)) {
                             Row(Modifier.height(25.dp).graphicsLayer { alpha = expansion }, verticalAlignment = Alignment.CenterVertically) {
@@ -283,10 +323,10 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean)
                                 Caption(words("精選推介", cn = "精选推荐"), color = tint, size = 15)
                             }
                             Spacer(Modifier.height(9.dp))
-                            Box(Modifier.width(span.value).height(44.dp), contentAlignment = Alignment.CenterStart) {
-                                ArtworkTitle(shown.title, span.value, tint, Modifier.onGloballyPositioned {
-                                    if (frame == displayed) titleTop = it.boundsInWindow().top / density.density
-                                }, large = if (frame.featured) 35 else 31, moving = !opening && frame == displayed,
+                            Box(Modifier.width(width).height(44.dp), contentAlignment = Alignment.CenterStart) {
+                                ArtworkTitle(shown.title, width, tint, Modifier.onGloballyPositioned {
+                                    if (frame == current) titleTop = it.boundsInWindow().top / density.density
+                                }, large = if (frame.featured) 35 else 31, moving = !opening && frame == current,
                                     velocity = if (frame.featured) 30.dp else 24.dp)
                             }
                             Spacer(Modifier.height(10.dp))
@@ -295,7 +335,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean)
                                 if (shown.rating.isNotBlank()) Caption("★  " + shown.rating, color = Color(0xfff6cb65))
                             }
                             Spacer(Modifier.height(11.dp))
-                            Caption(info.ifBlank { shown.tags }.replace('\n',' '), Modifier.height(68.dp).width(span.value)
+                            Caption(info.ifBlank { shown.tags }.replace('\n',' '), Modifier.height(68.dp).width(width)
                                 .graphicsLayer { alpha = 1f - reveal.value }, 3, 15)
                         }
                     }
@@ -308,7 +348,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean)
                     alpha = ((expansion - .45f) / .55f).coerceIn(0f, 1f)
                 },verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Action(words("查看詳情","睇詳情"), Modifier.focusRequester(heroButton).focusProperties {
+                    Action(words("查看詳情","睇詳情"), Modifier.focusRequester(heroButton).onFocusChanged { heroFocused = it.isFocused }.focusProperties {
                         up = root; down = rail
                     }.onPreviewKeyEvent { event ->
                         when (event.key) {

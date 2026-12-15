@@ -23,6 +23,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -135,15 +136,16 @@ internal fun SceneFilm(
     frames: SetupFilm, @RawRes still: Int?, time: () -> Float,
     height: Float = 1f, top: Float = 0f, moving: Boolean = true,
     idle: SetupFilm? = null, onReady: () -> Unit = {},
-    playing: Boolean = true,
+    take: Int = 0, onFrame: ((SetupFilm, Int) -> Unit)? = null,
     opacity: () -> Float = { 1f }, centre: () -> Float
 ) {
     val resources = LocalContext.current.resources
     val ready by rememberUpdatedState(onReady)
     val clock by rememberUpdatedState(time)
-    val image = remember(frames) { mutableStateOf<ImageBitmap?>(null) }
-    val active = !moving || (interactive() && playing)
-    LaunchedEffect(frames, idle, moving, active) {
+    // Keep the displayed pose until the first frame of the next take is decoded.
+    val image = remember { mutableStateOf<ImageBitmap?>(null) }
+    val active = !moving || interactive()
+    LaunchedEffect(frames, take, idle, moving, active) {
         if (!active) return@LaunchedEffect
         val options = BitmapFactory.Options().apply {
             inScaled = false
@@ -155,14 +157,20 @@ internal fun SceneFilm(
                 if (idle == null || clock() < frames.durationMs) withContext(Dispatchers.IO) {
                     ZipInputStream(frames.open(resources.assets).buffered()).use { stream ->
                         var frame = -1
-                        val last = frames.count - 1
-                        snapshotFlow { (clock() * frames.fps / 1000).toInt().coerceIn(0, last) }.first { target ->
+                        snapshotFlow {
+                            val index = (clock() * frames.fps / 1000).toInt().coerceIn(0, frames.count - 1)
+                            frames.fileIndex(index, take)
+                        }.first { target ->
                             while (frame < target) {
                                 checkNotNull(stream.nextEntry)
                                 frame++
                             }
-                            image.value = checkNotNull(BitmapFactory.decodeStream(stream, null, options)).asImageBitmap()
-                            frame == last
+                            val next = checkNotNull(BitmapFactory.decodeStream(stream, null, options))
+                            // A cancelled decode must not paint over the first exit step.
+                            ensureActive()
+                            image.value = next.asImageBitmap()
+                            onFrame?.invoke(frames, frame)
+                            frame == frames.fileCount - 1
                         }
                     }
                 }
@@ -176,16 +184,18 @@ internal fun SceneFilm(
                             var frame = 0
                             val interval = 1000L / idle.fps
                             while (film.nextEntry != null) {
-                                val target = start + frame * interval
+                                val target = start + frame * 1000L / idle.fps
                                 val show = !TvOptions.constrained || frame % 2 == 0
                                 frame++
                                 if (!show || SystemClock.uptimeMillis() >= target + interval) continue
                                 val next = checkNotNull(BitmapFactory.decodeStream(film, null, options))
                                 delay(target - SystemClock.uptimeMillis())
+                                ensureActive()
                                 image.value = next.asImageBitmap()
+                                onFrame?.invoke(idle, frame - 1)
                             }
                             check(frame == idle.count)
-                            delay(start + frame * interval - SystemClock.uptimeMillis())
+                            delay(start + idle.durationMs - SystemClock.uptimeMillis())
                         }
                     }
                 }

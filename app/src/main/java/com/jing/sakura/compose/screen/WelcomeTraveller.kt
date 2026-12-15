@@ -5,7 +5,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
@@ -27,37 +26,6 @@ private const val CLIMB_START = 4950
 private const val CLIMB_MS = 2800
 private const val EXIT_MS = 11700
 internal val WALK_MS = EXIT_MS + SetupFilm.Peek.durationMs
-
-@Composable
-internal fun HomeTraveller(playing: Boolean, expansion: () -> Float) {
-    val moving = motion() > 0
-    val time = sceneClock(playing && moving, SetupFilm.Peek.durationMs)
-    // The 896 px film has a transparent margin above the ears and below the shoes.
-    // At rest, the visible figure runs from just under the wordmark to the screen edge.
-    val filmHeight = .974f
-    Box(Modifier.fillMaxHeight().aspectRatio(.5f, matchHeightConstraintsFirst = true)
-        .graphicsLayer {
-            scaleX = -1f
-            translationX = size.width * (expansion() - 1f)
-            alpha = expansion()
-            compositingStrategy = CompositingStrategy.ModulateAlpha
-        }.drawWithCache {
-            // Shade the light coat only where the synopsis crosses it.
-            val shade = Brush.radialGradient(
-                0f to Ink.copy(.63f), .52f to Ink.copy(.42f), 1f to Color.Transparent,
-                center = Offset(size.width * .72f, size.height * .47f), radius = size.height * .23f
-            )
-            onDrawWithContent {
-                drawContent()
-                drawRect(shade)
-            }
-        }) {
-        SceneFilm(SetupFilm.Peek, R.raw.tv_peek_rest, time, height = filmHeight, top = .047f,
-            moving = moving, idle = SetupFilm.PeekIdle, playing = playing,
-            // Anchor the source to the right edge before reflecting it.
-            centre = { 960f - 480f * filmHeight })
-    }
-}
 
 @Composable
 internal fun WelcomeTraveller(greeting: Rect, title: Rect, moving: Boolean, time: () -> Float,

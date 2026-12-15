@@ -59,6 +59,8 @@ class AulamaAuthRepository(
     private val _regionBlock = MutableStateFlow<RegionBlockState?>(null)
     val regionBlock: StateFlow<RegionBlockState?> = _regionBlock
     private val regionProbeMutex = Mutex()
+    // Only opt the current login into authenticated probes, never persist a local bypass.
+    @Volatile private var regionGrant: AuthSession? = null
     @Volatile
     private var regionRouteTransport = RegionRouteTransport(initialClient, generation = 0L)
 
@@ -110,6 +112,7 @@ class AulamaAuthRepository(
             account = result.account
         )
         storage.saveSession(session)
+        regionGrant = null
         _session.value = session
     }
 
@@ -143,40 +146,86 @@ class AulamaAuthRepository(
         AccountValidationResult.Unavailable
     }
 
+    private fun currentSession() = _session.value?.takeUnless { it.isExpired() }
+
+    // The identity service recomputes the role and checks the current site policy.
+    // A cached role, an avatar badge or a browser cookie is not a TV permission.
+    suspend fun canSkipRegion(): Boolean {
+        val session = currentSession() ?: return false
+        return checkRegionPermission(session) == RegionAccessProbeResult.Allowed
+    }
+
+    private suspend fun checkRegionPermission(session: AuthSession): RegionAccessProbeResult {
+        if (_regionBlock.value == null) return RegionAccessProbeResult.Blocked
+        return try {
+            val request = authenticatedRequest("https://aulama.org/hermes-auth/anime-region/status", session)
+                .header("Cache-Control", "no-store").get().build()
+            executeResponseOnIo(request) { response, body ->
+                when {
+                    !isCurrentRegionRoute(response) || currentSession()?.accessToken != session.accessToken ->
+                        RegionAccessProbeResult.Blocked
+                    response.code == 401 || response.code == 403 -> RegionAccessProbeResult.Blocked
+                    response.code != 200 -> RegionAccessProbeResult.Unavailable
+                    else -> {
+                        val flag = JsonParser.parseString(body).asJsonObject.get("can_skip")
+                        when {
+                            flag == null || !flag.isJsonPrimitive || !flag.asJsonPrimitive.isBoolean ->
+                                RegionAccessProbeResult.Unavailable
+                            flag.asBoolean -> RegionAccessProbeResult.Allowed
+                            else -> RegionAccessProbeResult.Blocked
+                        }
+                    }
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            RegionAccessProbeResult.Unavailable
+        }
+    }
+
+    suspend fun skipRegionRestriction(): RegionAccessProbeResult = regionProbeMutex.withLock {
+        val session = currentSession() ?: return@withLock RegionAccessProbeResult.Blocked
+        val permission = checkRegionPermission(session)
+        if (permission != RegionAccessProbeResult.Allowed) return@withLock permission
+        probeLocked(forceFreshConnection = true, session = session)
+    }
+
     suspend fun probeRegionAccess(
         forceFreshConnection: Boolean = false
     ): RegionAccessProbeResult = regionProbeMutex.withLock {
-        try {
+        val session = currentSession()?.takeIf { it.accessToken == regionGrant?.accessToken }
+        probeLocked(forceFreshConnection, session)
+    }
+
+    private suspend fun probeLocked(forceFreshConnection: Boolean, session: AuthSession?): RegionAccessProbeResult {
+        return try {
             val request = Request.Builder()
                 .url("$API_BASE/region-probe")
                 .header("Accept", "application/json")
-                .get()
-                .build()
-            val result = withContext(Dispatchers.IO) {
-                val transport = if (forceFreshConnection) {
-                    replaceRegionRouteTransport()
-                } else {
-                    regionRouteTransport
-                }
-                transport.client
-                    .executeWithCoroutine(request.taggedFor(transport))
-                    .use { response ->
-                        val responseBody = response.body?.string().orEmpty()
-                        val result = classifyRegionAccessProbe(
-                            responseCode = response.code,
-                            markerHeader = response.header(REGION_BLOCK_HEADER),
-                            responseBody = responseBody
-                        )
-                        if (result == RegionAccessProbeResult.Blocked) {
-                            recordRegionBlock(response, responseBody)
+                .header("Cache-Control", "no-store")
+                .get().build().withAulamaApiSession(session)
+            withContext(Dispatchers.IO) {
+                val transport = if (forceFreshConnection) replaceRegionRouteTransport() else regionRouteTransport
+                transport.client.executeWithCoroutine(request.taggedFor(transport)).use { response ->
+                    val body = response.body?.string().orEmpty()
+                    val result = classifyRegionAccessProbe(response.code, response.header(REGION_BLOCK_HEADER), body)
+                    synchronized(this@AulamaAuthRepository) {
+                        if (session != null && currentSession()?.accessToken != session.accessToken) {
+                            return@synchronized RegionAccessProbeResult.Blocked
+                        }
+                        when (result) {
+                            RegionAccessProbeResult.Allowed -> regionGrant = session
+                            RegionAccessProbeResult.Blocked -> recordRegionBlock(response, body)
+                            RegionAccessProbeResult.Unavailable -> Unit
                         }
                         _regionBlock.value = regionBlockAfterProbe(_regionBlock.value, result)
                         result
                     }
+                }
             }
-            result
-        } catch (error: CancellationException) {
-            throw error
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (_: Exception) {
             RegionAccessProbeResult.Unavailable
         }
@@ -763,6 +812,7 @@ class AulamaAuthRepository(
     @Synchronized
     fun clearSession() {
         storage.clearSession()
+        regionGrant = null
         _session.value = null
     }
 
@@ -901,6 +951,7 @@ class AulamaAuthRepository(
         )
     }
 
+    @Synchronized
     private fun recordRegionBlock(
         response: okhttp3.Response,
         responseBody: String
@@ -912,6 +963,7 @@ class AulamaAuthRepository(
             responseBody = responseBody
         )
         if (!blocked) return false
+        regionGrant = null
         _regionBlock.value = RegionBlockState(
             countryCode = blockedCountryCode(
                 headerValue = response.header(REGION_COUNTRY_HEADER),
