@@ -27,8 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.jing.sakura.compose.theme.TvDialog
 import coil.compose.AsyncImage
 import com.jing.sakura.R
 import com.jing.sakura.TvAudio
@@ -87,7 +86,7 @@ fun DetailScreen(
     val armed = PreviewRequest(related?.takeIf { dialog.isEmpty() }, viewModel::prepareRelatedPreview, viewModel::cancelRelatedPreview)
     LaunchedEffect(related, active) { if (active) { delay(160); related?.let(viewModel::loadRelatedDescription) } }
     if (data == null) {
-        if (state is Resource.Error || initialTitle.isBlank()) ProgressScreen(state is Resource.Error, viewModel::loadData)
+        if (state is Resource.Error || initialTitle.isBlank()) ProgressScreen(state is Resource.Error, retry = viewModel::loadData)
         else Box(Modifier.fillMaxSize().background(Ink)) {
             CinematicArt(initialImageUrl, Modifier.fillMaxSize()) { copyWidth = it }
             val accent = artworkColor(initialImageUrl)
@@ -103,6 +102,7 @@ fun DetailScreen(
     }
     fun Modifier.arrive(row: Int) = graphicsLayer {
         val p = LinearOutSlowInEasing.transform(((entrance.value - .39f - row * .09f) / .34f).coerceIn(0f, 1f))
+        if (row <= 1) compositingStrategy = CompositingStrategy.ModulateAlpha
         translationY = (1f - p) * 14.dp.toPx()
         alpha = p
     }
@@ -167,7 +167,10 @@ fun DetailScreen(
             Box(Modifier.graphicsLayer { alpha = headerAlpha.value }) {
                 DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance.asState())
             }
-            Row(Modifier.padding(start = Margin).arrive(0).graphicsLayer { alpha = headerAlpha.value }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.padding(start = Margin).arrive(0).graphicsLayer {
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+                alpha = headerAlpha.value
+            }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (episodes.isNotEmpty()) {
                     val playing = history?.episodeId == episodes[resume].episodeId
                     val label = (if (playing) words("繼續觀看","繼續睇") else words("播放")) + "  " + episodes[resume].episode
@@ -180,7 +183,8 @@ fun DetailScreen(
                 if (rating.available) Action(if (rating.score > 0) "${rating.score} / 5" else words("評分"), icon = Icons.Rounded.Star) { dialog = "rate" }
             }
             Spacer(Modifier.height(19.dp))
-            Row(Modifier.padding(start = Margin).arrive(1).graphicsLayer {
+            SlidingRow(Modifier.padding(start = Margin).arrive(1).graphicsLayer {
+                compositingStrategy = CompositingStrategy.ModulateAlpha
                 translationY = 108.dp.toPx() * about.value
                 alpha = (headerAlpha.value + about.value).coerceIn(0f, 1f)
             }.then(if (episodes.isEmpty()) revealRelated else Modifier).focusGroup(), verticalAlignment = Alignment.CenterVertically) {
@@ -251,7 +255,7 @@ fun DetailScreen(
         TakeFocus(focus, data.animeId)
     }
     fun close() { dialog = "" }
-    if (dialog == "episodes") Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    if (dialog == "episodes") TvDialog(::close) {
         ClearVideoDim()
         Column(Modifier.fillMaxSize().cardOpening().background(Ink.copy(.97f)).padding(Margin)) {
             Heading(data.animeName, 24, scroll = true, color = accent)
@@ -304,7 +308,7 @@ internal fun FavoriteAction(state: FavoriteUiState, modifier: Modifier, onToggle
         }
     }
     Action(if (state.isFavorite) words("已收藏") else words("收藏"),
-        modifier.animateContentSize(tween(motion(160))).graphicsLayer {
+        modifier.graphicsLayer {
             val p = pop.value
             scaleX = 1f + .11f * sin(2f * PI.toFloat() * p) * (1f - p)
             scaleY = scaleX
@@ -321,7 +325,9 @@ internal fun FavoriteAction(state: FavoriteUiState, modifier: Modifier, onToggle
                         Offset(x + radius * dx, center.y + radius * dy))
                 }
             }
-        }, if (state.isFavorite) Icons.Rounded.Check else Icons.Rounded.Add, selected = state.isFavorite) {
+        }, if (state.isFavorite) Icons.Rounded.Check else Icons.Rounded.Add, selected = state.isFavorite,
+        // animateContentSize clips its child. Only the changing label needs that constraint.
+        labelModifier = Modifier.animateContentSize(tween(motion(160)))) {
         if (!state.isLoading && !state.isUpdating) {
             requested = !state.isFavorite
             onToggle()
@@ -398,7 +404,7 @@ private fun DetailCard(title: String, close: () -> Unit, accent: Color, width: I
     val scope = rememberCoroutineScope()
     val step = with(LocalDensity.current) { 100.dp.toPx() }
     val dismiss = remember { FocusRequester() }
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    TvDialog(close) {
         ClearVideoDim()
         Box(Modifier.fillMaxSize().focusProperties { canFocus = false }
             .clickable(remember { MutableInteractionSource() }, null, onClick = close))

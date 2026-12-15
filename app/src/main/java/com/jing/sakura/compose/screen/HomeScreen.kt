@@ -17,7 +17,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
@@ -60,29 +64,68 @@ internal const val HomeLogoWidth = 128
 internal val HomeToolSize = 44.dp
 internal val HomeShelfHeight = 268.dp
 
+// Fade the moving edges only. At rest even the first heading and the last outline stay sharp.
+private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLayer {
+    compositingStrategy = if (state.firstVisibleItemScrollOffset == 0) CompositingStrategy.Auto
+        else CompositingStrategy.Offscreen
+}.drawWithCache {
+    val edge = 61.dp.toPx()
+    val band = Size(size.width, edge)
+    val mask = Brush.verticalGradient(listOf(Color.Black, Color.Transparent), endY = edge)
+    onDrawWithContent {
+        drawContent()
+        val offset = state.firstVisibleItemScrollOffset
+        val fraction = (minOf(offset, stride - offset) * 1.6f / edge).coerceIn(0f, 1f)
+        if (fraction > 0f) {
+            scale(1f, fraction, Offset.Zero) { drawRect(mask, size = band, blendMode = BlendMode.DstOut) }
+            translate(top = size.height) {
+                scale(1f, -fraction, Offset.Zero) { drawRect(mask, size = band, blendMode = BlendMode.DstOut) }
+            }
+        }
+    }
+}
+
 @Composable internal fun Shelves(
     rows: List<NamedValue<List<AnimeData>>>, modifier: Modifier,
     enter: FocusRequester, up: FocusRequester, focus: (AnimeData) -> Unit,
     previewActive: Boolean = false, home: Boolean = false, showFirst: Boolean = false, open: (AnimeData) -> Unit
 ) {
     val density = LocalDensity.current
-    val anchor = remember(density) {
-        val heading = with(density) { 26.dp.toPx() }
+    val height = if (home) HomeShelfHeight else 237.dp
+    val stride = with(density) { height.roundToPx() }
+    val reduced = motion() == 0
+    val anchor = remember(density, reduced) {
+        val heading = with(density) { 26.dp.roundToPx().toFloat() }
         object : BringIntoViewSpec {
+            override val scrollAnimationSpec: AnimationSpec<Float> =
+                if (reduced) snap() else spring(dampingRatio = 1f, stiffness = 390f)
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = offset - heading
         }
     }
     val state = rememberLazyListState()
-    LaunchedEffect(showFirst) { if (showFirst && state.canScrollBackward) state.scrollToItem(0) }
+    val entrance = if (home) null else rememberPosterEntrance(minOf(7, rows.firstOrNull()?.value?.size ?: 0))
+    LaunchedEffect(showFirst) {
+        if (showFirst && state.canScrollBackward) {
+            if (reduced) state.scrollToItem(0) else state.animateScrollToItem(0)
+        }
+    }
+    val edges = if (reduced || TvOptions.constrained) Modifier else Modifier.shelfEdges(state, stride)
     CompositionLocalProvider(LocalBringIntoViewSpec provides anchor) {
-        LazyColumn(modifier.focusRequester(enter).focusGroup(), state = state) {
+        LazyColumn(modifier.then(edges).focusRequester(enter).focusGroup(), state = state) {
             itemsIndexed(rows, key = { _, row -> row.name }) { index, row ->
-                Column(Modifier.height(if (home) HomeShelfHeight else 237.dp)) {
+                Column(Modifier.height(height).graphicsLayer {
+                    // Use actual scroll position so rapid reversals never restart a timed fade.
+                    val position = index - state.firstVisibleItemIndex - state.firstVisibleItemScrollOffset.toFloat() / stride
+                    val distance = kotlin.math.abs(position).coerceIn(0f, 1f)
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                    alpha = if (reduced) 1f else 1f - distance * distance * distance
+                }) {
                     Heading(row.name, 18, Modifier.padding(start = Margin).height(26.dp)
                         .graphicsLayer { alpha = if (previewActive) .38f else 1f })
                     PosterRail(row.value, if (home) 149.dp else 127.dp, if (home) 212.dp else 180.dp,
                         Modifier.focusProperties { if (index == 0) this.up = up },
-                        unfocused = if (home) .21f else .8f, preview = previewActive, focus = focus, open = open)
+                        unfocused = if (home) .21f else .8f, preview = previewActive, entrance = entrance,
+                        focus = focus, open = open)
                 }
             }
         }
@@ -175,7 +218,7 @@ internal val HomeShelfHeight = 268.dp
     Box(Modifier.fillMaxSize().background(Ink)) {
         var copyWidth by remember(item?.imageUrl) { mutableStateOf(362.dp) }
         val reveal = if (item != null) CinematicArt(item.imageUrl, Modifier.fillMaxSize(),
-            preview.takeIf { canPreview && selected == item }, item.id, armed) { copyWidth = it } else null
+            preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true) { copyWidth = it } else null
         if (item != null && reveal != null) {
             val active by remember(reveal) { derivedStateOf { reveal.value > .02f } }
             val expanded = selected == null
@@ -226,7 +269,12 @@ internal val HomeShelfHeight = 268.dp
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Row(Modifier.graphicsLayer { alpha = expansion },verticalAlignment = Alignment.CenterVertically,
+                Row(Modifier.graphicsLayer {
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                    // The shelf travels 88 dp farther than this row. Let its heading clear
+                    // the button before fading it in, also when a key reverses the motion.
+                    alpha = ((expansion - .45f) / .55f).coerceIn(0f, 1f)
+                },verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Action(words("查看詳情","睇詳情"), Modifier.focusRequester(heroButton).focusProperties {
                         up = root; down = rail
@@ -256,11 +304,18 @@ internal val HomeShelfHeight = 268.dp
             Shelves(rows, Modifier.fillMaxWidth().padding(top = 540.dp - HomeShelfHeight).height(HomeShelfHeight)
                 .graphicsLayer { translationY=expansion*128.dp.toPx() }, rail,heroButton,
                 { selected=it; browsing=true }, active, home = true, showFirst = expanded, open = ::detail)
-        } else if (!opening) ProgressScreen(state is Resource.Error) { viewModel.loadData() }
-        if (item != null) Row(Modifier.fillMaxWidth().graphicsLayer { alpha = 1f - .72f * (reveal?.value ?: 0f) }.padding(horizontal = Margin).height(68.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        } else if (!opening) {
+            // Keep a path to Settings and the support address even if the catalogue is offline.
+            ProgressScreen(state is Resource.Error, Modifier.focusRequester(heroButton).focusProperties {
+                up = root
+            }) { viewModel.loadData() }
+        }
+        if (item != null || (ready && !opening)) SlidingRow(Modifier.fillMaxWidth().graphicsLayer {
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+            alpha = 1f - .72f * (reveal?.value ?: 0f)
+        }.padding(horizontal = Margin).height(68.dp),
+            branded = true, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (opening) Spacer(Modifier.width(HomeLogoWidth.dp)) else Logo(HomeLogoWidth)
-            Spacer(Modifier.width(19.dp))
             val navigation = Modifier.focusProperties { down = heroButton }
             NavDestination(words("首頁"), Icons.Rounded.Home, navigation.focusRequester(root),
                 current = true, onFocus = { browsing = false }) {
@@ -283,7 +338,10 @@ internal val HomeShelfHeight = 268.dp
             val toolsOpacity by animateFloatAsState(if (settings) 0f else 1f, tween(motion(155)), label = "avatar")
             val searchButton = remember { CardOrigin() }
             val animateSearch = motion() > 0
-            HomeTools(account, navigation.graphicsLayer { alpha = toolsOpacity },
+            HomeTools(account, navigation.graphicsLayer {
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+                alpha = toolsOpacity
+            },
                 searchOrigin = searchButton,
                 onSearch = { SearchActivity.startActivity(context, viewModel.currentSourceId,
                     searchButton.bounds.takeIf { animateSearch }) },
@@ -362,11 +420,11 @@ internal val HomeShelfHeight = 268.dp
     val duration = motion(190)
     val amount by animateFloatAsState(if (focused) 1f else 0f,
         tween(duration, easing = FastOutSlowInEasing), label = "nav focus")
-    val tint = lerp(if (current) Rose else Color.White, Ink, amount)
-    Row(modifier.onFocusChanged {
-        focused = it.isFocused
-        if (it.isFocused) onFocus()
-    }.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = amount))
+    val tint = lerp(if (current) Rose else Color.White, Color.White, amount)
+    Row(modifier.trackPill(LocalPillTrack.current) {
+        focused = it
+        if (focused) onFocus()
+    }
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = open)
         .height(45.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, localizedText(name), Modifier.size(26.dp).graphicsLayer {
@@ -376,12 +434,13 @@ internal val HomeShelfHeight = 268.dp
         androidx.compose.animation.AnimatedVisibility(
             visible = focused,
             enter = expandHorizontally(tween(duration), expandFrom = Alignment.Start) +
-                fadeIn(tween(duration)) + slideInHorizontally(tween(duration)) { -it / 5 },
+                fadeIn(tween(duration * 3 / 5, delayMillis = duration * 2 / 5)) +
+                slideInHorizontally(tween(duration)) { -it / 5 },
             exit = shrinkHorizontally(tween(duration), shrinkTowards = Alignment.Start) +
                 fadeOut(tween(duration / 2))
         ) {
             Text(localizedText(name), Modifier.clearAndSetSemantics {}.padding(start = 7.dp, end = 2.dp),
-                color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
+                color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
         }
     }
 }

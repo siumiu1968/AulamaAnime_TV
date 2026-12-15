@@ -1,5 +1,7 @@
 package com.jing.sakura.compose.screen
 
+import com.jing.sakura.home.PreviewTimer
+
 internal data class DetailRelatedBrowsePolicy(
     val listViewportTopDp: Int,
     val heroClearanceDp: Int,
@@ -11,9 +13,8 @@ internal data class DetailHeroPresentation(
     val mainHeroInteractive: Boolean
 )
 
-internal const val DETAIL_RELATED_PREVIEW_DWELL_MS =
-    com.jing.sakura.home.PREVIEW_DIM_DELAY_MS + com.jing.sakura.home.PREVIEW_START_AFTER_DIM_DELAY_MS
-internal const val DETAIL_RELATED_PREVIEW_LIMIT_MS = 60_000L
+internal val DETAIL_RELATED_PREVIEW_DWELL_MS = PreviewTimer.Focus.defaultMs
+internal val DETAIL_RELATED_PREVIEW_LIMIT_MS = PreviewTimer.AutoEnter.defaultMs
 
 internal fun detailRelatedBrowsePolicy(
     playlistCount: Int

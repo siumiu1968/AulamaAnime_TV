@@ -9,11 +9,14 @@ import kotlinx.coroutines.runBlocking
 
 class PreviewSessionPolicyTest {
     @Test
-    fun previewCanPlayOneAndAHalfSecondsAfterFocus() {
-        assertEquals(
-            1_500L,
-            PREVIEW_DIM_DELAY_MS + PREVIEW_START_AFTER_DIM_DELAY_MS
-        )
+    fun allowsReadingAndDimmingBeforePlayingAndWatchingBeforeContinuing() {
+        assertEquals(5_000L, PreviewTimer.Focus.defaultMs)
+        assertEquals(60_000L, PreviewTimer.AutoEnter.defaultMs)
+        assertEquals(3_000L, PreviewTimer.Focus.values.first)
+        assertEquals(30_000L, PreviewTimer.Focus.values.last)
+        assertEquals(15_000L, PreviewTimer.AutoEnter.values.first)
+        assertEquals(180_000L, PreviewTimer.AutoEnter.values.last)
+        assertTrue(previewDimDelayMs(PreviewTimer.Focus.values.first) >= 2_000L)
     }
 
     @Test
@@ -26,7 +29,37 @@ class PreviewSessionPolicyTest {
             arm = { events += "arm" to clock },
             wait = { clock += it }
         )
-        assertEquals(listOf("prepare" to 120L, "dim" to 900L, "arm" to 1_500L), events)
+        assertEquals(listOf("prepare" to 120L, "dim" to 4_400L, "arm" to 5_000L), events)
+    }
+
+    @Test
+    fun customDwellNeverPlaysEarlyOrPreloadsForTheEntireWait() = runBlocking {
+        for (ms in PreviewTimer.Focus.values) {
+            var clock = 0L
+            var prepared = -1L
+            var dimmed = -1L
+            var armed = -1L
+            runPreviewFocusDwell(
+                prepare = { prepared = clock }, dim = { dimmed = clock }, arm = { armed = clock },
+                dwellMs = ms, wait = { assertTrue(it >= 0); clock += it }
+            )
+            assertTrue(prepared >= PREVIEW_PREPARE_DELAY_MS)
+            assertTrue(prepared <= dimmed && dimmed < armed)
+            assertTrue(armed - dimmed >= 500L)
+            assertTrue(armed - prepared <= PREVIEW_PRELOAD_WINDOW_MS)
+            if (ms <= PREVIEW_PRELOAD_WINDOW_MS) assertEquals(PREVIEW_PREPARE_DELAY_MS, prepared)
+            assertEquals(ms, armed)
+        }
+    }
+
+    @Test
+    fun timerStepsStopAtTheEdgesEvenWithKeyRepeats() {
+        for (timer in PreviewTimer.entries) {
+            assertTrue(timer.defaultMs in timer.values)
+            assertEquals(timer.values.first, timer.adjust(timer.values.first, -5))
+            assertEquals(timer.values.last, timer.adjust(timer.values.last - timer.values.step, 5))
+            assertEquals(timer.defaultMs, timer.adjust(timer.adjust(timer.defaultMs, 1), -1))
+        }
     }
 
     @Test

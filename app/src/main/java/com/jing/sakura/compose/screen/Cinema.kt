@@ -32,8 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.jing.sakura.compose.theme.TvDialog
 import coil.compose.AsyncImage
 import com.jing.sakura.R
 import com.jing.sakura.TvOptions
@@ -50,12 +49,14 @@ import kotlinx.coroutines.launch
 
 import com.jing.sakura.compose.common.AutoMarqueeText
 import com.jing.sakura.compose.common.PosterRatingBadge
+import com.jing.sakura.compose.common.PosterShape
 import com.jing.sakura.compose.common.NewEpisodeBadge
 import com.jing.sakura.compose.common.PreviewLegibilityScrim
 import com.jing.sakura.compose.common.RetainedHeroPreview
 import com.jing.sakura.compose.common.rememberPreviewReveal
 import com.jing.sakura.compose.common.TvPreviewPreferences
 import com.jing.sakura.home.HeroPreviewState
+import com.jing.sakura.home.PreviewTimer
 import com.jing.sakura.home.runPreviewFocusDwell
 import com.jing.sakura.player.PlaybackActivity
 import kotlinx.coroutines.awaitCancellation
@@ -92,7 +93,7 @@ private val PageAurora = Brush.horizontalGradient(
     listOf(Color(0xff67efff), Color(0xff92baff), Color(0xffc7a1ff), Color(0xffff91cd))
 )
 
-@Composable internal fun PageTitle(value: String, size: Int = 26, modifier: Modifier = Modifier) {
+@Composable internal fun PageTitle(value: String, size: Int = 30, modifier: Modifier = Modifier) {
     Text(localizedText(value), modifier.semantics { heading() },
         style = LocalTextStyle.current.copy(brush = PageAurora, fontSize = size.sp,
             fontWeight = FontWeight.Black, lineHeight = (size * 1.25).sp),
@@ -122,35 +123,49 @@ internal val InPanel = staticCompositionLocalOf { false }
 
 @Composable internal fun Action(
     label: String, modifier: Modifier = Modifier, icon: ImageVector? = null,
-    selected: Boolean = false, compact: Boolean = false, onFocus: () -> Unit = {}, onClick: () -> Unit
+    selected: Boolean = false, compact: Boolean = false, onFocus: () -> Unit = {},
+    opacity: Float = 1f, labelModifier: Modifier = Modifier, onClick: () -> Unit
 ) {
     var focus by remember { mutableStateOf(false) }
-    val progress by animateFloatAsState(if (focus) 1f else 0f, tween(motion(105)), label = "focus")
+    val track = if (compact) LocalPillTrack.current else null
+    val large = track?.large == true
+    val progress by animateFloatAsState(if (focus && track == null) 1f else 0f,
+        tween(motion(140), easing = LinearOutSlowInEasing), label = "focus")
     val shape = RoundedCornerShape(50)
-    val fg = if (focus) Ink else if (selected) Rose else Color.White
-    val scaleOnFocus = !compact || !InPanel.current
+    val fg = if (progress > .46f) Ink else if (selected) Rose else Color.White
+    val idle = if (compact) Color.Transparent else if (InPanel.current) Color.White.copy(.09f) else Color(0xe62c2c32)
+    val scaleOnFocus = track == null && (!compact || !InPanel.current)
     val origin = LocalCardOrigin.current
     val button = remember { CardOrigin() }
-    Row(modifier.onGloballyPositioned { button.bounds = it.boundsInWindow() }.onFocusChanged { focus = it.isFocused; if (focus) onFocus() }
-        .graphicsLayer { scaleX = if (scaleOnFocus) 1f + .035f * progress else 1f; scaleY = scaleX }
-        .clip(shape).background(if (focus) Color.White else if (compact) Color.Transparent else if (InPanel.current) Color.White.copy(.09f) else Color(0xe62c2c32))
+    Row(modifier.onGloballyPositioned { button.bounds = it.boundsInWindow() }.trackPill(track) {
+        focus = it
+        if (focus) onFocus()
+    }
+        .graphicsLayer {
+            // Fade the whole pill in its scaled layer so the ends stay inside the fade bounds.
+            alpha = opacity
+            scaleX = if (scaleOnFocus) 1f + .035f * progress else 1f
+            scaleY = scaleX
+        }
+        .background(lerp(idle, Color.White, progress), shape)
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { origin?.activate(button.bounds); onClick() }
-        .height(if (compact) 34.dp else 40.dp).padding(horizontal = if (compact) 12.dp else 17.dp),
+        .height(if (compact && !large) 34.dp else 40.dp)
+        .padding(horizontal = if (large) 15.dp else if (compact) 12.dp else 17.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-        if (icon != null) Icon(icon, null, Modifier.size(19.dp).padding(end = 2.dp), tint = fg)
+        if (icon != null) Icon(icon, null, Modifier.size(if (large) 22.dp else 19.dp).padding(end = 2.dp), tint = fg)
         if (icon != null) Spacer(Modifier.width(5.dp))
-        Text(localizedText(label), color = fg, fontSize = if (compact) 14.sp else 15.sp,
+        Text(localizedText(label), labelModifier, color = fg, fontSize = if (large) 17.sp else if (compact) 14.sp else 15.sp,
             fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable internal fun Frame(
     modifier: Modifier = Modifier, onFocus: () -> Unit, onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null, corner: Int = 50, accentUrl: String? = null, content: @Composable BoxScope.(Boolean) -> Unit
+    onLongClick: (() -> Unit)? = null, shape: RoundedCornerShape = RoundedCornerShape(50),
+    accentUrl: String? = null, content: @Composable BoxScope.(Boolean) -> Unit
 ) {
     var focus by remember { mutableStateOf(false) }
     val pop by animateFloatAsState(if (focus) 1f else 0f, tween(motion(125)), label = "poster")
-    val shape = RoundedCornerShape(corner)
     val ring = if (focus && accentUrl != null) artworkColor(accentUrl) else Color.White
     val origin = LocalCardOrigin.current
     val button = remember { CardOrigin() }
@@ -167,8 +182,8 @@ internal val InPanel = staticCompositionLocalOf { false }
     anime: AnimeData, modifier: Modifier = Modifier, badge: String = anime.newEpisodeBadge,
     onFocus: () -> Unit = {}, onLongClick: (() -> Unit)? = null, marquee: Boolean = false, onClick: () -> Unit
 ) {
-    Frame(modifier, onFocus, onClick, onLongClick, corner = 11, accentUrl = anime.imageUrl) { focused ->
-        val request = rememberPosterImageRequest(anime.imageUrl, 320, 468)
+    Frame(modifier, onFocus, onClick, onLongClick, shape = PosterShape, accentUrl = anime.imageUrl) { focused ->
+        val request = rememberPosterImageRequest(anime.imageUrl, 320, 468, fadeMs = motion(180))
         var waiting by remember(request) { mutableStateOf(anime.imageUrl.isNotBlank()) }
         AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
             onSuccess = { waiting = false }, onError = { waiting = false })
@@ -199,7 +214,7 @@ private fun LoadingArtwork(modifier: Modifier) {
 
 @Composable internal fun CinematicArt(
     url: String, modifier: Modifier = Modifier, preview: HeroPreviewState? = null, titleId: String = "", armed: Boolean = false,
-    onCopyWidth: ((Dp) -> Unit)? = null
+    hasHeader: Boolean = false, onCopyWidth: ((Dp) -> Unit)? = null
 ): State<Float> {
     val reduced = motion(285)
     val resumed = interactive()
@@ -250,7 +265,8 @@ private fun LoadingArtwork(modifier: Modifier) {
             }
         }
         // The poster vignette stays behind the full-screen clip. Fade the audio with the first frame.
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Ink.copy(.15f),
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+            0f to Ink.copy(if (hasHeader) .50f else .15f), .075f to Ink.copy(if (hasHeader) .38f else .09f),
             .18f to Color.Transparent, .70f to Color.Transparent, 1f to Ink)))
         RetainedHeroPreview(spec, reveal, retainWhileFading = resumed, modifier = Modifier.fillMaxSize(),
             playbackEnabled = armed,
@@ -268,13 +284,15 @@ private fun LoadingArtwork(modifier: Modifier) {
 }
 
 @Composable internal fun PreviewRequest(item: AnimeData?, prepare: (AnimeData) -> Unit, cancel: () -> Unit): Boolean {
-    val enabled by TvPreviewPreferences.get(LocalContext.current).previewEnabled.collectAsState()
+    val prefs = TvPreviewPreferences.get(LocalContext.current)
+    val enabled by prefs.previewEnabled.collectAsState()
+    val dwell by prefs.timing(PreviewTimer.Focus).collectAsState()
     val active = interactive() && enabled && item != null
-    var armed by remember(item?.id, item?.sourceId, active) { mutableStateOf(false) }
-    LaunchedEffect(item?.id, item?.sourceId, active) {
+    var armed by remember(item?.id, item?.sourceId, active, dwell) { mutableStateOf(false) }
+    LaunchedEffect(item?.id, item?.sourceId, active, dwell) {
         if (!active || item == null) return@LaunchedEffect
         try {
-            runPreviewFocusDwell(prepare = { prepare(item) }, dim = {}, arm = { armed = true })
+            runPreviewFocusDwell(prepare = { prepare(item) }, dim = {}, arm = { armed = true }, dwellMs = dwell)
             awaitCancellation()
         } finally { cancel() }
     }
@@ -301,19 +319,23 @@ internal fun ArtworkTitle(
     Heading(text, fit.coerceIn(small, large), modifier.fillMaxWidth(), moving, accent)
 }
 
-@Composable internal fun HeroText(anime: AnimeData, description: String, modifier: Modifier, footer: @Composable () -> Unit = {}) {
+@Composable internal fun HeroText(anime: AnimeData, description: String, modifier: Modifier, airing: String = "") {
     Column(modifier, verticalArrangement = Arrangement.Center) {
         val title = anime.title
         val accent = artworkColor(anime.imageUrl)
-        val meta = remember(anime) { buildHeroMetadata(anime.year, anime.currentEpisode, anime.tags) }
+        val meta = remember(anime, airing) {
+            (buildHeroMetadata(anime.year, anime.currentEpisode, anime.tags) + airing)
+                .filter(String::isNotBlank).distinct()
+        }
         if (meta.isNotEmpty()) Caption(meta.joinToString("    "), size = 14, color = Fog)
         Spacer(Modifier.height(8.dp))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             ArtworkTitle(title, maxWidth, accent)
         }
         Spacer(Modifier.height(9.dp))
-        Caption(description.ifBlank { anime.tags }.replace('\n',' '), Modifier.fillMaxWidth(), lines = 3)
-        footer()
+        val scale = LocalDensity.current.fontScale
+        val lines = if (airing.isBlank() || scale <= 1.08f) 3 else if (scale <= 1.3f) 2 else 1
+        Caption(description.ifBlank { anime.tags }.replace('\n',' '), Modifier.fillMaxWidth(), lines = lines)
     }
 }
 
@@ -337,14 +359,16 @@ internal fun ArtworkTitle(
     })
 }
 
-@Composable internal fun ProgressScreen(error: Boolean = false, retry: () -> Unit = {}) {
+@Composable internal fun ProgressScreen(
+    error: Boolean = false, retryModifier: Modifier = Modifier, retry: () -> Unit = {}
+) {
     Box(Modifier.fillMaxSize().background(Ink), contentAlignment = Alignment.Center) {
         if (error) {
             val focus = remember { FocusRequester() }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Heading(words("無法載入", "載入唔到"), 22)
                 Spacer(Modifier.height(16.dp))
-                Action(words("重新嘗試","再試一次"), Modifier.focusRequester(focus), Icons.Rounded.Refresh, onClick = retry)
+                Action(words("重新嘗試","再試一次"), retryModifier.focusRequester(focus), Icons.Rounded.Refresh, onClick = retry)
             }
             TakeFocus(focus)
         } else {
@@ -355,7 +379,7 @@ internal fun ArtworkTitle(
 }
 
 @Composable internal fun Panel(title: String, close: () -> Unit, overVideo: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    TvDialog(close) {
         ClearVideoDim()
         Box(Modifier.fillMaxSize().background(if (overVideo) Color.Transparent else Color.Black.copy(.12f)).focusProperties { canFocus = false }.clickable(remember { MutableInteractionSource() }, null, onClick = close))
         Box(Modifier.fillMaxSize().onPreviewKeyEvent {

@@ -7,11 +7,18 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +43,9 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+
+/** Relative to the short edge, including on grids with smaller tiles. */
+internal val PosterShape = RoundedCornerShape(11)
 
 @Composable
 fun NewEpisodeBadge(
@@ -64,10 +74,13 @@ fun NewEpisodeBadge(
 @Composable
 fun PosterRatingBadge(rating: String, modifier: Modifier = Modifier) {
     if (rating.isBlank()) return
-    Text(text = "★ $rating", color = Color(0xFFFFDFEA), maxLines = 1,
-        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
-        modifier = modifier.clip(RoundedCornerShape(50)).background(Color(0xE65A3649))
-            .padding(horizontal = 8.dp, vertical = 4.dp))
+    Row(modifier.background(Color(0xD910121C), CircleShape).padding(start = 6.dp, end = 8.dp, top = 3.dp, bottom = 3.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Icon(Icons.Rounded.Star, null, Modifier.size(14.dp), tint = Color(0xFFFFD362))
+        Text(rating, color = Color.White, maxLines = 1,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, lineHeight = 16.sp,
+                fontWeight = FontWeight.Black))
+    }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -133,7 +146,7 @@ fun VideoCard(
                 scaleX = cardScale
                 scaleY = cardScale
                 shadowElevation = if (focusFrameActive && artworkLoaded) 8.dp.toPx() else 0f
-                shape = AulamaCardShape
+                shape = PosterShape
                 clip = false
                 ambientShadowColor = artworkAccent.copy(alpha = 0.54f)
                 spotShadowColor = artworkAccent.copy(alpha = 0.82f)
@@ -155,13 +168,13 @@ fun VideoCard(
                     color = if (focusFrameActive) { if (artworkLoaded) artworkAccent else Color.White.copy(alpha = 0.65f) }
                     else AulamaTvColors.Outline.copy(alpha = 0.72f)
                 ),
-                shape = AulamaCardShape
+                shape = PosterShape
             )
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(AulamaCardShape)
+                .clip(PosterShape)
                 .background(Color(0xFF151B27))
         ) {
             AsyncImage(

@@ -31,8 +31,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.jing.sakura.compose.theme.TvDialog
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import com.jing.sakura.R
@@ -50,10 +49,7 @@ fun ChangeSourceDialog(
     val defaultIndex = remember(allSources, currentSourceId) {
         allSources.indexOfFirst { it.sourceId == currentSourceId }.coerceAtLeast(0)
     }
-    Dialog(
-        onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
+    TvDialog(onDismissRequest, fillWindow = false) {
         val listState =
             rememberLazyListState(initialFirstVisibleItemIndex = defaultIndex)
         val focusRequester = remember {

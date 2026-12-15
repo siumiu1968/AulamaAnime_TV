@@ -81,14 +81,16 @@ import androidx.paging.compose.*
     if (data.itemCount == 0) {
         if (refresh is LoadState.NotLoading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Caption(words("找不到符合的作品","搵唔到相符嘅作品"),size = 19)
-        } else ProgressScreen(refresh is LoadState.Error) { data.retry() }
+        } else if (refresh is LoadState.Error) ProgressScreen(true) { data.retry() }
+        else CatalogWaiting()
     } else {
+        val entrance = rememberPosterEntrance(minOf(12, data.itemCount))
         LazyVerticalGrid(GridCells.Fixed(6), Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = Margin,vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(15.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
             items(data.itemCount) { i ->
                 data[i]?.let { item ->
                     val m = if (i==0) Modifier.focusRequester(first) else Modifier
-                    Poster(item,m.aspectRatio(.71f).focusProperties { if (i < 6 && header != null) up = header },
+                    Poster(item,m.aspectRatio(.71f).enterPoster(entrance, i).focusProperties { if (i < 6 && header != null) up = header },
                         badge = if (item.id in saved) words("已收藏") else item.newEpisodeBadge,
                         onLongClick = hold?.let { { it(item) } }) { open(item) }
                 }

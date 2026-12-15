@@ -55,7 +55,8 @@ internal class TvUpdateChecker(
     private val userAgent: String,
     private val urlPolicy: TvUpdateUrlPolicy = PRODUCTION_TV_UPDATE_URL_POLICY,
     private val retryDelayMillis: Long = 350L,
-    private val supportedAbis: List<String> = emptyList()
+    private val supportedAbis: List<String> = emptyList(),
+    private val preferLite: Boolean = false
 ) {
     fun checkForUpdateDetailed(): TvUpdateCheckResult {
         val primaryFailure = try {
@@ -145,11 +146,17 @@ internal class TvUpdateChecker(
         if (versionCode <= currentVersionCode) return TvUpdateCheckResult.UpToDate
 
         val version = root.requiredString("version")
-        val apkValue = root.requiredString("apk")
+        // A mirror may still serve the older manifest shape. Check the release assets
+        // in that case, without silently replacing a Lite installation with a full APK.
+        val asset = if (preferLite) {
+            root.get("lite")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?: throw IOException("更新資料缺少精簡版")
+        } else root
+        val apkValue = asset.requiredString("apk")
         val resolvedApk = document.url.resolve(apkValue)
             ?: throw IOException("更新檔案 URL 無效")
         val downloadUrl = urlPolicy.requireDownloadUrl(resolvedApk.toString()).toString()
-        val sha256 = normalizeSha256(root.requiredString("sha256"))
+        val sha256 = normalizeSha256(asset.requiredString("sha256"))
 
         return TvUpdateCheckResult.Available(
             TvUpdate(
@@ -174,10 +181,13 @@ internal class TvUpdateChecker(
             ?.mapNotNull { it.takeIf { value -> value.isJsonObject }?.asJsonObject }
             ?.filter { item -> item.optionalString("name").endsWith(".apk", ignoreCase = true) }
             .orEmpty()
+        val (lite, full) = apkAssets.partition { it.optionalString("name").endsWith("-lite.apk", true) }
         // Releases predating the split builds have a single, unqualified TV APK.
-        val candidates = apkAssets.filter { it.optionalString("name").contains("tv", true) }
-            .ifEmpty { listOfNotNull(apkAssets.singleOrNull()) }
-        val asset = candidates.firstOrNull { it.optionalString("name").endsWith("-universal.apk", true) }
+        val candidates = full.filter { it.optionalString("name").contains("tv", true) }
+            .ifEmpty { listOfNotNull(full.singleOrNull()) }
+        val asset = if (preferLite) {
+            lite.singleOrNull() ?: return TvUpdateCheckResult.UpToDate
+        } else candidates.firstOrNull { it.optionalString("name").endsWith("-universal.apk", true) }
             ?: supportedAbis.firstNotNullOfOrNull { abi ->
                 candidates.firstOrNull { apkAbi(it.optionalString("name")) == abi }
             }

@@ -34,8 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.jing.sakura.compose.theme.TvDialog
 import com.jing.sakura.BuildConfig
 import com.jing.sakura.R
 import com.jing.sakura.TvSession
@@ -73,10 +72,7 @@ fun TvUpdateDialog(
     val notes = update.notes.ifBlank { stringResource(R.string.update_body) }
     val items = remember(notes) { parseTvReleaseNotes(notes) }
     val time = motion(165)
-    Dialog(
-        onDismissRequest = onLater,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-    ) {
+    TvDialog(onLater, dismissOnClickOutside = false, fillWindow = false) {
         Column(
             Modifier.width(548.dp).cardOpening().clip(shape)
                 .background(Brush.linearGradient(listOf(Color(0xff142437), Color(0xff151421), Color(0xff24172b))))

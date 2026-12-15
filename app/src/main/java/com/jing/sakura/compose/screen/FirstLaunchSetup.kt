@@ -43,6 +43,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
@@ -185,7 +186,7 @@ internal fun FirstLaunchPages(
             SetupScene(choosing, time, audience, onDismiss, animatePull = animate && pull) {
                 FirstLanguageScreen(time, walk, choosing, animate, ready, audience == SupportAudience.Upgrade, { ready = true }) {
                     if (ready && choosing) {
-                        pull = true
+                        pull = SetupFilm.Pull.available
                         onChoose(it)
                     }
                 }
@@ -243,6 +244,8 @@ private fun FirstLanguageScreen(time: () -> Float, walk: () -> Float, choosing: 
             }
             val panel = Modifier.width(210.dp).graphicsLayer {
                 val shown = FastOutSlowInEasing.transform(progress(time(), CHOICES_START, 430))
+                // The focused pill grows past the panel while the highlights fade in.
+                if (upgrade) compositingStrategy = CompositingStrategy.ModulateAlpha
                 alpha = shown * if (upgrade) 1f else brightness
                 translationX = (1f - shown) * 24.dp.toPx()
             }
@@ -273,8 +276,8 @@ private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, brightness:
             }
         }
         Spacer(Modifier.height(2.dp))
-        Action(words("下一步"), Modifier.width(166.dp).graphicsLayer { alpha = brightness }
-            .focusRequester(focus).focusProperties { canFocus = choosing }, Icons.AutoMirrored.Rounded.ArrowForward, onClick = next)
+        Action(words("下一步"), Modifier.width(166.dp).focusRequester(focus).focusProperties { canFocus = choosing },
+            Icons.AutoMirrored.Rounded.ArrowForward, opacity = brightness, onClick = next)
     }
     if (choosing) TakeFocus(focus)
 }

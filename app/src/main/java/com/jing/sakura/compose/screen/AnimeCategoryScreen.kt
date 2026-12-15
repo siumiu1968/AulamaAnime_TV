@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -26,8 +28,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.jing.sakura.compose.theme.TvDialog
 import coil.compose.AsyncImage
 import com.jing.sakura.R
 import com.jing.sakura.TvOptions
@@ -46,16 +47,18 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.compose.collectAsLazyPagingItems
 import org.koin.core.context.GlobalContext
-import com.jing.sakura.home.CategoryGroupWrapper
 import com.jing.sakura.home.CategoryViewModel
 import com.jing.sakura.repo.WebPageRepository
 
 @Composable fun AnimeCategoryScreen(viewModel: CategoryViewModel) {
     val categoriesResource = viewModel.categories.collectAsState().value
-    if (categoriesResource !is Resource.Success) { ProgressScreen(categoriesResource is Resource.Error) { viewModel.loadCategories() }; return }
-    val categoryGroups =
-        (categoriesResource as Resource.Success<List<CategoryGroupWrapper>>).data
-            .filter { it.group.categories.isNotEmpty() }
+    val title = words("發現", "探索")
+    if (categoriesResource !is Resource.Success) {
+        if (categoriesResource is Resource.Error) ProgressScreen(true) { viewModel.loadCategories() }
+        else CatalogWaiting(title)
+        return
+    }
+    val categoryGroups = categoriesResource.data.filter { it.group.categories.isNotEmpty() }
     val selectedValues by viewModel.userSelectedCategories.collectAsState()
     val appliedValues by viewModel.selectedCategories.collectAsState()
     val context = LocalContext.current
@@ -105,9 +108,9 @@ import com.jing.sakura.repo.WebPageRepository
         group.categories.firstOrNull { it.value.isNotBlank() && it.value == appliedValues[group.key] }?.label
     }.joinToString("   ·   ")
     Column(Modifier.fillMaxSize().background(Ink)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = Margin,vertical = 22.dp),horizontalArrangement = Arrangement.spacedBy(22.dp),
+        Row(Modifier.fillMaxWidth().height(80.dp).padding(horizontal = Margin), horizontalArrangement = Arrangement.spacedBy(22.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            PageTitle(words("發現","探索"))
+            PageTitle(title)
             Caption(summary, Modifier.weight(1f))
             Action(words("篩選"),Modifier.focusRequester(filters),Icons.Rounded.Tune) { show = true }
         }
@@ -116,7 +119,7 @@ import com.jing.sakura.repo.WebPageRepository
     TakeFocus(filters)
     if (show) {
         val apply = remember { FocusRequester() }
-        Dialog(onDismissRequest = { show = false },properties = DialogProperties(usePlatformDefaultWidth=false)) {
+        TvDialog({ show = false }) {
             ClearVideoDim()
             Column(Modifier.fillMaxSize().cardOpening().background(Ink.copy(.97f)).padding(vertical = 28.dp)) {
                 Row(Modifier.padding(horizontal = Margin),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -132,12 +135,11 @@ import com.jing.sakura.repo.WebPageRepository
                         val group = wrapper.group
                         Heading(group.name,16,Modifier.padding(start = Margin,top = 10.dp))
                         val start = group.categories.indexOfFirst { it.value == selectedValues[group.key] }.coerceAtLeast(0)
-                        LazyRow(Modifier.fillMaxWidth().focusGroup(), state = rememberLazyListState(start),
-                            contentPadding = PaddingValues(horizontal = Margin,vertical = 8.dp),horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        FilterOptions(start) {
                             items(group.categories) { option ->
                                 val checked = option.value == selectedValues[group.key]
-                                Action(option.label,icon = if (checked) Icons.Rounded.Check else null,selected = checked,compact = true) {
-                                    viewModel.onUserSelect(group.key,option.value)
+                                Action(option.label, icon = if (checked) Icons.Rounded.Check else null, selected = checked, compact = true) {
+                                    viewModel.onUserSelect(group.key, option.value)
                                 }
                             }
                         }
@@ -145,6 +147,41 @@ import com.jing.sakura.repo.WebPageRepository
                 }
             }
             TakeFocus(apply)
+        }
+    }
+}
+
+@Composable
+private fun FilterOptions(start: Int, content: LazyListScope.() -> Unit) {
+    val state = rememberLazyListState(start)
+    val inset = with(LocalDensity.current) { Margin.toPx() }
+    val reduced = motion() == 0
+    // Let the focus pill move on its own until a label approaches a screen edge.
+    val spec = remember(inset, reduced) {
+        object : BringIntoViewSpec {
+            override val scrollAnimationSpec: AnimationSpec<Float> =
+                if (reduced) snap() else spring(dampingRatio = 1f, stiffness = 690f)
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = when {
+                offset < inset -> offset - inset
+                offset + size > containerSize - inset -> offset + size - containerSize + inset
+                else -> 0f
+            }
+        }
+    }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec) {
+        SlidingActions(large = true) { indicator ->
+            val edges = Modifier.drawWithCache {
+                val left = Brush.horizontalGradient(listOf(Ink, Color.Transparent), endX = inset)
+                val right = Brush.horizontalGradient(listOf(Color.Transparent, Ink), startX = size.width - inset)
+                onDrawWithContent {
+                    drawContent()
+                    if (state.canScrollBackward) drawRect(left)
+                    if (state.canScrollForward) drawRect(right)
+                }
+            }
+            LazyRow(Modifier.fillMaxWidth().focusGroup().then(edges).then(indicator), state = state,
+                contentPadding = PaddingValues(horizontal = Margin, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp), content = content)
         }
     }
 }

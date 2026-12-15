@@ -380,7 +380,7 @@ class SakuraApplication : Application(), ImageLoaderFactory {
         super.onTerminate()
     }
 
-    override fun newImageLoader(): ImageLoader = ImageLoader(this).newBuilder()
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .okHttpClient(OkHttpClient.Builder()
             .connectTimeout(5L, TimeUnit.SECONDS)
             .readTimeout(20L, TimeUnit.SECONDS)
@@ -395,13 +395,13 @@ class SakuraApplication : Application(), ImageLoaderFactory {
         .allowHardware(true)
         .memoryCache {
             MemoryCache.Builder(this)
-                .maxSizePercent(0.25)
+                .maxSizePercent(if (BuildConfig.TV_LITE || TvOptions.constrained) 0.16 else 0.25)
                 .build()
         }
         .diskCache {
             DiskCache.Builder()
                 .directory(cacheDir.resolve("anime_posters"))
-                .maxSizeBytes(256L * 1024L * 1024L)
+                .maxSizeBytes(posterCacheLimit(cacheDir.usableSpace, BuildConfig.TV_LITE || TvOptions.constrained))
                 .build()
         }
         .build()
@@ -409,4 +409,11 @@ class SakuraApplication : Application(), ImageLoaderFactory {
     enum class KoinOkHttpClient {
         DATA, MEDIA, AULAMA
     }
+}
+
+// Limit the disposable poster cache, independently of viewing history and the user's library.
+internal fun posterCacheLimit(freeBytes: Long, compact: Boolean): Long {
+    val mib = 1024L * 1024L
+    val ceiling = if (compact) 48L else 128L
+    return (freeBytes / 32L).coerceIn(mib, ceiling * mib)
 }

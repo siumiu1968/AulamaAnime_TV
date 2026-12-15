@@ -1,24 +1,40 @@
 package com.jing.sakura.home
 
-// Start preparing as soon as focus settles, then reveal after a short shared dwell.
+// Keep a brief guard against key repeats even with the shortest dwell.
 internal const val PREVIEW_PREPARE_DELAY_MS = 120L
-internal const val PREVIEW_DIM_DELAY_MS = 900L
+internal const val PREVIEW_DIM_DELAY_MS = 4_400L
 internal const val PREVIEW_START_AFTER_DIM_DELAY_MS = 600L
 
-/** Rough time for a preview stream to resolve and render its first frame. */
-internal const val PREVIEW_TYPICAL_LOAD_MS = 1_500L
+// Allow for source lookup, buffering and the first decoded frame on slower connections.
+internal const val PREVIEW_PRELOAD_WINDOW_MS = 7_000L
+
+internal enum class PreviewTimer(val key: String, val defaultMs: Long, val values: LongProgression) {
+    Focus("preview_focus_ms", PREVIEW_DIM_DELAY_MS + PREVIEW_START_AFTER_DIM_DELAY_MS, 3_000L..30_000L step 1_000L),
+    // Leave room for the dwell and buffering before even the shortest TV idle timeout (5 min).
+    AutoEnter("preview_auto_enter_ms", 60_000L, 15_000L..180_000L step 5_000L);
+
+    fun adjust(currentMs: Long, steps: Int): Long =
+        (currentMs + values.step * steps).coerceIn(values.first, values.last)
+}
+
+internal fun previewDimDelayMs(dwellMs: Long): Long =
+    (dwellMs - PREVIEW_START_AFTER_DIM_DELAY_MS).coerceAtLeast(PREVIEW_PREPARE_DELAY_MS)
 
 internal suspend fun runPreviewFocusDwell(
     prepare: () -> Unit,
     dim: () -> Unit,
     arm: () -> Unit,
+    dwellMs: Long = PreviewTimer.Focus.defaultMs,
     wait: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }
 ) {
-    wait(PREVIEW_PREPARE_DELAY_MS)
+    // Cap preloading on longer waits and avoid network calls while the remote is repeating.
+    val prepareAt = (dwellMs - PREVIEW_PRELOAD_WINDOW_MS).coerceAtLeast(PREVIEW_PREPARE_DELAY_MS)
+    val dimAt = previewDimDelayMs(dwellMs)
+    wait(prepareAt)
     prepare()
-    wait(PREVIEW_DIM_DELAY_MS - PREVIEW_PREPARE_DELAY_MS)
+    wait(dimAt - prepareAt)
     dim()
-    wait(PREVIEW_START_AFTER_DIM_DELAY_MS)
+    wait(dwellMs - dimAt)
     arm()
 }
 

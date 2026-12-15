@@ -48,7 +48,7 @@ fun AutoMarqueeText(
     LaunchedEffect(scrolls) {
         marqueeStarted = false
         if (scrolls) {
-            // Let basicMarquee leave its initial pause before exposing the edge mask.
+            // Keep the first glyph fully readable until it starts to move.
             delay(MARQUEE_EDGE_FADE_DELAY_MILLIS)
             marqueeStarted = true
         }
@@ -58,17 +58,18 @@ fun AutoMarqueeText(
         modifier = modifier
             .clipToBounds()
             .graphicsLayer {
-                compositingStrategy = if (shouldDrawMarqueeEdgeFade(scrolls, marqueeStarted))
+                compositingStrategy = if (scrolls)
                     CompositingStrategy.Offscreen else CompositingStrategy.Auto
             }
             .drawWithContent {
                 drawContent()
-                if (shouldDrawMarqueeEdgeFade(scrolls, marqueeStarted) && size.width > 0f) {
+                if (scrolls && size.width > 0f) {
                     val fadeFraction = (edgeFade.toPx() / size.width).coerceIn(0f, 0.16f)
+                    val leading = if (shouldDrawMarqueeEdgeFade(scrolls, marqueeStarted)) Color.Transparent else Color.Black
                     drawRect(
                         brush = Brush.horizontalGradient(
                             colorStops = arrayOf(
-                                0f to Color.Transparent,
+                                0f to leading,
                                 fadeFraction to Color.Black,
                                 (1f - fadeFraction) to Color.Black,
                                 1f to Color.Transparent

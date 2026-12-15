@@ -2,10 +2,12 @@ package com.jing.sakura.compose.common
 
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.SystemClock
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.core.view.allViews
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.viewinterop.AndroidView
@@ -24,6 +26,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.jing.sakura.data.AnimePlayListEpisode
 import com.jing.sakura.home.HeroPreviewSpec
+import com.jing.sakura.home.PreviewTimer
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.player.PreviewPlaybackHandoff
 import com.jing.sakura.player.PreviewPlaybackTransfer
@@ -41,6 +44,56 @@ import org.junit.runner.RunWith
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PreviewPlaybackHandoffTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun customEntryDelayStartsWithPlaybackNotWhenTheFirstFrameIsPrepared() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val bytes = instrumentation.context.assets.open("preview-prepared.mp4").use { it.readBytes() }
+        val prefs = TvPreviewPreferences.get(instrumentation.targetContext)
+        val previousMs = prefs.timing(PreviewTimer.AutoEnter).value
+        val previousAuto = prefs.autoEnterPlayer.value
+        val active = mutableStateOf(true)
+        val armed = mutableStateOf(false)
+        val firstFrame = AtomicBoolean()
+        val continued = AtomicReference<NavigateToPlayerArg?>()
+        val error = AtomicReference<String?>()
+        val visible = mutableStateOf(1f)
+        HeroPreviewPreparationTest.FixtureServer(bytes).use { server ->
+            server.allowResponse.countDown()
+            val arg = NavigateToPlayerArg("Preview", "fixture", "", 0,
+                listOf(AnimePlayListEpisode("第 1 集", "fixture-episode")), "fixture")
+            val spec = HeroPreviewSpec("configured-preview", server.url, emptyMap(), 0L, "", arg)
+            try {
+                val threshold = PreviewTimer.AutoEnter.values.first
+                prefs.setTiming(PreviewTimer.AutoEnter, threshold)
+                prefs.setAutoEnterPlayer(true)
+                compose.setContent {
+                    if (active.value) RetainedHeroPreview(spec, visible, retainWhileFading = true,
+                        playbackEnabled = armed.value, onReady = { firstFrame.set(true) },
+                        onError = { error.set(it) }, onContinuePlayback = { continued.set(it) })
+                }
+                compose.waitUntil(10_000) { error.get() != null || firstFrame.get() }
+                assertNull(error.get())
+                SystemClock.sleep(1_100)
+                assertNull(continued.get())
+                val start = SystemClock.elapsedRealtime()
+                compose.runOnIdle {
+                    // Repeat the two-second fixture for the shortest supported time.
+                    val view = compose.activity.window.decorView.allViews.filterIsInstance<PlayerView>().single()
+                    checkNotNull(view.player).repeatMode = Player.REPEAT_MODE_ONE
+                    armed.value = true
+                }
+                compose.waitUntil(threshold + 6_000) { error.get() != null || continued.get() != null }
+                assertNull(error.get())
+                assertTrue(SystemClock.elapsedRealtime() - start >= threshold)
+                assertEquals(arg.animeId, continued.get()!!.animeId)
+            } finally {
+                compose.runOnIdle { active.value = false }
+                compose.runOnIdle { PreviewPlaybackHandoff.expire(continued.get()?.previewHandoffId) }
+                prefs.setTiming(PreviewTimer.AutoEnter, previousMs)
+                prefs.setAutoEnterPlayer(previousAuto)
+            }
+        }
+    }
 
     @Test fun transfersBufferedPlayerOnceAndPreviewCleanupDoesNotReleaseIt() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

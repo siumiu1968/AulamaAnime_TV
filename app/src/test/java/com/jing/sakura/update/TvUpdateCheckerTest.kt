@@ -44,6 +44,40 @@ class TvUpdateCheckerTest {
     }
 
     @Test
+    fun liteAndFullKeepTheMatchingDownloadAndHash() {
+        val liteHash = "1".repeat(64)
+        val body = aulamaManifest("4.0.1", 1052).replace("\"notes\":",
+            """ "lite": {"apk":"/v4-lite.apk","sha256":"$liteHash"}, "notes": """)
+        for (lite in listOf(false, true)) {
+            server.enqueue(jsonResponse(body))
+            val result = checker(lite = lite).checkForUpdateDetailed() as TvUpdateCheckResult.Available
+            assertEquals(lite, result.update.downloadUrl.endsWith("-lite.apk"))
+            assertEquals(if (lite) liteHash else TEST_SHA256, result.update.sha256)
+        }
+    }
+
+    @Test
+    fun liteCanFindItsReleaseThroughAnOlderMirrorAndNeverDownloadsFull() {
+        val release = githubRelease("4.0.1").replace("v4.0.1.apk", "v4.0.1-universal.apk")
+        val withLite = release.replace("\"assets\": [", """
+            "assets": [{
+                "name":"aulama-anime-v4.0.1-lite.apk",
+                "browser_download_url":"${server.url("/v4-lite.apk")}",
+                "digest":"sha256:$TEST_SHA256"
+            },
+        """)
+        for (lite in listOf(true, false)) {
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.enqueue(jsonResponse(withLite))
+            val result = checker(lite = lite).checkForUpdateDetailed() as TvUpdateCheckResult.Available
+            assertTrue(result.update.downloadUrl.endsWith(if (lite) "-lite.apk" else "-universal.apk"))
+        }
+        server.enqueue(jsonResponse(aulamaManifest("4.0.1", 1052)))
+        server.enqueue(jsonResponse(release))
+        assertEquals(TvUpdateCheckResult.UpToDate, checker(lite = true).checkForUpdateDetailed())
+    }
+
+    @Test
     fun usesVersionCodeForPrimaryManifestDecision() {
         server.enqueue(jsonResponse(aulamaManifest(version = "99.0.0", versionCode = 1025)))
 
@@ -170,7 +204,8 @@ class TvUpdateCheckerTest {
         .connectTimeout(2, TimeUnit.SECONDS)
         .readTimeout(2, TimeUnit.SECONDS)
         .build(),
-        abis: List<String> = emptyList()
+        abis: List<String> = emptyList(),
+        lite: Boolean = false
     ): TvUpdateChecker {
         val localhostPolicy = TvUpdateUrlPolicy(
             updateHosts = setOf("localhost"),
@@ -186,7 +221,8 @@ class TvUpdateCheckerTest {
             userAgent = "Aulama-Anime-TV/Test",
             urlPolicy = localhostPolicy,
             retryDelayMillis = 0L,
-            supportedAbis = abis
+            supportedAbis = abis,
+            preferLite = lite
         )
     }
 

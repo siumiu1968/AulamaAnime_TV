@@ -1,7 +1,9 @@
 package com.jing.sakura.player
 
+import com.jing.sakura.home.PreviewTimer
+
 /** Counts time actually playing, rather than buffering or waiting for focus dwell. */
-internal class PreviewContinuationClock(private val thresholdMs: Long = 60_000L) {
+internal class PreviewContinuationClock(private var thresholdMs: Long = PreviewTimer.AutoEnter.defaultMs) {
     private var accumulatedMs = 0L
     private var playingSinceMs: Long? = null
     private var continued = false
@@ -16,7 +18,8 @@ internal class PreviewContinuationClock(private val thresholdMs: Long = 60_000L)
         return true
     }
 
-    fun reset() {
+    fun reset(thresholdMs: Long = this.thresholdMs) {
+        this.thresholdMs = thresholdMs
         accumulatedMs = 0L
         playingSinceMs = null
         continued = false

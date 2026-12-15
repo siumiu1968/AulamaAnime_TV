@@ -31,7 +31,9 @@ internal fun guestPosterUrl(imageUrl: String, widthPx: Int, sdk: Int): String {
     return posterDownloadUrl(canonical, widthPx)
 }
 
-internal fun posterImageRequest(context: Context, imageUrl: String, widthPx: Int = 420, heightPx: Int = 600): ImageRequest {
+internal fun posterImageRequest(
+    context: Context, imageUrl: String, widthPx: Int = 420, heightPx: Int = 600, fadeMs: Int = 0
+): ImageRequest {
     val session = GlobalContext.getOrNull()?.getOrNull<AulamaAuthRepository>()?.session?.value
     val downloadUrl = if (session != null) posterDownloadUrl(imageUrl, widthPx)
         else guestPosterUrl(imageUrl, widthPx, Build.VERSION.SDK_INT)
@@ -45,13 +47,17 @@ internal fun posterImageRequest(context: Context, imageUrl: String, widthPx: Int
         .networkCachePolicy(CachePolicy.ENABLED)
         .placeholder(android.graphics.drawable.ColorDrawable(android.graphics.Color.rgb(21, 27, 39)))
         .error(android.graphics.drawable.ColorDrawable(android.graphics.Color.rgb(21, 27, 39)))
-        .crossfade(false)
+        .crossfade(fadeMs)
         .size(widthPx, heightPx)
         .build()
 }
 
 @Composable
-fun rememberPosterImageRequest(imageUrl: String, widthPx: Int = 420, heightPx: Int = 600): ImageRequest {
+fun rememberPosterImageRequest(
+    imageUrl: String, widthPx: Int = 420, heightPx: Int = 600, fadeMs: Int = 0
+): ImageRequest {
     val context = LocalContext.current
-    return remember(imageUrl, widthPx, heightPx) { posterImageRequest(context, imageUrl, widthPx, heightPx) }
+    return remember(context, imageUrl, widthPx, heightPx, fadeMs) {
+        posterImageRequest(context, imageUrl, widthPx, heightPx, fadeMs)
+    }
 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +19,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import com.jing.sakura.home.HeroPreviewSpec
 import com.jing.sakura.player.NavigateToPlayerArg
 import kotlinx.coroutines.flow.first
@@ -89,6 +91,7 @@ fun RetainedHeroPreview(
         fadingSpec = null
     }
     val displayed = spec ?: fadingSpec?.takeIf { retainWhileFading } ?: return
+    val autoEnter by TvPreviewPreferences.get(LocalContext.current).autoEnterPlayer.collectAsState()
     HeroPreviewPlayer(
         spec = displayed,
         playbackEnabled = if (spec != null) playbackEnabled else retainWhileFading && reveal.value > 0.001f,
@@ -97,7 +100,7 @@ fun RetainedHeroPreview(
         onError = onError,
         onEnded = onEnded,
         onContinuePlayback = onContinuePlayback.takeIf {
-            spec?.key == displayed.key && playbackEnabled
+            autoEnter && spec?.key == displayed.key && playbackEnabled
         },
         modifier = modifier.graphicsLayer { alpha = AulamaMotion.unit(reveal.value) }
     )

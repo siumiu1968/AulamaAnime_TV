@@ -122,7 +122,7 @@ import com.jing.sakura.search.*
                 LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp),contentPadding = PaddingValues(8.dp)) {
                     items(history.itemCount) { i ->
                         history[i]?.keyword?.let { text ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SlidingRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Action(text,Modifier.weight(1f), Icons.Rounded.History, compact = true) { submit(text) }
                                 Action(words("刪除"),compact = true) { clear = text }
                             }

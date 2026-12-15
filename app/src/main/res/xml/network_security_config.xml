@@ -8,6 +8,7 @@
         <domain includeSubdomains="false">api.github.com</domain>
         <domain includeSubdomains="false">github.com</domain>
         <domain includeSubdomains="false">release-assets.githubusercontent.com</domain>
+        <domain includeSubdomains="false">raw.githubusercontent.com</domain>
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

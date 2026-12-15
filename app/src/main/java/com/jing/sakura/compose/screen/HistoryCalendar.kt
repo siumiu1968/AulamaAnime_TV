@@ -19,8 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.jing.sakura.compose.theme.TvDialog
 import com.jing.sakura.history.WatchCalendar
 
 internal fun watchDate(key: Int) = "${key / 10000}年${key / 100 % 100}月${key % 100}日"
@@ -34,7 +33,7 @@ internal fun HistoryCalendar(dates: WatchCalendar, selected: Int?, marked: Set<I
     val previous = words("上個月")
     val next = words("下個月")
     val watched = words("有觀看紀錄", "睇過")
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    TvDialog(close) {
         ClearVideoDim()
         Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(.28f)).focusProperties { canFocus = false }

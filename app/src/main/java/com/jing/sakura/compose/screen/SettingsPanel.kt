@@ -5,9 +5,12 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -27,13 +30,17 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.jing.sakura.compose.theme.TvDialog
 import com.jing.sakura.BuildConfig
 import com.jing.sakura.R
 import com.jing.sakura.TvAudio
@@ -41,8 +48,10 @@ import com.jing.sakura.TvOptions
 import com.jing.sakura.TvSession
 import com.jing.sakura.auth.AulamaAccount
 import com.jing.sakura.compose.common.*
+import com.jing.sakura.home.PreviewTimer
 import com.jing.sakura.update.TvUpdateChannel
 import com.jing.sakura.update.TvUpdateChannelPreferences
+import kotlin.math.roundToInt
 
 private val PanelInset = 18.dp
 private val SettingHeight = 44.dp
@@ -53,6 +62,7 @@ private enum class Section(val icon: ImageVector, val accent: Color) {
     Playback(Icons.Rounded.PlayCircle, Color(0xffff7497)),
     Comments(Icons.Rounded.ChatBubbleOutline, Color(0xff51d9ac)),
     System(Icons.Rounded.SystemUpdateAlt, Color(0xffff995e)),
+    Feedback(Icons.Rounded.BugReport, Color(0xffff8ea4)),
     Apps(Icons.Rounded.QrCode2, Color(0xff47d8f8)),
     Star(Icons.Rounded.Star, Gold);
 
@@ -62,6 +72,7 @@ private enum class Section(val icon: ImageVector, val accent: Color) {
         Interface -> words("介面與音效", "介面同音效", "界面与音效")
         Playback -> words("預覽與播放", "預覽同播放", "预览与播放")
         Comments -> words("彈幕", cn = "弹幕")
+        Feedback -> words("回報問題", cn = "反馈问题")
         Apps -> words("網頁版與 Android App", "網頁版同 Android App", "网页版和 Android 应用")
         System -> words("系統與更新", "系統同更新", "系统与更新")
     }
@@ -90,7 +101,7 @@ internal fun Preferences(
             }
         }
     }
-    Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    TvDialog(back) {
         ClearVideoDim()
         LaunchedEffect(closing) {
             if (closing) {
@@ -125,6 +136,7 @@ internal fun Preferences(
                             }
                             fun row(i: Int) = Modifier.fillMaxWidth().graphicsLayer {
                                 val p = LinearOutSlowInEasing.transform(((appear.value - .084f * i) / .48f).coerceIn(0f, 1f))
+                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                 alpha = p
                                 translationY = (1 - p) * 9.dp.toPx()
                             }
@@ -139,7 +151,7 @@ internal fun Preferences(
                                                 .then(if (selected == section) Modifier.focusRequester(first) else Modifier)) {
                                                 TvAudio.effect()
                                                 selected = section
-                                                if (section == Section.Star || section == Section.Apps) {
+                                                if (section == Section.Star || section == Section.Apps || section == Section.Feedback) {
                                                     pivot = it
                                                     feature = section
                                                 } else page = section
@@ -169,20 +181,30 @@ internal fun Preferences(
                                         Action(words("介面語言", cn = "界面语言") + "    " + label, full) {
                                             languages.setLanguage(TvLanguage.entries[(lang.ordinal + 1) % TvLanguage.entries.size])
                                         }
-                                        Action(words("介面音效", cn = "界面音效") + switch(TvOptions.effects), row(2)) {
-                                            TvOptions.effects = !TvOptions.effects
-                                            if (TvOptions.effects) TvAudio.effect()
+                                        SettingSwitch(words("介面音效", cn = "界面音效"), TvOptions.effects, row(2)) {
+                                            TvOptions.effects = it
+                                            if (it) TvAudio.effect()
                                         }
-                                        Action(words("精簡動畫") + switch(TvOptions.simpleMotion), row(3)) {
-                                            TvOptions.simpleMotion = !TvOptions.simpleMotion
+                                        SettingSwitch(words("精簡動畫"), TvOptions.simpleMotion, row(3)) {
+                                            TvOptions.simpleMotion = it
                                         }
                                     }
                                     Section.Playback -> {
                                         val preview = TvPreviewPreferences.get(LocalContext.current)
                                         val enabled by preview.previewEnabled.collectAsState()
-                                        Action(words("自動播放預覽") + switch(enabled), full) { preview.setPreviewEnabled(!enabled) }
-                                        Action(words("預覽靜音") + switch(TvOptions.muted), row(2)) { TvOptions.muted = !TvOptions.muted }
-                                        if (source != null) Action(words("片源") + "    " + source, row(3)) { nextSource(); close() }
+                                        val autoEnter by preview.autoEnterPlayer.collectAsState()
+                                        SettingSwitch(words("自動播放預覽"), enabled, full, change = preview::setPreviewEnabled)
+                                        if (enabled) {
+                                            TimingSetting(words("封面停留時間"), PreviewTimer.Focus, preview, row(2))
+                                            SettingSwitch(words("預覽靜音"), TvOptions.muted, row(3),
+                                                icon = if (TvOptions.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                                description = if (TvOptions.muted) words("已靜音", "已靜音", "已静音")
+                                                    else words("有聲音", "有聲", "有声音")) { TvOptions.muted = it }
+                                            SettingSwitch(words("自動進入播放器", cn = "自动进入播放器"), autoEnter, row(4),
+                                                change = preview::setAutoEnterPlayer)
+                                            if (autoEnter) TimingSetting(words("預覽播放時間"), PreviewTimer.AutoEnter, preview, row(5))
+                                        }
+                                        if (source != null) Action(words("片源") + "    " + source, row(6)) { nextSource(); close() }
                                     }
                                     Section.Comments -> CommentChoices(first, row = ::row)
                                     Section.System -> {
@@ -197,9 +219,9 @@ internal fun Preferences(
                                         Action((if (checking) words("正在檢查…") else words("檢查更新")) +
                                             "    " + BuildConfig.VERSION_NAME, row(4)) { if (!checking) check() }
                                     }
-                                    Section.Star, Section.Apps -> Unit
+                                    Section.Star, Section.Apps, Section.Feedback -> Unit
                                 }
-                                if (page != null) Action(words("返回設定", cn = "返回设置"), row(5).height(SettingHeight), Icons.AutoMirrored.Rounded.ArrowBack,
+                                if (page != null) Action(words("返回設定", cn = "返回设置"), row(if (page == Section.Playback) 7 else 5).height(SettingHeight), Icons.AutoMirrored.Rounded.ArrowBack,
                                     compact = true, onClick = back)
                             }
                             TakeFocus(first)
@@ -221,8 +243,10 @@ private fun SettingsTransition(
     AnimatedContent(targetState = feature, label = "settings page", modifier = Modifier.fillMaxSize()
         .onPreviewKeyEvent {
             if (it.type == KeyEventType.KeyDown) TvSession.interact()
-            if (closing) true
-            else if ((it.key == Key.DirectionLeft && feature == null) || it.key == Key.Escape) {
+            closing
+        }.onKeyEvent {
+            // A time selector consumes Left before the panel handles it as Back.
+            if ((it.key == Key.DirectionLeft && feature == null) || it.key == Key.Escape) {
                 if (it.type == KeyEventType.KeyDown && it.nativeKeyEvent.repeatCount == 0) back()
                 true
             } else false
@@ -234,7 +258,8 @@ private fun SettingsTransition(
         }) { visible ->
         when (visible) {
             Section.Star -> StarFromSettings(back, hideStar)
-            Section.Apps -> AppLinksScreen(back)
+            Section.Apps -> FitWelcomeType(1.12f) { AppLinksScreen(back) }
+            Section.Feedback -> FitWelcomeType(1.24f) { FeedbackScreen(back) }
             else -> groups()
         }
     }
@@ -244,9 +269,10 @@ private fun SettingsTransition(
     var origin by remember { mutableStateOf(TransformOrigin.Center) }
     var focused by remember { mutableStateOf(false) }
     val highlight by animateFloatAsState(if (focused) 1f else 0f, tween(motion(125)), label = "setting focus")
-    val icon = lerp(section.accent, lerp(Ink, section.accent, .41f), highlight)
-    val text = lerp(Color.White, Ink, highlight)
-    val bg = Color.White.copy(alpha = highlight)
+    val star = section == Section.Star
+    val text = lerp(if (star) Gold else Color.White, Ink, highlight)
+    val icon = if (star) text else lerp(section.accent, lerp(Ink, section.accent, .41f), highlight)
+    val bg = if (star) lerp(Color(0x80482e07), Gold, highlight) else Color.White.copy(alpha = highlight)
     Row(modifier.height(SettingHeight).onGloballyPositioned {
         val center = it.boundsInRoot().center
         val root = it.findRootCoordinates().size
@@ -284,13 +310,97 @@ private fun Modifier.fromAvatar(open: Animatable<Float, AnimationVector1D>) = dr
     }
 }
 
-@Composable private fun switch(enabled: Boolean) = "    " + if (enabled) words("開") else words("關")
+@Composable
+private fun SettingSwitch(
+    label: String, checked: Boolean, modifier: Modifier,
+    icon: ImageVector? = null, description: String? = null, change: (Boolean) -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val slide = animateFloatAsState(if (checked) 1f else 0f, tween(motion(155)), label = "switch")
+    Row(modifier.height(40.dp).clip(CircleShape)
+        .background(if (focused) Color.White else Color.White.copy(.09f))
+        .onFocusChanged { focused = it.isFocused }
+        .toggleable(value = checked, interactionSource = remember { MutableInteractionSource() },
+            indication = null, role = Role.Switch, onValueChange = change)
+        .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text(localizedText(label), Modifier.weight(1f, fill = false), color = if (focused) Ink else Color.White,
+                fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (icon != null) Icon(icon, description, Modifier.size(19.dp), tint = if (focused) Ink else Color.White)
+        }
+        Canvas(Modifier.size(36.dp, 20.dp)) {
+            val p = slide.value
+            val radius = size.height / 2f
+            drawRoundRect(lerp(Color(0xffe4445c), Color(0xff0aa56d), p), cornerRadius = CornerRadius(radius))
+            drawCircle(Color.White, radius - 2.5.dp.toPx(), Offset(radius + (size.width - size.height) * p, radius))
+        }
+    }
+}
+
+@Composable
+private fun TimingSetting(label: String, timer: PreviewTimer, prefs: TvPreviewPreferences, modifier: Modifier) {
+    val setting = prefs.timing(timer)
+    val ms by setting.collectAsState()
+    var focused by remember { mutableStateOf(false) }
+    val highlight by animateFloatAsState(if (focused) 1f else 0f, tween(motion(125)), label = "time focus")
+    val text = lerp(Color.White, Ink, highlight)
+    val accent = lerp(Color(0xffff9bb4), Color(0xffa52250), highlight)
+    val seconds = "${ms / 1000} 秒"
+    fun step(count: Int) {
+        // Read the latest value even when the remote repeats faster than the next frame.
+        prefs.setTiming(timer, timer.adjust(setting.value, count))
+    }
+    Row(modifier.height(40.dp).clip(CircleShape)
+        .background(lerp(Color.White.copy(.09f), Color.White, highlight))
+        .onFocusChanged { focused = it.isFocused }
+        .onPreviewKeyEvent {
+            val direction = when (it.key) {
+                Key.DirectionLeft -> -1
+                Key.DirectionRight -> 1
+                else -> return@onPreviewKeyEvent false
+            }
+            if (it.type == KeyEventType.KeyDown) {
+                step(direction * if (it.nativeKeyEvent.repeatCount >= 8) 2 else 1)
+            }
+            true
+        }
+        .semantics(mergeDescendants = true) {
+            val values = timer.values
+            stateDescription = seconds
+            progressBarRangeInfo = ProgressBarRangeInfo(ms / 1000f, values.first / 1000f..values.last / 1000f,
+                ((values.last - values.first) / values.step).toInt() - 1)
+            setProgress { target ->
+                val next = timer.adjust(values.first, ((target * 1000 - values.first) / values.step).roundToInt())
+                val changed = next != setting.value
+                prefs.setTiming(timer, next)
+                changed
+            }
+        }
+        .clickable(remember { MutableInteractionSource() }, null) { step(1) }
+        .padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), color = text, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1)
+        @Composable fun arrow(icon: ImageVector, direction: Int, enabled: Boolean) {
+            Box(Modifier.size(36.dp, 40.dp).focusProperties { canFocus = false }
+                .clickable(remember { MutableInteractionSource() }, null) { step(direction) },
+                contentAlignment = Alignment.Center) {
+                Icon(icon, null, Modifier.size(20.dp), tint = accent.copy(alpha = if (enabled) 1f else .22f))
+            }
+        }
+        arrow(Icons.Rounded.ChevronLeft, -1, ms > timer.values.first)
+        Box(Modifier.width(64.dp), contentAlignment = Alignment.Center) {
+            Text(seconds, color = text, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1)
+        }
+        arrow(Icons.Rounded.ChevronRight, 1, ms < timer.values.last)
+    }
+}
 
 @Composable internal fun CommentChoices(
     first: FocusRequester, changed: () -> Unit = {}, row: (Int) -> Modifier = { Modifier.fillMaxWidth() }
 ) {
-    Action(words("彈幕") + switch(TvOptions.comments), row(1).focusRequester(first)) {
-        TvOptions.comments = !TvOptions.comments; changed()
+    SettingSwitch(words("顯示彈幕", cn = "显示弹幕"), TvOptions.comments, row(1).focusRequester(first)) {
+        TvOptions.comments = it; changed()
     }
     Action(words("彈幕字體") + "    ${TvOptions.size}", row(2)) {
         TvOptions.size = when (TvOptions.size) { 14 -> 18; 18 -> 22; else -> 14 }; changed()

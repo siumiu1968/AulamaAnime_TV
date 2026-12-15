@@ -26,8 +26,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.jing.sakura.compose.theme.TvDialog
 import coil.compose.AsyncImage
 import com.jing.sakura.R
 import com.jing.sakura.TvOptions
@@ -89,7 +88,7 @@ fun RegionBlockedScreen(
     val focus = remember { FocusRequester() }
     val other = remember { FocusRequester() }
     val copy = regionBlockCopy(countryCode,LocalTvLanguage.current)
-    Dialog(onDismissRequest = onExit,properties = DialogProperties(usePlatformDefaultWidth = false,dismissOnClickOutside=false)) {
+    TvDialog(onExit, dismissOnClickOutside = false) {
         Column(Modifier.fillMaxSize().background(Ink).padding(horizontal = 77.dp),verticalArrangement = Arrangement.Center) {
             Logo(120)
             Spacer(Modifier.height(32.dp))

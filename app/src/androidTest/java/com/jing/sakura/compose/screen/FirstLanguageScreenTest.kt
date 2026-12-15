@@ -103,6 +103,7 @@ class FirstLanguageScreenTest {
             compose.onNodeWithContentDescription(if (simplified) "搜寻" else "搜尋").assertExists()
             compose.onNodeWithContentDescription(if (simplified) "设定" else "設定").assertExists()
             compose.onNodeWithText(if (simplified) "弹幕" else "彈幕").assertIsDisplayed()
+            compose.onNodeWithText(if (simplified) "显示弹幕" else "顯示彈幕").assertIsToggleable()
             compose.onNodeWithText(if (simplified) "弹幕字体" else "彈幕字體", substring = true).assertExists()
         }
     }

@@ -26,8 +26,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.jing.sakura.compose.theme.TvDialog
 import coil.compose.AsyncImage
 import com.jing.sakura.R
 import com.jing.sakura.TvOptions
@@ -45,7 +44,7 @@ import kotlinx.coroutines.launch
 @Composable internal fun PlayerChoices(title: String, labels: List<String>, chosen: Int, close: () -> Unit, choose: (Int) -> Unit) {
     val first = remember { FocusRequester() }
     val index = chosen.coerceIn(0,labels.lastIndex.coerceAtLeast(0))
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    TvDialog(close) {
         ClearVideoDim()
         Box(Modifier.fillMaxSize().onPreviewKeyEvent {
             if (it.type == KeyEventType.KeyDown) TvSession.interact()

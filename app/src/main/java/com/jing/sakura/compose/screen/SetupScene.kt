@@ -77,7 +77,9 @@ internal fun SetupScene(
         }
     }
     if (!choosing) {
-        Box(Modifier.fillMaxSize().graphicsLayer { translationX = size.width * (1f - page()) }.background(Ink)) {
+        val entrance = if (animate) Modifier.graphicsLayer { translationX = size.width * (1f - page()) }
+            else Modifier.cardOpening()
+        Box(Modifier.fillMaxSize().then(entrance).background(Ink)) {
             WelcomeAurora(showStars = true)
             if (movingPage) {
                 Box(Modifier.width(2.dp).fillMaxHeight().background(
@@ -113,14 +115,6 @@ internal fun SetupScene(
     }
 }
 
-internal enum class SetupFilm(val path: String, val count: Int, val fps: Int) {
-    Peek("setup/tv_peek_frames.zip", 90, 30),
-    Pull("setup/tv_pull_frames.zip", 90, 30),
-    Guide("setup/tv_guide_frames.zip", 144, 24),
-    PeekIdle("setup/tv_peek_idle_frames.zip", 120, 20),
-    GuideIdle("setup/tv_guide_idle_frames.zip", 120, 20)
-}
-
 // Compressed, pre-rendered WebP frames in order. Only the current frame and the one
 // being decoded are live. Old TVs use the same path, with smaller or static frames.
 @Composable
@@ -144,7 +138,7 @@ internal fun SceneFilm(
         if (moving) {
             try {
                 withContext(Dispatchers.IO) {
-                    ZipInputStream(resources.assets.open(frames.path).buffered()).use { stream ->
+                    ZipInputStream(frames.open(resources.assets).buffered()).use { stream ->
                         var frame = -1
                         val last = frames.count - 1
                         snapshotFlow { (clock() * frames.fps / 1000).toInt().coerceIn(0, last) }.first { target ->
@@ -162,7 +156,7 @@ internal fun SceneFilm(
                 ready()
                 if (idle != null) withContext(Dispatchers.IO) {
                     while (isActive) {
-                        ZipInputStream(resources.assets.open(idle.path).buffered()).use { film ->
+                        ZipInputStream(idle.open(resources.assets).buffered()).use { film ->
                             val start = SystemClock.uptimeMillis()
                             var frame = 0
                             val interval = 1000L / idle.fps

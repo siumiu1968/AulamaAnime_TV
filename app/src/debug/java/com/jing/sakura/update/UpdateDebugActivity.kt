@@ -10,7 +10,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
-import com.jing.sakura.compose.theme.SakuraTheme
+import com.jing.sakura.compose.theme.AulamaTvRoot
 
 class UpdateDebugActivity : ComponentActivity() {
     private lateinit var updateManager: TvUpdateManager
@@ -32,7 +32,7 @@ class UpdateDebugActivity : ComponentActivity() {
             """.trimIndent()
         )
         setContent {
-            SakuraTheme {
+            AulamaTvRoot {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

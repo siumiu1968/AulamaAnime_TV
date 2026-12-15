@@ -115,7 +115,11 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
         viewModel.loadAnimeDetail(a)
         try { kotlinx.coroutines.awaitCancellation() } finally { viewModel.cancelAnimeDetailLoad(a.sourceId+":"+a.id) }
     }
-    if (a == null && filter == null && (loading || error != null)) { ProgressScreen(!loading, ::refreshPage); return }
+    val title = if (favoritesOnly) words("收藏") else words("紀錄", cn = "记录")
+    if (a == null && filter == null && (loading || error != null)) {
+        if (loading) CatalogWaiting(title) else ProgressScreen(true, retry = ::refreshPage)
+        return
+    }
     Box(Modifier.fillMaxSize().background(Ink)) {
         if (a != null) {
             val id = a.sourceId+":"+a.id
@@ -126,7 +130,7 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
             val armed = key(h?.episodeId, h?.updateTime) {
                 PreviewRequest(previewItem, { viewModel.preparePreview(it, h) }, viewModel::cancelPreview)
             }
-            val reveal = CinematicArt(info.imageUrl, Modifier.fillMaxSize(), preview, info.id, armed) { copyWidth = it }
+            val reveal = CinematicArt(info.imageUrl, Modifier.fillMaxSize(), preview, info.id, armed, hasHeader = true) { copyWidth = it }
             val watching by remember(reveal) { derivedStateOf { reveal.value > .02f } }
             val accent = artworkColor(info.imageUrl)
             val detail = { DetailActivity.startActivity(context, info, resumeEpisode = h?.lastEpisodeName.orEmpty()) }
@@ -199,9 +203,9 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                 Heading(empty, 20, color = Fog)
             }
         }
-        Row(Modifier.fillMaxWidth().height(74.dp).padding(horizontal = Margin), verticalAlignment = Alignment.CenterVertically,
+        SlidingRow(Modifier.fillMaxWidth().height(80.dp).padding(horizontal = Margin), large = true,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PageTitle(if (favoritesOnly) words("收藏") else words("紀錄", cn = "记录"))
+            PageTitle(title)
             if (!favoritesOnly) {
                 Spacer(Modifier.width(16.dp))
                 Action(words("全部"), compact = true, selected = filter == null) { filter = null; selected = null }

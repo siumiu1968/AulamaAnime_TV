@@ -6,11 +6,12 @@ plugins {
 }
 
 val tvKeystorePath = providers.environmentVariable("TV_KEYSTORE_PATH").orNull
+val tvLite = providers.gradleProperty("tvLite").isPresent
 
 android {
     namespace = "com.jing.sakura"
     compileSdk = 34
-    sourceSets["main"].assets.srcDir("src/bundled/assets")
+    if (!tvLite) sourceSets["main"].assets.srcDir("src/bundled/assets")
 
     defaultConfig {
         applicationId = "com.codex.ciyuanbox.tv"
@@ -18,6 +19,7 @@ android {
         targetSdk = 34
         versionCode = 1051
         versionName = "4.0.0"
+        buildConfigField("boolean", "TV_LITE", tvLite.toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     }
@@ -165,7 +167,8 @@ dependencies {
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.09.03"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
-    androidTestImplementation("androidx.test.ext:junit:1.1.5")
-    androidTestImplementation("androidx.test:runner:1.5.2")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
 
 }

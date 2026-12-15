@@ -799,8 +799,8 @@ class CycaniSource(
         if (authRepository != null && (authRepository.session.value != null || authRepository.trialActive)) {
             val categories = try {
                 authRepository.fetchCatalogCategories().asJsonObjects().mapNotNull { item ->
-                    fun values(key: String) = item.array(key).asJsonObjects().map { it.string("value") }
-                        .filter { it.isNotBlank() }.distinct()
+                    fun values(key: String) = item.array(key).asJsonObjects().map { it.string("value").trim() }
+                        .filter(::isFilterValue).distinct()
                     val id = item.string("id")
                     val name = item.string("name")
                     if (id.isBlank() || name.isBlank()) null
@@ -988,7 +988,11 @@ class CycaniSource(
     private fun splitCsv(raw: String): List<String> =
         raw.split(',')
             .map { it.trim() }
-            .filter { it.isNotEmpty() && it != "分类资源不代表全部资源" }
+            .filter(::isFilterValue)
+
+    // Both the legacy CSV and the current category API can include this notice as a genre.
+    private fun isFilterValue(value: String): Boolean =
+        value.isNotBlank() && value != "分类资源不代表全部资源" && value != "分類資源不代表全部資源"
 
     private fun MutableList<String>.addInfo(label: String, value: String) {
         if (value.isNotBlank()) {

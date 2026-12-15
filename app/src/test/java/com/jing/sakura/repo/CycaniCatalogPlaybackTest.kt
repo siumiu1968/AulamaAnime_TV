@@ -54,6 +54,16 @@ class CycaniCatalogPlaybackTest {
     }
 
     @Test
+    fun discoverShowsOnlySelectableGenres() = runBlocking {
+        enqueue("""{"categories":[{"id":"20","name":"TV","classes":[
+            {"value":"分类资源不代表全部资源"},{"value":"原創"},{"value":" 分類資源不代表全部資源 "},
+            {"value":"原創"},{"value":"奇幻"}]}]}""")
+        val genres = source.getVideoCategories().single { it.key == "class" } as VideoCategoryGroup.DynamicCategoryGroup
+        val values = genres.categoriesProvider(emptyList()).categories.map { it.value }
+        assertEquals(listOf("", "原創", "奇幻"), values)
+    }
+
+    @Test
     fun currentTitleLoadsCoreWithoutWaitingForSlowEnrichment() = runBlocking {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse =

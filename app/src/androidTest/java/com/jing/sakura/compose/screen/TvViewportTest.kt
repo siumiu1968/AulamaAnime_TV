@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.*
 import androidx.test.filters.SdkSuppress
 import com.jing.sakura.compose.theme.AulamaTvRoot
+import com.jing.sakura.compose.theme.TvDialog
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.NamedValue
 import org.junit.Assert.assertEquals
@@ -24,6 +25,33 @@ import org.junit.Test
 
 class TvViewportTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun settingsDialogKeepsTheTvScaleWhenSystemDpiDoesNotMatchTheWindow() {
+        val width = mutableIntStateOf(1280)
+        var dialogTextPx = 0f
+        compose.setContent {
+            val w = width.intValue
+            Layout(content = {
+                CompositionLocalProvider(LocalDensity provides Density(2f, 1f)) {
+                    AulamaTvRoot {
+                        TvDialog(onDismissRequest = {}) {
+                            val density = LocalDensity.current
+                            SideEffect { dialogTextPx = with(density) { 29.sp.toPx() } }
+                            FeedbackScreen {}
+                        }
+                    }
+                }
+            }) { children, bounds ->
+                val child = children.single().measure(Constraints.fixed(w, w * 9 / 16))
+                layout(bounds.maxWidth, bounds.maxHeight) { child.place(0, 0) }
+            }
+        }
+        for (w in listOf(1280, 1920, 3840, 1366)) {
+            compose.runOnIdle { width.intValue = w }
+            compose.waitForIdle()
+            assertEquals(w * 29f / 960f, dialogTextPx, .05f)
+        }
+    }
 
     @Test
     @SdkSuppress(minSdkVersion = 26) // captureToImage

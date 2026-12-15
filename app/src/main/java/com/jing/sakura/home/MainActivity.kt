@@ -35,6 +35,7 @@ import com.jing.sakura.compose.screen.HomeScreen
 import com.jing.sakura.compose.screen.RegionBlockedScreen
 import com.jing.sakura.compose.theme.setAulamaTvContent
 import com.jing.sakura.compose.screen.SetupSoundtrack
+import com.jing.sakura.compose.screen.SetupFilms
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.update.TvUpdate
 import com.jing.sakura.update.TvUpdateDialog
@@ -143,6 +144,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 audience = SupportAudience.NewInstall
             }
             val setup = audience
+            SetupFilms(pending = setup != null, visible = active && unobstructed)
             if (setup != null && unobstructed) {
                 FirstLaunchSetup(setup, enteredApp, supportStore.pendingLinks,
                     onShowLinks = supportStore::markLinksPending, onExit = ::finish, onDismiss = {

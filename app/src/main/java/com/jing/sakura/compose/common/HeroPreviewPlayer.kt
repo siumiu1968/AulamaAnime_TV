@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +41,7 @@ import coil.compose.AsyncImage
 import com.jing.sakura.R
 import com.jing.sakura.SakuraApplication
 import com.jing.sakura.home.HeroPreviewSpec
+import com.jing.sakura.home.PreviewTimer
 import com.jing.sakura.home.shouldRetryPreviewLoad
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.player.PreviewContinuationClock
@@ -122,8 +124,9 @@ fun HeroPreviewPlayer(
         controller.load(spec)
     }
 
-    LaunchedEffect(onContinuePlayback != null) {
-        controller.setContinuationEnabled(onContinuePlayback != null)
+    val autoEnterMs by TvPreviewPreferences.get(context).timing(PreviewTimer.AutoEnter).collectAsState()
+    LaunchedEffect(controller, onContinuePlayback != null, autoEnterMs) {
+        controller.setContinuationEnabled(onContinuePlayback != null, autoEnterMs)
     }
 
     // Audio follows the visual reveal so previews swell in and duck out instead of popping.
@@ -282,13 +285,11 @@ internal class HeroPreviewController(
         if (enabled) updateContinuation()
     }
 
-    fun setContinuationEnabled(enabled: Boolean) {
+    fun setContinuationEnabled(enabled: Boolean, thresholdMs: Long = PreviewTimer.AutoEnter.defaultMs) {
         continuationEnabled = enabled
-        if (!enabled) {
-            continuationClock.reset()
-            handler.removeCallbacks(continuationTicker)
-        } else if (player?.isPlaying == true && !handedOff) {
-            handler.removeCallbacks(continuationTicker)
+        continuationClock.reset(thresholdMs)
+        handler.removeCallbacks(continuationTicker)
+        if (enabled && player?.isPlaying == true && !handedOff) {
             handler.post(continuationTicker)
         }
     }

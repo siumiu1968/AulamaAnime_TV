@@ -1,9 +1,12 @@
 package com.jing.sakura.compose.screen
 
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import com.jing.sakura.data.AnimeData
+import com.jing.sakura.data.NamedValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -19,6 +22,34 @@ import org.junit.Test
 @OptIn(ExperimentalTestApi::class)
 class AnchoredRailTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun switchingShelvesMidScrollRestoresTheCardAndOpensTheFocusedShow() {
+        val rows = listOf("推薦", "繼續", "今日", "劇場").mapIndexed { i, label ->
+            NamedValue(label, (1..3).map { AnimeData("$i-$it", "", "$i-$it", sourceId = "test") })
+        }
+        var opened = ""
+        compose.setContent {
+            val entry = remember { FocusRequester() }
+            Shelves(rows, Modifier.fillMaxWidth().height(HomeShelfHeight), entry, remember { FocusRequester() },
+                {}, home = true) { opened = it.id }
+            TakeFocus(entry)
+        }
+        compose.onNodeWithContentDescription("0-1").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNodeWithContentDescription("0-2").assertIsFocused()
+        compose.mainClock.autoAdvance = false
+        try {
+            for (direction in listOf(Key.DirectionDown, Key.DirectionDown, Key.DirectionDown,
+                Key.DirectionUp, Key.DirectionDown, Key.DirectionUp, Key.DirectionUp, Key.DirectionUp)) {
+                compose.onRoot().performKeyInput { pressKey(direction) }
+                compose.mainClock.advanceTimeBy(100)
+            }
+            compose.mainClock.advanceTimeBy(1000)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.onNodeWithContentDescription("0-2").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals("0-2", opened) }
+    }
 
     @Test fun quickDirectionChangesKeepFocusFixedAndOpenLatestSelection() {
         var opened = -1

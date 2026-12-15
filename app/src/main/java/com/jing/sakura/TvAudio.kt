@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import com.jing.sakura.player.PlaybackActivity
+import java.io.DataInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -135,7 +136,14 @@ internal class SetupMusic(context: Context) {
         if (manager.isMusicActive) return
         ducked = false
         val pcm = withContext(Dispatchers.IO) {
-            app.resources.openRawResource(R.raw.tv_meadow).use { it.readBytes() }
+            // AssetInputStream reports the full remaining length of this packaged loop.
+            // Read once into the buffer passed to AudioTrack instead of copying it twice.
+            DataInputStream(app.resources.openRawResource(R.raw.tv_meadow)).use { input ->
+                val bytes = ByteArray(input.available())
+                input.readFully(bytes)
+                check(bytes.isNotEmpty() && input.read() == -1)
+                bytes
+            }
         }
         val player = AudioTrack(
             AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
