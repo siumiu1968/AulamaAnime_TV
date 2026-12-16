@@ -339,8 +339,9 @@ internal fun artworkCopyWidth(viewport: Dp, cover: Dp): Dp =
     (viewport - cover - Margin - 22.dp).coerceIn(0.dp, 516.dp)
 
 internal fun artworkBrush(accent: Color, length: Float = Float.POSITIVE_INFINITY) = Brush.horizontalGradient(
-    0f to lerp(accent, Color.Black, .045f),
-    1f to lerp(accent, Color.White, .25f), endX = length.coerceAtLeast(1f)
+    0f to lerp(accent, Color.Black, .15f),
+    .5f to accent,
+    1f to lerp(accent, Color.White, .375f), endX = length.coerceAtLeast(1f)
 )
 
 @Composable
@@ -358,7 +359,8 @@ internal fun ArtworkTitle(
     val fit = (large * with(density) { width.toPx() } / measured.coerceAtLeast(1)).toInt()
     val size = fit.coerceIn(small, large)
     val ink = remember(accent, measured, large, size) { artworkBrush(accent, measured.toFloat() * size / large) }
-    val titleStyle = style.copy(brush = ink, fontSize = size.sp, lineHeight = (size * 1.25).sp)
+    // Android applies the title shader to the inherited drop shadow as well.
+    val titleStyle = style.copy(brush = ink, shadow = Shadow.None, fontSize = size.sp, lineHeight = (size * 1.25).sp)
     if (moving && motion() > 0 && interactive()) {
         AutoMarqueeText(text, modifier.fillMaxWidth(), Color.Unspecified, titleStyle, velocity = velocity)
     } else Text(text, modifier.fillMaxWidth(), style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)

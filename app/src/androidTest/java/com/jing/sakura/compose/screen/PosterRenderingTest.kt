@@ -50,11 +50,12 @@ class PosterRenderingTest {
         }
         val title = compose.onNodeWithTag("gradient").captureToImage().toPixelMap()
         val green = (0 until title.width).mapNotNull { x ->
-            (0 until title.height).map { y -> title[x, y] }.filter { it.red > .83f }.maxOfOrNull { it.green }
+            (0 until title.height).map { y -> title[x, y] }.filter { it.red > .65f }.maxOfOrNull { it.green }
         }
         val bands = green.chunked((green.size + 4) / 5).map { it.average() }
         assertTrue("Keep one gentle transition without a bright stripe", bands.size == 5 &&
-            bands.zipWithNext().all { (a, b) -> b >= a } && bands.last() - bands.first() in 0.06..0.22)
+            bands.zipWithNext().all { (a, b) -> b >= a } &&
+            bands[2] in 0.34..0.43 && bands.first() < 0.35 && bands.last() > 0.54)
         val done = compose.onNodeWithTag("done").captureToImage().toPixelMap()
         fun hasMint(range: IntRange) = range.any { x ->
             (0 until done.height).any { y -> done[x, y].green > .8f && done[x, y].red < .6f }
