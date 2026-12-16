@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.jing.sakura.auth.SeriesCompletion
 import com.jing.sakura.compose.screen.*
 import com.jing.sakura.data.AnimeData
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** Everything the end-of-season sheet needs, prepared while the final episode plays. */
@@ -68,11 +69,19 @@ internal fun SeasonFinaleSheet(
                                             saving = true
                                             failed = false
                                             scope.launch {
-                                                if (onSaveRating(value)) {
+                                                val saved = try {
+                                                    onSaveRating(value)
+                                                } catch (cancel: CancellationException) {
+                                                    throw cancel
+                                                } catch (_: Exception) {
+                                                    false
+                                                } finally {
+                                                    saving = false
+                                                }
+                                                if (saved) {
                                                     score = value
                                                     stage = SeasonFinaleStage.NextWatch
                                                 } else failed = true
-                                                saving = false
                                             }
                                         }
                                     }) {

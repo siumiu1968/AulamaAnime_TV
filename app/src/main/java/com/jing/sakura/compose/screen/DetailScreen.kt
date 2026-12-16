@@ -19,9 +19,10 @@ import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -70,7 +71,12 @@ fun DetailScreen(
     val rating by viewModel.ratingState.collectAsState()
     val active = interactive()
     LaunchedEffect(viewModel) { viewModel.favoriteErrors.collect(context::showShortToast) }
-    LaunchedEffect(active) { if (active) viewModel.fetchHistory() }
+    LaunchedEffect(active) {
+        if (active) {
+            viewModel.fetchHistory()
+            viewModel.loadRating(cacheOnly = true)
+        }
+    }
     val data = state.getOrNull()
     var copyWidth by remember(initialImageUrl) { mutableStateOf(362.dp) }
     val focus = remember { FocusRequester() }
@@ -128,6 +134,9 @@ fun DetailScreen(
     val rel = animateFloatAsState(if (showing) 1f else 0f, tween(motion(290)), label = "related")
     val headerAlpha = animateFloatAsState(if (dialog == "line") 0f else 1f,
         tween(motion(165)), label = "card background")
+    var actionsFocused by remember { mutableStateOf(false) }
+    val actionOpacity = animateFloatAsState(if (actionsFocused) 1f else .72f,
+        tween(motion(160)), label = "detail actions")
     val lift = animateFloatAsState(if (dialog == "line") 70f else 0f, tween(motion(270)), label = "make room")
     val image = data.imageUrl.ifBlank { initialImageUrl }
     val accent = artworkColor(image)
@@ -165,9 +174,8 @@ fun DetailScreen(
                 DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance.asState(), expansion = expansion)
             }
             Row(Modifier.padding(start = Margin).arrive(0).belowExpansion(expansion).graphicsLayer {
-                compositingStrategy = CompositingStrategy.ModulateAlpha
-                alpha = headerAlpha.value
-            }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                alpha = headerAlpha.value * actionOpacity.value
+            }.onFocusChanged { actionsFocused = it.hasFocus }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (episodes.isNotEmpty()) {
                     val playing = history?.episodeId == episodes[resume].episodeId
                     val label = (if (playing) words("繼續觀看","繼續睇") else words("播放")) + "  " + episodes[resume].episode
@@ -285,6 +293,25 @@ fun DetailScreen(
     }
 }
 
+private fun bookmark(saved: Boolean) = ImageVector.Builder("Bookmark", 24.dp, 24.dp, 24f, 24f).apply {
+    val ink = SolidColor(Color.White)
+    path(fill = if (saved) ink else null, stroke = ink, strokeLineWidth = 2f,
+        strokeLineJoin = StrokeJoin.Round, strokeLineCap = StrokeCap.Round) {
+        moveTo(7f, 3f)
+        horizontalLineTo(17f)
+        quadTo(19f, 3f, 19f, 5f)
+        verticalLineTo(20f)
+        quadTo(19f, 21.7f, 17.5f, 20.86f)
+        lineTo(13f, 18.3f)
+        quadTo(12f, 17.7f, 11f, 18.3f)
+        lineTo(6.5f, 20.86f)
+        quadTo(5f, 21.7f, 5f, 20f)
+        verticalLineTo(5f)
+        quadTo(5f, 3f, 7f, 3f)
+        close()
+    }
+}.build()
+
 @Composable
 internal fun FavoriteAction(state: FavoriteUiState, modifier: Modifier, onToggle: () -> Unit) {
     val pop = remember { Animatable(1f) }
@@ -319,7 +346,8 @@ internal fun FavoriteAction(state: FavoriteUiState, modifier: Modifier, onToggle
                         Offset(x + radius * dx, center.y + radius * dy))
                 }
             }
-        }, if (state.isFavorite) Icons.Rounded.Check else Icons.Rounded.Add, selected = state.isFavorite,
+        }, remember(state.isFavorite) { bookmark(state.isFavorite) }, selected = state.isFavorite,
+        selectedColor = Color(0xffffb8d0), idleColor = if (state.isFavorite) Color(0x32f082ab) else null,
         // animateContentSize clips its child. Only the changing label needs that constraint.
         labelModifier = Modifier.animateContentSize(tween(motion(160)))) {
         if (!state.isLoading && !state.isUpdating) {
@@ -363,23 +391,29 @@ internal fun DetailHeading(title: String, meta: String, description: String, acc
     }
     val flowing = lines > 4 && motion() > 0 && interactive()
     val reading = expansion?.reading == true
-    var compactHeight by remember { mutableIntStateOf(0) }
+    var compactTop by remember { mutableIntStateOf(0) }
     var compactText by remember { mutableIntStateOf(0) }
     LaunchedEffect(description) { if (description.isBlank()) expansion?.truncated = false }
-    // Keep the rail layout stable while the synopsis grows over the vacated area.
-    Box(Modifier.padding(start = Margin).width(copyWidth).height(DetailHeaderHeight)
-        .wrapContentHeight(Alignment.Top, unbounded = true)
-        .height(if (reading) 454.dp else DetailHeaderHeight).padding(vertical = 14.dp),
-        contentAlignment = if (reading) Alignment.TopStart else Alignment.CenterStart) {
-        Column(Modifier.onSizeChanged {
-            if (!reading) compactHeight = it.height else expansion?.readingHeight = it.height
-        }.graphicsLayer {
-            val landing = (DetailHeaderHeight.toPx() - size.height) / 2f
-            val start = if (initialTop >= 0f) initialTop.dp.toPx() else (540.dp.toPx() - size.height) / 2f
-            val p = FastOutSlowInEasing.transform(((entrance?.value ?: 0f) / .68f).coerceIn(0f, 1f))
-            translationY = if (reading) ((DetailHeaderHeight.toPx() - compactHeight) / 2f - 14.dp.toPx()) *
-                (1f - expansion!!.amount.value) else (start - landing) * (1f - p)
-        }) {
+    // Center the reading group including Back, but reserve only the usual header for the rails.
+    Box(Modifier.padding(start = Margin).width(copyWidth).layout { measurable, constraints ->
+        val header = DetailHeaderHeight.roundToPx().coerceAtMost(constraints.maxHeight)
+        val gap = 20.dp.roundToPx()
+        val space = if (reading) constraints.maxHeight - gap - DetailBackHeight.roundToPx() else header
+        val inset = if (reading) 27.dp.roundToPx() else 14.dp.roundToPx()
+        val heading = measurable.measure(constraints.copy(minHeight = 0, maxHeight = (space - 2 * inset).coerceAtLeast(0)))
+        val top = (space - heading.height) / 2
+        if (reading) expansion!!.backTop = top + heading.height + gap else compactTop = top
+        layout(heading.width, header) {
+            heading.placeRelativeWithLayer(0, top) {
+                translationY = if (reading) (compactTop - top) * (1f - expansion!!.amount.value) else {
+                    val start = if (initialTop >= 0f) initialTop.dp.toPx() else (540.dp.toPx() - size.height) / 2f
+                    val p = FastOutSlowInEasing.transform(((entrance?.value ?: 0f) / .68f).coerceIn(0f, 1f))
+                    (start - top) * (1f - p)
+                }
+            }
+        }
+    }) {
+        Column {
             if (fromFeatured) {
                 // Keep the same one-line fit as the featured title until the details arrive.
                 Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterStart) {
@@ -403,7 +437,7 @@ internal fun DetailHeading(title: String, meta: String, description: String, acc
                     }
                 }.verticalScroll(expansion!!.scroll)
                 Text(body, Modifier.fillMaxWidth().then(viewport),
-                    maxLines = if (reading) Int.MAX_VALUE else profile.descriptionMaxLines + 2,
+                    maxLines = if (reading) Int.MAX_VALUE else maxOf(4, profile.descriptionMaxLines + 2),
                     overflow = TextOverflow.Ellipsis, color = lerp(accent, Fog, .80f), fontSize = 15.sp, lineHeight = 22.5.sp,
                     onTextLayout = { layout ->
                         if (!reading) {
@@ -415,7 +449,26 @@ internal fun DetailHeading(title: String, meta: String, description: String, acc
             }
             if (entrance == null) {
                 Spacer(Modifier.height(20.dp))
-                LinearProgressIndicator(Modifier.width(134.dp), color = accent, trackColor = Tile)
+                val tint = remember(accent) {
+                    val hsv = FloatArray(3)
+                    android.graphics.Color.colorToHSV(accent.toArgb(), hsv)
+                    // Keep a visible transition on artwork with a nearly neutral palette.
+                    val hue = if (hsv[1] < .06f) 212f else hsv[0]
+                    fun tone(shift: Float, saturation: Float) =
+                        Color.hsv((hue + shift + 360f) % 360f, hsv[1].coerceIn(.36f, .82f) * saturation, 1f)
+                    Brush.horizontalGradient(
+                        0f to tone(-46f, 1f), .38f to accent,
+                        .66f to tone(15f, .58f), 1f to tone(42f, 1f)
+                    )
+                }
+                val bar = Modifier.width(134.dp).height(4.dp)
+                if (motion() == 0) Spacer(bar.progressSemantics().background(tint, RoundedCornerShape(50)))
+                else LinearProgressIndicator(
+                    bar.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+                        drawContent()
+                        drawRect(tint, blendMode = BlendMode.SrcIn)
+                    }, color = Color.White, trackColor = Color.White.copy(.2f)
+                )
             }
         }
     }

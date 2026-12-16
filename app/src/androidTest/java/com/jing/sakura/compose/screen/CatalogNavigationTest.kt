@@ -90,6 +90,30 @@ class CatalogNavigationTest {
         compose.onNodeWithText("Cover 10").assertIsFocused()
     }
 
+    @Test fun aSecondGridRowDoesNotCompressTheFirstRowIntoABlink() {
+        val simple = TvOptions.simpleMotion
+        var grid: PosterEntrance? = null
+        try {
+            TvOptions.simpleMotion = false
+            compose.mainClock.autoAdvance = false
+            compose.setContent { grid = rememberPosterEntrance(10, columns = 5) }
+            compose.mainClock.advanceTimeBy(320)
+            compose.runOnIdle {
+                val wave = checkNotNull(grid)
+                assertTrue(wave.progress(0) > wave.progress(1))
+                assertTrue(wave.progress(1) > wave.progress(2))
+                assertEquals(0f, wave.progress(4))
+                assertTrue(wave.progress(5) in 0.01f..0.9f)
+                assertEquals(0f, wave.progress(9))
+            }
+            compose.mainClock.advanceTimeBy(680)
+            compose.runOnIdle { assertNull(grid) }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            compose.runOnIdle { TvOptions.simpleMotion = simple }
+        }
+    }
+
     @Test fun revealWaitsForVisibilityAndNavigationCanFinishIt() {
         val visible = mutableStateOf(false)
         val simple = TvOptions.simpleMotion
@@ -109,7 +133,7 @@ class CatalogNavigationTest {
                 wave!!.finish()
                 assertEquals(1f, wave!!.progress(4))
             }
-            compose.mainClock.advanceTimeBy(600)
+            compose.mainClock.advanceTimeBy(32)
             compose.runOnIdle { assertNull(wave) }
         } finally {
             compose.mainClock.autoAdvance = true

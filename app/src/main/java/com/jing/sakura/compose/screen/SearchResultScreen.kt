@@ -95,7 +95,7 @@ import androidx.paging.compose.*
         val firstVisible by remember(state) {
             derivedStateOf { state.layoutInfo.visibleItemsInfo.isNotEmpty() }
         }
-        val entrance = rememberPosterEntrance(minOf(2 * CatalogColumns, data.itemCount), firstVisible)
+        val entrance = rememberPosterEntrance(minOf(2 * CatalogColumns, data.itemCount), firstVisible, CatalogColumns)
         val start = remember(state, entrance, firstVisible) { state.firstVisibleItemIndex }
         val top = if (header != null) DiscoverHeaderHeight else 0.dp
         val grid = if (header != null) Modifier.discoverHeaderFade(state, header) else Modifier

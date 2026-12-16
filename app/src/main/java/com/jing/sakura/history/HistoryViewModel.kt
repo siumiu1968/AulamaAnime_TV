@@ -39,6 +39,11 @@ import kotlinx.coroutines.launch
 import java.util.LinkedHashMap
 import java.util.concurrent.atomic.AtomicLong
 
+internal data class LibraryContent(
+    val library: TvLibraryPayload = TvLibraryPayload(),
+    val records: List<VideoHistoryEntity> = emptyList()
+)
+
 class HistoryViewModel(
     private val videoHistoryDao: VideoHistoryDao,
     private val repository: WebPageRepository,
@@ -48,8 +53,8 @@ class HistoryViewModel(
     ViewModel() {
 
     private val historyOwner = authRepository.session.value.historyKey
-    private val _library = MutableStateFlow(TvLibraryPayload())
-    val library: StateFlow<TvLibraryPayload> = _library
+    private val _content = MutableStateFlow(LibraryContent())
+    internal val content: StateFlow<LibraryContent> = _content
 
     private val _libraryLoading = MutableStateFlow(true)
     val libraryLoading: StateFlow<Boolean> = _libraryLoading
@@ -90,12 +95,9 @@ class HistoryViewModel(
         )
     )
 
-    private val _records = MutableStateFlow<List<VideoHistoryEntity>>(emptyList())
-    val records: StateFlow<List<VideoHistoryEntity>> = _records
-
-    fun refreshLibrary(favoritesOnly: Boolean) {
+    fun refreshLibrary(favoritesOnly: Boolean): Job {
         val job = synchronized(refreshLock) {
-            if (refreshJob != null) return
+            refreshJob?.let { return it }
             val generation = refreshGeneration.incrementAndGet()
             viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
                 try {
@@ -122,9 +124,8 @@ class HistoryViewModel(
                             videoHistoryDao.queryAllHistoryRecords(historyOwner)
                         }
                         val localHistory = localHistoryRequest.await()
-                        publishRefreshState(generation) { _records.value = localHistory }
                         val library = libraryRequest.await()
-                        library.copy(
+                        val updated = library.copy(
                             favorites = applyFavoriteNewEpisodeBadges(
                                 favorites = library.favorites,
                                 schedule = scheduleRequest.await(),
@@ -132,8 +133,10 @@ class HistoryViewModel(
                                 localHistory = localHistory
                             )
                         )
+                        // A single emission prevents a flash of old cloud data with new local progress.
+                        LibraryContent(updated, localHistory)
                     }
-                    publishRefreshState(generation) { _library.value = payload }
+                    publishRefreshState(generation) { _content.value = payload }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -149,6 +152,7 @@ class HistoryViewModel(
             }.also { refreshJob = it }
         }
         job.start()
+        return job
     }
 
 
@@ -190,7 +194,7 @@ class HistoryViewModel(
     }
 
     private fun selection(detail: AnimeDetailPageData, record: VideoHistoryEntity?) =
-        previewEpisode(detail, record?.let { library.value.historyItems.matchingRecord(it) }?.toPreviewHistory(), record)
+        previewEpisode(detail, record?.let { content.value.library.historyItems.matchingRecord(it) }?.toPreviewHistory(), record)
 
     fun preparePreview(anime: AnimeData, record: VideoHistoryEntity?) {
         cancelPreview()
@@ -362,8 +366,7 @@ class HistoryViewModel(
     }
 
     private fun loadGuestLibrary() {
-        _records.value = videoHistoryDao.queryAllHistoryRecords(historyOwner)
-        _library.value = guestLibraryPayload()
+        _content.value = LibraryContent(guestLibraryPayload(), videoHistoryDao.queryAllHistoryRecords(historyOwner))
     }
 
     private fun guestLibraryPayload(): TvLibraryPayload {

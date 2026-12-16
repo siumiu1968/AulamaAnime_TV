@@ -8,10 +8,15 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
+import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.detail.DetailRatingState
@@ -53,12 +58,63 @@ class DetailExpansionTest {
         compose.onNodeWithText("簡介").assertDoesNotExist()
         compose.onNodeWithText("評分").assertIsDisplayed()
     }
+    @Test fun fourthLineUsesOnlyTheSpaceLeftByTheTitleAndTags() {
+        val height = mutableStateOf(300.dp)
+        val title = "劇".repeat(68)
+        val body = "劇".repeat(200)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f), LocalTvLanguage provides TvLanguage.Traditional) {
+                Box(Modifier.height(height.value)) {
+                    DetailHeading(title, "2026 · TV", body, Color.Cyan,
+                        -1f, 400.dp, remember { mutableStateOf(1f) }, expansion = expansion)
+                }
+            }
+        }
+        fun summary(): TextLayoutResult {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(body).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            return layouts.single()
+        }
+        val four = summary()
+        assertEquals(4, four.lineCount)
+        val top = compose.onNodeWithText(title).fetchSemanticsNode().boundsInRoot.top
+        val thirdLine = compose.onNodeWithText(body).fetchSemanticsNode().boundsInRoot.top + four.getLineBottom(2)
+        compose.runOnIdle { height.value = (thirdLine - top).dp + 28.dp }
+        assertEquals(3, summary().lineCount)
+    }
+    private fun assertReadingCentered() {
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val title = compose.onNodeWithText("測試作品").fetchSemanticsNode().boundsInRoot
+        val back = compose.onNodeWithText("返回").fetchSemanticsNode().boundsInRoot
+        // The focused button grows slightly about its center.
+        assertEquals(root.center.y, (title.top + back.bottom) / 2f, back.height * .05f)
+        assertEquals(title.left, back.left, back.width * .03f)
+        assertTrue(title.top > root.top && back.bottom < root.bottom)
+    }
+    @Test fun fittingSynopsisCentersEvenWithReducedMotionAndClosesInPlace() {
+        val previous = TvOptions.simpleMotion
+        try {
+            TvOptions.simpleMotion = true
+            show(long.take(150))
+            val title = compose.onNodeWithText("測試作品")
+            val original = title.fetchSemanticsNode().boundsInRoot
+            compose.onNodeWithText("簡介").performClick()
+            assertReadingCentered()
+            compose.runOnIdle { assertEquals(0, expansion.scroll.maxValue) }
+            compose.onNodeWithText("返回").performTouchInput { click() }
+            compose.onNodeWithText("簡介").assertIsFocused()
+            assertEquals(original, title.fetchSemanticsNode().boundsInRoot)
+        } finally {
+            compose.runOnIdle { TvOptions.simpleMotion = previous }
+        }
+    }
     @Test fun readingAndReturningPreservesFocusAndRestartsAtTheTop() {
         show()
         val read = compose.onNodeWithText("簡介")
         read.performTouchInput { click() }
         val back = compose.onNodeWithText("返回")
         back.assertIsFocused().assertIsDisplayed()
+        assertReadingCentered()
         compose.onNodeWithText("播放").assertDoesNotExist()
         back.performKeyInput { pressKey(Key.DirectionDown) }
         compose.runOnIdle { assertTrue(expansion.scroll.value > 0) }

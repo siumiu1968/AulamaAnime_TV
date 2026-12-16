@@ -23,6 +23,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -51,11 +54,12 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
 
 @Composable fun VideoHistoryScreen(viewModel: HistoryViewModel, favoritesOnly: Boolean = false) {
     val context = LocalContext.current
-    val library by viewModel.library.collectAsState()
+    val content by viewModel.content.collectAsState()
+    val library = content.library
     val loading by viewModel.libraryLoading.collectAsState()
     val error by viewModel.libraryError.collectAsState()
     val details by viewModel.animeDetails.collectAsState()
-    val local by viewModel.records.collectAsState()
+    val local = content.records
     val guest by viewModel.guestMode.collectAsState()
     val top = interactive()
     val preview by viewModel.preview.collectAsState()
@@ -80,10 +84,14 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
         calendar.yesterday -> yesterday
         else -> watchDate(checkNotNull(filter))
     }
+    val watched = remember(history) { lastWatchedLookup(emptyList(), history.values.toList()) }
+    val months = remember(library.favorites, watched, favoritesOnly) {
+        if (favoritesOnly) favoriteMonthShelves(library.favorites, watched) else emptyList()
+    }
+    val canJump = months.size > 1
     val rows = remember(library, history, filter, favoritesOnly, dateName) {
-        val watched = lastWatchedLookup(emptyList(), history.values.toList())
         if (favoritesOnly) {
-            favoriteMonthShelves(library.favorites, watched).map { NamedValue(it.title, it.videos) }
+            months.map { NamedValue(it.title, it.videos) }
         } else {
             val lookup = (library.continueWatching + library.completedWatching).associateBy { it.sourceId + ":" + it.id }
             val finished = library.completedWatching.mapTo(mutableSetOf()) { it.sourceId + ":" + it.id }
@@ -97,7 +105,15 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
     }
     val enter = remember { FocusRequester() }
     val refresh = remember { FocusRequester() }
-    var selected by remember { mutableStateOf<AnimeData?>(null) }
+    var refreshFocused by remember { mutableStateOf(false) }
+    var refreshingFrom by remember { mutableStateOf<List<NamedValue<List<AnimeData>>>?>(null) }
+    var feedback by remember { mutableStateOf<RefreshFeedback?>(null) }
+    val refreshing = refreshingFrom != null
+    // Only restart the shelves if the user has stayed on the refresh control.
+    val previousRows = remember(rows) { refreshingFrom?.takeIf { refreshFocused } }
+    val shelfState = key(previousRows, filter) { rememberLazyListState() }
+    var jumpTo by remember { mutableStateOf<String?>(null) }
+    var selected by remember(previousRows) { mutableStateOf<AnimeData?>(null) }
     val actions = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     var submitting by remember { mutableStateOf(false) }
@@ -107,8 +123,31 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
             rows.firstNotNullOfOrNull { row -> row.value.firstOrNull { it.sourceId == item.sourceId && it.id == item.id } }
         } ?: rows.firstOrNull()?.value?.firstOrNull()
     }
-    fun refreshPage() = viewModel.refreshLibrary(favoritesOnly)
-    LaunchedEffect(top, favoritesOnly) { if (top) refreshPage() }
+    fun refreshPage() { viewModel.refreshLibrary(favoritesOnly) }
+    fun refreshManually() {
+        if (refreshingFrom != null) return
+        refresh.requestFocus()
+        refreshingFrom = rows
+        feedback = null
+        scope.launch {
+            val before = viewModel.content.value
+            val request = viewModel.refreshLibrary(favoritesOnly)
+            delay(550)
+            request.join()
+            val after = viewModel.content.value
+            feedback = when {
+                request.isCancelled || viewModel.libraryError.value != null || viewModel.libraryLoading.value -> RefreshFeedback.Failed
+                before == after -> RefreshFeedback.Current
+                else -> RefreshFeedback.Updated
+            }
+            refreshingFrom = null
+        }
+    }
+    LaunchedEffect(feedback) {
+        if (feedback != null) { delay(2100); feedback = null }
+    }
+    // A return to the foreground during the manual refresh must not start a second request.
+    LaunchedEffect(top, favoritesOnly) { if (top && !refreshing) refreshPage() }
     LaunchedEffect(a, top) {
         if (a == null || !top) return@LaunchedEffect
         delay(105)
@@ -116,11 +155,27 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
         try { kotlinx.coroutines.awaitCancellation() } finally { viewModel.cancelAnimeDetailLoad(a.sourceId+":"+a.id) }
     }
     val title = if (favoritesOnly) words("收藏") else words("紀錄", cn = "记录")
-    if (a == null && filter == null && (loading || error != null)) {
+    if (a == null && filter == null && !refreshing && (loading || error != null && feedback == null)) {
         if (loading) CatalogWaiting(title) else ProgressScreen(true, retry = ::refreshPage)
         return
     }
-    Box(Modifier.fillMaxSize().background(Ink)) {
+    LaunchedEffect(jumpTo, rows) {
+        val target = jumpTo ?: return@LaunchedEffect
+        val index = rows.indexOfFirst { it.name == target }
+        if (index >= 0) {
+            shelfState.scrollToItem(index)
+            withFrameNanos { }
+            enter.requestFocus()
+        }
+        jumpTo = null
+    }
+    LaunchedEffect(canJump) { if (favoritesOnly && !canJump) picking = false }
+    Box(Modifier.fillMaxSize().background(Ink).onPreviewKeyEvent {
+        if (canJump && !picking && it.key == Key.Menu) {
+            if (it.type == KeyEventType.KeyUp) picking = true
+            true
+        } else false
+    }) {
         if (a != null) {
             val id = a.sourceId+":"+a.id
             val info = details[id] ?: a
@@ -152,11 +207,11 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                 if (h != null && h.videoDuration > 0) {
                     Spacer(Modifier.height(6.dp))
                     LinearProgressIndicator(progress = { (h.lastPlayTime.toFloat()/h.videoDuration).coerceIn(0f,1f) },
-                        modifier = Modifier.width(275.dp), color = accent, trackColor = Tile)
+                        modifier = Modifier.width(275.dp), color = accent, trackColor = Tile, drawStopIndicator = {})
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    modifier = Modifier.focusProperties { down = enter; up = if (favoritesOnly) refresh else picker }.focusGroup()) {
+                    modifier = Modifier.focusProperties { down = enter; up = if (favoritesOnly && !canJump) refresh else picker }.focusGroup()) {
                     val label = when {
                         submitting -> words("載入中…")
                         completed && record != null && record.episodeIndex + 1 < record.episodeCount -> words("播放下一集")
@@ -189,10 +244,12 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                 viewModel.deleteHistoryByAnimeId(a.id, a.sourceId)
                 refresh.requestFocus()
             }
-            Shelves(rows, Modifier.padding(top = 540.dp - HomeShelfHeight).fillMaxSize().onFocusChanged { railFocused = it.hasFocus },
-                enter, actions, { selected = it }, previewActive = watching) {
-                val key = it.sourceId + ":" + it.id
-                DetailActivity.startActivity(context, details[key] ?: it, resumeEpisode = history[key]?.lastEpisodeName.orEmpty())
+            key(previousRows) {
+                Shelves(rows, Modifier.padding(top = 540.dp - HomeShelfHeight).fillMaxSize().onFocusChanged { railFocused = it.hasFocus },
+                    enter, actions, { selected = it }, previewActive = watching, previousRows = previousRows, state = shelfState) {
+                    val key = it.sourceId + ":" + it.id
+                    DetailActivity.startActivity(context, details[key] ?: it, resumeEpisode = history[key]?.lastEpisodeName.orEmpty())
+                }
             }
         } else {
             val empty = when {
@@ -210,7 +267,12 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
         SlidingRow(Modifier.fillMaxWidth().height(80.dp).padding(horizontal = Margin), large = true,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PageTitle(title)
-            if (!favoritesOnly) {
+            if (canJump) {
+                Spacer(Modifier.width(16.dp))
+                Action(words("跳至月份"), Modifier.focusRequester(picker), Icons.Rounded.CalendarMonth, compact = true) {
+                    picking = true
+                }
+            } else if (!favoritesOnly) {
                 Spacer(Modifier.width(16.dp))
                 Action(words("全部"), compact = true, selected = filter == null) { filter = null; selected = null }
                 Action(today, compact = true, selected = filter == calendar.today) { filter = calendar.today; selected = null }
@@ -220,19 +282,58 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                     selected = filter != null && filter != calendar.today && filter != calendar.yesterday) { picking = true }
             }
             Spacer(Modifier.weight(1f))
-            Action(words("重新整理","重新載入"), Modifier.focusRequester(refresh), Icons.Rounded.Refresh, compact = true,
-                onClick = ::refreshPage)
+            LibraryRefresh(Modifier.focusRequester(refresh).onFocusChanged { refreshFocused = it.isFocused },
+                refreshing, feedback, ::refreshManually)
         }
-        if (picking) HistoryCalendar(calendar, filter, byDate.keys, { picking = false }) { day ->
+        if (picking && canJump) FavoriteMonthPicker(months, shelfState.firstVisibleItemIndex, { picking = false }) {
+            picking = false
+            jumpTo = it.title
+        }
+        if (picking && !favoritesOnly) HistoryCalendar(calendar, filter, byDate.keys, { picking = false }) { day ->
             filter = day
             selected = null
             picking = false
         }
         BackHandler(!picking && !confirm && filter != null) { filter = null; selected = null }
-        TakeFocus(if (a != null) actions else if (favoritesOnly) refresh else picker,
-            token = favoritesOnly && a == null)
+        BackHandler(canJump && railFocused && !picking && shelfState.canScrollBackward) { picker.requestFocus() }
+        TakeFocus(if (a != null) actions else if (favoritesOnly) refresh else picker)
     }
 }
+
+internal enum class RefreshFeedback { Updated, Current, Failed }
+
+@Composable
+internal fun LibraryRefresh(
+    modifier: Modifier, refreshing: Boolean, feedback: RefreshFeedback?, onClick: () -> Unit
+) {
+    val label = words("重新整理", "重新載入", "刷新")
+    val message = when {
+        refreshing -> words("更新中…")
+        feedback == RefreshFeedback.Current -> words("已是最新", "已經係最新")
+        feedback == RefreshFeedback.Updated -> words("已更新")
+        feedback == RefreshFeedback.Failed -> words("更新失敗，請重試", "更新失敗，請再試")
+        else -> null
+    }
+    val fade = motion(140)
+    AnimatedContent(message, transitionSpec = {
+        fadeIn(tween(fade)) togetherWith fadeOut(tween(fade))
+    }, contentAlignment = Alignment.CenterEnd, label = "refresh result") { text ->
+        if (text != null) Caption(text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, size = 14)
+    }
+    val rotation = remember { Animatable(0f) }
+    val duration = motion(550)
+    LaunchedEffect(refreshing, duration) {
+        if (refreshing && duration > 0) {
+            rotation.animateTo(360f, infiniteRepeatable(tween(duration, easing = LinearEasing)))
+        } else rotation.snapTo(0f)
+    }
+    Box(modifier.size(40.dp).trackPill(LocalPillTrack.current) {}
+        .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Icon(Icons.Rounded.Refresh, label, Modifier.size(24.dp).graphicsLayer { rotationZ = rotation.value }, tint = Color.White)
+    }
+}
+
 internal fun nextLibraryRowIndex(currentIndex: Int, delta: Int, rowCount: Int): Int? {
     if (rowCount <= 0 || delta == 0) return null
     val target = currentIndex + delta

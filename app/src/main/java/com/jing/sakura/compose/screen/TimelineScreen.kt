@@ -71,10 +71,13 @@ import com.jing.sakura.timeline.TimelineViewModel
     }
     val armed = PreviewRequest(selected?.takeIf { rail }, viewModel::preparePreview, viewModel::cancelPreview)
     BackHandler(rail) { tabs[day].requestFocus() }
+    val headerHeight = 80.dp
+    val coverModifier = remember(headerHeight) { Modifier.softHeaderFade(headerHeight) }
     Box(Modifier.fillMaxSize().background(Ink)) {
         var copyWidth by remember(selected?.imageUrl) { mutableStateOf(362.dp) }
         val reveal = if (selected != null) CinematicArt(selected.imageUrl, Modifier.fillMaxSize(), preview, selected.id, armed,
-            hasHeader = true, nearby = remember(list, selected) { list.nearbyCovers(selected) }) {
+            hasHeader = true, nearby = remember(list, selected) { list.nearbyCovers(selected) },
+            coverModifier = coverModifier) {
             copyWidth = it
         } else null
         val playingPreview by remember(reveal) { derivedStateOf { (reveal?.value ?: 0f) > .02f } }
@@ -84,7 +87,7 @@ import com.jing.sakura.timeline.TimelineViewModel
                 airing = timelineDisplayStatus(selected.currentEpisode, selected.year).substringAfter(" · "))
         } else Caption(if (days.fromCache) words("當日沒有離線資料","呢日冇離線資料")
             else words("當日暫無更新","呢日暫時未有更新"),Modifier.align(Alignment.Center),size = 19)
-        SlidingRow(Modifier.padding(horizontal = Margin).height(80.dp), large = true,
+        SlidingRow(Modifier.padding(horizontal = Margin).height(headerHeight), large = true,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PageTitle(words("時間表"), modifier = Modifier.padding(end = 12.dp))
             days.timeline.forEachIndexed { i,pair ->

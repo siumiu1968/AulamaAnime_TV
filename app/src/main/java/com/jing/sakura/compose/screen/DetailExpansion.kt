@@ -29,6 +29,7 @@ import com.jing.sakura.extend.showShortToast
 import kotlinx.coroutines.launch
 
 internal enum class DetailPane { Synopsis, Stars }
+internal val DetailBackHeight = 40.dp
 
 @Stable
 internal class DetailExpansion {
@@ -37,7 +38,7 @@ internal class DetailExpansion {
     val synopsis = FocusRequester()
     val stars = FocusRequester()
     var truncated by mutableStateOf(false)
-    var readingHeight by mutableIntStateOf(0)
+    var backTop by mutableIntStateOf(0)
     var pane by mutableStateOf<DetailPane?>(null)
         private set
     var open by mutableStateOf(false)
@@ -120,10 +121,10 @@ internal fun DetailExpansionContent(
             val scope = rememberCoroutineScope()
             val step = with(LocalDensity.current) { 90.dp.toPx().toInt() }
             val scrollDuration = motion(165)
-            Action(words("返回"), Modifier.focusRequester(initial).graphicsLayer {
+            Action(words("返回"), Modifier.height(DetailBackHeight).focusRequester(initial).graphicsLayer {
                 val t = state.amount.value
                 translationX = (state.originX - Margin.toPx()) * (1f - t)
-                translationY = ((state.readingHeight + 34.dp.toPx()) - DetailHeaderHeight.toPx()).coerceAtLeast(0f) * t
+                translationY = (state.backTop - DetailHeaderHeight.roundToPx()) * t
                 alpha = (t * 5f).coerceAtMost(1f)
             }.onPreviewKeyEvent { e ->
                 when (e.key) {

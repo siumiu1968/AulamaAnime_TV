@@ -20,9 +20,69 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jing.sakura.compose.theme.TvDialog
+import com.jing.sakura.history.LibraryShelf
 import com.jing.sakura.history.WatchCalendar
 
 internal fun watchDate(key: Int) = "${key / 10000}年${key / 100 % 100}月${key % 100}日"
+
+@Composable
+internal fun FavoriteMonthPicker(
+    shelves: List<LibraryShelf>, index: Int, close: () -> Unit, choose: (LibraryShelf) -> Unit
+) {
+    val years = remember(shelves) {
+        shelves.filter { it.watchMonth != null }.groupBy { it.watchMonth!! / 100 }
+    }
+    val current = shelves.getOrNull(index)
+    val unwatched = shelves.lastOrNull()?.takeIf { it.watchMonth == null }
+    var year by remember(shelves) { mutableIntStateOf(current?.watchMonth?.div(100) ?: years.keys.first()) }
+    val start = remember { FocusRequester() }
+    val months = remember { FocusRequester() }
+    val activeYear = remember { FocusRequester() }
+    TvDialog(close) {
+        ClearVideoDim()
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(.28f)).focusProperties { canFocus = false }
+                .clickable(remember { MutableInteractionSource() }, null, onClick = close))
+            Column(Modifier.cardOpening().clip(RoundedCornerShape(27.dp)).background(Color(0xff171925)).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Heading(words("跳至月份"), 21)
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Column(Modifier.width(102.dp).heightIn(max = 232.dp).verticalScroll(rememberScrollState())
+                        .focusGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        years.keys.forEach { option ->
+                            val initial = if (option == current?.watchMonth?.div(100)) Modifier.focusRequester(start) else Modifier
+                            val selected = if (option == year) initial.focusRequester(activeYear) else initial
+                            Action("${option}年", selected.fillMaxWidth().focusProperties { right = months },
+                                selected = option == year, onFocus = { year = option }) {
+                                year = option
+                                months.requestFocus()
+                            }
+                        }
+                    }
+                    Column(Modifier.width(247.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.fillMaxWidth().focusRequester(months).focusGroup(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            years.getValue(year).asReversed().chunked(3).forEach { group ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    group.forEachIndexed { column, shelf ->
+                                        val cell = Modifier.width(77.dp).focusProperties { if (column == 0) left = activeYear }
+                                        Action("${shelf.watchMonth!! % 100}月", cell,
+                                            selected = shelf == current) { choose(shelf) }
+                                    }
+                                }
+                            }
+                        }
+                        if (unwatched != null) {
+                            val initial = if (unwatched == current) Modifier.focusRequester(start) else Modifier
+                            Action(unwatched.title, initial.fillMaxWidth(), selected = unwatched == current) { choose(unwatched) }
+                        }
+                    }
+                }
+            }
+            TakeFocus(start)
+        }
+    }
+}
 
 @Composable
 internal fun HistoryCalendar(dates: WatchCalendar, selected: Int?, marked: Set<Int>,

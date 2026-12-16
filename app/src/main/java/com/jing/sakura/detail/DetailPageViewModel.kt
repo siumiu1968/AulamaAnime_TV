@@ -359,11 +359,17 @@ class DetailPageViewModel constructor(
         )
     }
 
-    private fun loadRating() {
-        if (authRepository.session.value == null) return
-        _ratingState.value = DetailRatingState(available = true)
+    internal fun loadRating(cacheOnly: Boolean = false) {
+        val session = authRepository.session.value ?: return
+        if (session.historyKey != historyOwner || ratingLoad?.isActive == true || _ratingState.value.saving) return
+        if (!cacheOnly) _ratingState.value = DetailRatingState(available = true)
         ratingLoad = viewModelScope.launch {
-            val score = runCatching { authRepository.fetchMyRating(animeId) }
+            val score = runCatching {
+                if (cacheOnly) {
+                    val id = _detailPageData.value.getOrNull()?.animeId?.ifBlank { animeId } ?: return@launch
+                    withContext(Dispatchers.IO) { detailCache.rating(session.account.email, id) }
+                } else authRepository.fetchMyRating(animeId)
+            }
                 .onFailure { if (it is CancellationException) throw it }
                 .getOrNull()
                 ?: return@launch
