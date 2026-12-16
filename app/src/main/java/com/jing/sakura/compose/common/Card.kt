@@ -122,7 +122,8 @@ fun VideoCard(
     )
     val extractedArtworkAccent = rememberArtworkAccent(
         imageUrl,
-        enabled = focusSettled && artworkLoaded && focusAccent == null
+        enabled = focusSettled && artworkLoaded && focusAccent == null,
+        posterWidthPx = posterWidthPx
     )
     val artworkAccent = focusAccent ?: if (focused) {
         focusedAccent ?: extractedArtworkAccent

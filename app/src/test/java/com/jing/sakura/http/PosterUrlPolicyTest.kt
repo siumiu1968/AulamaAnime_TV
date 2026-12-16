@@ -2,6 +2,8 @@ package com.jing.sakura.http
 
 import com.jing.sakura.compose.common.guestPosterUrl
 import com.jing.sakura.compose.common.posterDownloadUrl
+import com.jing.sakura.compose.common.posterCacheKey
+import org.junit.Assert.assertTrue
 import java.net.URLEncoder
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -9,6 +11,21 @@ import org.junit.Test
 class PosterUrlPolicyTest {
     private val coverPath = "/pic/cover/l/55/e2/568244_e64dA.jpg"
     private val canonical = "https://lain.bgm.tv$coverPath"
+
+    @Test fun publicKeysRemainCompatibleButOpaqueUrlsStayOutOfTheIndex() {
+        val proxy = posterDownloadUrl(canonical)
+        assertEquals(canonical, posterCacheKey(canonical))
+        assertEquals(proxy, posterCacheKey(proxy))
+        for (privateUrl in listOf(
+            "$canonical?session=opaque", "$canonical#opaque", "https://opaque@lain.bgm.tv$coverPath",
+            "https://lain.bgm.tv/opaque/..$coverPath", "https://example.com/opaque",
+            "$proxy&token=opaque", posterDownloadUrl("$canonical?token=opaque")
+        )) {
+            val key = posterCacheKey(privateUrl)
+            assertTrue(key.matches(Regex("poster-[0-9a-f]{64}")))
+            assertEquals(key, posterCacheKey(privateUrl))
+        }
+    }
 
     @Test fun guestCoverUsesExactCanonicalPathWithoutAProtectedProxy() {
         for (host in listOf("img1.cycapp.org", "img2.cycimg.me", "lain.bgm.tv")) {

@@ -117,6 +117,60 @@ class PlaybackSkipUiStateMachineTest {
     }
 
     @Test
+    fun confirmedSkipCannotReappearOnLateProgressOrItsOwnSeek() {
+        for (action in listOf(intro, skipOutro)) {
+            val state = PlaybackSkipUiStateMachine()
+            state.update(action)
+            state.onActionTaken()
+            assertEquals(PlaybackSkipPromptState.INACTIVE, state.promptState())
+            assertFalse(state.update(action).isVisible)
+            state.onSeek(action.targetMs)
+            state.update(null)
+            val repeated = state.update(action.copy(targetMs = action.targetMs + 200))
+            assertEquals(null, repeated.active)
+            assertFalse(repeated.isVisible)
+            assertFalse(repeated.shouldRequestInitialFocus)
+            assertFalse(repeated.shouldScheduleAutoHide)
+            assertFalse(state.revealTransientAction())
+
+            state.onSeek(action.targetMs - 1_000)
+            val replay = state.update(action)
+            assertTrue(replay.isVisible)
+            assertFalse(replay.shouldRequestInitialFocus)
+        }
+    }
+
+    @Test
+    fun skippingIntroDoesNotSilenceTheFollowingCredits() {
+        val state = PlaybackSkipUiStateMachine()
+        state.update(intro)
+        state.onActionTaken()
+        state.onSeek(intro.targetMs)
+        state.update(null)
+        val credits = state.update(outro)
+        assertTrue(credits.shouldStartCountdown)
+        assertTrue(credits.shouldRequestInitialFocus)
+    }
+
+    @Test
+    fun bothCreditsChoicesStayClosedAcrossLateMetadataUntilAnotherEpisode() {
+        for (continuePlaying in listOf(true, false)) {
+            val state = PlaybackSkipUiStateMachine()
+            state.update(outro)
+            if (continuePlaying) state.onContinuePlayback() else state.onActionTaken()
+            state.update(null)
+            for (action in listOf(outro, skipOutro, outro)) {
+                val late = state.update(action)
+                assertFalse(late.isVisible)
+                assertFalse(late.shouldStartCountdown)
+                assertFalse(late.shouldRequestInitialFocus)
+            }
+            state.reset()
+            assertTrue(state.update(outro).shouldStartCountdown)
+        }
+    }
+
+    @Test
     fun introTransitionsFromVisibleToHiddenToRevealedBeforeControlsShow() {
         val state = PlaybackSkipUiStateMachine()
         state.update(intro)

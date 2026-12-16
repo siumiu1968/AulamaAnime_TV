@@ -507,7 +507,7 @@ class VideoPlayerViewModel(
         EpisodePlaybackSequencePolicy.nextIndex(_playIndex.value, _playList.size) != null
 
     /** Persists a durable completed snapshot before the player leaves the current episode. */
-    fun completeCurrentEpisode(onCompleted: () -> Unit) {
+    fun completeCurrentEpisode(onCompleted: () -> Unit = {}) {
         forcedCompletedEpisodeId = playingEpisode?.episodeId
         val snapshot = buildHistorySnapshot(forceCompleted = true)
         if (snapshot == null) {
@@ -520,8 +520,10 @@ class VideoPlayerViewModel(
                     withContext(Dispatchers.IO) {
                         if (snapshot.accountKey.isNotBlank()) {
                             historySyncQueue.enqueue(snapshot.accountKey, snapshot.payload)
+                            // The existing worker can sync the durable queue without holding up playback.
+                            PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context)
                         }
-                        persistHistorySnapshot(snapshot, forceRemoteSync = true)
+                        videoHistoryDao.saveHistory(snapshot.entity)
                     }
                 }
             }.onFailure { error ->

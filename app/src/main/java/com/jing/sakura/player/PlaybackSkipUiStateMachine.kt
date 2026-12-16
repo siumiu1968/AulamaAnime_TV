@@ -95,14 +95,15 @@ internal class PlaybackSkipPromptKeyController {
 internal class PlaybackSkipUiStateMachine {
     private var current: ActivePlaybackSkip? = null
     private var countdownCancelled = false
-    private var continuePlaybackChosen = false
+    private var dismissedType: ActivePlaybackSkip.Type? = null
+    private var skipTargetMs: Long? = null
     private var nextEntryComesFromSeek = false
     private var currentEnteredThroughSeek = false
     private var transientActionHidden = false
     private var transientActionRevealed = false
 
     fun update(next: ActivePlaybackSkip?): PlaybackSkipUiDecision {
-        if (next == null) {
+        if (next == null || next.type == dismissedType) {
             resetSegment()
             nextEntryComesFromSeek = false
             return PlaybackSkipUiDecision(null, false, false, false, false)
@@ -114,11 +115,10 @@ internal class PlaybackSkipUiStateMachine {
             currentEnteredThroughSeek = nextEntryComesFromSeek
             nextEntryComesFromSeek = false
             countdownCancelled = currentEnteredThroughSeek
-            continuePlaybackChosen = false
             transientActionHidden = false
             transientActionRevealed = false
         }
-        val visible = !continuePlaybackChosen && (next.advancesEpisode || !transientActionHidden)
+        val visible = next.advancesEpisode || !transientActionHidden
         return PlaybackSkipUiDecision(
             active = next,
             isVisible = visible,
@@ -144,7 +144,7 @@ internal class PlaybackSkipUiStateMachine {
     }
 
     fun promptState(): PlaybackSkipPromptState = when {
-        current == null || current?.advancesEpisode == true || continuePlaybackChosen -> {
+        current == null || current?.advancesEpisode == true -> {
             PlaybackSkipPromptState.INACTIVE
         }
         transientActionHidden -> PlaybackSkipPromptState.HIDDEN
@@ -163,17 +163,29 @@ internal class PlaybackSkipUiStateMachine {
     }
 
     fun onContinuePlayback() {
-        if (current?.advancesEpisode != true) return
-        countdownCancelled = true
-        continuePlaybackChosen = true
+        if (current?.advancesEpisode == true) onActionTaken()
     }
 
-    fun onSeek() {
+    // Progress and segment metadata can still refer to the old position after a click.
+    // Keep this choice through those callbacks and through the skip's own seek.
+    fun onActionTaken() {
+        val action = current ?: return
+        dismissedType = action.type
+        skipTargetMs = action.targetMs.takeUnless { action.advancesEpisode }
+        resetSegment()
+        nextEntryComesFromSeek = false
+    }
+
+    fun onSeek(positionMs: Long? = null) {
+        if (positionMs == null || positionMs != skipTargetMs) dismissedType = null
+        skipTargetMs = null
         resetSegment()
         nextEntryComesFromSeek = true
     }
 
     fun reset() {
+        dismissedType = null
+        skipTargetMs = null
         resetSegment()
         nextEntryComesFromSeek = false
     }
@@ -181,7 +193,6 @@ internal class PlaybackSkipUiStateMachine {
     private fun resetSegment() {
         current = null
         countdownCancelled = false
-        continuePlaybackChosen = false
         currentEnteredThroughSeek = false
         transientActionHidden = false
         transientActionRevealed = false

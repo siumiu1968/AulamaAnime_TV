@@ -40,6 +40,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.jing.sakura.R
 import com.jing.sakura.SakuraApplication
+import com.jing.sakura.TvOptions
 import com.jing.sakura.home.HeroPreviewSpec
 import com.jing.sakura.home.PreviewTimer
 import com.jing.sakura.home.shouldRetryPreviewLoad
@@ -142,7 +143,7 @@ fun HeroPreviewPlayer(
         )
         if (showPoster && spec.posterUrl.isNotBlank()) {
             AsyncImage(
-                model = spec.posterUrl,
+                model = rememberPosterImageRequest(spec.posterUrl, if (TvOptions.constrained) 720 else 1100, 1580),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

@@ -135,12 +135,11 @@ internal fun SetupScene(
 internal fun SceneFilm(
     frames: SetupFilm, @RawRes still: Int?, time: () -> Float,
     height: Float = 1f, top: Float = 0f, moving: Boolean = true,
-    idle: SetupFilm? = null, onReady: () -> Unit = {},
+    idle: SetupFilm? = null,
     take: Int = 0, onFrame: ((SetupFilm, Int) -> Unit)? = null,
     opacity: () -> Float = { 1f }, centre: () -> Float
 ) {
     val resources = LocalContext.current.resources
-    val ready by rememberUpdatedState(onReady)
     val clock by rememberUpdatedState(time)
     // Keep the displayed pose until the first frame of the next take is decoded.
     val image = remember { mutableStateOf<ImageBitmap?>(null) }
@@ -174,9 +173,6 @@ internal fun SceneFilm(
                         }
                     }
                 }
-                // Unlock the remote as soon as the entrance is over. Only the short
-                // resting gesture loops, and only while the setup screen is awake.
-                ready()
                 if (idle != null) withContext(Dispatchers.IO) {
                     while (isActive) {
                         ZipInputStream(idle.open(resources.assets).buffered()).use { film ->
@@ -203,13 +199,12 @@ internal fun SceneFilm(
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                // A failed decoder must not lock the first-run remote.
+                // Use the resting pose if a frame could not be decoded.
             }
         }
         if (still != null) image.value = withContext(Dispatchers.IO) {
             BitmapFactory.decodeResource(resources, still, options)?.asImageBitmap()
         }
-        ready()
     }
     Canvas(Modifier.fillMaxSize()) {
         val current = image.value ?: return@Canvas

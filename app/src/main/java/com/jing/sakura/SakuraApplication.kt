@@ -138,6 +138,7 @@ class SakuraApplication : Application(), ImageLoaderFactory {
                 }
             }
         }
+        startupScope.launch { posterCache.record() }
         TvSession.install(this)
         observeRegion(applicationKoin.get())
         TvSession.onChange = { active ->
@@ -385,6 +386,16 @@ class SakuraApplication : Application(), ImageLoaderFactory {
         super.onTerminate()
     }
 
+    private val posterDisk by lazy {
+        DiskCache.Builder()
+            .directory(cacheDir.resolve("anime_posters"))
+            .maxSizeBytes(posterCacheLimit(cacheDir.usableSpace, TvOptions.constrained))
+            .build()
+    }
+    private val posterCache by lazy {
+        PosterCache(posterDisk, getSharedPreferences("tv_poster_usage", MODE_PRIVATE), startupScope)
+    }
+
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .okHttpClient(OkHttpClient.Builder()
             .connectTimeout(5L, TimeUnit.SECONDS)
@@ -403,12 +414,8 @@ class SakuraApplication : Application(), ImageLoaderFactory {
                 .maxSizePercent(if (TvOptions.constrained) 0.16 else 0.25)
                 .build()
         }
-        .diskCache {
-            DiskCache.Builder()
-                .directory(cacheDir.resolve("anime_posters"))
-                .maxSizeBytes(posterCacheLimit(cacheDir.usableSpace, TvOptions.constrained))
-                .build()
-        }
+        .diskCache { posterDisk }
+        .components { add(posterCache) }
         .build()
 
     enum class KoinOkHttpClient {

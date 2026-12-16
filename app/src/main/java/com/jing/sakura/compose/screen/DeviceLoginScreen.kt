@@ -57,8 +57,8 @@ internal fun welcomeCopy(language: TvLanguage) = when (language) {
 }
 
 @Composable
-fun DeviceLoginScreen(state: AuthUiState, onLogin: () -> Unit, onGuest: () -> Unit, onCancel: () -> Unit,
-                      onRetry: () -> Unit, welcomeAnime: List<AnimeData>) {
+internal fun DeviceLoginScreen(state: AuthUiState, onLogin: () -> Unit, onGuest: () -> Unit, onCancel: () -> Unit,
+                      onRetry: () -> Unit, welcomeSlide: WelcomeSlide?) {
     if (state is AuthUiState.Checking) { ProgressScreen(); return }
     val welcome = state is AuthUiState.Welcome || state is AuthUiState.Guest
     val cancel = { TvAudio.effect(); onCancel() }
@@ -85,7 +85,7 @@ fun DeviceLoginScreen(state: AuthUiState, onLogin: () -> Unit, onGuest: () -> Un
     // Replace one page root at a time. Countdown ticks keep the same code, focus and layout.
     key(state::class) {
         Box(Modifier.fillMaxSize().background(Ink)) {
-            if (welcome) WelcomeShowcase(welcomeAnime) else WelcomeAurora(showStars = true)
+            if (welcome) WelcomeShowcase(welcomeSlide) else WelcomeAurora(showStars = true)
             Column(Modifier.padding(start = 60.dp, top = 29.dp)) { Logo(115) }
             Column(Modifier.align(Alignment.CenterStart).padding(start = 60.dp, top = 22.dp).width(462.dp)) {
                 Heading(if (welcome) copy.slogan else copy.loginButton, 35,

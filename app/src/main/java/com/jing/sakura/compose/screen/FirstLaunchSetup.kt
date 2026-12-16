@@ -40,7 +40,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Color
@@ -49,14 +48,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,6 +66,7 @@ import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvLanguagePreferences
+import com.jing.sakura.compose.theme.animeDisplayFontFamily
 import com.jing.sakura.home.SupportAudience
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
@@ -160,15 +159,16 @@ internal fun FirstLaunchPages(
     onChoose: (TvLanguage) -> Unit
 ) {
     val intro = animate && !skipIntro
-    val clock = sceneClock(choosing && intro && interactive(), CHOICES_START + WALK_MS,
+    val clock = sceneClock(choosing && intro && interactive(), CHOICES_START + SetupFilm.Peek.durationMs,
         smoothUntilMs = DOCK_START + DOCK_DURATION)
     val time = remember(choosing, intro) {
         { if (!choosing || !intro) INTRO_MS.toFloat() else clock().coerceAtMost(INTRO_MS.toFloat()) }
     }
-    val walk = remember(intro) {
-        { if (intro) (clock() - CHOICES_START).coerceAtLeast(0f) else WALK_MS.toFloat() }
+    val peek = remember(intro) {
+        { if (intro) (clock() - CHOICES_START).coerceAtLeast(0f) else SetupFilm.Peek.durationMs.toFloat() }
     }
-    var ready by remember(intro) { mutableStateOf(!intro) }
+    // Only guard the invisible controls during the wordmark. The character never owns focus.
+    val ready by remember(time) { derivedStateOf { time() >= CHOICES_START } }
     var pull by remember { mutableStateOf(false) }
     var blockedKey by remember { mutableStateOf<Key?>(null) }
     Box(Modifier.fillMaxSize().background(Ink).onPreviewKeyEvent { event ->
@@ -187,9 +187,10 @@ internal fun FirstLaunchPages(
     }) {
         FitWelcomeType(1.3f) {
             SetupScene(choosing, time, audience, onDismiss, animatePull = animate && pull) {
-                FirstLanguageScreen(time, walk, choosing, animate, ready, audience == SupportAudience.Upgrade, { ready = true }) {
+                FirstLanguageScreen(time, peek, choosing, animate, ready, audience == SupportAudience.Upgrade) {
                     if (ready && choosing) {
-                        pull = true
+                        // Pull starts in the leaning pose. Continue directly if confirmed mid-peek.
+                        pull = peek() >= SetupFilm.Peek.durationMs
                         onChoose(it)
                     }
                 }
@@ -199,13 +200,11 @@ internal fun FirstLaunchPages(
 }
 
 @Composable
-private fun FirstLanguageScreen(time: () -> Float, walk: () -> Float, choosing: Boolean, animate: Boolean,
-                                ready: Boolean, upgrade: Boolean, onReady: () -> Unit, onChoose: (TvLanguage) -> Unit) {
-    val brightness by animateFloatAsState(if (ready) 1f else .48f, tween(motion(230)), label = "ready")
+private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: Boolean, animate: Boolean,
+                                ready: Boolean, upgrade: Boolean, onChoose: (TvLanguage) -> Unit) {
     val selected = LocalTvLanguage.current
     var preview by remember(selected, choosing) { mutableStateOf(selected) }
-    var greeting by remember { mutableStateOf(Rect.Zero) }
-    var title by remember { mutableStateOf(Rect.Zero) }
+    val previewFont = remember(preview) { animeDisplayFontFamily(preview) }
     Box(Modifier.fillMaxSize()) {
         IntroArtwork(time)
         Row(Modifier.fillMaxSize().padding(start = 78.dp, end = 218.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -217,11 +216,10 @@ private fun FirstLanguageScreen(time: () -> Float, walk: () -> Float, choosing: 
                 }
                 Column(Modifier.clearAndSetSemantics { contentDescription = "$welcome Aulama Anime TV" }) {
                     TypedLine(welcome, 32, WELCOME_START, time,
-                        modifier = Modifier.onGloballyPositioned { greeting = it.boundsInRoot() },
+                        fontFamily = previewFont,
                         from = Color(0xffdefaff), to = Color(0xffa4eaff))
                     FitWelcomeType(1.12f) {
-                        Row(Modifier.onGloballyPositioned { title = it.boundsInRoot() },
-                            verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             TypedLine("Aulama Anime", 44, WELCOME_START + 310, time, step = 34,
                                 from = Color(0xff63eaff), to = Color(0xffe6abff))
                             Spacer(Modifier.width(10.dp))
@@ -242,25 +240,29 @@ private fun FirstLanguageScreen(time: () -> Float, walk: () -> Float, choosing: 
                     TvLanguage.Traditional -> "請選擇語言"
                     TvLanguage.Simplified -> "请选择语言"
                 }
-                TypedLine(prompt, 23, WELCOME_START + 835, time,
+                TypedLine(prompt, 23, WELCOME_START + 835, time, fontFamily = previewFont,
                     from = Color(0xffc3c5eb), to = Color(0xffc3c5eb))
             }
             val panel = Modifier.width(210.dp).graphicsLayer {
                 val shown = FastOutSlowInEasing.transform(progress(time(), CHOICES_START, 430))
                 // The focused pill grows past the panel while the highlights fade in.
                 if (upgrade) compositingStrategy = CompositingStrategy.ModulateAlpha
-                alpha = shown * if (upgrade) 1f else brightness
+                alpha = shown
                 translationX = (1f - shown) * 24.dp.toPx()
             }
-            if (upgrade) UpgradeHighlights(panel, choosing, brightness, time) { onChoose(selected) }
+            if (upgrade) UpgradeHighlights(panel, choosing, time) { onChoose(selected) }
             else LanguageChoices(selected, preview, choosing, panel, onPreview = { preview = it }, onChoose = onChoose)
         }
-        if (choosing) WelcomeTraveller(greeting, title, animate, walk, onReady) { progress(time(), CHOICES_START, 430) }
+        if (choosing && ready) {
+            if (animate) SetupVoice("wave", 550, peek)
+            SceneFilm(SetupFilm.Peek, R.raw.tv_peek_rest, peek,
+                moving = animate, idle = SetupFilm.PeekIdle, centre = { 825f })
+        }
     }
 }
 
 @Composable
-private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, brightness: Float, time: () -> Float, next: () -> Unit) {
+private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () -> Float, next: () -> Unit) {
     val focus = remember { FocusRequester() }
     val items = listOf(
         Triple(Icons.Rounded.AutoAwesome, Color(0xff6cecff), words("全新介面設計", "全新介面設計", "全新界面设计")),
@@ -280,7 +282,7 @@ private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, brightness:
         }
         Spacer(Modifier.height(2.dp))
         Action(words("下一步"), Modifier.width(166.dp).focusRequester(focus).focusProperties { canFocus = choosing },
-            Icons.AutoMirrored.Rounded.ArrowForward, opacity = brightness, onClick = next)
+            Icons.AutoMirrored.Rounded.ArrowForward, onClick = next)
     }
     if (choosing) TakeFocus(focus)
 }
@@ -344,8 +346,8 @@ internal fun WordmarkTrace.drawOpening(
 
 @Composable
 private fun TypedLine(value: String, size: Int, start: Int, time: () -> Float, step: Int = 81,
-                      modifier: Modifier = Modifier, from: Color, to: Color) {
-    Row(modifier.clearAndSetSemantics { contentDescription = value }) {
+                      fontFamily: FontFamily? = null, from: Color, to: Color) {
+    Row(Modifier.clearAndSetSemantics { contentDescription = value }) {
         value.forEachIndexed { index, glyph ->
             Text(glyph.toString(), Modifier.graphicsLayer {
                 val p = FastOutSlowInEasing.transform(progress(time(), start + index * step, 225))
@@ -354,7 +356,7 @@ private fun TypedLine(value: String, size: Int, start: Int, time: () -> Float, s
                 scaleX = .94f + .06f * p
                 scaleY = scaleX
             }, color = lerp(from, to, index.toFloat() / value.lastIndex.coerceAtLeast(1)),
-                fontSize = size.sp, lineHeight = (size * 1.28f).sp,
+                fontFamily = fontFamily, fontSize = size.sp, lineHeight = (size * 1.28f).sp,
                 fontWeight = FontWeight.Black)
         }
     }
@@ -394,7 +396,8 @@ private fun LanguageChoices(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(name, color = tint, fontSize = 21.sp, fontWeight = FontWeight.Black)
+                    Text(name, color = tint, fontSize = 21.sp, fontWeight = FontWeight.Black,
+                        fontFamily = remember(language) { animeDisplayFontFamily(language) })
                 }
             }
         }

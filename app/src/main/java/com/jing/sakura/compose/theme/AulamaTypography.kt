@@ -18,7 +18,7 @@ private fun TextStyle.withAnimeDisplayStyle(fontFamily: FontFamily): TextStyle =
     letterSpacing = 0.sp
 )
 
-private fun animeDisplayFontFamily(language: TvLanguage): FontFamily = FontFamily(
+internal fun animeDisplayFontFamily(language: TvLanguage): FontFamily = FontFamily(
     Font(
         resId = when (language) {
             TvLanguage.Cantonese, TvLanguage.Traditional -> R.font.resource_han_rounded_hk_heavy
