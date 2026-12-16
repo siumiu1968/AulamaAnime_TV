@@ -80,6 +80,32 @@ class FirstLanguageScreenTest {
         assertEquals(true, done.get())
     }
 
+    @Test fun filmHandoffStartsAtTheFinishedLogoAndPausesBeforeDocking() {
+        var active by mutableStateOf(true)
+        var prepared = 0
+        var finished = 0
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            ComposedOpening(active, ready = true, onPrepare = { prepared++ }, animate = true,
+                initialMillis = WordmarkTrace.DURATION) { finished++ }
+        }
+        compose.mainClock.advanceTimeBy(80)
+        compose.runOnIdle {
+            assertEquals(1, prepared)
+            active = false
+        }
+        compose.mainClock.advanceTimeBy(4_000)
+        compose.runOnIdle {
+            assertEquals(0, finished)
+            active = true
+        }
+        compose.mainClock.advanceTimeBy(1_100)
+        compose.runOnIdle {
+            assertEquals(1, prepared)
+            assertEquals(1, finished)
+        }
+    }
+
     @Test fun returnOpeningKeepsTheTraceClearAndWaitsForTheDestinationBeforeDocking() {
         var active by mutableStateOf(true)
         var ready by mutableStateOf(false)
@@ -181,6 +207,23 @@ class FirstLanguageScreenTest {
         compose.mainClock.advanceTimeBy(200)
         compose.onNodeWithText("简体中文").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle { assertEquals(listOf(TvLanguage.Simplified), selected) }
+    }
+
+    @Test fun languageChoicesFollowTheMovieWithoutReplayingTheTrace() {
+        val selected = mutableListOf<TvLanguage>()
+        compose.mainClock.autoAdvance = false
+        showActiveSetup {
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                FirstLaunchPages(true, SupportAudience.NewInstall, onDismiss = {}, animate = true,
+                    initialMillis = WordmarkTrace.DURATION) { selected.add(it) }
+            }
+        }
+        compose.mainClock.advanceTimeBy(900)
+        compose.onNodeWithText("繁體中文").performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals(emptyList<TvLanguage>(), selected) }
+        compose.mainClock.advanceTimeBy(1_300)
+        compose.onNodeWithText("繁體中文").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals(listOf(TvLanguage.Traditional), selected) }
     }
 
     @Test fun upgradeCanContinueDuringThePeek() {

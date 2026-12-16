@@ -175,7 +175,7 @@ fun VideoCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(PosterShape)
+                .posterCorners()
                 .background(Color(0xFF151B27))
         ) {
             AsyncImage(

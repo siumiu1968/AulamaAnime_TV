@@ -46,9 +46,9 @@ internal fun openingFrameTime(previous: Float, target: Float, interval: Float): 
 
 // The mascot film and its UI use unadjusted timestamps. Pause both on sleep.
 @Composable
-internal fun sceneClock(running: Boolean, end: Int, smoothUntilMs: Int = 0): () -> Float {
-    val elapsed = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(running, end, smoothUntilMs) {
+internal fun sceneClock(running: Boolean, end: Int, smoothUntilMs: Int = 0, initialMillis: Int = 0): () -> Float {
+    val elapsed = remember(initialMillis) { mutableFloatStateOf(initialMillis.toFloat()) }
+    LaunchedEffect(running, end, smoothUntilMs, initialMillis) {
         if (running && elapsed.floatValue < end) {
             val offset = elapsed.floatValue
             val start = withFrameNanos { it }
@@ -66,7 +66,7 @@ internal fun sceneClock(running: Boolean, end: Int, smoothUntilMs: Int = 0): () 
             }
         }
     }
-    return remember { { elapsed.floatValue } }
+    return remember(elapsed) { { elapsed.floatValue } }
 }
 
 @Composable

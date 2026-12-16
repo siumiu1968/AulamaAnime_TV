@@ -130,14 +130,18 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
             val armed = key(h?.episodeId, h?.updateTime) {
                 PreviewRequest(previewItem, { viewModel.preparePreview(it, h) }, viewModel::cancelPreview)
             }
-            val reveal = CinematicArt(info.imageUrl, Modifier.fillMaxSize(), preview, info.id, armed, hasHeader = true) { copyWidth = it }
+            val nearby = remember(rows, a) {
+                rows.firstOrNull { row -> row.value.any { it === a } }?.value?.nearbyCovers(a).orEmpty()
+            }
+            val reveal = CinematicArt(info.imageUrl, Modifier.fillMaxSize(), preview, info.id, armed,
+                hasHeader = true, nearby = nearby) { copyWidth = it }
             val watching by remember(reveal) { derivedStateOf { reveal.value > .02f } }
             val accent = artworkColor(info.imageUrl)
             val detail = { DetailActivity.startActivity(context, info, resumeEpisode = h?.lastEpisodeName.orEmpty()) }
             val record = h?.let { library.historyItems.matchingRecord(it) }
             val completed = record?.completed == true ||
                 (h != null && PlaybackCompletionPolicy.isComplete(h.lastPlayTime, h.videoDuration))
-            Column(Modifier.padding(start = Margin, top = 74.dp).width(516.dp).height(215.dp),
+            Column(Modifier.padding(start = Margin, top = 74.dp).width(516.dp).height(188.dp),
                 verticalArrangement = Arrangement.Center) {
                 Caption(if (h != null) words("上次觀看","上次睇到") + "    " + h.lastEpisodeName else words("我的收藏","我嘅收藏"))
                 Spacer(Modifier.height(5.dp))
@@ -146,11 +150,11 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                 Caption(summary.replace('\n', ' '), Modifier.width(copyWidth).height(45.dp)
                     .graphicsLayer { alpha = 1f - reveal.value }, lines = 2)
                 if (h != null && h.videoDuration > 0) {
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(6.dp))
                     LinearProgressIndicator(progress = { (h.lastPlayTime.toFloat()/h.videoDuration).coerceIn(0f,1f) },
                         modifier = Modifier.width(275.dp), color = accent, trackColor = Tile)
                 }
-                Spacer(Modifier.height(17.dp))
+                Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp),
                     modifier = Modifier.focusProperties { down = enter; up = if (favoritesOnly) refresh else picker }.focusGroup()) {
                     val label = when {
@@ -185,7 +189,7 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                 viewModel.deleteHistoryByAnimeId(a.id, a.sourceId)
                 refresh.requestFocus()
             }
-            Shelves(rows, Modifier.padding(top = 303.dp).fillMaxSize().onFocusChanged { railFocused = it.hasFocus },
+            Shelves(rows, Modifier.padding(top = 540.dp - HomeShelfHeight).fillMaxSize().onFocusChanged { railFocused = it.hasFocus },
                 enter, actions, { selected = it }, previewActive = watching) {
                 val key = it.sourceId + ":" + it.id
                 DetailActivity.startActivity(context, details[key] ?: it, resumeEpisode = history[key]?.lastEpisodeName.orEmpty())

@@ -117,7 +117,7 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
     previewActive: Boolean = false, home: Boolean = false, showFirst: Boolean = false, open: (AnimeData) -> Unit
 ) {
     val density = LocalDensity.current
-    val height = if (home) HomeShelfHeight else 237.dp
+    val height = HomeShelfHeight
     val stride = with(density) { height.roundToPx() }
     val reduced = motion() == 0
     val anchor = remember(density, reduced) {
@@ -150,7 +150,7 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
                         Heading(row.name, 18, Modifier.padding(start = Margin).height(26.dp)
                             .graphicsLayer { alpha = if (previewActive) .38f else 1f })
                     }
-                    PosterRail(row.value, if (home) 149.dp else 127.dp, if (home) 212.dp else 180.dp,
+                    PosterRail(row.value, RailPosterWidth, RailPosterHeight,
                         Modifier.focusProperties { if (index == 0) this.up = up },
                         unfocused = if (home) .21f else .8f, preview = previewActive, entrance = entrance,
                         focus = focus, open = open)
@@ -229,6 +229,14 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     val feature = featured.getOrNull(position)
     val expanded = selected == null
     val target = (selected ?: feature)?.let { HomeHero(it, expanded) }
+    val nearby = remember(rows, featured, target) {
+        when {
+            target == null -> emptyList()
+            target.featured -> featured.nearbyCovers(target.item, loop = true)
+            else -> rows.firstOrNull { row -> row.value.any { it === target.item } }
+                ?.value?.nearbyCovers(target.item) ?: listOf(target.item.imageUrl)
+        }
+    }
     val displayed = hero ?: target
     val item = displayed?.item
     val ready = item != null || state is Resource.Error
@@ -272,7 +280,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             mutableStateOf(artworkCopyWidth(960.dp, 532.dp))
         }
         val reveal = if (item != null) CinematicArt(item.imageUrl, Modifier.fillMaxSize(),
-            preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true) { copyWidth = it } else null
+            preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true, nearby = nearby) { copyWidth = it } else null
         if (item != null && reveal != null) {
             val active by remember(reveal) { derivedStateOf { reveal.value > .02f } }
             val expansion by animateFloatAsState(if (expanded) 1f else 0f,
@@ -331,7 +339,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                             }
                             Spacer(Modifier.height(10.dp))
                             Row(Modifier.height(23.dp), horizontalArrangement = Arrangement.spacedBy(17.dp)) {
-                                meta.forEachIndexed { i, value -> Caption(value, color = if (i == 0) tint else Color.White) }
+                                meta.forEachIndexed { i, value -> EpisodeCaption(value, color = if (i == 0) tint else Color.White) }
                                 if (shown.rating.isNotBlank()) Caption("★  " + shown.rating, color = Color(0xfff6cb65))
                             }
                             Spacer(Modifier.height(11.dp))

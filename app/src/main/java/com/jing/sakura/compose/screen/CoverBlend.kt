@@ -2,10 +2,84 @@ package com.jing.sakura.compose.screen
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.*
+import coil.imageLoader
+import com.jing.sakura.TvOptions
+import com.jing.sakura.compose.common.posterImageRequest
+import com.jing.sakura.data.AnimeData
+import com.jing.sakura.home.homeRowShouldLoop
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.roundToInt
+
+internal class CoverFrame(val url: String, val image: ImageBitmap, val blend: ImageBitmap, val width: Dp)
+
+internal fun List<AnimeData>.nearbyCovers(item: AnimeData, loop: Boolean = homeRowShouldLoop(size)): List<String> {
+    val index = indexOfFirst { it === item }.takeIf { it >= 0 }
+        ?: indexOfFirst { it.id == item.id && it.sourceId == item.sourceId }
+    if (index < 0) return emptyList()
+    return listOfNotNull(item.imageUrl, getOrNull(if (loop && index == lastIndex) 0 else index + 1)?.imageUrl,
+        getOrNull(if (loop && index == 0) lastIndex else index - 1)?.imageUrl).distinct()
+}
+
+// Jobs belong to the visible page, not to one selection. Moving onto a neighbour
+// reuses its in-flight decode and its blend. Leaving the row cancels unused work.
+@Composable
+internal fun rememberCoverFrame(url: String, nearby: List<String>, viewport: IntSize, active: Boolean): State<CoverFrame?> {
+    val context = LocalContext.current.applicationContext
+    val density = LocalDensity.current
+    val constrained = TvOptions.constrained
+    val selection by rememberUpdatedState(url to nearby)
+    val displayed = remember(viewport, density) { mutableStateOf<CoverFrame?>(null) }
+    LaunchedEffect(active, viewport, density, context, constrained) {
+        if (!active || viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
+        val jobs = mutableMapOf<String, Deferred<CoverFrame?>>()
+        fun prepare(image: String) = async(Dispatchers.Default) {
+            try {
+                val request = posterImageRequest(context, image, if (constrained) 720 else 1100, 1580)
+                    .newBuilder().allowHardware(false).build()
+                val bitmap = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap
+                    ?: return@async null
+                ensureActive()
+                // Judge source quality at a fixed 1080p reference, even in a UHD window.
+                val width = (bitmap.width * .725f).dp.coerceIn(320.dp, 532.dp)
+                val blend = coverBlend(bitmap, viewport, with(density) { width.roundToPx() })
+                bitmap.prepareToDraw()
+                blend.prepareToDraw()
+                CoverFrame(image, bitmap.asImageBitmap(), blend, width)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+        }
+        snapshotFlow { selection }.collectLatest { (current, candidates) ->
+            val keep = (listOf(current) + candidates).filter(String::isNotBlank).distinct().take(if (constrained) 2 else 3)
+            for (old in jobs.keys - keep.toSet()) jobs.remove(old)?.cancel()
+            if (current.isBlank()) {
+                displayed.value = null
+                return@collectLatest
+            }
+            val next = jobs.getOrPut(current) { prepare(current) }
+            // Start the actual focus immediately, even while the home title settles.
+            val focus = candidates.firstOrNull()
+            if (focus != null && focus in keep) jobs.getOrPut(focus) { prepare(focus) }
+            val frame = next.await()
+            ensureActive()
+            if (selection.first == current) displayed.value = frame
+            if (frame == null) jobs.remove(current)
+            delay(80)
+            for (image in keep) if (image != current) jobs.getOrPut(image) { prepare(image) }
+        }
+    }
+    return displayed
+}
 
 /** Sample the visible edge once, then let texture filtering blend eight bands. */
 internal fun coverBlend(bitmap: Bitmap, viewport: IntSize, width: Int): ImageBitmap {
@@ -31,7 +105,8 @@ internal fun coverBlend(bitmap: Bitmap, viewport: IntSize, width: Int): ImageBit
         for (col in 0 until cols) {
             val x = (col + .5f) * viewport.width / cols
             val u = (x / edge).coerceIn(0f,1f)
-            val mask = ((x-edge)/(width*.29f)).coerceIn(0f,1f)
+            // Both texels straddling the raw poster edge must be opaque when scaled.
+            val mask = ((x-edge-viewport.width.toFloat()/cols)/(width*.29f)).coerceIn(0f,1f)
             val opacity = (1f-mask)*(1f-mask)*(1f+1.15f*mask)
             val mix = .37f * u * u * u
             fun channel(sum: Int, base: Int) = (base + (sum/64f - base)*mix).roundToInt()

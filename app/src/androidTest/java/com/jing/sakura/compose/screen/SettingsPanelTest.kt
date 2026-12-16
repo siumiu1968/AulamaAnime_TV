@@ -12,6 +12,7 @@ import com.jing.sakura.compose.common.TvPreviewPreferences
 import com.jing.sakura.home.PreviewTimer
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -137,6 +138,127 @@ class SettingsPanelTest {
             prefs.setPreviewEnabled(enabled)
             prefs.setAutoEnterPlayer(automatic)
             timers.forEach { (timer, value) -> prefs.setTiming(timer, value) }
+        }
+    }
+
+    @Test fun playerArrowsFineTuneAndConfirmKeepsCommentPresets() {
+        val font = TvOptions.size
+        val opacity = TvOptions.opacity
+        val lanes = TvOptions.lanes
+        try {
+            TvOptions.size = 18
+            TvOptions.opacity = 85
+            TvOptions.lanes = 5
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Simplified) {
+                    CommentControls(true, {}) {}
+                }
+            }
+            compose.onNodeWithText("显示弹幕").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+            val size = compose.onNodeWithText("弹幕字体")
+            size.assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+            size.assertTextContains("17").performKeyInput { pressKey(Key.DirectionCenter) }
+            size.assertTextContains("18").performKeyInput { pressKey(Key.Tab) }
+            val amount = compose.onNodeWithText("不透明度")
+            amount.assertIsFocused().performKeyInput {
+                repeat(4) { pressKey(Key.DirectionRight) }
+                pressKey(Key.DirectionLeft)
+            }
+            amount.assertTextContains("88%").performKeyInput { pressKey(Key.DirectionCenter) }
+            amount.assertTextContains("100%").performKeyInput { pressKey(Key.DirectionRight) }
+            amount.assertTextContains("100%").performKeyInput { pressKey(Key.DirectionDown) }
+            val rows = compose.onNodeWithText("弹幕行数")
+            rows.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+            rows.assertTextContains("6").performKeyInput { pressKey(Key.DirectionCenter) }
+            rows.assertTextContains("8").performTouchInput { click() }
+            rows.assertTextContains("3")
+            amount.performTouchInput { click() }
+            amount.assertTextContains("60%").performTouchInput { click(percentOffset(.92f, .5f)) }
+            amount.assertTextContains("61%")
+        } finally {
+            compose.runOnIdle {
+                TvOptions.size = font
+                TvOptions.opacity = opacity
+                TvOptions.lanes = lanes
+            }
+        }
+    }
+
+    @Test fun holdingAnArrowStopsOnReleaseAndOnFocusChange() {
+        val opacity = TvOptions.opacity
+        val idle = TvOptions.idleMinutes
+        val rows = TvOptions.lanes
+        try {
+            TvOptions.opacity = 60
+            TvOptions.idleMinutes = 10
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                    Preferences(null, false, {}, {}, {}, {}, {}, null, {})
+                }
+            }
+            compose.onNodeWithText("系統與更新").performTouchInput { click() }
+            val sleep = compose.onNodeWithText("閒置休眠")
+            sleep.assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+            sleep.assertTextContains("9 分鐘").performKeyInput { pressKey(Key.DirectionCenter) }
+            sleep.assertTextContains("10 分鐘")
+            compose.onNodeWithText("返回設定").performTouchInput { click() }
+            compose.onNodeWithText("彈幕").performTouchInput { click() }
+            compose.onNodeWithText("顯示彈幕").performKeyInput { repeat(2) { pressKey(Key.DirectionDown) } }
+            val amount = compose.onNodeWithText("不透明度")
+            amount.assertIsFocused()
+            compose.mainClock.autoAdvance = false
+            amount.performKeyInput { keyDown(Key.DirectionRight) }
+            compose.mainClock.advanceTimeBy(610)
+            amount.performKeyInput { keyUp(Key.DirectionRight) }
+            val released = TvOptions.opacity
+            assertTrue(released in 62..85)
+            compose.mainClock.advanceTimeBy(500)
+            assertEquals(released, TvOptions.opacity)
+            amount.performKeyInput { keyDown(Key.DirectionLeft) }
+            compose.mainClock.advanceTimeBy(540)
+            amount.performKeyInput { pressKey(Key.DirectionDown) }
+            val lostFocus = TvOptions.opacity
+            assertTrue(lostFocus < released - 1)
+            compose.mainClock.advanceTimeBy(600)
+            compose.onNodeWithText("彈幕行數").assertIsFocused().performKeyInput { keyUp(Key.DirectionLeft) }
+            assertEquals(lostFocus, TvOptions.opacity)
+            assertEquals(rows, TvOptions.lanes)
+        } finally {
+            compose.mainClock.autoAdvance = true
+            compose.runOnIdle {
+                TvOptions.opacity = opacity
+                TvOptions.idleMinutes = idle
+                TvOptions.lanes = rows
+            }
+        }
+    }
+
+    @Test fun closingPlayerPanelStopsAHeldArrowBeforeTheReturnAnimation() {
+        val original = TvOptions.opacity
+        var atClose = -1
+        try {
+            TvOptions.opacity = 40
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                    CommentControls(true, {}, showControls = { atClose = TvOptions.opacity }) {}
+                }
+            }
+            compose.onNodeWithText("顯示彈幕").performKeyInput { repeat(2) { pressKey(Key.DirectionDown) } }
+            val amount = compose.onNodeWithText("不透明度")
+            amount.assertIsFocused()
+            compose.mainClock.autoAdvance = false
+            amount.performKeyInput { keyDown(Key.DirectionRight) }
+            compose.mainClock.advanceTimeBy(550)
+            compose.onNodeWithText("返回播放").performTouchInput { click() }
+            compose.mainClock.advanceTimeBy(600)
+            amount.performKeyInput { keyUp(Key.DirectionRight) }
+            compose.runOnIdle {
+                assertTrue(atClose > 41)
+                assertEquals(atClose, TvOptions.opacity)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            compose.runOnIdle { TvOptions.opacity = original }
         }
     }
 

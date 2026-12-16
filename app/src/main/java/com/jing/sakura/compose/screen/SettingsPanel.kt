@@ -3,6 +3,7 @@ package com.jing.sakura.compose.screen
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -24,12 +25,16 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -51,6 +56,7 @@ import com.jing.sakura.compose.common.*
 import com.jing.sakura.home.PreviewTimer
 import com.jing.sakura.update.TvUpdateChannel
 import com.jing.sakura.update.TvUpdateChannelPreferences
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val PanelInset = 18.dp
@@ -210,9 +216,8 @@ internal fun Preferences(
                                     Section.System -> {
                                         val updates = TvUpdateChannelPreferences.get(LocalContext.current)
                                         val channel by updates.channel.collectAsState()
-                                        Action(words("閒置休眠") + "    ${TvOptions.idleMinutes} " + words("分鐘"), full) {
-                                            TvOptions.idleMinutes = when (TvOptions.idleMinutes) { 5 -> 10; 10 -> 20; 20 -> 30; else -> 5 }
-                                        }
+                                        NumberSetting(words("閒置休眠", cn = "闲置休眠"), full, 5..60, { TvOptions.idleMinutes },
+                                            suffix = words(" 分鐘", cn = " 分钟"), presets = listOf(5, 10, 20, 30)) { TvOptions.idleMinutes = it }
                                         Action(words("重新載入", "重新載入", "重新加载"), row(2)) { refresh(); close() }
                                         Action(words("更新頻道") + "    " + if (channel == TvUpdateChannel.Stable)
                                             words("正式版") else words("搶先版"), row(3)) { updates.setChannel(channel.toggled()) }
@@ -245,7 +250,7 @@ private fun SettingsTransition(
             if (it.type == KeyEventType.KeyDown) TvSession.interact()
             closing
         }.onKeyEvent {
-            // A time selector consumes Left before the panel handles it as Back.
+            // Number settings consume Left before the panel handles it as Back.
             if ((it.key == Key.DirectionLeft && feature == null) || it.key == Key.Escape) {
                 if (it.type == KeyEventType.KeyDown && it.nativeKeyEvent.repeatCount == 0) back()
                 true
@@ -343,56 +348,108 @@ private fun SettingSwitch(
 private fun TimingSetting(label: String, timer: PreviewTimer, prefs: TvPreviewPreferences, modifier: Modifier) {
     val setting = prefs.timing(timer)
     val ms by setting.collectAsState()
+    val seconds = with(timer.values) { (first / 1000).toInt()..(last / 1000).toInt() step (step / 1000).toInt() }
+    NumberSetting(label, modifier, seconds, { (setting.value / 1000).toInt() }, suffix = " 秒",
+        value = (ms / 1000).toInt()) { prefs.setTiming(timer, it * 1000L) }
+}
+
+@Composable
+private fun NumberSetting(
+    label: String, modifier: Modifier, values: IntProgression, read: () -> Int,
+    suffix: String = "", presets: List<Int> = emptyList(), value: Int = read(), change: (Int) -> Unit
+) {
     var focused by remember { mutableStateOf(false) }
-    val highlight by animateFloatAsState(if (focused) 1f else 0f, tween(motion(125)), label = "time focus")
-    val text = lerp(Color.White, Ink, highlight)
-    val accent = lerp(Color(0xffff9bb4), Color(0xffa52250), highlight)
-    val seconds = "${ms / 1000} 秒"
-    fun step(count: Int) {
-        // Read the latest value even when the remote repeats faster than the next frame.
-        prefs.setTiming(timer, timer.adjust(setting.value, count))
+    var held by remember { mutableIntStateOf(0) }
+    val active = LocalPlayerPanelActive.current
+    val text = if (focused) Ink else Color.White
+    val display = "$value$suffix"
+    val steps = (values.last - values.first) / values.step
+    val position = (value - values.first) / values.step + 1
+    val fill = animateFloatAsState(position.toFloat() / (steps + 1), tween(motion(145), easing = LinearOutSlowInEasing),
+        visibilityThreshold = .001f, label = "setting fill")
+    fun set(target: Int): Boolean {
+        val next = target.coerceIn(values.first, values.last)
+        if (!active() || next == read()) return false
+        change(next)
+        return true
+    }
+    // Read the preference synchronously. Several presses can arrive before the next frame.
+    val step by rememberUpdatedState { direction: Int -> set(read() + direction * values.step) }
+    val advance by rememberUpdatedState {
+        if (presets.isEmpty()) step(1) else set(presets.firstOrNull { it > read() } ?: presets.first())
+    }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(held, windowFocused) {
+        if (!windowFocused) held = 0
+        val direction = held
+        if (direction == 0) return@LaunchedEffect
+        delay(340)
+        val interval = (2600L / steps).coerceIn(35L, 155L)
+        while (held == direction && focused && step(direction)) delay(interval)
     }
     Row(modifier.height(40.dp).clip(CircleShape)
-        .background(lerp(Color.White.copy(.09f), Color.White, highlight))
-        .onFocusChanged { focused = it.isFocused }
+        .drawWithCache {
+            val gradient = Brush.horizontalGradient(listOf(Color(0xff4ad8ff), Color(0xffa799ff), Color(0xffff8bbb)))
+            val width = 16.dp.toPx()
+            val glint = Brush.horizontalGradient(listOf(Color.White.copy(0f), Color.White, Color.White.copy(0f)), endX = width)
+            onDrawBehind {
+                // Keep inactive text readable even over a white video frame.
+                drawRect(if (focused) Color.White else Color(0x99303044))
+                val edge = size.width * fill.value
+                clipRect(right = edge) {
+                    drawRect(gradient, alpha = if (focused) 1f else .28f)
+                    if (focused && edge < size.width) translate(left = edge - width * .65f) {
+                        drawRect(glint, size = Size(width, size.height), alpha = .36f)
+                    }
+                }
+            }
+        }
+        .onFocusChanged {
+            focused = it.isFocused
+            if (!focused) held = 0
+        }
         .onPreviewKeyEvent {
             val direction = when (it.key) {
                 Key.DirectionLeft -> -1
                 Key.DirectionRight -> 1
-                else -> return@onPreviewKeyEvent false
+                else -> {
+                    if (it.type == KeyEventType.KeyDown) held = 0
+                    return@onPreviewKeyEvent false
+                }
             }
-            if (it.type == KeyEventType.KeyDown) {
-                step(direction * if (it.nativeKeyEvent.repeatCount >= 8) 2 else 1)
-            }
+            // Let our clock handle a hold once, independently of the remote's repeat rate.
+            if (it.type == KeyEventType.KeyDown && it.nativeKeyEvent.repeatCount == 0 && held != direction) {
+                held = direction
+                step(direction)
+            } else if (it.type == KeyEventType.KeyUp && held == direction) held = 0
             true
         }
         .semantics(mergeDescendants = true) {
-            val values = timer.values
-            stateDescription = seconds
-            progressBarRangeInfo = ProgressBarRangeInfo(ms / 1000f, values.first / 1000f..values.last / 1000f,
-                ((values.last - values.first) / values.step).toInt() - 1)
-            setProgress { target ->
-                val next = timer.adjust(values.first, ((target * 1000 - values.first) / values.step).roundToInt())
-                val changed = next != setting.value
-                prefs.setTiming(timer, next)
-                changed
-            }
+            stateDescription = display
+            progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), values.first.toFloat()..values.last.toFloat(), steps - 1)
+            setProgress { target -> set(values.first + ((target - values.first) / values.step).roundToInt() * values.step) }
         }
-        .clickable(remember { MutableInteractionSource() }, null) { step(1) }
+        .clickable(remember { MutableInteractionSource() }, null) { advance() }
         .padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), color = text, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1)
+        // The narrow player's centre belongs to the label, even inside an arrow's expanded touch target.
+        Text(label, Modifier.weight(.50f).fillMaxHeight().pointerInput(Unit) {
+            detectTapGestures { advance() }
+        }.wrapContentHeight(), color = text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         @Composable fun arrow(icon: ImageVector, direction: Int, enabled: Boolean) {
-            Box(Modifier.size(36.dp, 40.dp).focusProperties { canFocus = false }
-                .clickable(remember { MutableInteractionSource() }, null) { step(direction) },
+            val name = if (direction == 1) words("增加") else words("減少", cn = "减少")
+            Box(Modifier.weight(.11f).height(40.dp).focusProperties { canFocus = false }
+                .clickable(remember { MutableInteractionSource() }, null, enabled = enabled, onClickLabel = name) { step(direction) },
                 contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(20.dp), tint = accent.copy(alpha = if (enabled) 1f else .22f))
+                Icon(icon, name, Modifier.size(20.dp), tint = text.copy(alpha = if (enabled) 1f else .35f))
             }
         }
-        arrow(Icons.Rounded.ChevronLeft, -1, ms > timer.values.first)
-        Box(Modifier.width(64.dp), contentAlignment = Alignment.Center) {
-            Text(seconds, color = text, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1)
+        arrow(Icons.Rounded.ChevronLeft, -1, value > values.first)
+        Box(Modifier.weight(.28f), contentAlignment = Alignment.Center) {
+            FitWelcomeType(1.24f) {
+                Text(display, color = text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
         }
-        arrow(Icons.Rounded.ChevronRight, 1, ms < timer.values.last)
+        arrow(Icons.Rounded.ChevronRight, 1, value < values.last)
     }
 }
 
@@ -402,13 +459,16 @@ private fun TimingSetting(label: String, timer: PreviewTimer, prefs: TvPreviewPr
     SettingSwitch(words("顯示彈幕", cn = "显示弹幕"), TvOptions.comments, row(1).focusRequester(first)) {
         TvOptions.comments = it; changed()
     }
-    Action(words("彈幕字體") + "    ${TvOptions.size}", row(2)) {
-        TvOptions.size = when (TvOptions.size) { 14 -> 18; 18 -> 22; else -> 14 }; changed()
+    NumberSetting(words("彈幕字體", cn = "弹幕字体"), row(2), 14..22, { TvOptions.size }, presets = listOf(14, 18, 22)) {
+        TvOptions.size = it
+        changed()
     }
-    Action(words("不透明度") + "    ${TvOptions.opacity}%", row(3)) {
-        TvOptions.opacity = when (TvOptions.opacity) { 60 -> 85; 85 -> 100; else -> 60 }; changed()
+    NumberSetting(words("不透明度"), row(3), 1..100, { TvOptions.opacity }, suffix = "%", presets = listOf(60, 85, 100)) {
+        TvOptions.opacity = it
+        changed()
     }
-    Action(words("彈幕行數") + "    ${TvOptions.lanes}", row(4)) {
-        TvOptions.lanes = when (TvOptions.lanes) { 3 -> 5; 5 -> 8; else -> 3 }; changed()
+    NumberSetting(words("彈幕行數", cn = "弹幕行数"), row(4), 1..8, { TvOptions.lanes }, presets = listOf(3, 5, 8)) {
+        TvOptions.lanes = it
+        changed()
     }
 }

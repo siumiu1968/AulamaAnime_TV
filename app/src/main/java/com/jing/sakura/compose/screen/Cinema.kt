@@ -31,6 +31,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +55,7 @@ import kotlinx.coroutines.launch
 import com.jing.sakura.compose.common.AutoMarqueeText
 import com.jing.sakura.compose.common.PosterRatingBadge
 import com.jing.sakura.compose.common.PosterShape
+import com.jing.sakura.compose.common.posterCorners
 import com.jing.sakura.compose.common.selectionRing
 import com.jing.sakura.compose.common.NewEpisodeBadge
 import com.jing.sakura.compose.common.PreviewLegibilityScrim
@@ -69,6 +72,7 @@ internal val Ink = Color(0xff09090d)
 internal val Fog = Color(0xffc2c2cb)
 internal val Rose = Color(0xffff5178)
 internal val Tile = Color(0xff24242b)
+private val CompletedGreen = Color(0xff69edaa)
 internal val Margin = 44.dp
 internal const val LoadingLogoWidth = 246
 
@@ -121,6 +125,19 @@ private val PageAurora = Brush.horizontalGradient(
 @Composable internal fun Caption(value: String, modifier: Modifier = Modifier, lines: Int = 1, size: Int = 14, color: Color = Fog) {
     Text(localizedText(value), modifier, color = color, fontSize = size.sp, lineHeight = (size * 1.5).sp,
         maxLines = lines, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable internal fun EpisodeCaption(value: String, modifier: Modifier = Modifier, size: Int = 14, color: Color = Fog) {
+    val text = localizedText(value)
+    val label = remember(text) {
+        buildAnnotatedString {
+            append(text)
+            val start = text.indexOfAny(listOf("已完結", "已完结"))
+            if (start >= 0) addStyle(SpanStyle(color = CompletedGreen), start, start + 3)
+        }
+    }
+    Text(label, modifier, color = color, fontSize = size.sp, lineHeight = (size * 1.5).sp,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable internal fun TakeFocus(target: FocusRequester, token: Any? = Unit) {
@@ -200,7 +217,9 @@ internal val InPanel = staticCompositionLocalOf { false }
         .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
             onLongClick = onLongClick?.let { run -> { origin?.activate(button.bounds); run() } }, onClick = onClick)
         .graphicsLayer { scaleX = 1 + pop * .045f; scaleY = scaleX }
-        .then(border).clip(shape).background(Tile)) { content(focus) }
+        .then(border)
+        .then(if (shape == PosterShape) Modifier.posterCorners() else Modifier.clip(shape))
+        .background(Tile)) { content(focus) }
 }
 
 @Composable internal fun Poster(
@@ -223,7 +242,7 @@ internal val InPanel = staticCompositionLocalOf { false }
             if (badge.isNotBlank()) {
                 NewEpisodeBadge(badge, Modifier.padding(top = 3.dp))
             } else if (status.isNotEmpty()) {
-                Caption(status, Modifier.padding(top = 1.dp), size = 11, color = Color.White.copy(.86f))
+                EpisodeCaption(status, Modifier.padding(top = 1.dp), size = 11, color = Color.White.copy(.86f))
             }
         }
     }
@@ -239,7 +258,7 @@ private fun LoadingArtwork(modifier: Modifier) {
 
 @Composable internal fun CinematicArt(
     url: String, modifier: Modifier = Modifier, preview: HeroPreviewState? = null, titleId: String = "", armed: Boolean = false,
-    hasHeader: Boolean = false, onCopyWidth: ((Dp) -> Unit)? = null
+    hasHeader: Boolean = false, nearby: List<String> = emptyList(), onCopyWidth: ((Dp) -> Unit)? = null
 ): State<Float> {
     val reduced = motion(285)
     val resumed = interactive()
@@ -250,42 +269,22 @@ private fun LoadingArtwork(modifier: Modifier) {
     var ready by remember(spec?.key) { mutableStateOf(false) }
     val reveal = rememberPreviewReveal(armed && spec != null && ready, reduced == 0)
     Box(modifier.background(Ink)) {
-        Crossfade(url, Modifier.fillMaxSize(), animationSpec = tween(reduced), label = "hero") { image ->
-            var viewport by remember { mutableStateOf(IntSize.Zero) }
-            Box(Modifier.fillMaxSize().onSizeChanged { viewport = it }, contentAlignment = Alignment.CenterEnd) {
-                if (image.isNotBlank()) {
-                    val density = LocalDensity.current
-                    val request = rememberPosterImageRequest(image, if (TvOptions.constrained) 720 else 1100, 1580)
-                    val model = remember(request) { request.newBuilder().allowHardware(false).build() }
-                    var waiting by remember(image) { mutableStateOf(true) }
-                    var source by remember(image) { mutableStateOf<android.graphics.Bitmap?>(null) }
-                    // Judge source quality at a fixed 1080p reference. A native UHD
-                    // window must not shrink or re-crop the same poster.
-                    val width = (((source?.width ?: 1100) * 1.45f / 2f).dp).coerceIn(320.dp, 532.dp)
-                    if (onCopyWidth != null && image == url && viewport.width > 0 && source != null) {
-                        val available = with(density) { viewport.width.toDp() }
-                        SideEffect { onCopyWidth(artworkCopyWidth(available, width)) }
-                    }
-                    AsyncImage(model, null, Modifier.width(width).fillMaxHeight(), alignment = Alignment.TopCenter,
-                        contentScale = ContentScale.Crop, onError = { waiting = false }, onSuccess = {
-                            waiting = false
-                            source = (it.result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-                        })
-                    if (waiting) LoadingArtwork(Modifier.padding(end = (width - 108.dp) / 2).size(108.dp, 46.dp))
-                    var blend by remember(image, viewport) { mutableStateOf<ImageBitmap?>(null) }
-                    val pixels = with(density) { width.roundToPx() }
-                    LaunchedEffect(source, viewport, pixels) {
-                        val bitmap = source ?: return@LaunchedEffect
-                        if (viewport.width > 0 && viewport.height > 0) {
-                            blend = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                                runCatching { coverBlend(bitmap, viewport, pixels) }.getOrNull()
-                            }
-                        }
-                    }
-                    val layer = blend
-                    if (layer != null) Image(layer, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-                    else Box(Modifier.width(width).fillMaxHeight().background(Brush.horizontalGradient(
-                        0f to Ink, .10f to Ink.copy(.58f), .19f to Ink.copy(.19f), .29f to Color.Transparent)))
+        var viewport by remember { mutableStateOf(IntSize.Zero) }
+        val density = LocalDensity.current
+        val cover by rememberCoverFrame(url, nearby, viewport, resumed)
+        val shown = cover
+        if (onCopyWidth != null && shown != null && shown.url == url) {
+            val available = with(density) { viewport.width.toDp() }
+            SideEffect { onCopyWidth(artworkCopyWidth(available, shown.width)) }
+        }
+        // The glow and its poster always enter the crossfade in the same frame.
+        Crossfade(shown, Modifier.fillMaxSize().onSizeChanged { viewport = it },
+            animationSpec = tween(reduced), label = "hero") { frame ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+                if (frame != null) {
+                    Image(frame.image, null, Modifier.width(frame.width).fillMaxHeight(),
+                        alignment = Alignment.TopCenter, contentScale = ContentScale.Crop)
+                    Image(frame.blend, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
                 }
             }
         }
@@ -328,6 +327,11 @@ private fun LoadingArtwork(modifier: Modifier) {
 internal fun artworkCopyWidth(viewport: Dp, cover: Dp): Dp =
     (viewport - cover - Margin - 22.dp).coerceIn(0.dp, 516.dp)
 
+internal fun artworkBrush(accent: Color, length: Float = Float.POSITIVE_INFINITY) = Brush.horizontalGradient(
+    0f to lerp(accent, Color.White, .32f), .32f to accent,
+    .65f to lerp(accent, Color.White, .49f), 1f to accent, endX = length.coerceAtLeast(1f)
+)
+
 @Composable
 internal fun ArtworkTitle(
     value: String, width: Dp, accent: Color, modifier: Modifier = Modifier,
@@ -341,7 +345,12 @@ internal fun ArtworkTitle(
         layout.measure(text, style, softWrap = false, maxLines = 1).size.width
     }
     val fit = (large * with(density) { width.toPx() } / measured.coerceAtLeast(1)).toInt()
-    Heading(text, fit.coerceIn(small, large), modifier.fillMaxWidth(), moving, accent, velocity)
+    val size = fit.coerceIn(small, large)
+    val ink = remember(accent, measured, large, size) { artworkBrush(accent, measured.toFloat() * size / large) }
+    val titleStyle = style.copy(brush = ink, fontSize = size.sp, lineHeight = (size * 1.25).sp)
+    if (moving && motion() > 0 && interactive()) {
+        AutoMarqueeText(text, modifier.fillMaxWidth(), Color.Unspecified, titleStyle, velocity = velocity)
+    } else Text(text, modifier.fillMaxWidth(), style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable internal fun HeroText(anime: AnimeData, description: String, modifier: Modifier, airing: String = "") {
@@ -352,14 +361,20 @@ internal fun ArtworkTitle(
             (buildHeroMetadata(anime.year, anime.currentEpisode, anime.tags) + airing)
                 .filter(String::isNotBlank).distinct()
         }
-        if (meta.isNotEmpty()) Caption(meta.joinToString("    "), size = 14, color = Fog)
+        if (meta.isNotEmpty()) EpisodeCaption(meta.joinToString("    "))
         Spacer(Modifier.height(8.dp))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             ArtworkTitle(title, maxWidth, accent)
         }
         Spacer(Modifier.height(9.dp))
         val scale = LocalDensity.current.fontScale
-        val lines = if (airing.isBlank() || scale <= 1.08f) 3 else if (scale <= 1.3f) 2 else 1
+        val lines = when {
+            airing.isBlank() -> 3
+            scale <= 1.1f -> 4
+            scale <= 1.3f -> 3
+            scale <= 1.5f -> 2
+            else -> 1
+        }
         Caption(description.ifBlank { anime.tags }.replace('\n',' '), Modifier.fillMaxWidth(), lines = lines)
     }
 }
@@ -371,7 +386,7 @@ internal fun ArtworkTitle(
 
 internal const val AURORA_PERIOD_MS = 13_800
 
-@Composable internal fun Aurora() {
+@Composable internal fun Aurora(initialMillis: Int = 0) {
     val moving = interactive() && motion() > 0
     val phase = remember { Animatable(0f) }
     LaunchedEffect(moving) {
@@ -382,7 +397,8 @@ internal const val AURORA_PERIOD_MS = 13_800
     }
     val light = remember { AuroraLight() }
     Box(Modifier.fillMaxSize().drawBehind {
-        light.draw(drawContext.canvas.nativeCanvas, size.width, size.height, if (moving) phase.value else .27f)
+        light.draw(drawContext.canvas.nativeCanvas, size.width, size.height,
+            if (moving) (phase.value + initialMillis.toFloat() / AURORA_PERIOD_MS) % 1f else .27f)
     })
 }
 

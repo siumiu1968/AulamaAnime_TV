@@ -21,6 +21,7 @@
         <item name="playbackControlsAutoHideTickleTimeout">4000</item>
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowDisablePreview">true</item>
         <item name="android:windowAnimationStyle">@style/AulamaActivityAnimation</item>
     </style>
 

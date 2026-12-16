@@ -4,17 +4,26 @@ import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
+
+// Clip the finished image once. If each layer hits the rounded edge separately,
+// bright artwork bleeds through the dark caption gradient at fractional pixels.
+internal fun Modifier.posterCorners() = clip(PosterShape).graphicsLayer {
+    compositingStrategy = CompositingStrategy.Offscreen
+}
 
 // Use the same curve for the image and its outline, so they share one moving edge.
 internal fun Modifier.selectionRing(tint: Color, shape: RoundedCornerShape, intensity: State<Float>? = null) = drawWithCache {

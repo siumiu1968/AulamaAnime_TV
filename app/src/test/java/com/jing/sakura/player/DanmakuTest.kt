@@ -1,11 +1,31 @@
 package com.jing.sakura.player
 
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.repo.CycaniSource
+import okhttp3.OkHttpClient
+import okio.ByteString.Companion.encodeUtf8
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DanmakuTest {
+    @Test fun episodeRouteUsesThePlaybackLineIndependentOfDisplayLanguage() {
+        val source = CycaniSource(OkHttpClient())
+        fun route(json: String) = source.danmakuRoute("cycapi:" + json.encodeUtf8().base64())
+        assertEquals("cycani" to "52391", route("""{"ws":"52391"}"""))
+        assertEquals("girigiri_chs" to null, route("""{"xp":"girigiri_chs","xi":2,"ws":"52391"}"""))
+        assertEquals("sakura" to null, route("""{"xp":"sakura","xi":5}"""))
+        assertEquals("cycani" to null, route("""{"ws":"https://example.test","xp":"bad"}"""))
+        assertEquals("cycani" to null, source.danmakuRoute("cycapi:!"))
+    }
+    @Test fun busyEpisodeRetainsTheEndingWithinTheMemoryLimit() {
+        val json = (0..16_546).joinToString(",", """{"items":[""", "]}") { """{"time":$it,"content":"abc"}""" }
+        val cues = parseDanmaku(json, TvLanguage.Cantonese)
+        assertEquals(12_000, cues.size)
+        assertEquals(0L, cues.first().ms)
+        assertEquals(16_546_000L, cues.last().ms)
+    }
+
     @Test fun sortsValidRowsAndFindsFirstMessageAfterSeek() {
         val cues = parseDanmaku("""{"items":[null,{},{"content":"  ","time":1},
             {"time":2.5,"content":"B","type":"bottom","color":"#ff4e8b"},

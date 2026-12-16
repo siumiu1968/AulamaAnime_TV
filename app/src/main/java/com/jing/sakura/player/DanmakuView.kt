@@ -34,12 +34,22 @@ internal class DanmakuView(context: Context, attrs: AttributeSet?) : View(contex
         visibility = if (data.isEmpty()) GONE else VISIBLE
         invalidate()
     }
-    fun reset() {
+    private fun reset() {
         last = -1L
         live.clear()
+        applySettings()
+    }
+    // Adjust the text already on screen without replaying cues or restarting the clock.
+    fun applySettings() {
         lanes = TvOptions.lanes
         alphaValue = TvOptions.opacity * 255 / 100
-        px = TvOptions.size.toFloat()
+        for (i in live.lastIndex downTo 0) if (live[i].lane >= lanes) live.removeAt(i)
+        val nextSize = TvOptions.size.toFloat()
+        if (px != nextSize) {
+            px = nextSize
+            paint.textSize = px * width / 960f
+            for (i in live.indices) live[i] = live[i].copy(width = paint.measureText(live[i].cue.text))
+        }
         if (cues.isNotEmpty()) invalidate()
     }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = reset()

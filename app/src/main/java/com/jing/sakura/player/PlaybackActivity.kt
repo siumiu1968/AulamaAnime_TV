@@ -8,15 +8,41 @@ import android.widget.ImageView
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.KeyEvent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import coil.imageLoader
 import com.jing.sakura.R
+import com.jing.sakura.TvOptions
+import com.jing.sakura.compose.common.posterImageRequest
 import com.jing.sakura.home.TvDisplayDensityPolicy
 import kotlin.math.roundToInt
+
+internal enum class PlayerWindowMotion(val enter: Int, val openBehind: Int, val closeBehind: Int, val exit: Int) {
+    Episode(R.anim.tv_player_enter, R.anim.tv_player_hold, R.anim.tv_player_hold, R.anim.tv_player_exit),
+    Preview(0, 0, R.anim.tv_hold, R.anim.tv_player_fade),
+    None(0, 0, 0, 0);
+
+    companion object {
+        fun select(previewHandoffId: String?, reduced: Boolean) = when {
+            reduced -> None
+            previewHandoffId != null -> Preview
+            else -> Episode
+        }
+
+        fun forLaunch(context: Context, arg: NavigateToPlayerArg) = select(
+            arg.previewHandoffId,
+            TvOptions.simpleMotion || TvOptions.constrained ||
+                Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f ||
+                Settings.Global.getFloat(context.contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) == 0f
+        )
+    }
+}
 
 /** Hosts the official Android TV Leanback playback surface and controls. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -24,6 +50,9 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     private var previewTransfer: PreviewPlaybackTransfer? = null
     private var previewSnapshot: ImageView? = null
     private var previewBitmap: Bitmap? = null
+    private var windowMotion = PlayerWindowMotion.None
+    private var launchCover: ImageView? = null
+    private val coverTimeout = Runnable { fadeLaunchCover() }
 
     // Leanback and XML controls are inflated outside Compose. Scope the same TV
     // scale to this activity, without mutating global resources or the decoder size.
@@ -56,18 +85,18 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
         @Suppress("DEPRECATION")
         val arg = intent.getSerializableExtra("video") as? NavigateToPlayerArg
         if (arg != null) {
+            windowMotion = PlayerWindowMotion.forLaunch(this, arg)
+            if (Build.VERSION.SDK_INT >= 34) {
+                overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, windowMotion.enter, windowMotion.openBehind)
+                overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, windowMotion.closeBehind, windowMotion.exit)
+            }
+            if (savedInstanceState == null && windowMotion == PlayerWindowMotion.Episode) {
+                showCachedCover(arg.coverUrl)
+            }
             previewTransfer = PreviewPlaybackHandoff.claim(arg)
             previewTransfer?.snapshot?.let { bitmap ->
                 previewBitmap = bitmap
-                previewSnapshot = ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    setImageBitmap(bitmap)
-                    isFocusable = false
-                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }.also {
-                    findViewById<FrameLayout>(R.id.playback_root).addView(it, 1,
-                        ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                }
+                previewSnapshot = showPlayerImage(bitmap, ImageView.ScaleType.FIT_CENTER)
             }
         }
 
@@ -82,10 +111,57 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
         }
     }
 
+    // On Android 14+ a legacy finish override would supersede the registered close animation.
+    @Suppress("DEPRECATION")
+    override fun applyFinishTransition() {
+        if (Build.VERSION.SDK_INT < 34) overridePendingTransition(windowMotion.closeBehind, windowMotion.exit)
+    }
+
+    private fun showPlayerImage(bitmap: Bitmap, scale: ImageView.ScaleType): ImageView =
+        ImageView(this).apply {
+            scaleType = scale
+            setImageBitmap(bitmap)
+            isFocusable = false
+            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }.also {
+            findViewById<FrameLayout>(R.id.playback_root).addView(it, 1,
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+
+    private fun showCachedCover(url: String) {
+        if (url.isBlank()) return
+        val cache = imageLoader.memoryCache ?: return
+        // Match the detail art and rail keys. Never submit a second request or recycle Coil's bitmap.
+        val bitmap = posterImageRequest(this, url, 1100, 1580).memoryCacheKey?.let { cache[it]?.bitmap }
+            ?: posterImageRequest(this, url).memoryCacheKey?.let { cache[it]?.bitmap } ?: return
+        launchCover = showPlayerImage(bitmap, ImageView.ScaleType.CENTER_CROP).apply {
+            setColorFilter(0x8C000000.toInt())
+            // Failed loads may never deliver a first frame. Keep the controls accessible.
+            postDelayed(coverTimeout, 1400L)
+        }
+    }
+
+    private fun fadeLaunchCover() {
+        val image = launchCover ?: return
+        image.removeCallbacks(coverTimeout)
+        image.animate().alpha(0f).setDuration(130L).withEndAction { clearLaunchCover() }.start()
+    }
+
+    private fun clearLaunchCover() {
+        val image = launchCover ?: return
+        launchCover = null
+        image.removeCallbacks(coverTimeout)
+        image.animate().cancel()
+        image.setImageDrawable(null)
+        (image.parent as? ViewGroup)?.removeView(image)
+    }
+
     internal fun takePreviewPlayer(): PreviewPlaybackTransfer? = previewTransfer.also { previewTransfer = null }
 
     internal fun onPlaybackFirstFrame() {
+        fadeLaunchCover()
         val image = previewSnapshot ?: return
+        if (windowMotion == PlayerWindowMotion.None) return clearPreviewSnapshot()
         image.animate().alpha(0f).setDuration(160L).withEndAction { clearPreviewSnapshot() }.start()
     }
 
@@ -103,6 +179,7 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     override fun onDestroy() {
         previewTransfer?.player?.release()
         previewTransfer = null
+        clearLaunchCover()
         clearPreviewSnapshot()
         super.onDestroy()
     }
@@ -126,10 +203,10 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
         private const val TAG_PLAYER = "leanback_player"
 
         fun startActivity(context: Context, arg: NavigateToPlayerArg) {
-            val intent = createIntent(context, arg)
-            if (arg.previewHandoffId == null) context.startActivity(intent)
-            else context.startActivity(intent,
-                ActivityOptions.makeCustomAnimation(context, 0, 0).toBundle())
+            val motion = PlayerWindowMotion.forLaunch(context, arg)
+            // The two-argument overload bypasses CinemaActivity's generic page slide.
+            context.startActivity(createIntent(context, arg),
+                ActivityOptions.makeCustomAnimation(context, motion.enter, motion.openBehind).toBundle())
         }
 
         fun discardPreviewContinuation(arg: NavigateToPlayerArg) {
