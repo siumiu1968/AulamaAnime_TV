@@ -41,7 +41,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 
 internal val DiscoverHeaderHeight = 80.dp
-internal const val CatalogColumns = 6
+internal const val CatalogColumns = 5
 
 internal class DiscoverFilter {
     val button = FocusRequester()

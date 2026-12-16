@@ -103,10 +103,11 @@ internal fun PlayerChoices(
 }
 
 @Composable internal fun CommentControls(
-    allowComments: Boolean, close: () -> Unit, showControls: () -> Unit = {}, changed: () -> Unit
+    allowComments: Boolean, close: () -> Unit, showControls: () -> Unit = {},
+    hasEpisodeComments: Boolean = false, changed: () -> Unit
 ) {
     val first = remember { FocusRequester() }
-    PlayerPanel(close, showControls) { finish ->
+    PlayerPanel(close, showControls, previewComments = allowComments && !hasEpisodeComments) { finish ->
         Column(Modifier.padding(horizontal = 19.dp, vertical = 20.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Heading(words("彈幕"), 21, Modifier.padding(start = 7.dp))
@@ -132,6 +133,7 @@ private fun PlayerPanel(
     close: () -> Unit,
     showControls: () -> Unit,
     popPage: (() -> Unit)? = null,
+    previewComments: Boolean = false,
     content: @Composable (FinishPanel) -> Unit
 ) {
     // Keep the dialog alive until the return flight ends. A second press must not
@@ -151,9 +153,12 @@ private fun PlayerPanel(
             if (it.type == KeyEventType.KeyDown) TvSession.interact()
             pending != null
         }, contentAlignment = Alignment.CenterEnd) {
+            val width = 250.dp
+            val end = 24.dp
+            if (previewComments && pending == null) DanmakuPreview(width + end)
             Box(Modifier.fillMaxSize().focusProperties { canFocus = false }
                 .clickable(remember { MutableInteractionSource() }, null, onClick = back))
-            Box(Modifier.padding(end = 24.dp, top = 18.dp, bottom = 18.dp).width(250.dp)
+            Box(Modifier.padding(end = end, top = 18.dp, bottom = 18.dp).width(width)
                 .playerPanelMotion(pending != null) {
                     close()
                     pending?.invoke()

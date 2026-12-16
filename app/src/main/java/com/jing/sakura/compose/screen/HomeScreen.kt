@@ -114,7 +114,7 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
 @Composable internal fun Shelves(
     rows: List<NamedValue<List<AnimeData>>>, modifier: Modifier,
     enter: FocusRequester, up: FocusRequester, focus: (AnimeData) -> Unit,
-    previewActive: Boolean = false, home: Boolean = false, showFirst: Boolean = false, open: (AnimeData) -> Unit
+    previewActive: Boolean = false, home: Boolean = false, showFirst: Boolean = false, ready: Boolean = true, open: (AnimeData) -> Unit
 ) {
     val density = LocalDensity.current
     val height = HomeShelfHeight
@@ -129,7 +129,6 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
         }
     }
     val state = rememberLazyListState()
-    val entrance = if (home) null else rememberPosterEntrance(minOf(7, rows.firstOrNull()?.value?.size ?: 0))
     LaunchedEffect(showFirst) {
         if (showFirst && state.canScrollBackward) {
             if (reduced) state.scrollToItem(0) else state.animateScrollToItem(0)
@@ -150,6 +149,14 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
                         Heading(row.name, 18, Modifier.padding(start = Margin).height(26.dp)
                             .graphicsLayer { alpha = if (previewActive) .38f else 1f })
                     }
+                    val visible by remember(state, index, stride) {
+                        derivedStateOf {
+                            state.layoutInfo.visibleItemsInfo.any {
+                                it.index == index && it.offset < state.layoutInfo.viewportEndOffset - stride / 8
+                            }
+                        }
+                    }
+                    val entrance = rememberPosterEntrance(minOf(6, row.value.size), ready && visible)
                     PosterRail(row.value, RailPosterWidth, RailPosterHeight,
                         Modifier.focusProperties { if (index == 0) this.up = up },
                         unfocused = if (home) .21f else .8f, preview = previewActive, entrance = entrance,
@@ -213,10 +220,13 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     val position = featuredIndex.coerceIn(0,featured.lastIndex.coerceAtLeast(0))
     var direction by remember { mutableIntStateOf(1) }
     var manual by remember { mutableStateOf(false) }
+    val sound = rememberPosterSound()
     fun rotate(delta: Int, byUser: Boolean = true) {
         direction = delta
         manual = byUser
-        featuredIndex = nextHeroIndex(position, delta, featured.size)
+        val next = nextHeroIndex(position, delta, featured.size)
+        if (byUser && next != position) sound(delta)
+        featuredIndex = next
     }
     val rotateOn = top && !settings && notice == null && overlaysAllowed && selected == null && featured.size > 1 && motion() > 0
     LaunchedEffect(position, rotateOn, featured.size, manual) {
@@ -383,7 +393,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             }
             Shelves(rows, Modifier.fillMaxWidth().padding(top = 540.dp - HomeShelfHeight).height(HomeShelfHeight)
                 .graphicsLayer { translationY=expansion*128.dp.toPx() }, rail,heroButton,
-                { selected=it; browsing=true }, active, home = true, showFirst = expanded, open = ::detail)
+                { selected=it; browsing=true }, active, home = true, showFirst = expanded,
+                ready = drawHome && !opening, open = ::detail)
         } else if (!opening) {
             // Keep a path to Settings and the support address even if the catalogue is offline.
             ProgressScreen(state is Resource.Error, Modifier.focusRequester(heroButton).focusProperties {

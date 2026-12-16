@@ -41,7 +41,7 @@ class PosterRenderingTest {
         assertTrue(items.nearbyCovers(items[3]) == listOf("image3", "image4", "image2"))
     }
 
-    @Test fun displayTitleHasTintedHighlightsAndOnlyTheCompletionLabelIsGreen() {
+    @Test fun displayTitleLightensGraduallyAndOnlyTheCompletionLabelIsGreen() {
         compose.setContent {
             androidx.compose.foundation.layout.Column(Modifier.background(Color.Black)) {
                 ArtworkTitle("MMMMMMMMM", 355.dp, Color(0xffed6190), Modifier.testTag("gradient"), moving = false)
@@ -49,10 +49,12 @@ class PosterRenderingTest {
             }
         }
         val title = compose.onNodeWithTag("gradient").captureToImage().toPixelMap()
-        val green = (0 until title.width).flatMap { x ->
-            (0 until title.height).map { y -> title[x, y] }.filter { it.red > .92f }.map { it.green }
+        val green = (0 until title.width).mapNotNull { x ->
+            (0 until title.height).map { y -> title[x, y] }.filter { it.red > .83f }.maxOfOrNull { it.green }
         }
-        assertTrue("Title must retain the artwork brush", green.isNotEmpty() && green.max() - green.min() > .16f)
+        val bands = green.chunked((green.size + 4) / 5).map { it.average() }
+        assertTrue("Keep one gentle transition without a bright stripe", bands.size == 5 &&
+            bands.zipWithNext().all { (a, b) -> b >= a } && bands.last() - bands.first() in 0.06..0.22)
         val done = compose.onNodeWithTag("done").captureToImage().toPixelMap()
         fun hasMint(range: IntRange) = range.any { x ->
             (0 until done.height).any { y -> done[x, y].green > .8f && done[x, y].red < .6f }

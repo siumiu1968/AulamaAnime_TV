@@ -7,7 +7,8 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -117,14 +118,20 @@ import com.jing.sakura.search.*
             if (history.itemCount > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Heading(words("最近搜尋"),19, Modifier.weight(1f))
-                    Action(words("全部清除"),compact = true) { clear = "" }
+                    Action(words("全部清除"), compact = true, destructive = true) { clear = "" }
                 }
-                LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp),contentPadding = PaddingValues(8.dp)) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2), modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentPadding = PaddingValues(horizontal = 5.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
                     items(history.itemCount) { i ->
                         history[i]?.keyword?.let { text ->
-                            SlidingRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Action(text,Modifier.weight(1f), Icons.Rounded.History, compact = true) { submit(text) }
-                                Action(words("刪除"),compact = true) { clear = text }
+                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Action(text, Modifier.weight(1f), Icons.Rounded.History, compact = true,
+                                    idleColor = Color.White.copy(.07f)) { submit(text) }
+                                Action(words("刪除"), compact = true, destructive = true) { clear = text }
                             }
                         }
                     }
@@ -132,7 +139,7 @@ import com.jing.sakura.search.*
             }
         }
         if (server.isNotBlank()) Column(Modifier.width(211.dp).padding(top = 67.dp),horizontalAlignment = Alignment.CenterHorizontally) {
-            CodeImage(server,160)
+            CodeImage(server, 204)
             Spacer(Modifier.height(22.dp))
             Heading(words("用手機輸入"),19)
             Spacer(Modifier.height(9.dp))

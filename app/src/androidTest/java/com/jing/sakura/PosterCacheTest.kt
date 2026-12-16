@@ -29,8 +29,8 @@ class PosterCacheTest {
         val directory = File(context.cacheDir, "posters-test-${System.nanoTime()}")
         val usage = context.getSharedPreferences("poster-cache-test", Context.MODE_PRIVATE)
         val disk = DiskCache.Builder().directory(directory).maxSizeBytes(2_000_000).build()
-        val small = posterImageRequest(context, "http://127.0.0.1/cover.png", 60, 90)
-        val large = posterImageRequest(context, "http://127.0.0.1/cover.png", 240, 360)
+        val small = posterImageRequest(context, "https://lain.bgm.tv/pic/cover/l/55/e2/568244_e64dA.jpg", 60, 90)
+        val large = posterImageRequest(context, "https://lain.bgm.tv/pic/cover/l/55/e2/568244_e64dA.jpg", 240, 360)
         val key = checkNotNull(small.diskCacheKey)
         assertEquals(key, large.diskCacheKey)
         assertNotEquals(small.memoryCacheKey, large.memoryCacheKey)
@@ -44,6 +44,9 @@ class PosterCacheTest {
             if (calls.incrementAndGet() != 1) throw java.io.IOException("Unexpected second download")
             val now = System.currentTimeMillis()
             Response.Builder().request(chain.request()).code(200).message("OK")
+                // Coil requires a TLS response before reusing an HTTPS entry.
+                .handshake(okhttp3.Handshake.get(okhttp3.TlsVersion.TLS_1_3,
+                    okhttp3.CipherSuite.TLS_AES_128_GCM_SHA256, emptyList(), emptyList()))
                 .protocol(Protocol.HTTP_1_1).header("Cache-Control", "public, max-age=86400")
                 .sentRequestAtMillis(now).receivedResponseAtMillis(now)
                 .body(bytes.toResponseBody("image/png".toMediaType())).build()
@@ -66,6 +69,8 @@ class PosterCacheTest {
             coroutineScope {
                 val next = loader(PosterCache(disk, usage, this))
                 try {
+                    val online = next.execute(small)
+                    assertEquals(DataSource.DISK, (online as SuccessResult).dataSource)
                     val hit = next.execute(large.newBuilder().networkCachePolicy(coil.request.CachePolicy.DISABLED).build())
                     assertEquals(DataSource.DISK, (hit as SuccessResult).dataSource)
                     assertEquals(1, calls.get())

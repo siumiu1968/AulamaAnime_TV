@@ -89,8 +89,14 @@ import androidx.paging.compose.*
         // so changing column never changes the vertical focus target.
         val gap = 15.dp
         val cardHeight = (maxWidth - Margin * 2 - gap * (CatalogColumns - 1)) / CatalogColumns / .71f
-        val entrance = rememberPosterEntrance(minOf(12, data.itemCount))
         val state = rememberLazyGridState()
+        val sound = rememberPosterSound()
+        var moveFrom by remember { mutableIntStateOf(-1) }
+        val firstVisible by remember(state) {
+            derivedStateOf { state.layoutInfo.visibleItemsInfo.isNotEmpty() }
+        }
+        val entrance = rememberPosterEntrance(minOf(2 * CatalogColumns, data.itemCount), firstVisible)
+        val start = remember(state, entrance, firstVisible) { state.firstVisibleItemIndex }
         val top = if (header != null) DiscoverHeaderHeight else 0.dp
         val grid = if (header != null) Modifier.discoverHeaderFade(state, header) else Modifier
         LazyVerticalGrid(GridCells.Fixed(CatalogColumns), grid.fillMaxSize(), state = state,
@@ -103,8 +109,21 @@ import androidx.paging.compose.*
                         i == 0 -> Modifier.focusRequester(first)
                         else -> Modifier
                     }
-                    Poster(item,m.height(cardHeight).enterPoster(entrance, i).focusProperties { if (i < CatalogColumns && header != null) up = header.button },
-                        onFocus = { if (i < CatalogColumns && header != null) header.column = i },
+                    Poster(item, m.height(cardHeight).enterPoster(entrance, i - start)
+                        .focusProperties { if (i < CatalogColumns && header != null) up = header.button }
+                        .onPreviewKeyEvent { event ->
+                            val down = event.type == KeyEventType.KeyDown
+                            if (down) entrance?.finish()
+                            moveFrom = if (down && (event.key == Key.DirectionLeft || event.key == Key.DirectionRight)) i else -1
+                            false
+                        },
+                        onFocus = {
+                            val previous = moveFrom
+                            moveFrom = -1
+                            if (previous >= 0 && previous / CatalogColumns == i / CatalogColumns && previous != i)
+                                sound(i - previous)
+                            if (i < CatalogColumns && header != null) header.column = i
+                        },
                         badge = if (item.id in saved) words("已收藏") else item.newEpisodeBadge,
                         onLongClick = hold?.let { { it(item) } }) { open(item) }
                 }

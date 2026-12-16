@@ -6,10 +6,39 @@ import android.util.AttributeSet
 import android.view.View
 import com.jing.sakura.TvOptions
 
+internal const val DANMAKU_SCROLL_MS = 6800
+
+/** Shared drawing only. The settings samples never enter the episode's cue list. */
+internal class DanmakuPainter {
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var alpha = 0
+    private var height = 0f
+
+    fun configure(width: Float, height: Float) {
+        this.height = height
+        alpha = TvOptions.opacity * 255 / 100
+        paint.textSize = TvOptions.size * width / 960f
+        paint.strokeWidth = 2.6f * width / 960f
+    }
+
+    fun draw(canvas: Canvas, text: String, x: Float, lane: Int, rgb: Int, bottom: Boolean = false) {
+        val offset = lane * paint.textSize * 1.36f
+        val y = if (bottom) height * .73f - offset else height * .095f + offset
+        paint.style = Paint.Style.STROKE
+        paint.color = Color.BLACK
+        paint.alpha = alpha
+        canvas.drawText(text, x, y, paint)
+        paint.style = Paint.Style.FILL
+        paint.color = (alpha shl 24) or rgb
+        canvas.drawText(text, x, y, paint)
+    }
+}
+
 /** One draw pass, on the playback clock. No per-message Views or wall-clock animations. */
 internal class DanmakuView(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     var position: () -> Long = { 0L }
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val painter = DanmakuPainter()
+    private val paint = painter.paint
     private data class Line(val cue: Cue, val lane: Int, val width: Float, val fixed: Boolean)
     private val live = ArrayList<Line>()
     private var cues = emptyList<Cue>()
@@ -17,8 +46,6 @@ internal class DanmakuView(context: Context, attrs: AttributeSet?) : View(contex
     private var last = -1L
     private var running = false
     private var lanes = 0
-    private var alphaValue = 0
-    private var px = 0f
     private val wake = Runnable { invalidate() }
 
     fun bind(font: Typeface?) { paint.typeface = font }
@@ -42,12 +69,10 @@ internal class DanmakuView(context: Context, attrs: AttributeSet?) : View(contex
     // Adjust the text already on screen without replaying cues or restarting the clock.
     fun applySettings() {
         lanes = TvOptions.lanes
-        alphaValue = TvOptions.opacity * 255 / 100
         for (i in live.lastIndex downTo 0) if (live[i].lane >= lanes) live.removeAt(i)
-        val nextSize = TvOptions.size.toFloat()
-        if (px != nextSize) {
-            px = nextSize
-            paint.textSize = px * width / 960f
+        val oldSize = paint.textSize
+        painter.configure(width.toFloat(), height.toFloat())
+        if (paint.textSize != oldSize) {
             for (i in live.indices) live[i] = live[i].copy(width = paint.measureText(live[i].cue.text))
         }
         if (cues.isNotEmpty()) invalidate()
@@ -59,8 +84,7 @@ internal class DanmakuView(context: Context, attrs: AttributeSet?) : View(contex
         if (cues.isEmpty() || width <= 0) return
         val now = position()
         val unit = width / 960f
-        val speed = width / 6800f
-        paint.textSize = px * unit
+        val speed = width.toFloat() / DANMAKU_SCROLL_MS
         if (last < 0 || now < last || now-last > 650) {
             live.clear()
             cursor = firstCue(cues, now-480)
@@ -85,16 +109,7 @@ internal class DanmakuView(context: Context, attrs: AttributeSet?) : View(contex
         for (i in live.indices) {
             val line = live[i]
             val x = if (line.fixed) (width-line.width)/2 else width-(now-line.cue.ms)*speed
-            val y = if (line.cue.type == "bottom") height*.73f-line.lane*paint.textSize*1.36f
-                else height*.095f+line.lane*paint.textSize*1.36f
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 2.6f*unit
-            paint.color = Color.BLACK
-            paint.alpha = alphaValue
-            canvas.drawText(line.cue.text, x, y, paint)
-            paint.style = Paint.Style.FILL
-            paint.color = (alphaValue shl 24) or line.cue.rgb
-            canvas.drawText(line.cue.text, x, y, paint)
+            painter.draw(canvas, line.cue.text, x, line.lane, line.cue.rgb, line.cue.type == "bottom")
         }
         if (!running) return
         removeCallbacks(wake)
