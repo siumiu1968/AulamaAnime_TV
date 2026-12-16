@@ -3,6 +3,7 @@ package com.jing.sakura.home
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.data.Resource
+import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.repo.WebPageRepository
 
@@ -59,7 +60,7 @@ internal suspend fun WebPageRepository.previewSpec(
     val playerArg = NavigateToPlayerArg(
         animeName = detail.animeName.ifBlank { anime.title },
         animeId = anime.id,
-        coverUrl = detail.imageUrl.ifBlank { anime.imageUrl },
+        coverUrl = preferredPosterUrl(detail.imageUrl, anime.imageUrl),
         playIndex = selection.playIndex,
         playlist = selection.playlist,
         sourceId = anime.sourceId,

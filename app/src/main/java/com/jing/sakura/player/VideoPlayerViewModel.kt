@@ -14,6 +14,7 @@ import com.jing.sakura.auth.PlaybackSegments
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.data.AnimePlayListEpisode
 import com.jing.sakura.data.Resource
+import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.repo.WebPageRepository
 import com.jing.sakura.room.VideoHistoryDao
 import com.jing.sakura.room.VideoHistoryEntity
@@ -278,7 +279,7 @@ class VideoPlayerViewModel(
             _seasonFinale.value = SeasonFinaleContent(
                 animeId = anime.animeId,
                 title = anime.animeName.ifBlank { catalogItem?.title.orEmpty() },
-                posterUrl = anime.coverUrl.ifBlank { catalogItem?.imageUrl.orEmpty() },
+                posterUrl = preferredPosterUrl(anime.coverUrl, catalogItem?.imageUrl.orEmpty()),
                 completion = detail.completion,
                 savedRating = savedRating,
                 nextWatch = SeasonFinalePolicy.nextWatchCandidates(

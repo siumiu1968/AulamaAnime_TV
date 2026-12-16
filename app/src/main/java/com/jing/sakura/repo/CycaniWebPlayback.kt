@@ -8,6 +8,7 @@ import com.jing.sakura.auth.CycaniPlaybackUrl
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.extend.TraditionalChinese
 import com.jing.sakura.extend.getHtml
+import com.jing.sakura.http.isEditorialPosterUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -75,7 +76,7 @@ internal class CycaniWebPlaybackResolver(
     }
 
     suspend fun refreshArtwork(items: List<AnimeData>): List<AnimeData> {
-        if (items.isEmpty()) return items
+        if (items.all { isEditorialPosterUrl(it.imageUrl) }) return items
         val index = try {
             loadArtworkIndex()
         } catch (error: CancellationException) {
@@ -84,6 +85,7 @@ internal class CycaniWebPlaybackResolver(
             return items
         }
         return items.map { item ->
+            if (isEditorialPosterUrl(item.imageUrl)) return@map item
             CycaniWebPlaybackPolicy.latestArtwork(item.title, item.year, index)
                 .takeIf(String::isNotBlank)
                 ?.let { latest -> item.copy(imageUrl = latest) }

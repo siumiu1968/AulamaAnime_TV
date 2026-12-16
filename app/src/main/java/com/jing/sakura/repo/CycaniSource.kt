@@ -122,7 +122,7 @@ class CycaniSource(
         if (first.isEmpty() && scheduleRows.isEmpty() && rawCatalogRows.isNotEmpty()) {
             onPartial(HomePageData(sourceId, rawCatalogRows))
         }
-        val ratedCatalog = authRepository?.withCatalogRatings(rawCatalogRows.flatMap { it.value })
+        val ratedCatalog = authRepository?.withCatalogRatings(rawCatalogRows.flatMap { it.value }, refreshPosters = true)
             .orEmpty().associateBy { it.id }
         val homeGroups = scheduleRows + rawCatalogRows.map { row ->
             row.copy(value = row.value.map { ratedCatalog[it.id] ?: it })

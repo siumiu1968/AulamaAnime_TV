@@ -20,6 +20,7 @@ import com.jing.sakura.home.previewEpisode
 import com.jing.sakura.home.previewSpec
 import com.jing.sakura.home.preparePreviewWithRetry
 import com.jing.sakura.home.resolveHeroDescription
+import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.repo.WebPageRepository
 import com.jing.sakura.repo.CycaniSource
 import com.jing.sakura.player.NavigateToPlayerArg
@@ -109,8 +110,11 @@ class HistoryViewModel(
                     val isGuest = historyOwner == GUEST_HISTORY
                     publishRefreshState(generation) { _guestMode.value = isGuest }
                     val payload = coroutineScope {
+                        val localHistoryRequest = async {
+                            videoHistoryDao.queryAllHistoryRecords(historyOwner)
+                        }
                         val libraryRequest = async {
-                            if (isGuest) guestLibraryPayload()
+                            if (isGuest) guestLibraryPayload(localHistoryRequest.await(), favoritesOnly)
                             else authRepository.fetchTvLibrary(if (favoritesOnly) LibraryPage.Favorites else LibraryPage.History)
                         }
                         val scheduleRequest = async {
@@ -119,9 +123,6 @@ class HistoryViewModel(
                                 catch (cancel: CancellationException) { throw cancel }
                                 catch (_: Exception) { null }
                             } else null
-                        }
-                        val localHistoryRequest = async {
-                            videoHistoryDao.queryAllHistoryRecords(historyOwner)
                         }
                         val localHistory = localHistoryRequest.await()
                         val library = libraryRequest.await()
@@ -223,7 +224,7 @@ class HistoryViewModel(
         kotlinx.coroutines.withContext(Dispatchers.IO) {
             val detail = playbackDetails(anime)
             val pick = selection(detail, record) ?: return@withContext null
-            NavigateToPlayerArg(detail.animeName, detail.animeId, detail.imageUrl,
+            NavigateToPlayerArg(detail.animeName, detail.animeId, preferredPosterUrl(detail.imageUrl, anime.imageUrl),
                 pick.playIndex, pick.playlist, anime.sourceId, pick.startPositionMs, detail.playLists, pick.playlistIndex)
         }
 
@@ -315,7 +316,7 @@ class HistoryViewModel(
         )
         val enriched = anime.copy(
             title = detail.animeName.ifBlank { anime.title },
-            imageUrl = detail.imageUrl.ifBlank { anime.imageUrl },
+            imageUrl = preferredPosterUrl(detail.imageUrl, anime.imageUrl),
             description = description,
             tags = anime.tags.ifBlank { detailTags }
         )
@@ -365,21 +366,24 @@ class HistoryViewModel(
         }
     }
 
-    private fun loadGuestLibrary() {
-        _content.value = LibraryContent(guestLibraryPayload(), videoHistoryDao.queryAllHistoryRecords(historyOwner))
+    private suspend fun loadGuestLibrary() {
+        val records = videoHistoryDao.queryAllHistoryRecords(historyOwner)
+        val library = guestLibraryPayload(records, favoritesOnly = false)
+        if (authRepository.session.value == null) _content.value = LibraryContent(library, records)
     }
 
-    private fun guestLibraryPayload(): TvLibraryPayload {
-        val continueWatching = videoHistoryDao.queryRecentHistory(GUEST_HISTORY, GUEST_HISTORY_LIMIT)
+    private suspend fun guestLibraryPayload(records: List<VideoHistoryEntity>, favoritesOnly: Boolean): TvLibraryPayload {
+        val continueWatching = records.sortedByDescending { it.updateTime }
+            .distinctBy { it.sourceId to it.animeId }
             .map(VideoHistoryEntity::toGuestAnimeData)
+        val favorites = guestLibraryStore.favorites.value.map { it.toAnimeData() }
         return TvLibraryPayload(
-            continueWatching = continueWatching,
-            favorites = guestLibraryStore.favorites.value.map { it.toAnimeData() }
+            continueWatching = if (favoritesOnly) continueWatching else authRepository.withCatalogRatings(continueWatching, refreshPosters = true),
+            favorites = if (favoritesOnly) authRepository.withCatalogRatings(favorites, refreshPosters = true) else favorites
         )
     }
 
     private companion object {
-        const val GUEST_HISTORY_LIMIT = 50
         const val DETAIL_CACHE_LIMIT = 24
     }
 

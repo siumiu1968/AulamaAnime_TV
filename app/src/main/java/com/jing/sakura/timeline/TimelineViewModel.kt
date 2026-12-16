@@ -12,6 +12,7 @@ import com.jing.sakura.home.HeroPreviewSpec
 import com.jing.sakura.home.HeroPreviewState
 import com.jing.sakura.home.HomeCatalogCache
 import com.jing.sakura.home.preparePreviewWithRetry
+import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.repo.CycaniSource
 import com.jing.sakura.repo.WebPageRepository
@@ -143,7 +144,7 @@ class TimelineViewModel(
                     val playerArg = NavigateToPlayerArg(
                         animeName = detail.animeName.ifBlank { anime.title },
                         animeId = anime.id,
-                        coverUrl = detail.imageUrl.ifBlank { anime.imageUrl },
+                        coverUrl = preferredPosterUrl(detail.imageUrl, anime.imageUrl),
                         playIndex = 0,
                         playlist = playList.episodeList,
                         sourceId = anime.sourceId,

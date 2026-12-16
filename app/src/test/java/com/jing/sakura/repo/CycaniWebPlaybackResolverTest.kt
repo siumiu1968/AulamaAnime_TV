@@ -1,6 +1,7 @@
 package com.jing.sakura.repo
 
 import com.jing.sakura.auth.CycaniPlaybackUrl
+import com.jing.sakura.auth.RecommendationParser
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -138,6 +139,23 @@ class CycaniWebPlaybackResolverTest {
             "https://aulama.org/anime/api/cycani/sections/51796/manifest.m3u8",
             resolver.resolveSection("51796")
         )
+    }
+
+    @Test fun searchKeepsEditorialArtAndStillRefreshesOrdinaryPosters() = runBlocking {
+        val cover = "https://aulama.org/anime/api/image?artwork=${"c".repeat(64)}.webp"
+        val page = RecommendationParser.parseSearchPage("""{"items":[
+          {"id":"1","title":"動畫甲","year":"2026","poster":"$cover","pic":"old"},
+          {"id":"2","title":"動畫乙","year":"2026","poster":"old"}
+        ]}""", 1)
+        val items = page.animeList
+        assertEquals(cover, resolver.refreshArtwork(items.take(1)).single().imageUrl)
+        assertEquals(0, server.requestCount)
+        enqueue("""{"code":0,"data":{"list":[
+          {"id":"11","title":"動畫甲","year":"2026","cover_url":"provider-1"},
+          {"id":"12","title":"動畫乙","year":"2026","cover_url":"provider-2"}
+        ]}}""")
+        assertEquals(listOf(cover, "provider-2"), resolver.refreshArtwork(items).map { it.imageUrl })
+        assertEquals(1, server.requestCount)
     }
 
     private fun enqueue(body: String) {
