@@ -159,7 +159,7 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
                     val entrance = rememberPosterEntrance(minOf(6, row.value.size), ready && visible)
                     PosterRail(row.value, RailPosterWidth, RailPosterHeight,
                         Modifier.focusProperties { if (index == 0) this.up = up },
-                        unfocused = if (home) .21f else .8f, preview = previewActive, entrance = entrance,
+                        unfocused = if (home) .15f else .70f, preview = previewActive, entrance = entrance,
                         focus = focus, open = open)
                 }
             }
