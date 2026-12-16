@@ -1,0 +1,105 @@
+package com.jing.sakura.compose.screen
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.espresso.Espresso
+import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isRoot
+import com.jing.sakura.compose.common.LocalTvLanguage
+import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.player.Tv4kMode
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(ExperimentalTestApi::class)
+class PictureControlsTest {
+    @get:Rule val compose = createComposeRule()
+    private val updates = mutableListOf<Tv4kMode>()
+    private var closing = 0
+    private var closed = 0
+    private val quality get() = compose.onNodeWithContentDescription("4K")
+
+    private fun open(initialMode: Tv4kMode = Tv4kMode.OFF, includeSaver: Boolean = false) {
+        compose.setContent {
+            var mode by remember { mutableStateOf(initialMode) }
+            var visible by remember { mutableStateOf(true) }
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                if (visible) PictureControls(mode, close = { closed++; visible = false },
+                    showControls = { closing++ }, includeSaver = includeSaver) { next ->
+                    mode = next
+                    updates.add(next)
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun rapidStepsStopAtBothEndsAndOkReturnsToPlayer() {
+        open()
+        compose.onNodeWithContentDescription("HDR").assertDoesNotExist()
+        quality.assertIsFocused().performKeyInput { repeat(5) { pressKey(Key.DirectionRight) } }
+        quality.assertTextContains("畫質")
+        assertEquals(listOf(Tv4kMode.FAST, Tv4kMode.BALANCED, Tv4kMode.QUALITY), updates)
+        quality.performKeyInput { repeat(5) { pressKey(Key.DirectionLeft) } }
+        quality.assertTextContains("關閉")
+        assertEquals(listOf(Tv4kMode.BALANCED, Tv4kMode.FAST, Tv4kMode.OFF), updates.drop(3))
+        quality.performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle {
+            assertEquals(1, closing)
+            assertEquals(1, closed)
+        }
+        quality.assertDoesNotExist()
+    }
+
+    @Test fun holdRepeatsAndStopsOnRelease() {
+        open()
+        // Compose can focus the slider before Android has given the dialog its window focus.
+        Espresso.onView(isRoot()).inRoot(isDialog()).check { view, error ->
+            if (error != null) throw error
+            assertTrue(view.hasWindowFocus())
+        }
+        quality.assertIsFocused()
+        compose.mainClock.autoAdvance = false
+        try {
+            quality.performKeyInput { keyDown(Key.DirectionRight) }
+            compose.mainClock.advanceTimeBy(355)
+            quality.performKeyInput { keyUp(Key.DirectionRight) }
+            assertEquals(Tv4kMode.BALANCED, updates.last())
+            compose.mainClock.advanceTimeBy(700)
+            assertEquals(listOf(Tv4kMode.FAST, Tv4kMode.BALANCED), updates)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun tabAccessibilityTouchAndBackKeepLiveValues() {
+        open(Tv4kMode.QUALITY)
+        quality.performKeyInput { pressKey(Key.Tab) }
+        quality.assertIsFocused().performSemanticsAction(SemanticsActions.SetProgress) { it(.9f) }
+        quality.assertTextContains("快速")
+        quality.performTouchInput { click(Offset(width * .18f, centerY)) }
+        quality.assertTextContains("關閉")
+        quality.performTouchInput { click(Offset(width * .70f, centerY)) }
+        quality.assertTextContains("畫質")
+        Espresso.pressBack()
+        compose.runOnIdle {
+            assertEquals(1, closing)
+            assertEquals(1, closed)
+            assertEquals(listOf(Tv4kMode.FAST, Tv4kMode.OFF, Tv4kMode.QUALITY), updates)
+        }
+    }
+
+    @Test fun saverIsSelectableWhereSupported() {
+        open(includeSaver = true)
+        quality.performKeyInput { pressKey(Key.DirectionRight) }
+        quality.assertTextContains("省電")
+        quality.performKeyInput { pressKey(Key.DirectionRight) }
+        quality.assertTextContains("快速")
+        assertEquals(listOf(Tv4kMode.RESOURCE_SAVER, Tv4kMode.FAST), updates)
+    }
+}

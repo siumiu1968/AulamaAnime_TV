@@ -22,6 +22,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.jing.sakura.TvSession
 import com.jing.sakura.compose.theme.TvDialog
@@ -129,11 +130,13 @@ private typealias FinishPanel = (() -> Unit) -> Unit
 internal val LocalPlayerPanelActive = staticCompositionLocalOf<() -> Boolean> { { true } }
 
 @Composable
-private fun PlayerPanel(
+internal fun PlayerPanel(
     close: () -> Unit,
     showControls: () -> Unit,
     popPage: (() -> Unit)? = null,
     previewComments: Boolean = false,
+    width: Dp = 250.dp,
+    surface: Modifier = Modifier.floatingPanel(outline = false),
     content: @Composable (FinishPanel) -> Unit
 ) {
     // Keep the dialog alive until the return flight ends. A second press must not
@@ -153,7 +156,6 @@ private fun PlayerPanel(
             if (it.type == KeyEventType.KeyDown) TvSession.interact()
             pending != null
         }, contentAlignment = Alignment.CenterEnd) {
-            val width = 250.dp
             val end = 24.dp
             if (previewComments && pending == null) DanmakuPreview(width + end)
             Box(Modifier.fillMaxSize().focusProperties { canFocus = false }
@@ -162,7 +164,7 @@ private fun PlayerPanel(
                 .playerPanelMotion(pending != null) {
                     close()
                     pending?.invoke()
-                }.floatingPanel(outline = false)) {
+                }.then(surface)) {
                 CompositionLocalProvider(InPanel provides true, LocalPlayerPanelActive provides active) { content(finish) }
             }
             if (pending != null) Box(Modifier.fillMaxSize().focusProperties { canFocus = false }

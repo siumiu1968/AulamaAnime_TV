@@ -105,7 +105,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var previewQualityPromotionPending = false
     private var trackSelector: DefaultTrackSelector? = null
     private var glue: ProgressTransportControlGlue<LeanbackPlayerAdapter>? = null
-    private var current4kMode = Tv4kMode.OFF
+    private var current4kMode by androidx.compose.runtime.mutableStateOf(Tv4kMode.OFF)
+    private var pending4kMode by androidx.compose.runtime.mutableStateOf<Tv4kMode?>(null)
+    private var modeChange: kotlinx.coroutines.Job? = null
     private var skipSegmentActions: View? = null
     private var skipActionsExiting = false
     private var skipSegmentButton: CountdownActionButton? = null
@@ -443,9 +445,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
                         showControls = restoreControls,
                         switch = { switchSource(it, manual = true) }
                     ) { viewModel.playEpisodeOfIndex(it) }
-                    "quality" -> com.jing.sakura.compose.screen.PlayerChoices(
-                        getString(R.string.player_4k_picker_title), Tv4kMode.entries.map { getString(it.labelRes) },
-                        current4kMode.ordinal, close, showControls = restoreControls) { apply4kMode(Tv4kMode.entries[it]) }
+                    "quality" -> com.jing.sakura.compose.screen.PictureControls(
+                        pending4kMode ?: current4kMode, close, restoreControls,
+                        includeSaver = !SrSupport.streamer, onChange = ::request4kMode
+                    )
                     "speed" -> {
                         val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
                         com.jing.sakura.compose.screen.PlayerChoices("播放速度",
@@ -563,6 +566,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             viewModel.retryLoadEpisode()
             return
         }
+        cancelModeChange()
         viewModel.changePlayingEpisode(payload.episode)
         menu = null
         menuTrigger = null
@@ -718,6 +722,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun destroyPlayer() {
+        cancelModeChange()
         closeStreamer()
         srCheck?.cancel()
         srCheck = null
@@ -799,6 +804,25 @@ class AnimePlayerFragment : VideoSupportFragment() {
             return Tv4kMode.OFF.effectPlan
         return mode.planFor(input?.width ?: 0, input?.height ?: 0, TvOptions.constrained,
             input != null && SrSupport.passthroughOnly(input))
+    }
+
+    private fun cancelModeChange() {
+        modeChange?.cancel()
+        modeChange = null
+        pending4kMode = null
+    }
+
+    private fun request4kMode(mode: Tv4kMode) {
+        cancelModeChange()
+        if (mode == current4kMode) return
+        pending4kMode = mode
+        // Move the thumb immediately. Start only the last filter in a burst of remote events.
+        modeChange = viewLifecycleOwner.lifecycleScope.launch {
+            kotlinx.coroutines.delay(300)
+            modeChange = null
+            pending4kMode = null
+            if (mode != current4kMode) apply4kMode(mode)
+        }
     }
 
     private fun closeStreamer() {
