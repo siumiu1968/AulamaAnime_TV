@@ -1,5 +1,6 @@
 package com.jing.sakura.compose.screen
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
@@ -30,6 +31,19 @@ internal fun List<AnimeData>.nearbyCovers(item: AnimeData, loop: Boolean = homeR
 
 // Jobs belong to the visible page, not to one selection. Moving onto a neighbour
 // reuses its in-flight decode and its blend. Leaving the row cancels unused work.
+private suspend fun coverBitmap(context: Context, image: String, constrained: Boolean): Bitmap? {
+    val request = posterImageRequest(context, image, if (constrained) 720 else 1100, 1580)
+        .newBuilder().allowHardware(false).build()
+    return (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap
+}
+
+// Share the hero request and palette. Coil retains the bitmap only within its normal memory budget.
+internal suspend fun prefetchFinaleArt(context: Context, url: String) {
+    val bitmap = coverBitmap(context, url, TvOptions.constrained) ?: return
+    bitmap.prepareToDraw()
+    com.jing.sakura.compose.common.cacheArtworkAccent(context, url, bitmap)
+}
+
 @Composable
 internal fun rememberCoverFrame(url: String, nearby: List<String>, viewport: IntSize, active: Boolean): State<CoverFrame?> {
     val context = LocalContext.current.applicationContext
@@ -42,10 +56,7 @@ internal fun rememberCoverFrame(url: String, nearby: List<String>, viewport: Int
         val jobs = mutableMapOf<String, Deferred<CoverFrame?>>()
         fun prepare(image: String) = async(Dispatchers.Default) {
             try {
-                val request = posterImageRequest(context, image, if (constrained) 720 else 1100, 1580)
-                    .newBuilder().allowHardware(false).build()
-                val bitmap = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap
-                    ?: return@async null
+                val bitmap = coverBitmap(context, image, constrained) ?: return@async null
                 ensureActive()
                 // Judge source quality at a fixed 1080p reference, even in a UHD window.
                 val width = (bitmap.width * .725f).dp.coerceIn(320.dp, 532.dp)

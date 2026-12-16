@@ -25,7 +25,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,15 +79,14 @@ fun DetailScreen(
     val data = state.getOrNull()
     var copyWidth by remember(initialImageUrl) { mutableStateOf(362.dp) }
     val focus = remember { FocusRequester() }
-    val selector = remember { FocusRequester() }
     val panelFocus = remember { FocusRequester() }
-    var dialog by remember { mutableStateOf("") }
+    var showEpisodes by remember { mutableStateOf(false) }
     var reverse by remember { mutableStateOf(false) }
     var related by remember { mutableStateOf<AnimeData?>(null) }
     val preview by viewModel.relatedPreviewState.collectAsState()
     val summaries by viewModel.relatedDescriptions.collectAsState()
     val expansion = remember(data?.animeId) { DetailExpansion() }
-    val armed = PreviewRequest(related?.takeIf { dialog.isEmpty() && !expansion.active }, viewModel::prepareRelatedPreview, viewModel::cancelRelatedPreview)
+    val armed = PreviewRequest(related?.takeIf { !showEpisodes && !expansion.active }, viewModel::prepareRelatedPreview, viewModel::cancelRelatedPreview)
     LaunchedEffect(related, active) { if (active) { delay(160); related?.let(viewModel::loadRelatedDescription) } }
     if (data == null) {
         if (state is Resource.Error || initialTitle.isBlank()) ProgressScreen(state is Resource.Error, retry = viewModel::loadData)
@@ -132,12 +130,9 @@ fun DetailScreen(
     val more = remember { FocusRequester() }
     val showing = related != null && recommendations.isNotEmpty()
     val rel = animateFloatAsState(if (showing) 1f else 0f, tween(motion(290)), label = "related")
-    val headerAlpha = animateFloatAsState(if (dialog == "line") 0f else 1f,
-        tween(motion(165)), label = "card background")
     var actionsFocused by remember { mutableStateOf(false) }
     val actionOpacity = animateFloatAsState(if (actionsFocused) 1f else .72f,
         tween(motion(160)), label = "detail actions")
-    val lift = animateFloatAsState(if (dialog == "line") 70f else 0f, tween(motion(270)), label = "make room")
     val image = data.imageUrl.ifBlank { initialImageUrl }
     val accent = artworkColor(image)
     val meta = remember(data.infoList, initialEpisodeInfo) {
@@ -149,7 +144,7 @@ fun DetailScreen(
         related = null
         if (episodes.isNotEmpty()) rail.requestFocus() else focus.requestFocus()
     }
-    BackHandler(showing && dialog.isEmpty() && !expansion.active) { returnToEpisodes() }
+    BackHandler(showing && !showEpisodes && !expansion.active) { returnToEpisodes() }
     val revealRelated = Modifier.onPreviewKeyEvent { event ->
         if (event.key == Key.DirectionDown && recommendations.isNotEmpty()) {
             if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) more.requestFocus()
@@ -170,11 +165,9 @@ fun DetailScreen(
             translationY = -rel.value * 195.dp.toPx()
             alpha = 1f - rel.value
         }) {
-            Box(Modifier.graphicsLayer { alpha = headerAlpha.value }) {
-                DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance.asState(), expansion = expansion)
-            }
+            DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance.asState(), expansion = expansion)
             Row(Modifier.padding(start = Margin).arrive(0).belowExpansion(expansion).graphicsLayer {
-                alpha = headerAlpha.value * actionOpacity.value
+                alpha = actionOpacity.value
             }.onFocusChanged { actionsFocused = it.hasFocus }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (episodes.isNotEmpty()) {
                     val playing = history?.episodeId == episodes[resume].episodeId
@@ -187,28 +180,31 @@ fun DetailScreen(
                 DetailTriggers(expansion, rating)
             }
             Spacer(Modifier.height(19.dp))
-            SlidingRow(Modifier.padding(start = Margin).arrive(1).belowExpansion(expansion).graphicsLayer {
-                compositingStrategy = CompositingStrategy.ModulateAlpha
-                alpha = headerAlpha.value
-            }.then(if (episodes.isEmpty()) revealRelated else Modifier).focusGroup(), verticalAlignment = Alignment.CenterVertically) {
-                if (lines.isNotEmpty()) Action(lines[line].name, Modifier.focusRequester(selector).widthIn(max = 210.dp),
-                    Icons.Rounded.ExpandMore, compact = true) { dialog = "line" }
+            SlidingRow(Modifier.padding(start = Margin).arrive(1).belowExpansion(expansion)
+                .then(if (episodes.isEmpty()) revealRelated else Modifier).focusGroup(), verticalAlignment = Alignment.CenterVertically) {
+                if (lines.isNotEmpty()) Action(lines[line].name, Modifier.focusRequester(expansion.line).focusProperties {
+                    up = focus
+                    if (episodes.isNotEmpty()) down = rail
+                },
+                    Icons.Rounded.ExpandMore, compact = true) { expansion.show(DetailPane.Lines) }
                 if (episodes.isNotEmpty()) {
                     Action(if (reverse) words("倒序") else words("正序"), icon = Icons.Rounded.SwapVert, compact = true) { reverse = !reverse }
-                    Action(words("全部集數") + "  ${episodes.size}", compact = true) { dialog = "episodes" }
+                    Action(words("全部集數") + "  ${episodes.size}", compact = true) { showEpisodes = true }
                 } else Caption(words("暫無可播放集數","未有得播"))
             }
             Spacer(Modifier.height(5.dp))
             if (episodes.isNotEmpty()) key(line) {
                 val duration = motion(255)
-                AnimatedContent(reverse, modifier = Modifier.arrive(2).belowExpansion(expansion).graphicsLayer { translationY = lift.value.dp.toPx() },
+                AnimatedContent(reverse, modifier = Modifier.arrive(2).belowExpansion(expansion),
                     transitionSpec = {
                         val direction = if (targetState) 1 else -1
                         (fadeIn(tween(duration)) + slideInHorizontally(tween(duration)) { it / 7 * direction })
                             .togetherWith(fadeOut(tween(duration)) + slideOutHorizontally(tween(duration)) { -it / 7 * direction })
                     }, label = "episode order") { reversed ->
                     fun index(i: Int) = if (reversed) episodes.lastIndex - i else i
-                    val destination = if (reversed == reverse) Modifier.focusRequester(rail) else Modifier.focusProperties { canFocus = false }
+                    val destination = if (reversed == reverse) Modifier.focusRequester(rail)
+                        .focusProperties { up = expansion.line }
+                    else Modifier.focusProperties { canFocus = false }
                     AnchoredRail(episodes.size, if (reversed) 0 else resume, 102.dp, 44.dp, 9.dp,
                         destination.then(revealRelated), false, { episodes[index(it)].episode }, {},
                         { play(index(it)) }) { i, distance, focused, idle, m ->
@@ -244,7 +240,7 @@ fun DetailScreen(
             val rowVisible by remember(entrance) { derivedStateOf { entrance.value >= .66f } }
             val posterEntrance = rememberPosterEntrance(minOf(6, recommendations.size), rowVisible)
             Column(Modifier.align(Alignment.BottomStart).arrive(3).belowExpansion(expansion).graphicsLayer {
-                translationY = (1f - rel.value) * (size.height - 78.dp.toPx()) + lift.value.dp.toPx()
+                translationY = (1f - rel.value) * (size.height - 78.dp.toPx())
             }.padding(bottom = 20.dp)) {
                 Row(Modifier.padding(start = Margin).focusProperties { canFocus = false }
                     .clickable(remember { MutableInteractionSource() }, null) {
@@ -264,10 +260,12 @@ fun DetailScreen(
             }
         }
         TakeFocus(focus, data.animeId)
-        DetailExpansionContent(expansion, rating, focus) { viewModel.saveRating(data, it) }
+        DetailExpansionContent(expansion, rating, focus, lines, line, accent, { chosen = it }) {
+            viewModel.saveRating(data, it)
+        }
     }
-    fun close() { dialog = "" }
-    if (dialog == "episodes") TvDialog(::close) {
+    fun close() { showEpisodes = false }
+    if (showEpisodes) TvDialog(::close) {
         ClearVideoDim()
         Column(Modifier.fillMaxSize().cardOpening().background(Ink.copy(.97f)).padding(Margin)) {
             Heading(data.animeName, 24, scroll = true, color = accent)
@@ -282,14 +280,6 @@ fun DetailScreen(
                 }
             }
         }
-    }
-    if (dialog == "line") DetailCard(words("播放線路"), ::close, accent, width = 355, bottom = 389) {
-        lines.forEachIndexed { index, p ->
-            Action(p.name + "    " + (if (p.episodeList.isEmpty()) words("暫不可用") else "${p.episodeList.size} 集"),
-                if (index == line) Modifier.fillMaxWidth().focusRequester(panelFocus) else Modifier.fillMaxWidth(),
-                if (index == line) Icons.Rounded.Check else null) { if (p.episodeList.isNotEmpty()) { chosen = index; close() } }
-        }
-        TakeFocus(panelFocus)
     }
 }
 
@@ -474,29 +464,6 @@ internal fun DetailHeading(title: String, meta: String, description: String, acc
     }
 }
 
-@Composable
-private fun DetailCard(title: String, close: () -> Unit, accent: Color, width: Int, bottom: Int,
-                       content: @Composable ColumnScope.() -> Unit) {
-    val scroll = rememberScrollState()
-    TvDialog(close) {
-        ClearVideoDim()
-        Box(Modifier.fillMaxSize().focusProperties { canFocus = false }
-            .clickable(remember { MutableInteractionSource() }, null, onClick = close))
-        Box(Modifier.padding(start = Margin).height(bottom.dp).width(width.dp), contentAlignment = Alignment.BottomStart) {
-            Column(Modifier.fillMaxWidth().heightIn(max = (bottom - 26).dp).cardOpening()
-                .clip(RoundedCornerShape(24.dp)).background(Color(0xfc181924)).border(1.dp, accent.copy(.42f), RoundedCornerShape(24.dp))
-                .padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Heading(title, 20, Modifier.weight(1f))
-                    Action(words("收起"), icon = Icons.Rounded.ExpandLess, compact = true, onClick = close)
-                }
-                CompositionLocalProvider(InPanel provides true) {
-                    Column(Modifier.verticalScroll(scroll).padding(5.dp), verticalArrangement = Arrangement.spacedBy(7.dp), content = content)
-                }
-            }
-        }
-    }
-}
 internal fun playbackLineAvailabilityText(playlist: AnimePlayList): String =
     if (playlist.episodeList.isEmpty()) "不可用 · 未有可播放集數"
     else "可用 · ${playlist.episodeList.size} 集"

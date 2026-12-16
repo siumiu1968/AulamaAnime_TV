@@ -138,6 +138,25 @@ object TvLibraryParser {
                     )
                 }
             }
+        // The detail response lists the primary streams in playLists. The snapshot
+        // carries independent counts for the backup streams, including shorter runs.
+        item.array("playbackProviders").forEach { element ->
+            val row = element.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@forEach
+            val id = row.primitiveString("id").trim().lowercase()
+            if (id != "sakura" && id != "age") return@forEach
+            val count = row.primitiveString("episodeCount").toIntOrNull().orZeroEpisodeCount()
+            if (row.boolean("available") && !row.boolean("pending") && count > 0) {
+                providerEpisodeCounts[id] = count
+            } else {
+                providerEpisodeCounts.remove(id)
+            }
+        }
+        val labelsByProvider = item.objectOrNull("providerEpisodeLabels")
+        val providerEpisodeLabels = providerEpisodeCounts.mapNotNull { (id, count) ->
+            val labels = labelsByProvider?.array(id) ?: return@mapNotNull null
+            if (labels.size() != count || count == 0) return@mapNotNull null
+            id to labels.map { it.takeIf(JsonElement::isJsonPrimitive)?.asString?.trim().orEmpty() }
+        }.toMap()
         val info = item.objectOrNull("info")
         val completion = item.objectOrNull("completion")
         return TvAnimeDetailPayload(
@@ -145,6 +164,7 @@ object TvLibraryParser {
             episodeLabels = episodeLabels,
             cycaniPlayLists = parseCycaniPlayLists(item),
             providerEpisodeCounts = providerEpisodeCounts,
+            providerEpisodeLabels = providerEpisodeLabels,
             infoList = buildList {
                 addInfo("地區", info?.primitiveString("area").orEmpty())
                 addInfo("演員", info?.primitiveString("actor").orEmpty())
@@ -204,22 +224,27 @@ object TvLibraryParser {
         }
     }
 
-    /** Reads the account's saved rating for [animeId] out of `GET /ratings`. */
-    fun parseRating(body: String, animeId: String): Int? {
-        val root = runCatching { JsonParser.parseString(body) }
-            .getOrNull()
-            ?.takeIf(JsonElement::isJsonObject)
-            ?.asJsonObject
-            ?: return null
+    /** Only an authoritative empty result means zero. A missing or malformed score is unknown. */
+    fun viewerRating(body: String, animeId: String): Int? {
+        val root = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull() ?: return null
+        if ((root.has("ok") && !root.boolean("ok")) || root.get("items")?.isJsonArray != true) return null
         val wanted = normalizedRatingId(animeId)
-        return root.array("items")
-            .mapNotNull { it.takeIf(JsonElement::isJsonObject)?.asJsonObject }
-            .firstOrNull { normalizedRatingId(it.primitiveString("animeId")) == wanted }
-            ?.primitiveString("rating")
-            ?.toDoubleOrNull()
-            ?.toInt()
-            ?.takeIf { it in 1..5 }
+        if (wanted.isEmpty()) return null
+        for (entry in root.array("items")) {
+            if (!entry.isJsonObject) return null
+            val item = entry.asJsonObject
+            val id = normalizedRatingId(item.primitiveString("animeId"))
+            if (id.isEmpty()) return null
+            if (id == wanted) {
+                val score = item.primitiveString("rating").toDoubleOrNull() ?: return null
+                return score.toInt().takeIf { it in 1..5 && score == it.toDouble() }
+            }
+        }
+        return 0
     }
+
+    fun parseRating(body: String, animeId: String): Int? =
+        viewerRating(body, animeId)?.takeIf { it > 0 }
 
     private fun normalizedRatingId(id: String): String = id.trim().lowercase().removePrefix("cycani:")
 

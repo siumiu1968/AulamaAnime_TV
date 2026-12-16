@@ -221,7 +221,8 @@ class CycaniSource(
         val externalPlayLists = ExternalPlaybackPlaylistPolicy.playlists(
             catalogAnimeId = animeId,
             providers = providers,
-            canonicalEpisodeLabels = detail.episodeLabels
+            canonicalEpisodeLabels = detail.episodeLabels,
+            providerEpisodeLabels = detail.providerEpisodeLabels
         ).mapIndexed { index, spec ->
             AnimePlayList(
                 name = spec.displayName,
@@ -595,6 +596,7 @@ class CycaniSource(
                 return Resource.Success(
                     AnimationSource.VideoUrlResult(
                         url = externalSource.url,
+                        danmakuTrack = externalSource.danmakuTrack,
                         headers = CycaniWebPlaybackPolicy.playbackHeaders(
                             externalSource.url,
                             isCycaniWebSource = false

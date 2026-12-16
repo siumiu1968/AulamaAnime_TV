@@ -275,6 +275,41 @@ class TvLibraryParserTest {
     }
 
     @Test
+    fun includesBothReadyBackupsFromTheSnapshotWithoutCopyingMainLength() {
+        val payload = TvLibraryParser.parseAnimeDetail(
+            """{"item":{
+                "providerEpisodeCounts":{"cycani":13,"girigiri_chs":15},
+                "playbackProviders":[
+                    {"id":"sakura","available":true,"episodeCount":12},
+                    {"id":"age","available":true,"episodeCount":13},
+                    {"id":"unknown","available":true,"episodeCount":42}
+                ],
+                "providerEpisodeLabels":{"sakura":["1","2"]}
+            }}"""
+        )
+        assertEquals(mapOf("cycani" to 13, "girigiri_chs" to 15, "sakura" to 12, "age" to 13),
+            payload.providerEpisodeCounts)
+        assertTrue(payload.providerEpisodeLabels.isEmpty())
+    }
+
+    @Test
+    fun staleBackupsStayHiddenAndAnExtraEpisodeDoesNotShiftOtherLabels() {
+        val payload = TvLibraryParser.parseAnimeDetail(
+            """{"item":{
+                "providerEpisodeCounts":{"age":9,"girigiri_chs":3},
+                "playLists":[{"code":"sakura","count":7}],
+                "playbackProviders":[
+                    {"id":"sakura","available":false,"episodeCount":7},
+                    {"id":"age","available":true,"pending":true,"episodeCount":9}
+                ],
+                "providerEpisodeLabels":{"girigiri_chs":["17",null,"18"]}
+            }}"""
+        )
+        assertEquals(mapOf("girigiri_chs" to 3), payload.providerEpisodeCounts)
+        assertEquals(listOf("17", "", "18"), payload.providerEpisodeLabels["girigiri_chs"])
+    }
+
+    @Test
     fun mapsCurrentCycaniDetailWithTheRealSectionIdsForMainPlayback() {
         val payload = TvLibraryParser.parseAnimeDetail(
             """

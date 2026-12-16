@@ -24,11 +24,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.jing.sakura.compose.common.AulamaMotion
+import com.jing.sakura.data.AnimePlayList
 import com.jing.sakura.detail.DetailRatingState
 import com.jing.sakura.extend.showShortToast
 import kotlinx.coroutines.launch
 
-internal enum class DetailPane { Synopsis, Stars }
+internal enum class DetailPane { Synopsis, Stars, Lines }
 internal val DetailBackHeight = 40.dp
 
 @Stable
@@ -37,6 +38,7 @@ internal class DetailExpansion {
     val scroll = ScrollState(0)
     val synopsis = FocusRequester()
     val stars = FocusRequester()
+    val line = FocusRequester()
     var truncated by mutableStateOf(false)
     var backTop by mutableIntStateOf(0)
     var pane by mutableStateOf<DetailPane?>(null)
@@ -48,7 +50,7 @@ internal class DetailExpansion {
     var originX = 0f
         private set
 
-    fun show(which: DetailPane, start: Float) {
+    fun show(which: DetailPane, start: Float = 0f) {
         if (active) return
         originX = start
         pane = which
@@ -92,7 +94,9 @@ internal fun DetailTriggers(state: DetailExpansion, rating: DetailRatingState) {
 
 @Composable
 internal fun DetailExpansionContent(
-    state: DetailExpansion, rating: DetailRatingState, fallback: FocusRequester, save: suspend (Int) -> Boolean
+    state: DetailExpansion, rating: DetailRatingState, fallback: FocusRequester,
+    lines: List<AnimePlayList>, current: Int, accent: Color, choose: (Int) -> Unit,
+    save: suspend (Int) -> Boolean
 ) {
     val duration = motion(if (state.open) 350 else 270)
     LaunchedEffect(state, state.open) {
@@ -107,6 +111,7 @@ internal fun DetailExpansionContent(
             val target = when {
                 pane == DetailPane.Synopsis && state.truncated -> state.synopsis
                 pane == DetailPane.Stars && rating.available -> state.stars
+                pane == DetailPane.Lines && lines.isNotEmpty() -> state.line
                 else -> fallback
             }
             target.requestFocus()
@@ -139,7 +144,67 @@ internal fun DetailExpansionContent(
                     else -> false
                 }
             }, Icons.Rounded.ArrowBack, onClick = state::close)
+        } else if (state.pane == DetailPane.Lines) {
+            DetailLines(state, lines, current, accent, initial, choose)
         } else DetailStars(state, rating, initial, save)
+    }
+}
+
+@Composable
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
+private fun DetailLines(
+    state: DetailExpansion, lines: List<AnimePlayList>, current: Int, accent: Color,
+    initial: FocusRequester, choose: (Int) -> Unit
+) {
+    val targets = remember(lines.size, current) {
+        List(lines.size) { if (it == current) initial else FocusRequester() }
+    }
+    if (lines.isEmpty()) {
+        LaunchedEffect(Unit) { state.close() }
+        return
+    }
+    Column(Modifier.padding(end = Margin, bottom = 18.dp).graphicsLayer {
+        val t = state.amount.value
+        translationY = (1f - t) * 59.dp.toPx()
+        alpha = t
+    }.verticalScroll(rememberScrollState()).padding(vertical = 3.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Heading(words("播放線路"), 18, color = accent)
+        for (start in lines.indices step 2) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (index in start..minOf(start + 1, lines.lastIndex)) {
+                    val item = lines[index]
+                    val selected = index == current
+                    val available = item.episodeList.isNotEmpty()
+                    val info = if (available) "${item.episodeList.size} 集" else words("暫不可用")
+                    val destination = targets[index]
+                    Action(item.name + "   " + info, Modifier
+                        .focusRequester(destination).focusProperties {
+                            left = if (index > start) targets[index - 1] else FocusRequester.Cancel
+                            right = if (index == start) targets.getOrNull(index + 1) ?: FocusRequester.Cancel else FocusRequester.Cancel
+                            up = targets.getOrNull(index - 2) ?: FocusRequester.Cancel
+                            down = if (start + 2 < lines.size) targets[minOf(index + 2, lines.lastIndex)] else FocusRequester.Cancel
+                        }.semantics {
+                            this.selected = selected
+                            if (!available) disabled()
+                        }.graphicsLayer {
+                            val delay = .07f * minOf(index, 4)
+                            val t = ((state.amount.value - delay) / (1f - delay)).coerceIn(0f, 1f)
+                            translationY = (1f - t) * 14.dp.toPx()
+                            alpha = t
+                        }, if (selected) Icons.Rounded.Check else null, selected = selected,
+                        // Reserve the checkmark's width even before the user selects the line.
+                        labelModifier = if (selected) Modifier else Modifier.padding(horizontal = 12.dp),
+                        selectedColor = accent, opacity = if (available) 1f else .58f) {
+                        if (state.open && available) {
+                            choose(index)
+                            state.close()
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -149,20 +214,9 @@ private fun DetailStars(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var chosen by remember { mutableIntStateOf(rating.score.coerceIn(1, 5)) }
-    var edited by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf(false) }
-    var focused by remember { mutableStateOf(false) }
     val below = remember { FocusRequester() }
     val failure = words("未能更新評分，請稍後再試")
-    val label = words("為作品評分")
-    val fillTime = motion(180)
-    val reduced = fillTime == 0
-    // One moving edge can reverse mid-star without queuing remote key repeats.
-    val level = animateFloatAsState(chosen.toFloat(), tween(fillTime, easing = AulamaMotion.EaseInOut), label = "rating fill")
-    LaunchedEffect(rating.score) {
-        if (!edited && !pending) chosen = rating.score.coerceIn(1, 5)
-    }
     fun submit(score: Int) {
         if (pending || rating.saving || !state.open) return
         pending = true
@@ -174,61 +228,7 @@ private fun DetailStars(
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(Modifier.focusRequester(initial).onFocusChanged { focused = it.isFocused }
-            .semantics {
-                contentDescription = label
-                stateDescription = "$chosen / 5"
-                onClick { submit(chosen); true }
-            }.onPreviewKeyEvent { e ->
-                val down = e.type == KeyEventType.KeyDown && !pending
-                when (e.key) {
-                    Key.DirectionLeft, Key.DirectionRight -> {
-                        if (down) {
-                            edited = true
-                            chosen = (chosen + if (e.key == Key.DirectionRight) 1 else -1).coerceIn(1, 5)
-                        }
-                        true
-                    }
-                    Key.Enter, Key.NumPadEnter, Key.DirectionCenter, Key.Spacebar -> {
-                        if (down && e.nativeKeyEvent.repeatCount == 0) submit(chosen)
-                        true
-                    }
-                    Key.DirectionDown -> { if (down) below.requestFocus(); true }
-                    Key.DirectionUp -> true
-                    else -> false
-                }
-            }.focusable(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (n in 1..5) {
-                val active = focused && n == chosen
-                val pop = animateFloatAsState(if (active) 1.18f else 1f, AulamaMotion.focusSpring(reduced), label = "star")
-                val lift = remember { Animatable(0f) }
-                LaunchedEffect(active, reduced) {
-                    if (reduced) lift.snapTo(0f) else {
-                        if (active && edited) lift.animateTo(1f, tween(90, easing = LinearOutSlowInEasing))
-                        if (lift.value > 0f) lift.animateTo(0f, tween(150))
-                    }
-                }
-                Box(Modifier.size(48.dp).graphicsLayer {
-                        val t = ((state.amount.value - .055f * (n - 1)) / .78f).coerceIn(0f, 1f)
-                        val x = state.originX - Margin.toPx() - (54 * (n - 1)).dp.toPx()
-                        translationX = (1f - t) * x
-                        translationY = (1f - t) * 12.dp.toPx() - lift.value * 6.dp.toPx()
-                        alpha = t * if (focused) 1f else .72f
-                        scaleX = (.38f + t * .62f) * pop.value
-                        scaleY = scaleX
-                    }.semantics { contentDescription = "$n / 5" }.focusProperties { canFocus = false }
-                    .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { submit(n) }) {
-                    Icon(Icons.Rounded.StarBorder, null, Modifier.fillMaxSize().drawWithContent {
-                        val fill = (level.value - (n - 1)).coerceIn(0f, 1f)
-                        if (fill < 1f) clipRect(left = size.width * fill) { this@drawWithContent.drawContent() }
-                    }, tint = Fog)
-                    Icon(Icons.Rounded.Star, null, Modifier.fillMaxSize().drawWithContent {
-                        val fill = (level.value - (n - 1)).coerceIn(0f, 1f)
-                        if (fill > 0f) clipRect(right = size.width * fill) { this@drawWithContent.drawContent() }
-                    }, tint = Color(0xffffd264))
-                }
-            }
-        }
+        RatingStars(initial, below, rating.score, !pending && !rating.saving, state, ::submit)
         Action(words("移除"),
             Modifier.focusRequester(below).graphicsLayer {
                 alpha = ((state.amount.value - .35f) / .65f).coerceIn(0f, 1f)
@@ -241,6 +241,83 @@ private fun DetailStars(
                 }
             }, Icons.Rounded.Close) {
             if (rating.score > 0) submit(0) else state.close()
+        }
+    }
+}
+
+@Composable
+internal fun RatingStars(
+    initial: FocusRequester,
+    below: FocusRequester,
+    score: Int = 0,
+    enabled: Boolean = true,
+    state: DetailExpansion? = null,
+    submit: (Int) -> Unit
+) {
+    var chosen by remember { mutableIntStateOf(score.coerceIn(1, 5)) }
+    var edited by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val label = words("為作品評分")
+    val fillTime = motion(180)
+    val reduced = fillTime == 0
+    // One moving edge can reverse mid-star without queuing remote key repeats.
+    val level = animateFloatAsState(chosen.toFloat(), tween(fillTime, easing = AulamaMotion.EaseInOut), label = "rating fill")
+    LaunchedEffect(score) {
+        if (!edited && enabled) chosen = score.coerceIn(1, 5)
+    }
+    Row(Modifier.focusRequester(initial).onFocusChanged { focused = it.isFocused }
+        .semantics {
+            contentDescription = label
+            stateDescription = "$chosen / 5"
+            onClick { if (enabled) submit(chosen); enabled }
+        }.onPreviewKeyEvent { e ->
+            val down = e.type == KeyEventType.KeyDown && enabled
+            when (e.key) {
+                Key.DirectionLeft, Key.DirectionRight -> {
+                    if (down) {
+                        edited = true
+                        chosen = (chosen + if (e.key == Key.DirectionRight) 1 else -1).coerceIn(1, 5)
+                    }
+                    true
+                }
+                Key.Enter, Key.NumPadEnter, Key.DirectionCenter, Key.Spacebar -> {
+                    if (down && e.nativeKeyEvent.repeatCount == 0) submit(chosen)
+                    true
+                }
+                Key.DirectionDown -> { if (down) below.requestFocus(); true }
+                Key.DirectionUp -> true
+                else -> false
+            }
+        }.focusable(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (n in 1..5) {
+            val active = focused && n == chosen
+            val pop = animateFloatAsState(if (active) 1.18f else 1f, AulamaMotion.focusSpring(reduced), label = "star")
+            val lift = remember { Animatable(0f) }
+            LaunchedEffect(active, reduced) {
+                if (reduced) lift.snapTo(0f) else {
+                    if (active && edited) lift.animateTo(1f, tween(90, easing = LinearOutSlowInEasing))
+                    if (lift.value > 0f) lift.animateTo(0f, tween(150))
+                }
+            }
+            Box(Modifier.size(48.dp).graphicsLayer {
+                    val t = (((state?.amount?.value ?: 1f) - .055f * (n - 1)) / .78f).coerceIn(0f, 1f)
+                    val x = if (state == null) 0f else state.originX - Margin.toPx() - (54 * (n - 1)).dp.toPx()
+                    translationX = (1f - t) * x
+                    translationY = (1f - t) * 12.dp.toPx() - lift.value * 6.dp.toPx()
+                    alpha = t * if (focused) 1f else .72f
+                    scaleX = (.38f + t * .62f) * pop.value
+                    scaleY = scaleX
+                }.semantics { contentDescription = "$n / 5" }.focusProperties { canFocus = false }
+                .clickable(remember { MutableInteractionSource() }, null, enabled = enabled, role = Role.Button) { submit(n) }) {
+                Icon(Icons.Rounded.StarBorder, null, Modifier.fillMaxSize().drawWithContent {
+                    val fill = (level.value - (n - 1)).coerceIn(0f, 1f)
+                    if (fill < 1f) clipRect(left = size.width * fill) { this@drawWithContent.drawContent() }
+                }, tint = Fog)
+                Icon(Icons.Rounded.Star, null, Modifier.fillMaxSize().drawWithContent {
+                    val fill = (level.value - (n - 1)).coerceIn(0f, 1f)
+                    if (fill > 0f) clipRect(right = size.width * fill) { this@drawWithContent.drawContent() }
+                }, tint = Color(0xffffd264))
+            }
         }
     }
 }

@@ -8,6 +8,17 @@ import org.junit.Test
 
 class ExternalPlaybackPlaylistPolicyTest {
     @Test
+    fun usesLineSpecificSpecialsWithoutChangingTheSourceIndex() {
+        val lines = ExternalPlaybackPlaylistPolicy.playlists(
+            "cw:24", listOf(provider("girigiri_chs", true, 3), provider("sakura", true, 2)),
+            listOf("第01集", "第02集"), mapOf("girigiri_chs" to listOf("17", "17.5", "18"))
+        )
+        assertEquals(listOf("第17集", "第17.5集", "第18集"), lines.first().episodes.map { it.label })
+        assertEquals(listOf(0, 1, 2), lines.first().episodes.map { it.index })
+        assertEquals(listOf("第01集", "第02集"), lines.last().episodes.map { it.label })
+    }
+
+    @Test
     fun keepsCatalogIdentityAndShowsOnlyAvailableLanguageLinesInWebOrder() {
         val playlists = ExternalPlaybackPlaylistPolicy.playlists(
             catalogAnimeId = "12781",

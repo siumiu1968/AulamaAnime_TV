@@ -297,14 +297,13 @@ private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () ->
 }
 
 private const val DOCK_DURATION = 680
-// Keep the navigation under the aurora until the moving wordmark clears
-// the first icon, then dissolve the backdrop while the logo settles.
-private const val HOME_REVEAL = DOCK_START + DOCK_DURATION - 100
-private const val HOME_REVEAL_DURATION = 220
-internal const val OPENING_END = HOME_REVEAL + HOME_REVEAL_DURATION
+// The final video frame and the first frame on the home screen share this pose.
+internal const val DOCK_END = DOCK_START + DOCK_DURATION
+private const val HOME_REVEAL_DURATION = 160
+internal const val OPENING_END = DOCK_END + HOME_REVEAL_DURATION
 
 internal fun openingLightAlpha(time: Float) =
-    1f - FastOutSlowInEasing.transform(progress(time, HOME_REVEAL, HOME_REVEAL_DURATION))
+    1f - FastOutSlowInEasing.transform(progress(time, DOCK_END, HOME_REVEAL_DURATION))
 
 private fun dock(time: Float) = FastOutSlowInEasing.transform(progress(time, DOCK_START, DOCK_DURATION))
 
@@ -468,9 +467,8 @@ internal fun ComposedOpening(
     active: Boolean, ready: Boolean, onPrepare: () -> Unit, animate: Boolean, initialMillis: Int = 0, done: () -> Unit
 ) {
     val end = if (animate) OPENING_END else 600
-    // Hold the fully drawn wordmark until the destination is ready. Do not
-    // flash a second centred loading logo after docking on a slow connection.
-    val time = sceneClock(active, if (ready || !animate) end else DOCK_START,
+    // A slow home request holds the last pose without replaying the move.
+    val time = sceneClock(active, if (ready || !animate) end else maxOf(initialMillis, DOCK_START),
         smoothUntilMs = if (animate) DOCK_START + DOCK_DURATION else 0, initialMillis = initialMillis)
     val prepare by rememberUpdatedState(onPrepare)
     LaunchedEffect(animate) {

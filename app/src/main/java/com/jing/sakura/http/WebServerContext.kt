@@ -3,7 +3,9 @@ package com.jing.sakura.http
 import android.util.Log
 import androidx.annotation.Keep
 import com.google.gson.Gson
+import com.jing.sakura.R
 import com.jing.sakura.SakuraApplication
+import com.jing.sakura.compose.common.TvLanguagePreferences
 import fi.iki.elonen.NanoHTTPD
 import fi.iki.elonen.NanoWSD
 import fi.iki.elonen.NanoWSD.WebSocket
@@ -44,9 +46,9 @@ object WebServerContext {
             server = if (port == null) {
                 null
             } else {
-                _serverUrl.emit("http://$hostIp:$port")
                 WsServer(port).apply {
                     start(20_000)
+                    _serverUrl.emit("http://$hostIp:$port")
                 }
             }
         }
@@ -63,7 +65,11 @@ object WebServerContext {
     }
 
     @Keep
-    private data class WebsocketResponse(val success: Boolean, val message: String = "")
+    private data class WebsocketResponse(
+        val success: Boolean,
+        val operation: String,
+        val message: String = ""
+    )
 
 
     private fun findPort(): Int? {
@@ -95,14 +101,17 @@ object WebServerContext {
         override fun openWebSocket(handshake: IHTTPSession): WebSocket = WsHandler(handshake)
 
         override fun serveHttp(session: IHTTPSession?): Response {
-
-            return NanoHTTPD.newFixedLengthResponse(Response.Status.OK,
-                NanoHTTPD.MIME_HTML,
-                SakuraApplication.context.assets.open("input.html").use {
-                    it.readBytes().toString(Charsets.UTF_8)
-                })
+            val context = SakuraApplication.context
+            if (session?.uri == "/logo.png") {
+                val logo = context.resources.openRawResource(R.drawable.aulama_anime_wordmark)
+                return NanoHTTPD.newChunkedResponse(Response.Status.OK, "image/png", logo)
+            }
+            val language = TvLanguagePreferences.get(context).language.value.storageValue
+            val html = context.assets.open("input.html").bufferedReader().use { it.readText() }
+                .replace("lang=\"zh-Hant\"", "lang=\"$language\"")
+            return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)
+                .apply { addHeader("Cache-Control", "no-store") }
         }
-
     }
 
     class WsHandler(session: NanoHTTPD.IHTTPSession) : WebSocket(session) {
@@ -118,8 +127,8 @@ object WebServerContext {
             try {
                 handleIncomingMessage(message)
             } catch (ex: Exception) {
-                Log.e(TAG, "handle ws message error: ${ex.message}", ex)
-                close(NanoWSD.WebSocketFrame.CloseCode.InternalServerError, ex.message, false)
+                Log.w(TAG, "Invalid TV search message")
+                close(NanoWSD.WebSocketFrame.CloseCode.InternalServerError, "Invalid input", false)
             }
         }
 
@@ -136,43 +145,24 @@ object WebServerContext {
     }
 
     private fun WebSocket.handleIncomingMessage(wsFrame: NanoWSD.WebSocketFrame) {
-        if (messageHandler == null) {
-            sendJson(WebsocketResponse(false, "无监听输入框"))
-            return
-        }
-        val payload = wsFrame.textPayload
-        val message = gson.fromJson(payload, WebsocketIncomingMessage::class.java)
-        val operation = when (message.operation.uppercase()) {
-            "INPUT" -> WebsocketOperation.INPUT
-            "SUBMIT" -> WebsocketOperation.SUBMIT
-            "PING" -> WebsocketOperation.PING
-            else -> throw IllegalArgumentException("invalid operation${message.operation}")
-        }
+        val message = gson.fromJson(wsFrame.textPayload, WebsocketIncomingMessage::class.java)
+        val operation = WebsocketOperation.valueOf(message.operation.uppercase())
         if (operation == WebsocketOperation.PING) {
-            send(gson.toJson(WebsocketResponse(true)))
+            sendJson(WebsocketResponse(messageHandler != null, operation.name))
             return
         }
-        runBlocking {
-            val result = withContext(Dispatchers.Main) {
-                messageHandler!!.onMessage(operation, message.content ?: "")
+        val result = runBlocking {
+            withContext(Dispatchers.Main) {
+                messageHandler?.onMessage(operation, message.content.orEmpty())
+                    ?: WebsocketResult.Error("inactive")
             }
-            when (result) {
-                is WebsocketResult.Success -> sendJson(
-                    WebsocketResponse(
-                        true
-                    )
-                )
-
-                is WebsocketResult.Error -> sendJson(
-                    WebsocketResponse(
-                        false, result.message
-                    )
-                )
-
-                is WebsocketResult.Close -> close(
-                    NanoWSD.WebSocketFrame.CloseCode.NormalClosure, result.message, false
-                )
-            }
+        }
+        when (result) {
+            WebsocketResult.Success -> sendJson(WebsocketResponse(true, operation.name))
+            is WebsocketResult.Error -> sendJson(WebsocketResponse(false, operation.name, result.message))
+            is WebsocketResult.Close -> close(
+                NanoWSD.WebSocketFrame.CloseCode.NormalClosure, result.message, false
+            )
         }
     }
 
@@ -181,6 +171,7 @@ object WebServerContext {
     }
 
     fun stopServer() {
+        _serverUrl.value = ""
         server?.stop()
         server = null
     }

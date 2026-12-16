@@ -166,11 +166,16 @@ class DetailPageViewModel constructor(
                     imageUrl = preferredPosterUrl(sourceData.imageUrl, cloudDetail.catalogItem?.imageUrl.orEmpty()),
                     otherAnimeList = mergeRelatedAnime(
                         cloud = cloudDetail.related,
-                        source = if (needsCoreRefresh) freshSourceData.otherAnimeList else emptyList(),
+                        source = if (cloudDetail.related.isEmpty()) sourceData.otherAnimeList
+                            else if (needsCoreRefresh) freshSourceData.otherAnimeList else emptyList(),
                         fallbackSourceId = sourceId
                     )
                 )
-                if (cloudDetail != null) detailCache.put(sourceId, data, System.currentTimeMillis(), coreCheckedAt)
+                if (cloudDetail != null) {
+                    val enrichedAt = if (cloudDetail.related.isNotEmpty()) System.currentTimeMillis()
+                        else cached?.enrichedAt ?: 0L
+                    detailCache.put(sourceId, data, enrichedAt, coreCheckedAt)
+                }
                 visibleData = data
                 _detailPageData.emit(Resource.Success(data.copy(
                     lastPlayEpisodePosition = data.positionFor(history?.episodeId)

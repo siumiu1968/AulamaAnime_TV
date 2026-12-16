@@ -441,8 +441,16 @@ class AulamaAuthRepository(
                 else addQueryParameter("sections", "related")
             }
             .build()
-        val body = viewingBody(url) ?: return TvAnimeDetailPayload()
-        return TvLibraryParser.parseAnimeDetail(body).let { payload ->
+        suspend fun fetch(): TvAnimeDetailPayload =
+            viewingBody(url)?.let(TvLibraryParser::parseAnimeDetail) ?: TvAnimeDetailPayload()
+        val detail = try {
+            fetch()
+        } catch (error: java.io.IOException) {
+            if (coreOnly) throw error
+            delay(600)
+            fetch()
+        }
+        return detail.let { payload ->
             payload.copy(
                 related = payload.related.filterNot(::isSuppressedAnime),
                 recommendations = payload.recommendations.filterNot(::isSuppressedAnime)
@@ -640,17 +648,16 @@ class AulamaAuthRepository(
     }
 
     /** The viewer's stars, zero when unrated, or null when signed out/unavailable. */
-    suspend fun fetchMyRating(animeId: String): Int? {
+    suspend fun fetchMyRating(animeId: String, refresh: Boolean = false): Int? {
+        val session = _session.value ?: return null
         if (animeId.isBlank()) return null
-        val accountEmail = _session.value?.account?.email.orEmpty()
-        withContext(Dispatchers.IO) { detailCache?.rating(accountEmail, animeId) }?.let { return it }
-        val body = authenticatedBody("/ratings") ?: return null
-        val root = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull()
-        if (root?.get("items")?.isJsonArray != true) return null
-        val score = TvLibraryParser.parseRating(body, animeId) ?: 0
-        if (_session.value?.account?.email == accountEmail) withContext(Dispatchers.IO) {
-            detailCache?.putRating(accountEmail, animeId, score)
-        }
+        val accountEmail = session.account.email
+        if (!refresh) withContext(Dispatchers.IO) { detailCache?.rating(accountEmail, animeId) }?.let { return it }
+        val url = "$API_BASE/ratings".toHttpUrl().newBuilder().addQueryParameter("animeId", animeId).build()
+        val body = authenticatedBody(url) ?: return null
+        val score = TvLibraryParser.viewerRating(body, animeId) ?: return null
+        if (_session.value?.historyKey != session.historyKey) return null
+        withContext(Dispatchers.IO) { detailCache?.putRating(accountEmail, animeId, score) }
         return score
     }
 
@@ -864,12 +871,16 @@ class AulamaAuthRepository(
             .header("Accept", "application/json")
 
     internal suspend fun episodeDanmaku(id: String, index: Int, simplified: Boolean,
-                                        provider: String = "cycani", sectionId: String? = null): String? {
+                                        provider: String = "cycani", sectionId: String? = null,
+                                        danmakuTrack: String? = null): String? {
         val url = "$API_BASE/community/danmaku".toHttpUrl().newBuilder()
             .addQueryParameter("animeId", id).addQueryParameter("episodeIndex", index.toString())
             .addQueryParameter("provider", provider)
             .addQueryParameter("commentLanguage", if (simplified) "chs" else "cht")
-            .apply { if (sectionId != null) addQueryParameter("episodeId", sectionId) }.build()
+            .apply {
+                if (sectionId != null) addQueryParameter("episodeId", sectionId)
+                if (danmakuTrack != null) addQueryParameter("danmakuTrack", danmakuTrack)
+            }.build()
         val session = _session.value
         // A single retry for a dropped connection or an unavailable gateway. Never
         // retry an access decision, empty episode, or a request from a previous login.
@@ -921,6 +932,9 @@ class AulamaAuthRepository(
                 return@executeResponseOnIo null
             }
             if (!response.isSuccessful) {
+                if (response.code == 424 && url.encodedPath.endsWith("/playback/provider")) {
+                    throw IllegalStateException("此線路暫時無法播放，請切換其他線路")
+                }
                 throw IllegalStateException("同步請求失敗（${response.code}）")
             }
             responseBody
@@ -971,7 +985,10 @@ class AulamaAuthRepository(
     ): T {
         val transport = regionRouteTransport
         return withContext(Dispatchers.IO) {
-            transport.client.executeWithCoroutine(
+            val client = if (request.url.queryParameter("sections") == "related")
+                transport.client.newBuilder().readTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
+            else transport.client
+            client.executeWithCoroutine(
                 request.withAulamaApiSession(_session.value).taggedFor(transport)
             ).use { response ->
                 handler(response, response.body?.string().orEmpty())

@@ -5,6 +5,7 @@ import android.media.MediaPlayer
 import android.os.Build
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.annotation.RawRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,16 +18,19 @@ import com.jing.sakura.R
 internal fun SurfaceOpening(
     active: Boolean, ready: Boolean, onPrepare: (Boolean) -> Unit, done: () -> Unit, onFailure: () -> Unit
 ) {
-    OpeningMovie(active, onStarted = { onPrepare(false) }, onFailure = onFailure) {
+    // The home cut includes the entire move. Keep the same decoder and surface
+    // until the wordmark is at its final size and position in the navigation.
+    OpeningMovie(active, R.raw.tv_opening_home, onStarted = { onPrepare(false) }, onFailure = onFailure) {
         ComposedOpening(active, ready, { onPrepare(true) }, animate = true,
-            initialMillis = WordmarkTrace.DURATION, done = done)
+            initialMillis = DOCK_END, done = done)
     }
 }
 
 /** Keep the last video buffer visible until the matching still has reached the window. */
 @Composable
 internal fun OpeningMovie(
-    active: Boolean, onStarted: () -> Unit = {}, onFailure: () -> Unit, content: @Composable () -> Unit
+    active: Boolean, @RawRes movie: Int = R.raw.tv_opening,
+    onStarted: () -> Unit = {}, onFailure: () -> Unit, content: @Composable () -> Unit
 ) {
     var finished by remember { mutableStateOf(false) }
     var handedOff by remember { mutableStateOf(false) }
@@ -44,7 +48,7 @@ internal fun OpeningMovie(
     if (!handedOff) AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
-            OpeningSurface(context, { started() }, { finished = true }, { failed() })
+            OpeningSurface(context, movie, { started() }, { finished = true }, { failed() })
         },
         update = { it.setActive(active) },
         onReset = null,
@@ -55,6 +59,7 @@ internal fun OpeningMovie(
 /** Silent local H.264. The existing arrival sound is managed by TvAudio. */
 private class OpeningSurface(
     context: Context,
+    @RawRes private val resource: Int,
     private val onStarted: () -> Unit,
     private val onFinished: () -> Unit,
     private val onFailure: () -> Unit
@@ -100,7 +105,7 @@ private class OpeningSurface(
             val movie = MediaPlayer()
             player = movie
             movie.setDisplay(holder)
-            checkNotNull(resources.openRawResourceFd(R.raw.tv_opening)).use { fd ->
+            checkNotNull(resources.openRawResourceFd(resource)).use { fd ->
                 movie.setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
             }
             movie.setOnPreparedListener {
@@ -139,7 +144,7 @@ private class OpeningSurface(
             }
             movie.start()
             removeCallbacks(timeout)
-            postDelayed(timeout, WordmarkTrace.DURATION + 1_000L)
+            postDelayed(timeout, movie.duration.coerceAtLeast(WordmarkTrace.DURATION) + 1_000L)
         } catch (_: IllegalStateException) {
             fail()
         }

@@ -15,7 +15,8 @@ internal data class AulamaPlaybackProvider(
 internal data class AulamaPlaybackSource(
     val provider: String,
     val url: String,
-    val sourceLine: String
+    val sourceLine: String,
+    val danmakuTrack: String? = null
 )
 
 internal object PlaybackProviderParser {
@@ -50,7 +51,10 @@ internal object PlaybackProviderParser {
         AulamaPlaybackSource(
             provider = provider,
             url = directUrl,
-            sourceLine = root.string("sourceLine")
+            sourceLine = root.string("sourceLine"),
+            danmakuTrack = root.string("danmakuTrack").takeIf {
+                (provider == "age" || provider == "sakura") && it.matches(Regex("[0-9a-f]{24}"))
+            }
         )
     }.getOrNull()
 

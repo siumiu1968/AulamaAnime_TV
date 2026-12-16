@@ -22,7 +22,8 @@ class DetailRatingCacheTest {
     private fun repository(server: MockWebServer): AulamaAuthRepository {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val original = chain.request()
-            val url = server.url("/").newBuilder().encodedPath(original.url.encodedPath).build()
+            val url = server.url("/").newBuilder().encodedPath(original.url.encodedPath)
+                .encodedQuery(original.url.encodedQuery).build()
             chain.proceed(original.newBuilder().url(url).build())
         }.build()
         return AulamaAuthRepository(client, Storage(), DetailPageCache(temporary.newFolder()))
@@ -54,6 +55,23 @@ class DetailRatingCacheTest {
             assertEquals(0, repository.fetchMyRating("cw:3963"))
             assertEquals(0, repository.fetchMyRating("cw:3963"))
             assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test fun finaleRefreshSeesARatingSavedOnAnotherDeviceAfterPlaybackStarted() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val repository = repository(server)
+            server.enqueue(MockResponse().setBody("""{"ok":true,"items":[]}"""))
+            assertEquals(0, repository.fetchMyRating("cw:24"))
+            server.enqueue(MockResponse().setBody("""{"ok":true,"items":[{"animeId":"cw:24","rating":4}]}"""))
+            assertEquals(4, repository.fetchMyRating("cw:24", refresh = true))
+            assertEquals(4, repository.fetchMyRating("cw:24"))
+            assertEquals(2, server.requestCount)
+            assertEquals("cw:24", server.takeRequest().requestUrl?.queryParameter("animeId"))
+            server.enqueue(MockResponse().setBody("""{"ok":false,"items":[]}"""))
+            assertEquals(null, repository.fetchMyRating("cw:24", refresh = true))
+            assertEquals(4, repository.fetchMyRating("cw:24"))
         }
     }
 }

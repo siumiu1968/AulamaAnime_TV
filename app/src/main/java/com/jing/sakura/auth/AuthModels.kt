@@ -71,6 +71,7 @@ data class TvAnimeDetailPayload(
     val episodeLabels: List<String> = emptyList(),
     val cycaniPlayLists: List<TvCycaniPlayList> = emptyList(),
     val providerEpisodeCounts: Map<String, Int> = emptyMap(),
+    val providerEpisodeLabels: Map<String, List<String>> = emptyMap(),
     val infoList: List<String> = emptyList(),
     val related: List<com.jing.sakura.data.AnimeData> = emptyList(),
     val recommendations: List<com.jing.sakura.data.AnimeData> = emptyList(),
