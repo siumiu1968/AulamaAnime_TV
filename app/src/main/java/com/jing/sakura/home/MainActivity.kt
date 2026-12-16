@@ -38,12 +38,15 @@ import com.jing.sakura.compose.screen.GuestImportDialog
 import com.jing.sakura.compose.screen.RegionBlockedScreen
 import com.jing.sakura.compose.theme.setAulamaTvContent
 import com.jing.sakura.compose.screen.SetupSoundtrack
+import com.jing.sakura.compose.screen.rememberWelcomeSlide
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.update.TvUpdate
 import com.jing.sakura.update.TvUpdateDialog
 import com.jing.sakura.update.TvUpdateDownloadState
 import com.jing.sakura.update.TvUpdateManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -123,22 +126,35 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 }
             }
             val reload = { restartFromSettings(viewModel) }
-            val welcomeAnime = remember { mutableStateOf(emptyList<AnimeData>()) }
-            val nowShowing = authState is AuthUiState.Welcome && unobstructed && audience != SupportAudience.Upgrade
-            LaunchedEffect(nowShowing, active) {
-                if (!active || !nowShowing) return@LaunchedEffect
+            // Start public artwork behind the opening on both fresh and returning installs.
+            val prepareWelcome = unobstructed && (authState is AuthUiState.Welcome ||
+                (authState is AuthUiState.Checking && authRepository.session.value == null && !authRepository.trialActive))
+            var welcomeAnime by remember(prepareWelcome) { mutableStateOf(emptyList<AnimeData>()) }
+            LaunchedEffect(prepareWelcome, active) {
+                if (!active || !prepareWelcome) return@LaunchedEffect
+                val cache = HomeCatalogCache(cacheDir)
+                if (welcomeAnime.isEmpty()) {
+                    welcomeAnime = withContext(Dispatchers.IO) { cache.readWelcome() }
+                }
                 while (true) {
                     try {
                         val rows = authRepository.fetchPublicSchedule().timeline.map { it.second }
-                        welcomeAnime.value = welcomeBackdropAnime(rows, kotlin.random.Random.nextInt())
+                        val posters = welcomeBackdropAnime(rows, welcomeContentSeed(System.currentTimeMillis()))
+                        if (posters.isNotEmpty()) {
+                            welcomeAnime = posters
+                            withContext(Dispatchers.IO) { cache.saveWelcome(posters) }
+                        }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
                         // Keep the last good schedule on a transient outage.
                     }
-                    delay(if (welcomeAnime.value.isEmpty()) 60_000L else WELCOME_CONTENT_REFRESH_INTERVAL_MS)
+                    delay(if (welcomeAnime.isEmpty()) 60_000L else WELCOME_CONTENT_REFRESH_INTERVAL_MS)
                 }
             }
+            val welcomeSlide = if (prepareWelcome) rememberWelcomeSlide(
+                welcomeAnime, active, visible = audience == null && !opening && authState is AuthUiState.Welcome
+            ) else null
             // Explicit Back can revisit Star during this setup, without resetting its one-time notice.
             BackHandler(canReturnToStar && audience == null && authState is AuthUiState.Welcome &&
                 unobstructed && availableUpdate.value == null) {
@@ -192,7 +208,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                                 onGuest = authViewModel::continueAsGuest,
                                 onCancel = authViewModel::cancelLogin,
                                 onRetry = authViewModel::retryLogin,
-                                welcomeAnime = welcomeAnime.value
+                                welcomeSlide = welcomeSlide?.value
                             )
                         }
                     }

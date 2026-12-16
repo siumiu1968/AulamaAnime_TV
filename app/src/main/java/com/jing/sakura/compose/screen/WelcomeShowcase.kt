@@ -29,59 +29,87 @@ import com.jing.sakura.compose.common.localizedText
 import com.jing.sakura.compose.common.posterImageRequest
 import com.jing.sakura.data.AnimeData
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import kotlin.math.PI
 import kotlin.math.sin
 
 private const val POSTER_INTERVAL = 4500L
-private data class Slide(val item: AnimeData, val image: ImageBitmap, val blend: ImageBitmap, val width: Int)
+internal data class WelcomeSlide(val item: AnimeData, val image: ImageBitmap, val blend: ImageBitmap, val width: Int)
 
-private suspend fun loadSlide(context: Context, anime: AnimeData): Slide? {
+private suspend fun loadSlide(context: Context, anime: AnimeData): WelcomeSlide? {
     val request = posterImageRequest(context, anime.imageUrl, if (TvOptions.constrained) 720 else 1100, 1580)
         .newBuilder().allowHardware(false).build()
     val bitmap = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap ?: return null
     return withContext(Dispatchers.Default) {
         val width = (bitmap.width * .725f).toInt().coerceIn(320, 515)
-        Slide(anime, bitmap.asImageBitmap(), coverBlend(bitmap, IntSize(960, 540), width), width)
+        WelcomeSlide(anime, bitmap.asImageBitmap(), coverBlend(bitmap, IntSize(960, 540), width), width)
+    }
+}
+
+// Prepare the actual slide, including its colour blend, while setup is still visible.
+// Turning the page must not restart a download or spend the first slide's time offscreen.
+@Composable
+internal fun rememberWelcomeSlide(
+    items: List<AnimeData>, active: Boolean, visible: Boolean
+): State<WelcomeSlide?> {
+    val context = LocalContext.current.applicationContext
+    val showing by rememberUpdatedState(visible)
+    val duration = motion(840)
+    return produceState<WelcomeSlide?>(null, items, active, duration) {
+        if (!active || items.isEmpty()) return@produceState
+        suspend fun prepare(item: AnimeData) = try {
+            withTimeoutOrNull(8_000) { loadSlide(context, item) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
+        }
+        var misses = 0
+        if (value == null) {
+            // Let a usable cover appear even if the first request is slow.
+            val first = items.take(if (TvOptions.constrained) 1 else 2)
+            coroutineScope {
+                first.forEach { item ->
+                    launch {
+                        val slide = prepare(item)
+                        if (value == null && slide != null) value = slide
+                    }
+                }
+            }
+            if (value == null) misses = first.size
+        }
+        var next = if (value == null) misses % items.size
+            else (items.indexOfFirst { it.imageUrl == value?.item?.imageUrl } + 1) % items.size
+        while (isActive) {
+            if (misses >= items.size) {
+                delay(30_000)
+                misses = 0
+            }
+            val current = value?.item?.imageUrl
+            if (current != null) {
+                if ((duration == 0 || items.size == 1) && items.any { it.imageUrl == current }) break
+                snapshotFlow { showing }.first { it }
+            }
+            val deadline = if (current == null) 0L else SystemClock.uptimeMillis() + POSTER_INTERVAL
+            var available: WelcomeSlide? = null
+            while (available == null && misses < items.size) {
+                val item = items[next]
+                next = (next + 1) % items.size
+                if (item.imageUrl != current) available = prepare(item)
+                if (available == null) misses++
+            }
+            if (available == null) continue
+            misses = 0
+            delay((deadline - SystemClock.uptimeMillis()).coerceAtLeast(0L))
+            if (current != null) snapshotFlow { showing }.first { it }
+            value = available
+        }
     }
 }
 
 @Composable
-internal fun WelcomeShowcase(items: List<AnimeData>) {
-    val context = LocalContext.current
-    val active = interactive()
+internal fun WelcomeShowcase(current: WelcomeSlide?) {
     val duration = motion(840)
-    var current by remember { mutableStateOf<Slide?>(null) }
-    // Decode ahead. Never swap either the caption or the artwork for a pending/failed image.
-    LaunchedEffect(items, active, duration) {
-        if (!active || items.isEmpty()) return@LaunchedEffect
-        var next = (items.indexOf(current?.item) + 1) % items.size
-        var deadline = if (current == null) 0L else SystemClock.uptimeMillis() + POSTER_INTERVAL
-        var failures = 0
-        while (isActive) {
-            val item = items[next]
-            next = (next + 1) % items.size
-            val available = if (item == current?.item) null else try {
-                withTimeoutOrNull(5100) { loadSlide(context, item) }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                null
-            }
-            if (available == null) {
-                if (++failures >= items.size) {
-                    delay(30_000)
-                    failures = 0
-                }
-                continue
-            }
-            failures = 0
-            delay((deadline - SystemClock.uptimeMillis()).coerceAtLeast(0L))
-            current = available
-            if (duration == 0 || items.size == 1) break
-            deadline = SystemClock.uptimeMillis() + POSTER_INTERVAL
-            delay(duration.toLong())
-        }
-    }
     AnimatedContent(current, modifier = Modifier.fillMaxSize(), transitionSpec = {
         fadeIn(tween(duration)) togetherWith ExitTransition.KeepUntilTransitionsFinished
     }, label = "seasonal art") { slide ->
@@ -95,7 +123,7 @@ internal fun WelcomeShowcase(items: List<AnimeData>) {
 }
 
 @Composable
-private fun PosterSlide(slide: Slide, duration: Int) {
+private fun PosterSlide(slide: WelcomeSlide, duration: Int) {
     val reveal = remember { Animatable(if (duration > 0) 0f else 1f) }
     LaunchedEffect(slide) { reveal.animateTo(1f, tween(duration, easing = LinearEasing)) }
     Box(Modifier.fillMaxSize().background(Ink)) {

@@ -14,6 +14,21 @@ class HomeCatalogCacheTest {
         newEpisodeBadge = "新集", favoriteAddedAtEpochMs = 10)
     private val data = HomePageData("cycani", listOf(NamedValue("週二", listOf(item))))
 
+    @Test fun welcomeStartsFromPublicTitlesAndCoversOnlyWhileTheScheduleIsFresh() {
+        val cache = HomeCatalogCache(temp.root)
+        val cover = "https://img1.cycapp.org/pic/cover/l/55/e2/568244_e64dA.jpg"
+        val first = item.copy(imageUrl = cover)
+        cache.save(data)
+        cache.saveWelcome(listOf(first, item.copy(imageUrl = "$cover?token=opaque")))
+        cache.saveWelcome(emptyList())
+        val now = temp.root.listFiles()!!.single { "welcome" in it.name }.lastModified()
+        val restored = HomeCatalogCache(temp.root).readWelcome(now).single()
+        assertEquals(AnimeData(item.id, "", item.title, imageUrl = cover, sourceId = item.sourceId), restored)
+        assertTrue(cache.readWelcome(now + WELCOME_CONTENT_REFRESH_INTERVAL_MS).isEmpty())
+        assertTrue(cache.readWelcome(now - 1L).isEmpty())
+        assertNotNull(cache.read("cycani"))
+    }
+
     @Test fun onlyPublicFieldsAreRestoredDuringRefresh() {
         val cache = HomeCatalogCache(temp.root)
         cache.save(data)

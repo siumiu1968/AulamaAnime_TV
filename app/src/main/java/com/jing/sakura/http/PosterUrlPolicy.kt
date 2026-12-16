@@ -29,3 +29,10 @@ internal fun reviewedPosterImageUrl(imageUrl: HttpUrl): HttpUrl? {
             it.host in reviewedPosterHosts && reviewedPosterPath.matches(it.encodedPath)
     }
 }
+
+/** Only canonical public versioned paths are safe to store verbatim. */
+internal fun isPublicPosterUrl(url: String): Boolean {
+    val source = url.toHttpUrlOrNull() ?: return false
+    return source.toString() == url && source.query == null && source.fragment == null &&
+        reviewedPosterImageUrl(source) == source
+}

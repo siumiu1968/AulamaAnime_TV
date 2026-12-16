@@ -17,7 +17,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.drawable.toBitmap
 import coil.imageLoader
 import coil.request.CachePolicy
-import coil.request.ImageRequest
 import coil.request.SuccessResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -80,12 +79,14 @@ private object ArtworkAccentCache {
 }
 
 @Composable
-fun rememberArtworkAccent(imageUrl: String, enabled: Boolean = true, animate: Boolean = true): Color {
+fun rememberArtworkAccent(
+    imageUrl: String, enabled: Boolean = true, animate: Boolean = true, posterWidthPx: Int = 320
+): Color {
     val context = LocalContext.current
     val fallback = remember(imageUrl) { ArtworkAccentCache.peek(imageUrl) ?: fallbackArtworkAccent(imageUrl) }
     var accent by remember(imageUrl) { mutableStateOf(fallback) }
 
-    LaunchedEffect(imageUrl, enabled) {
+    LaunchedEffect(imageUrl, enabled, posterWidthPx) {
         if (!enabled || imageUrl.isBlank()) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             ArtworkAccentCache.get(context, imageUrl)
@@ -94,11 +95,10 @@ fun rememberArtworkAccent(imageUrl: String, enabled: Boolean = true, animate: Bo
             return@LaunchedEffect
         }
 
-        val request = posterImageRequest(context, imageUrl).newBuilder()
+        // Reuse the card's on-disk image. The small palette must not replace the display bitmap.
+        val request = posterImageRequest(context, imageUrl, posterWidthPx).newBuilder()
             .allowHardware(false)
-            .memoryCachePolicy(CachePolicy.ENABLED)
-            .diskCachePolicy(CachePolicy.ENABLED)
-            .networkCachePolicy(CachePolicy.ENABLED)
+            .memoryCachePolicy(CachePolicy.DISABLED)
             .size(72, 72)
             .build()
         val result = runCatching { context.imageLoader.execute(request) }.getOrNull()
