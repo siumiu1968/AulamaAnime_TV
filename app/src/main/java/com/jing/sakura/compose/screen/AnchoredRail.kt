@@ -137,7 +137,7 @@ internal fun AnchoredRail(
 @Composable
 internal fun PosterRail(
     items: List<AnimeData>, width: Dp, height: Dp, modifier: Modifier = Modifier,
-    unfocused: Float = .76f, preview: Boolean = false, loop: Boolean = homeRowShouldLoop(items.size),
+    unfocused: Float = .66f, preview: Boolean = false, loop: Boolean = homeRowShouldLoop(items.size),
     entrance: PosterEntrance? = null, focus: (AnimeData) -> Unit, open: (AnimeData) -> Unit
 ) {
     val dwell by TvPreviewPreferences.get(LocalContext.current).timing(PreviewTimer.Focus).collectAsState()
@@ -149,10 +149,10 @@ internal fun PosterRail(
         val current = distance == 0 && focused
         val target = when {
             current -> 1f
-            preview -> .10f
+            preview -> .07f
             !focused -> unfocused
-            idle -> .34f
-            else -> .91f
+            idle -> .24f
+            else -> .86f
         }
         val opacity = animateFloatAsState(target, tween(motion(if (current) 75 else if (idle) 490 else 180)), label = "shelf light")
         val anime = items[index]
