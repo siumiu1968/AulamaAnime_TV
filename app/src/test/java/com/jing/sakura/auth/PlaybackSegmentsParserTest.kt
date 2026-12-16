@@ -10,6 +10,23 @@ import org.junit.Test
 
 class PlaybackSegmentsParserTest {
     @Test
+    fun usesTheAdjustedBoundariesExactlyOnceAcrossAllLines() {
+        val segments = PlaybackSegmentsParser.parse(
+            """{"item":{
+                "introStart":112.1,"introEnd":202.1,"outroStart":1345,"outroEnd":1435,
+                "baseSegments":{"introStart":107.125,"introEnd":197.083,"outroStart":1340,"outroEnd":1430.042},
+                "segmentOffsetSeconds":5,"segmentOffsetScope":{"lineKey":"*","episodeIndex":null}
+            }}"""
+        )
+        fun prompt(at: Long) = PlaybackSkipPolicy.activeSkip(segments, at, true, 1_445_035L)
+        assertNull(prompt(110_000L))
+        assertEquals(202_100L, prompt(198_114L)?.targetMs)
+        assertNull(prompt(202_100L))
+        assertEquals(1_435_000L, prompt(1_430_042L)?.targetMs)
+        assertNull(prompt(1_435_000L))
+    }
+
+    @Test
     fun parsesBackendSecondsAndSafeNextAction() {
         val segments = PlaybackSegmentsParser.parse(
             """{"ok":true,"item":{"introStart":8.5,"introEnd":96,"outroStart":1320,"outroEnd":1430,"outroAction":"next"}}"""

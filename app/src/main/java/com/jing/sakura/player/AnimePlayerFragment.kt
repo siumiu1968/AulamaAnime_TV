@@ -73,6 +73,19 @@ import org.koin.androidx.viewmodel.ext.android.activityViewModel
 import org.koin.core.parameter.parametersOf
 import org.koin.core.qualifier.qualifier
 
+// The preceding keyframe can still be inside an opening or the credits. Keep
+// normal remote scrubbing fast by changing the seek policy only for this command.
+@OptIn(UnstableApi::class)
+internal fun ExoPlayer.seekPastSegment(targetMs: Long) {
+    val previous = seekParameters
+    try {
+        setSeekParameters(SeekParameters.EXACT)
+        seekTo(targetMs)
+    } finally {
+        setSeekParameters(previous)
+    }
+}
+
 @OptIn(UnstableApi::class)
 class AnimePlayerFragment : VideoSupportFragment() {
 
@@ -315,7 +328,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 if (com.jing.sakura.BuildConfig.DEBUG) Log.d(TAG,
                     "seek=${newPosition.positionMs - oldPosition.positionMs} duration=${player?.duration}")
                 nearEndAutoAdvanceSuppressed = true
-                skipUiState.onSeek()
+                skipUiState.onSeek(newPosition.positionMs)
                 skipPromptKeyController.reset()
                 activePlaybackSkip = null
                 hideSkipUi()
@@ -346,11 +359,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
         continueOutroButton = requireActivity().findViewById<TextView>(R.id.player_continue_outro).apply {
             text = playerText(getString(R.string.player_continue_outro))
             setOnClickListener {
+                if (activePlaybackSkip?.advancesEpisode != true) return@setOnClickListener
                 skipUiState.onContinuePlayback()
-                skipSegmentButton?.cancelCountdown()
-                hideSkipUi()
-                glue?.host?.showControlsOverlay(true)
-                scheduleControlsAutoHide()
+                nearEndAutoAdvanceSuppressed = true
+                finishSkipAction()
+                player?.play()
             }
             setOnFocusChangeListener(::animateSkipActionFocus)
         }
@@ -1309,16 +1322,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
         showControls: Boolean = true,
         preferPrimaryControls: Boolean = false
     ) {
-        skipSegmentButton?.clearFocus()
-        continueOutroButton?.clearFocus()
-        skipFocusWasAutomatic = false
-        setSkipActionsFocusable(false)
+        releaseSkipFocus()
         if (showControls) {
             glue?.host?.showControlsOverlay(true)
             scheduleControlsAutoHide()
         }
         view?.post {
             val root = view ?: return@post
+            if (skipFocusWasAutomatic || menu != null || seasonFinaleVisible || handledEndedEpisodeIndex >= 0) return@post
             val primaryControl = lastPrimaryControl?.takeIf {
                 it.isAttachedToWindow && it.isFocusable
             }
@@ -1330,6 +1341,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
             if (target?.requestFocus() != true) root.requestFocus()
         }
+    }
+
+    private fun releaseSkipFocus() {
+        skipFocusWasAutomatic = false
+        setSkipActionsFocusable(false)
+        skipSegmentButton?.clearFocus()
+        continueOutroButton?.clearFocus()
     }
 
     private fun setSkipActionsFocusable(enabled: Boolean) {
@@ -1443,7 +1461,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun renderSkipSegment(positionMs: Long) {
-        if (scrubbing) return
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
+            scrubbing || handledEndedEpisodeIndex >= 0 || seasonFinaleVisible) return
         val button = skipSegmentButton ?: return
         val durationMs = player?.contentDuration?.coerceAtLeast(0L) ?: 0L
         if (
@@ -1526,17 +1545,31 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val restoreWithoutShowingControls = skipFocusWasAutomatic
         // Keep the filled bar while the prompt fades, so it never flashes back to empty.
         skipSegmentButton?.freezeCountdown()
-        skipSegmentButton?.clearFocus()
-        continueOutroButton?.clearFocus()
-        setSkipActionsFocusable(false)
         dismissSkipActions()
         if (shouldRestoreTransport) {
             restoreTransportFocus(
                 showControls = allowPlayerControlsRestore && !restoreWithoutShowingControls
             )
         } else {
-            skipFocusWasAutomatic = false
+            releaseSkipFocus()
         }
+    }
+
+    // A confirmed choice leaves the screen immediately. The fade and exit grace
+    // are for natural segment boundaries, where timestamps can briefly oscillate.
+    private fun finishSkipAction() {
+        cancelTransientSkipAutoHide()
+        cancelScheduledSkipUiExit()
+        skipPromptKeyController.reset()
+        activePlaybackSkip = null
+        skipSegmentActions?.let {
+            it.animate().cancel()
+            finishSkipActionsExit(it)
+        }
+        releaseSkipFocus()
+        cancelControlsAutoHide()
+        glue?.host?.hideControlsOverlay(false)
+        hidePlayerHeaderNow()
     }
 
     private fun areSkipActionsShown(): Boolean =
@@ -1629,32 +1662,23 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun activateSkipSegment() {
         val active = activePlaybackSkip ?: return
-        when {
-            active.advancesEpisode -> advanceToNextEpisode()
-            active.type == ActivePlaybackSkip.Type.OUTRO -> {
-                val episodeIndex = viewModel.playIndex
-                clearSkipState()
-                viewModel.completeCurrentEpisode {
-                    if (isAdded && viewModel.playIndex == episodeIndex) {
-                        player?.seekTo(active.targetMs)
-                    }
-                }
-            }
-            else -> {
-                player?.seekTo(active.targetMs)
-                clearSkipState()
-            }
-        }
+        if (active.advancesEpisode) return advanceToNextEpisode()
+        val local = player ?: return
+        skipUiState.onActionTaken()
+        finishSkipAction()
+        if (active.type == ActivePlaybackSkip.Type.OUTRO) viewModel.completeCurrentEpisode()
+        local.seekPastSegment(active.targetMs)
     }
 
     private fun advanceToNextEpisode() {
+        if (handledEndedEpisodeIndex >= 0 || seasonFinaleVisible) return
         val episodeIndex = viewModel.playIndex
-        if (handledEndedEpisodeIndex == episodeIndex) return
         handledEndedEpisodeIndex = episodeIndex
         val hasNextEpisode = viewModel.hasNextEpisode()
         val positionMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
         val durationMs = player?.contentDuration?.coerceAtLeast(0L) ?: 0L
-        clearSkipState()
+        skipUiState.onActionTaken()
+        finishSkipAction()
         viewModel.completeCurrentEpisode {
             if (!isAdded || viewModel.playIndex != episodeIndex) return@completeCurrentEpisode
             if (hasNextEpisode) {
