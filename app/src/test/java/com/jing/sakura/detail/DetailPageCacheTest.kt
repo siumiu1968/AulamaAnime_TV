@@ -50,6 +50,11 @@ class DetailPageCacheTest {
         assertFalse(restored.needsEnrichment(now))
     }
 
+    @Test fun emptyRecommendationsRemainRetryableAfterRestart() {
+        cache().put("cycani", detail().copy(otherAnimeList = emptyList()), now)
+        assertTrue(cache().get("cycani", "cw:3963")!!.needsEnrichment(now))
+    }
+
     @Test fun freshCoreAddsEpisodesWithoutDiscardingRelatedScoresOrRenewingTheirExpiry() {
         val cache = cache()
         cache.put("cycani", detail(), now)

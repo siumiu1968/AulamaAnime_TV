@@ -19,6 +19,8 @@ import androidx.test.espresso.Espresso
 import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.data.AnimePlayList
+import com.jing.sakura.data.AnimePlayListEpisode
 import com.jing.sakura.detail.DetailRatingState
 import org.junit.Assert.*
 import org.junit.Rule
@@ -44,7 +46,7 @@ class DetailExpansionTest {
                             DetailTriggers(expansion, rating)
                         }
                     }
-                    DetailExpansionContent(expansion, rating, fallback) {
+                    DetailExpansionContent(expansion, rating, fallback, emptyList(), 0, Color.Cyan, {}) {
                         changes.add(it)
                         rating = rating.copy(score = it)
                         true
@@ -190,5 +192,36 @@ class DetailExpansionTest {
         compose.onNodeWithText("移除").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithText("評分").assertIsFocused()
         compose.runOnIdle { assertTrue(changes.isEmpty()) }
+    }
+
+    @Test fun checkedLineKeepsItsFullNameAndCountAndRestoresFocus() {
+        val options = listOf("主線路A", "主線路B（簡中）", "後備A", "後備B").map { name ->
+            AnimePlayList(name, List(15) { AnimePlayListEpisode("$it", "$name-$it") })
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                val fallback = remember { FocusRequester() }
+                Box(Modifier.fillMaxSize()) {
+                    Action("線路", Modifier.focusRequester(expansion.line).belowExpansion(expansion)) {
+                        expansion.show(DetailPane.Lines)
+                    }
+                    DetailExpansionContent(expansion, DetailRatingState(true, 0), fallback,
+                        options, 1, Color.Cyan, { changes.add(it) }) { false }
+                }
+            }
+        }
+        compose.onNodeWithText("線路").performClick()
+        val checked = compose.onNodeWithText("主線路B（簡中）   15 集").assertIsFocused()
+        val layouts = mutableListOf<TextLayoutResult>()
+        checked.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertEquals(1, layout.lineCount)
+        assertFalse(layout.isLineEllipsized(0))
+        assertEquals(layout.layoutInput.text.length, layout.getLineEnd(0, visibleEnd = true))
+        assertTrue(layout.getLineRight(0) <= layout.size.width + 0.5f)
+        checked.performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText("後備B   15 集").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("線路").assertIsFocused()
+        compose.runOnIdle { assertEquals(listOf(3), changes) }
     }
 }

@@ -15,6 +15,7 @@ internal data class ExternalPlaybackPlaylistSpec(
 )
 
 internal object ExternalPlaybackPlaylistPolicy {
+    private val episodeNumber = Regex("""[0-9]{1,4}(?:\.[0-9]+)?""")
     private val orderedProviders = listOf(
         "girigiri_cht" to "主線路B（繁中）",
         "girigiri_chs" to "主線路B（簡中）",
@@ -25,7 +26,8 @@ internal object ExternalPlaybackPlaylistPolicy {
     fun playlists(
         catalogAnimeId: String,
         providers: List<AulamaPlaybackProvider>,
-        canonicalEpisodeLabels: List<String>
+        canonicalEpisodeLabels: List<String>,
+        providerEpisodeLabels: Map<String, List<String>> = emptyMap()
     ): List<ExternalPlaybackPlaylistSpec> {
         if (catalogAnimeId.isBlank()) return emptyList()
         val providersById = providers.associateBy { it.id }
@@ -36,6 +38,7 @@ internal object ExternalPlaybackPlaylistPolicy {
                 providerId.startsWith("girigiri_") -> return@mapNotNull null
                 else -> canonicalEpisodeLabels.size
             }
+            val labels = providerEpisodeLabels[providerId]?.takeIf { it.size == episodeCount }
             ExternalPlaybackPlaylistSpec(
                 providerId = providerId,
                 displayName = displayName,
@@ -43,7 +46,9 @@ internal object ExternalPlaybackPlaylistPolicy {
                     ExternalPlaybackEpisodeSpec(
                         catalogAnimeId = catalogAnimeId,
                         index = episodeIndex,
-                        label = canonicalEpisodeLabels.getOrNull(episodeIndex)
+                        label = labels?.get(episodeIndex)?.takeIf { it.isNotBlank() }?.let { label ->
+                            if (label.matches(episodeNumber)) "第${label}集" else label
+                        } ?: canonicalEpisodeLabels.getOrNull(episodeIndex)
                             ?: "第${episodeIndex + 1}集"
                     )
                 }

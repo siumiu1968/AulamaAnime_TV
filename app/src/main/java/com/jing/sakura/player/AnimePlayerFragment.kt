@@ -144,6 +144,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var fallbackEpisodeLabel = ""
     private var seasonFinaleView: ComposeView? = null
     private var seasonFinaleVisible = false
+    private var warmedFinalePoster: String? = null
 
     private val hideTransientSkipRunnable = Runnable {
         if (skipUiState.onTransientActionTimeout()) {
@@ -1021,25 +1022,6 @@ class AnimePlayerFragment : VideoSupportFragment() {
             // Everything else belongs to the sheet's own focus targets.
             return false
         }
-        if (
-            event.keyCode == KeyEvent.KEYCODE_BACK &&
-            event.action == KeyEvent.ACTION_UP &&
-            !areTransportControlsVisible() &&
-            skipSegmentButton?.hasFocus() != true &&
-            continueOutroButton?.hasFocus() != true
-        ) {
-            // Leaving during the final episode's credits counts as finishing the season.
-            val localPlayer = player
-            if (
-                localPlayer != null &&
-                showSeasonFinaleIfEligible(
-                    positionMs = localPlayer.currentPosition.coerceAtLeast(0L),
-                    durationMs = localPlayer.contentDuration.coerceAtLeast(0L)
-                )
-            ) {
-                return true
-            }
-        }
         if (isCenterKey(event.keyCode) && centerKeyController.isActive) return handleCenterKey(event)
         if (handleTransientSkipPromptKey(event)) return true
         updateControlsAutoHideFor(event)
@@ -1474,6 +1456,21 @@ class AnimePlayerFragment : VideoSupportFragment() {
             scrubbing || handledEndedEpisodeIndex >= 0 || seasonFinaleVisible) return
         val button = skipSegmentButton ?: return
         val durationMs = player?.contentDuration?.coerceAtLeast(0L) ?: 0L
+        if (durationMs > 0 && durationMs - positionMs in 1L..60_000L && warmedFinalePoster == null) {
+            viewModel.finalePosterUrl()?.let { url ->
+                warmedFinalePoster = url
+                val app = requireContext().applicationContext
+                viewLifecycleOwner.lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    try {
+                        com.jing.sakura.compose.screen.prefetchFinaleArt(app, url)
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        // The sheet can retry through the regular image loader.
+                    }
+                }
+            }
+        }
         if (
             !nearEndAutoAdvanceSuppressed &&
             PlaybackSkipPolicy.shouldAutoAdvanceAtEnd(
@@ -1684,30 +1681,35 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val episodeIndex = viewModel.playIndex
         handledEndedEpisodeIndex = episodeIndex
         val hasNextEpisode = viewModel.hasNextEpisode()
-        val positionMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
-        val durationMs = player?.contentDuration?.coerceAtLeast(0L) ?: 0L
+        val playbackEnded = player?.playbackState == Player.STATE_ENDED
+        val owner = viewLifecycleOwner
         skipUiState.onActionTaken()
         finishSkipAction()
         viewModel.completeCurrentEpisode {
             if (!isAdded || viewModel.playIndex != episodeIndex) return@completeCurrentEpisode
             if (hasNextEpisode) {
                 viewModel.playNextEpisodeAdjacent()
-            } else if (!showSeasonFinaleIfEligible(positionMs, durationMs)) {
-                requireActivity().finish()
+            } else {
+                owner.lifecycleScope.launch {
+                    progressBarManager.show()
+                    val content = try {
+                        viewModel.resolveSeasonFinale(playbackEnded)
+                    } finally {
+                        progressBarManager.hide()
+                    }
+                    if (!isAdded || viewModel.playIndex != episodeIndex || seasonFinaleVisible) return@launch
+                    val host = seasonFinaleView
+                    if (content != null && host != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        showSeasonFinale(host, content)
+                    } else {
+                        activity?.finish()
+                    }
+                }
             }
         }
     }
 
-    /**
-     * Shows the rating and what-to-watch-next sheet over the paused last frame when the season's
-     * final episode has reached its credits. Returns false when it does not apply.
-     */
-    private fun showSeasonFinaleIfEligible(positionMs: Long, durationMs: Long): Boolean {
-        if (seasonFinaleVisible) return true
-        if (!viewModel.shouldOfferSeasonFinale(positionMs, durationMs)) return false
-        val content = viewModel.seasonFinale.value ?: return false
-        val host = seasonFinaleView ?: return false
-        viewModel.markSeasonFinaleShown()
+    private fun showSeasonFinale(host: ComposeView, content: SeasonFinaleContent) {
         seasonFinaleVisible = true
         player?.pause()
         clearSkipState()
@@ -1740,7 +1742,6 @@ class AnimePlayerFragment : VideoSupportFragment() {
             )
         }
         host.post { host.requestFocus() }
-        return true
     }
 
     private fun playbackStateName(playbackState: Int): String = when (playbackState) {

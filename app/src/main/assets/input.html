@@ -1,70 +1,196 @@
 <!doctype html>
-<html lang="en">
-
+<html lang="zh-Hant">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport"
-        content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0">
-    <meta http-equiv="X-UA-Compatible" content="ie=edge">
-    <title>樱花动漫输入</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0b0c12">
+  <title>Aulama Anime TV · 搜尋</title>
+  <style>
+    :root { color-scheme: dark; --pink: #ff92c2; --muted: #b4b6c5; }
+    * { box-sizing: border-box }
+    body {
+      margin: 0; min-height: 100vh; min-height: 100svh; background: #0b0c12; color: #fafaff;
+      font: 16px/1.5 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif;
+      padding: max(24px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right))
+               max(20px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));
+    }
+    main { max-width: 480px; margin: 0 auto }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+    img { width: min(34vw, 140px); height: auto }
+    svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9;
+          stroke-linecap: round; stroke-linejoin: round; flex: none }
+    #connection { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted) }
+    #connection svg { width: 20px; height: 20px }
+    #connection[data-state="ready"], #connection[data-state="waiting"] { color: #83e6bc }
+    #connection[data-state="offline"] { color: #ffaba8 }
+    form { margin-top: 48px; margin-top: clamp(32px, 10svh, 96px) }
+    h1 { margin: 0 0 20px; font-size: 28px; line-height: 1.3; font-weight: 600 }
+    button,input { font: inherit; color: inherit; border: 0; background: none; margin: 0; padding: 0;
+                   -webkit-appearance: none; appearance: none }
+    button { display: flex; align-items: center; justify-content: center; cursor: pointer;
+             touch-action: manipulation; -webkit-tap-highlight-color: transparent }
+    button:focus-visible, input:focus-visible { outline: 3px solid var(--pink); outline-offset: 4px }
+    .field { display: flex; align-items: center; padding: 0 8px 0 16px; border-radius: 16px;
+             background: #191b26; border: 1px solid #414452; gap: 12px; color: var(--muted) }
+    .field:focus-within { border-color: var(--pink); box-shadow: 0 0 0 1px var(--pink) }
+    .field input { min-width: 0; width: 100%; height: 58px; color: white; caret-color: var(--pink); font-size: 18px }
+    .field input:focus { outline: none }
+    input::placeholder { color: #a8abbc }
+    input::-webkit-search-cancel-button { display: none }
+    #clear { flex: none; width: 44px; height: 44px; border-radius: 50% }
+    #clear[hidden] { display: none }
+    #clear:active { background: #363846 }
+    #submit { width: 100%; gap: 8px; border-radius: 16px; height: 56px; margin-top: 16px;
+              background: var(--pink); color: #260e1d; font-weight: 600; font-size: 18px }
+    #submit:active:enabled { background: #ffb3d4 }
+    #submit:disabled { background: #2b2d3a; color: #acafc0; cursor: default }
+    #message { color: var(--muted); font-size: 15px; margin: 16px 0 0; text-align: center; overflow-wrap: anywhere }
+    @media (min-width: 640px) and (min-height: 560px) { main { padding-top: 12vh } }
+    @media (max-height: 440px) { form { margin-top: 16px } h1 { font-size: 22px; margin-bottom: 12px } img { width: 108px } }
+  </style>
 </head>
-
 <body>
-    <div style="display: flex;">
-        <input type="text" id="input" style="flex-grow: 1;margin-right: 20px;" placeholder="输入内容">
-        <button id="submit">提交</button>
-    </div>
-    <div id="message"></div>
-    <script>
-        const messageContainer = document.getElementById('message')
-        const inputEl = document.getElementById('input')
-        const btn = document.getElementById('submit')
-
-        messageContainer.innerText = '连接app中...'
-        const wsUrl = 'ws://' + location.host + '/input'
-        const ws = new WebSocket(wsUrl)
-        messageContainer.innerText = '已连接到app'
-        var pingTimer = setInterval(() => {
-            debugger
-            ws.send(JSON.stringify({
-                operation: 'PING'
-            }))
-        }, 5000)
-
-        const inputHandler = function (event) {
-            ws.send(JSON.stringify({
-                operation: 'INPUT',
-                content: this.value
-            }))
+  <main>
+    <header>
+      <img src="/logo.png" alt="Aulama Anime" width="1080" height="470">
+      <div id="connection" role="status">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8"/></svg>
+        <span id="state"></span>
+      </div>
+    </header>
+    <form role="search">
+      <h1><label for="input" id="label">搜尋動漫</label></h1>
+      <div class="field">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+        <input id="input" type="search" maxlength="120" placeholder="輸入作品名稱"
+               autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search">
+        <button type="button" id="clear" aria-label="清除" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></svg>
+        </button>
+      </div>
+      <button id="submit" type="submit" disabled>在電視上搜尋</button>
+      <p id="message" role="status"></p>
+    </form>
+  </main>
+  <script>
+    const byId = id => document.getElementById(id)
+    const field = byId('input'), clear = byId('clear'), submit = byId('submit')
+    const lang = document.documentElement.lang
+    const text = (tw, cn, hk = tw) => lang === 'zh-Hans' ? cn : lang === 'yue-HK' ? hk : tw
+    const label = text('搜尋動漫', '搜索动漫', '搵動漫')
+    const action = text('在電視上搜尋', '在电视上搜索', '喺電視搜尋')
+    const sent = text('已送到電視', '已发送到电视', '已送到電視')
+    const states = {
+      connecting: text('連線中…', '正在连接…'),
+      ready: text('已連接電視', '已连接电视'),
+      waiting: text('已連接電視', '已连接电视'),
+      offline: text('連線中斷', '连接已断开')
+    }
+    document.title = 'Aulama Anime TV · ' + label
+    byId('label').textContent = label
+    field.placeholder = text('輸入作品名稱', '输入作品名称')
+    let socket, heartbeat, retry, watchdog
+    let state = 'connecting', composing = false, sending = false, delivered = false, dirty = false
+    let retryDelay = 1000
+    function show(element, value) {
+      if (element.textContent !== value) element.textContent = value
+    }
+    function render() {
+      byId('connection').dataset.state = state
+      show(byId('state'), state === 'waiting' && delivered ? sent : states[state])
+      clear.hidden = !field.value
+      clear.disabled = sending
+      field.readOnly = sending
+      submit.disabled = state !== 'ready' || sending || composing || !field.value.trim()
+      show(submit, sending ? text('傳送中…', '正在发送…') : action)
+      show(byId('message'), state === 'offline'
+        ? text('請確認與電視連上同一個 Wi-Fi，正在重連…', '请确认与电视连接同一个 Wi-Fi，正在重连…')
+        : state === 'waiting'
+          ? text('請在電視上返回搜尋頁，再輸入片名。', '请在电视上返回搜索页，再输入片名。', '請喺電視返去搜尋頁，再輸入片名。')
+          : '')
+    }
+    function send(operation, content) {
+      if (socket?.readyState !== WebSocket.OPEN) return false
+      socket.send(JSON.stringify({ operation, content }))
+      if (!watchdog) watchdog = setTimeout(() => socket?.close(), 10000)
+      return true
+    }
+    function sync() {
+      if (dirty && state === 'ready' && !composing && send('INPUT', field.value)) dirty = false
+    }
+    function connect() {
+      if (document.hidden || socket) return
+      clearTimeout(retry)
+      const ws = new WebSocket('ws://' + location.host + '/input')
+      socket = ws
+      watchdog = setTimeout(() => ws.close(), 10000)
+      ws.onopen = () => {
+        send('PING')
+        heartbeat = setInterval(() => send('PING'), 3000)
+      }
+      ws.onmessage = ({ data }) => {
+        if (socket !== ws) return
+        clearTimeout(watchdog)
+        watchdog = null
+        const reply = JSON.parse(data)
+        if (reply.operation === 'SUBMIT') {
+          sending = false
+          delivered = reply.success
+          if (delivered) field.blur()
         }
-
-        const submitHandler = function () {
-            ws.send(JSON.stringify({
-                operation: 'SUBMIT'
-            }))
+        if (reply.operation === 'PING' && reply.success) delivered = false
+        state = reply.success && !delivered ? 'ready' : 'waiting'
+        if (state === 'ready') retryDelay = 1000
+        render()
+        sync()
+      }
+      ws.onclose = () => {
+        if (socket !== ws) return
+        disconnect()
+        state = 'offline'
+        render()
+        if (!document.hidden) {
+          retry = setTimeout(connect, retryDelay)
+          retryDelay = Math.min(8000, retryDelay * 2)
         }
-        ws.onmessage = resp => {
-            const result = JSON.parse(resp.data)
-            if (!result.success) {
-                messageContainer.innerText = '操作失败:' + result.message
-            } else {
-                messageContainer.innerText = ''
-            }
-        }
-        inputEl.addEventListener('input', inputHandler)
-        inputEl.addEventListener('keydown', function (keyEvent) {
-            if (keyEvent.code === 'Enter' && inputEl.value.trim()) {
-                submitHandler()
-            }
-        })
-        btn.addEventListener('click', submitHandler)
-        ws.onclose = function (event) {
-            pingTimer && clearInterval(pingTimer)
-            inputEl.removeEventListener('input', inputHandler)
-            btn.removeEventListener('click', submitHandler)
-            messageContainer.innerText = '连接已关闭,原因:' + event.reason
-        }
-    </script>
+      }
+    }
+    function disconnect() {
+      clearTimeout(watchdog)
+      clearTimeout(retry)
+      clearInterval(heartbeat)
+      watchdog = null
+      const old = socket
+      socket = null
+      old?.close()
+      sending = false
+    }
+    function edit() {
+      dirty = true
+      delivered = false
+      render()
+      sync()
+    }
+    field.addEventListener('compositionstart', () => { composing = true; render() })
+    field.addEventListener('compositionend', () => { composing = false; edit() })
+    field.addEventListener('input', edit)
+    clear.addEventListener('click', () => { field.value = ''; edit(); field.focus() })
+    document.querySelector('form').addEventListener('submit', event => {
+      event.preventDefault()
+      if (submit.disabled || composing) return
+      sending = send('SUBMIT', field.value.trim())
+      render()
+    })
+    function resume() {
+      if (!document.hidden && !socket) { state = 'connecting'; render(); connect() }
+    }
+    window.addEventListener('pagehide', disconnect)
+    window.addEventListener('pageshow', resume)
+    window.addEventListener('online', resume)
+    window.addEventListener('offline', () => { disconnect(); state = 'offline'; render() })
+    document.addEventListener('visibilitychange', () => document.hidden ? disconnect() : resume())
+    render()
+    connect()
+  </script>
 </body>
-
 </html>

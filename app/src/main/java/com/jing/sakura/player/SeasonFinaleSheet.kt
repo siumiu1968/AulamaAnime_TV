@@ -6,12 +6,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -27,7 +27,7 @@ data class SeasonFinaleContent(
     val title: String,
     val posterUrl: String,
     val completion: SeriesCompletion,
-    val savedRating: Int,
+    val savedRating: Int?,
     val nextWatch: List<AnimeData>,
     val catalogItem: AnimeData?
 )
@@ -35,8 +35,8 @@ data class SeasonFinaleContent(
 internal enum class SeasonFinaleStage { Rating, NextWatch }
 
 /** Viewers who already rated the title go straight to the recommendations, as on the web. */
-internal fun initialSeasonFinaleStage(savedRating: Int): SeasonFinaleStage =
-    if (savedRating in 1..5) SeasonFinaleStage.NextWatch else SeasonFinaleStage.Rating
+internal fun initialSeasonFinaleStage(savedRating: Int?): SeasonFinaleStage =
+    if (savedRating == 0) SeasonFinaleStage.Rating else SeasonFinaleStage.NextWatch
 
 @Composable
 internal fun SeasonFinaleSheet(
@@ -46,52 +46,49 @@ internal fun SeasonFinaleSheet(
     onHome: () -> Unit
 ) {
     var stage by remember(content.animeId) { mutableStateOf(initialSeasonFinaleStage(content.savedRating)) }
-    var score by remember(content.animeId) { mutableIntStateOf(content.savedRating) }
+    var score by remember(content.animeId) { mutableIntStateOf(content.savedRating ?: 0) }
     val scope = rememberCoroutineScope()
+    val accent = artworkColor(content.posterUrl)
     Box(Modifier.fillMaxSize()) {
         CinematicArt(content.posterUrl, Modifier.fillMaxSize())
         Crossfade(stage, animationSpec = tween(motion(180)), label = "finale") { current ->
             val first = remember { FocusRequester() }
             Column(Modifier.fillMaxSize().padding(horizontal = 45.dp),
                 verticalArrangement = Arrangement.spacedBy(15.dp, Alignment.CenterVertically)) {
-                Caption(content.title + " · 已看完", Modifier.fillMaxWidth(.49f))
+                Caption(words("已看完"), color = accent)
+                ArtworkTitle(content.title, 414.dp, accent, Modifier.width(414.dp), large = 31, small = 24)
                 when (current) {
                     SeasonFinaleStage.Rating -> {
-                        var selected by remember { mutableIntStateOf(1) }
+                        val later = remember { FocusRequester() }
                         var saving by remember { mutableStateOf(false) }
                         var failed by remember { mutableStateOf(false) }
-                        Heading(words("你會給這部作品幾顆星？", "睇完呢套，你俾幾多粒星？"), 25)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            for (value in 1..5) {
-                                Frame(Modifier.size(50.dp).then(if (value == 1) Modifier.focusRequester(first) else Modifier),
-                                    onFocus = { selected = value }, onClick = {
-                                        if (!saving) {
-                                            saving = true
-                                            failed = false
-                                            scope.launch {
-                                                val saved = try {
-                                                    onSaveRating(value)
-                                                } catch (cancel: CancellationException) {
-                                                    throw cancel
-                                                } catch (_: Exception) {
-                                                    false
-                                                } finally {
-                                                    saving = false
-                                                }
-                                                if (saved) {
-                                                    score = value
-                                                    stage = SeasonFinaleStage.NextWatch
-                                                } else failed = true
-                                            }
-                                        }
-                                    }) {
-                                    Icon(Icons.Rounded.Star, "$value 星", Modifier.align(Alignment.Center).size(29.dp),
-                                        tint = if (value <= selected) Color(0xffffcf59) else Color.White.copy(.5f))
+                        Heading(words("你會給這部作品幾顆星？", "睇完呢套，你俾幾多粒星？"), 22)
+                        RatingStars(first, later, enabled = !saving && stage == current) { value ->
+                            if (saving || stage != current) return@RatingStars
+                            saving = true
+                            failed = false
+                            scope.launch {
+                                val saved = try {
+                                    onSaveRating(value)
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    false
+                                } finally {
+                                    saving = false
                                 }
+                                if (saved) {
+                                    score = value
+                                    stage = SeasonFinaleStage.NextWatch
+                                } else failed = true
                             }
                         }
-                        if (failed) Caption("未能儲存評分，請再試一次。")
-                        Action(if (saving) "儲存中…" else words("稍後評分", "暫時唔評分")) {
+                        if (failed) Caption(words("未能儲存評分，請再試一次。"))
+                        Action(
+                            if (saving) words("儲存中…") else words("稍後評分", "暫時唔評分"),
+                            Modifier.focusRequester(later).focusProperties { up = first },
+                            Icons.Rounded.Schedule
+                        ) {
                             if (!saving) stage = SeasonFinaleStage.NextWatch
                         }
                     }
@@ -107,7 +104,7 @@ internal fun SeasonFinaleSheet(
                                 }
                             }
                         }
-                        Action("返回首頁", if (content.nextWatch.isEmpty()) Modifier.focusRequester(first) else Modifier,
+                        Action(words("返回首頁"), if (content.nextWatch.isEmpty()) Modifier.focusRequester(first) else Modifier,
                             Icons.Rounded.Home, onClick = onHome)
                     }
                 }

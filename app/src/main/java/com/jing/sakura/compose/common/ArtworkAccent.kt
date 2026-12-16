@@ -103,13 +103,7 @@ fun rememberArtworkAccent(
             .build()
         val result = runCatching { context.imageLoader.execute(request) }.getOrNull()
         val drawable = (result as? SuccessResult)?.drawable ?: return@LaunchedEffect
-        val extracted = withContext(Dispatchers.Default) {
-            runCatching { extractArtworkAccent(drawable.toBitmap()) }.getOrNull()
-        } ?: return@LaunchedEffect
-        withContext(Dispatchers.IO) {
-            ArtworkAccentCache.put(context, imageUrl, extracted)
-        }
-        accent = extracted
+        cacheArtworkAccent(context, imageUrl, drawable.toBitmap())?.let { accent = it }
     }
 
     if (!animate) return accent
@@ -118,6 +112,16 @@ fun rememberArtworkAccent(
         animationSpec = tween(durationMillis = 240),
         label = "artwork-accent"
     ).value
+}
+
+internal suspend fun cacheArtworkAccent(context: Context, url: String, bitmap: Bitmap): Color? {
+    val existing = withContext(Dispatchers.IO) { ArtworkAccentCache.get(context, url) }
+    if (existing != null) return existing
+    val color = withContext(Dispatchers.Default) {
+        runCatching { extractArtworkAccent(bitmap) }.getOrNull()
+    } ?: return null
+    withContext(Dispatchers.IO) { ArtworkAccentCache.put(context, url, color) }
+    return color
 }
 
 private fun extractArtworkAccent(source: Bitmap): Color? {

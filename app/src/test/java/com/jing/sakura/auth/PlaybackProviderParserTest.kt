@@ -8,6 +8,19 @@ import org.junit.Test
 
 class PlaybackProviderParserTest {
     @Test
+    fun onlyAValidMirrorKeyFromTheSelectedBackupCanFollowASourceChange() {
+        fun read(provider: String, key: String) = PlaybackProviderParser.parseSource(
+            """{"ok":true,"provider":"$provider","url":"https://example.org/stream.m3u8","danmakuTrack":"$key"}"""
+        )?.danmakuTrack
+        val key = "f61ba891c04fc23be2347123"
+        assertEquals(key, read("age", key))
+        assertEquals(key, read("sakura", key))
+        assertNull(read("girigiri_chs", key))
+        assertNull(read("age", "https://example.org/private"))
+        assertNull(read("age", ""))
+    }
+
+    @Test
     fun parsesTheSameFiveProviderContractAsWeb() {
         val providers = PlaybackProviderParser.parseProviders(
             """{"ok":true,"providers":[

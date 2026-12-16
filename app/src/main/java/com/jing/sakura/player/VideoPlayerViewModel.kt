@@ -48,11 +48,13 @@ class VideoPlayerViewModel(
     internal val allowComments get() = authRepository.session.value != null || authRepository.trialActive
     internal suspend fun comments(index: Int, language: TvLanguage): List<Cue>? {
         val episode = _playList.getOrNull(index) ?: return null
+        val track = (_videoUrl.value as? Resource.Success)?.data
+            ?.takeIf { it.episode.episodeId == episode.episodeId }?.danmakuTrack
         return withContext(Dispatchers.IO) {
             val source = repository.requireAnimationSource(repository.resolveAnimationSourceId(anime.sourceId))
             val route = (source as? com.jing.sakura.repo.CycaniSource)?.danmakuRoute(episode.episodeId)
             authRepository.episodeDanmaku(anime.animeId, index, language == TvLanguage.Simplified,
-                route?.first ?: "cycani", route?.second)?.let { parseDanmaku(it, language) }
+                route?.first ?: "cycani", route?.second, track)?.let { parseDanmaku(it, language) }
         }
     }
 
@@ -107,10 +109,8 @@ class VideoPlayerViewModel(
     private var pendingStart: PendingStart? = null
     private var previewSourceConsumed = false
 
-    private val _seasonFinale = MutableStateFlow<SeasonFinaleContent?>(null)
-    /** Rating and next-watch content, loaded only while the season's last episode plays. */
-    val seasonFinale: StateFlow<SeasonFinaleContent?>
-        get() = _seasonFinale
+    @Volatile
+    private var seasonFinale: SeasonFinaleContent? = null
     private var seasonFinaleJob: Job? = null
     private var seasonFinaleShownEpisodeId: String? = null
 
@@ -199,6 +199,7 @@ class VideoPlayerViewModel(
                                 videoDuration = history?.videoDuration ?: 0L,
                                 lastPlayPosition = start?.positionMs ?: history?.lastPlayTime ?: 0L,
                                 headers = response.data.headers,
+                                danmakuTrack = response.data.danmakuTrack,
                                 episode = episode,
                                 sourceSwitchPlaying = start?.playWhenReady
                             ))
@@ -263,25 +264,27 @@ class VideoPlayerViewModel(
         }
     }
 
+    internal fun finalePosterUrl(): String? {
+        val content = seasonFinale ?: return null
+        return content.posterUrl.takeIf { it.isNotBlank() && playIndex == _playList.lastIndex &&
+            SeasonFinalePolicy.seriesHasFinished(content.completion) }
+    }
+
     private fun prepareSeasonFinale(index: Int) {
         if (index != _playList.lastIndex || authRepository.session.value == null) return
-        if (_seasonFinale.value != null || seasonFinaleJob?.isActive == true) return
+        if (seasonFinale != null || seasonFinaleJob?.isActive == true) return
         seasonFinaleJob = viewModelScope.launch(Dispatchers.IO) {
             val detail = runCatching { authRepository.fetchTvAnimeDetail(anime.animeId) }
                 .onFailure { if (it is CancellationException) throw it }
                 .getOrNull()
                 ?: return@launch
-            val savedRating = runCatching { authRepository.fetchMyRating(anime.animeId) }
-                .onFailure { if (it is CancellationException) throw it }
-                .getOrNull()
-                ?: 0
             val catalogItem = detail.catalogItem
-            _seasonFinale.value = SeasonFinaleContent(
+            seasonFinale = SeasonFinaleContent(
                 animeId = anime.animeId,
                 title = anime.animeName.ifBlank { catalogItem?.title.orEmpty() },
                 posterUrl = preferredPosterUrl(anime.coverUrl, catalogItem?.imageUrl.orEmpty()),
                 completion = detail.completion,
-                savedRating = savedRating,
+                savedRating = null,
                 nextWatch = SeasonFinalePolicy.nextWatchCandidates(
                     selfId = anime.animeId,
                     related = detail.related,
@@ -292,27 +295,35 @@ class VideoPlayerViewModel(
         }
     }
 
-    /** True once per playback when the season's final episode reaches its credits. */
-    fun shouldOfferSeasonFinale(positionMs: Long, durationMs: Long): Boolean {
-        val content = _seasonFinale.value ?: return false
-        val episodeId = playingEpisode?.episodeId ?: return false
-        if (seasonFinaleShownEpisodeId == episodeId) return false
-        return SeasonFinalePolicy.shouldOffer(
-            completion = content.completion,
-            playIndex = _playIndex.value,
-            episodeCount = _playList.size,
-            positionMs = positionMs,
-            durationMs = durationMs,
-            nowEpochMs = System.currentTimeMillis()
-        )
-    }
-
-    fun markSeasonFinaleShown() {
-        seasonFinaleShownEpisodeId = playingEpisode?.episodeId
+    /** Only a real end event can ask for a rating. Never reuse an unrated snapshot from playback start. */
+    suspend fun resolveSeasonFinale(playbackEnded: Boolean): SeasonFinaleContent? {
+        val episodeId = playingEpisode?.episodeId ?: return null
+        val index = playIndex
+        fun stillCurrent() = authRepository.session.value?.historyKey == historyOwner &&
+            playingEpisode?.episodeId == episodeId && playIndex == index && seasonFinaleShownEpisodeId != episodeId
+        if (!playbackEnded || index != _playList.lastIndex || !stillCurrent()) return null
+        prepareSeasonFinale(index)
+        withTimeoutOrNull(3_000L) { seasonFinaleJob?.join() }
+        val content = seasonFinale ?: return null
+        if (!stillCurrent() || !SeasonFinalePolicy.shouldOffer(
+                content.completion, index, _playList.size, playbackEnded
+            )) return null
+        val rating = withTimeoutOrNull(3_500L) {
+            try {
+                authRepository.fetchMyRating(content.animeId, refresh = true)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (!stillCurrent()) return null
+        seasonFinaleShownEpisodeId = episodeId
+        return content.copy(savedRating = rating).also { seasonFinale = it }
     }
 
     suspend fun saveSeasonRating(score: Int): Boolean {
-        val content = _seasonFinale.value ?: return false
+        val content = seasonFinale?.takeIf { it.savedRating == 0 } ?: return false
         val item = content.catalogItem
         val saved = withContext(Dispatchers.IO) {
             authRepository.saveRating(
@@ -333,7 +344,7 @@ class VideoPlayerViewModel(
                 expectedOwner = historyOwner
             )
         }
-        if (saved) _seasonFinale.value = content.copy(savedRating = score)
+        if (saved) seasonFinale = content.copy(savedRating = score)
         return saved
     }
 

@@ -41,7 +41,6 @@ import com.jing.sakura.compose.common.rememberReducedMotion
 import com.jing.sakura.data.*
 import com.jing.sakura.detail.DetailActivity
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,7 +55,6 @@ import com.jing.sakura.search.*
 
 @Composable fun SearchScreen(viewModel: SearchViewModel) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val input = remember { FocusRequester() }
     val search = remember { FocusRequester() }
@@ -80,12 +78,17 @@ import com.jing.sakura.search.*
     LaunchedEffect(live) { if (live) viewModel.refreshHistory() }
     DisposableEffect(live) {
         val handler = WsMessageHandler { operation,content ->
-            scope.launch {
-                when(operation) {
-                    WebsocketOperation.INPUT -> query = content.take(120)
-                    WebsocketOperation.SUBMIT -> submit(query)
-                    else -> Unit
+            // WebServerContext dispatches on Main and acknowledges after this returns.
+            when (operation) {
+                WebsocketOperation.INPUT -> query = content.take(120)
+                WebsocketOperation.SUBMIT -> {
+                    val text = content.ifEmpty { query }.take(120)
+                    if (normalizeSearchKeyword(text).isEmpty()) {
+                        return@WsMessageHandler WebsocketResult.Error("empty")
+                    }
+                    submit(text)
                 }
+                WebsocketOperation.PING -> Unit
             }
             WebsocketResult.Success
         }
