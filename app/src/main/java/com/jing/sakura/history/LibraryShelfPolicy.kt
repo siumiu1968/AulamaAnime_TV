@@ -22,7 +22,8 @@ internal data class LibraryShelf(
     val section: LibrarySection,
     val title: String,
     val videos: List<AnimeData>,
-    val showProgress: Boolean
+    val showProgress: Boolean,
+    val watchMonth: Int? = null
 )
 
 internal const val LIBRARY_RECENT_WINDOW_MS = 30L * 24 * 60 * 60 * 1000
@@ -93,7 +94,8 @@ internal fun favoriteMonthShelves(
                 // Within a month the favourites keep their incoming order on ties, which
                 // already puts titles that are still airing first.
                 videos = items.sortedByRecency(lastWatchedAt),
-                showProgress = false
+                showProgress = false,
+                watchMonth = month.takeUnless { it == UNWATCHED_MONTH }
             )
         }
 }

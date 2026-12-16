@@ -111,10 +111,45 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
     }
 }
 
+// Keep the marks in the text gutter even as the shelf below moves. Long archives
+// show a window around the current month, with faded ends where more rows follow.
+@Composable
+private fun ShelfPosition(state: LazyListState, stride: Int, count: Int, home: Boolean, preview: Boolean) {
+    if (count < 2) return
+    val current by remember(state, stride, count) {
+        derivedStateOf {
+            (state.firstVisibleItemIndex + if (state.firstVisibleItemScrollOffset * 2 >= stride) 1 else 0)
+                .coerceIn(0, count - 1)
+        }
+    }
+    val visible = minOf(7, count)
+    val start = (current - visible / 2).coerceIn(0, count - visible)
+    val label = words("第${current + 1}層，共${count}層", cn = "第${current + 1}层，共${count}层")
+    val duration = motion(155)
+    val opacity by animateFloatAsState(if (preview) .38f else 1f, tween(duration), label = "shelf marks")
+    Column(Modifier.padding(start = 14.dp, top = if (home) 90.dp else 73.dp)
+        .height(146.dp).graphicsLayer { alpha = opacity }.semantics { contentDescription = label },
+        verticalArrangement = Arrangement.Center) {
+        repeat(visible) { slot ->
+            val index = start + slot
+            val more = (slot == 0 && start > 0) || (slot == visible - 1 && index < count - 1)
+            val amount by animateFloatAsState(if (index == current) 1f else 0f, tween(duration), label = "shelf position")
+            Canvas(Modifier.size(19.dp, 20.dp)) {
+                val length = (8f + 10f * amount).dp.toPx()
+                val stroke = (2f + 1.5f * amount).dp.toPx()
+                drawLine(lerp(Color.White.copy(if (more) .24f else .5f), Color(0xff139aff), amount),
+                    Offset(stroke / 2, center.y), Offset(length - stroke / 2, center.y), stroke, StrokeCap.Round)
+            }
+        }
+    }
+}
+
 @Composable internal fun Shelves(
     rows: List<NamedValue<List<AnimeData>>>, modifier: Modifier,
     enter: FocusRequester, up: FocusRequester, focus: (AnimeData) -> Unit,
-    previewActive: Boolean = false, home: Boolean = false, showFirst: Boolean = false, ready: Boolean = true, open: (AnimeData) -> Unit
+    previewActive: Boolean = false, home: Boolean = false, showFirst: Boolean = false, ready: Boolean = true,
+    previousRows: List<NamedValue<List<AnimeData>>>? = null, state: LazyListState = rememberLazyListState(),
+    open: (AnimeData) -> Unit
 ) {
     val density = LocalDensity.current
     val height = HomeShelfHeight
@@ -128,7 +163,7 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = offset - heading
         }
     }
-    val state = rememberLazyListState()
+    if (ready && !showFirst) ShelfPosition(state, stride, rows.size, home, previewActive)
     LaunchedEffect(showFirst) {
         if (showFirst && state.canScrollBackward) {
             if (reduced) state.scrollToItem(0) else state.animateScrollToItem(0)
@@ -156,7 +191,13 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
                             }
                         }
                     }
-                    val entrance = rememberPosterEntrance(minOf(6, row.value.size), ready && visible)
+                    val previousSlots = remember(previousRows, row) {
+                        val old = previousRows?.firstOrNull { it.name == row.name }?.value?.take(6)
+                        if (old == null) emptyList() else row.value.take(6).map { item ->
+                            old.indexOfFirst { it.sourceId == item.sourceId && it.id == item.id }
+                        }
+                    }
+                    val entrance = rememberPosterEntrance(minOf(6, row.value.size), ready && visible, previousSlots = previousSlots)
                     PosterRail(row.value, RailPosterWidth, RailPosterHeight,
                         Modifier.focusProperties { if (index == 0) this.up = up },
                         unfocused = if (home) .15f else .70f, preview = previewActive, entrance = entrance,

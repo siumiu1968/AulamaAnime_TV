@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -38,32 +39,44 @@ internal fun CatalogWaiting(title: String? = null) {
 
 private val RevealCurve = CubicBezierEasing(.2f, .6f, .35f, 1f)
 
-/** Match the web catalogue. One clock per visible batch, independent of image fetches. */
-internal class PosterEntrance(visibleCount: Int) {
-    private val step = minOf(32f, 120f / (visibleCount - 1).coerceAtLeast(1))
+/** One clock per batch. The next grid row follows the first without shortening its steps. */
+internal class PosterEntrance(
+    visibleCount: Int, private val columns: Int = visibleCount.coerceAtLeast(1),
+    private val previousSlots: List<Int> = emptyList()
+) {
+    private val last = (visibleCount - 1).coerceAtLeast(0)
+    private val duration = 400
+    private fun start(index: Int) = index % columns * 82 + index / columns * 140
     private val elapsed = Animatable(0f)
 
-    private var finished by mutableStateOf(false)
+    var finished by mutableStateOf(false)
+        private set
 
     suspend fun play() {
         // Let the page start fading in before the first cover moves.
-        elapsed.animateTo(440f, tween(440, delayMillis = 80, easing = LinearEasing))
+        val total = duration + maxOf(start(last), start(minOf(last, columns - 1)))
+        elapsed.animateTo(total.toFloat(), tween(total, delayMillis = 64, easing = LinearEasing))
     }
 
     fun finish() { finished = true }
 
+    fun previousSlot(index: Int) = previousSlots.getOrNull(index) ?: -1
+
     fun progress(index: Int): Float {
         if (finished) return 1f
-        val delay = (index * step).coerceIn(0f, 120f)
-        return RevealCurve.transform(((elapsed.value - delay) / 320f).coerceIn(0f, 1f))
+        val delay = start(index.coerceIn(0, last))
+        return RevealCurve.transform(((elapsed.value - delay) / duration).coerceIn(0f, 1f))
     }
 }
 
 @Composable
-internal fun rememberPosterEntrance(count: Int, visible: Boolean = true): PosterEntrance? {
+internal fun rememberPosterEntrance(
+    count: Int, visible: Boolean = true, columns: Int = count.coerceAtLeast(1), previousSlots: List<Int> = emptyList()
+): PosterEntrance? {
     var shown by rememberSaveable { mutableStateOf(false) }
     if (shown || motion() == 0) return null
-    val entrance = remember { PosterEntrance(count) }
+    val entrance = remember { PosterEntrance(count, columns, previousSlots) }
+    if (entrance.finished) return null
     LaunchedEffect(entrance, visible) {
         if (visible) {
             try {
@@ -76,10 +89,16 @@ internal fun rememberPosterEntrance(count: Int, visible: Boolean = true): Poster
     return entrance
 }
 
-internal fun Modifier.enterPoster(entrance: PosterEntrance?, index: Int): Modifier =
+internal fun Modifier.enterPoster(entrance: PosterEntrance?, index: Int, stride: Dp = 0.dp): Modifier =
     if (entrance == null) this else graphicsLayer {
-        val progress = entrance.progress(index)
-        compositingStrategy = CompositingStrategy.ModulateAlpha
-        alpha = progress
-        translationY = (1f - progress) * 16.dp.toPx()
+        val previous = entrance.previousSlot(index)
+        if (previous >= 0) {
+            // Existing covers move together, leaving space for arrivals without blinking.
+            translationX = (previous - index) * stride.toPx() * (1f - entrance.progress(0))
+        } else {
+            val progress = entrance.progress(index)
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+            alpha = progress
+            translationY = (1f - progress) * 16.dp.toPx()
+        }
     }

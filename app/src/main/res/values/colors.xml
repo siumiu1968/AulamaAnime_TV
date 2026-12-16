@@ -1,6 +1,8 @@
 <resources>
     <color name="aulama_tv_background">#05070C</color>
+    <color name="anime_launcher_start">#123852</color>
     <color name="anime_launcher_background">#10162D</color>
+    <color name="anime_launcher_end">#3A1D45</color>
     <color name="slate50">#f8fafc</color>
     <color name="slate100">#f1f5f9</color>
     <color name="slate200">#e2e8f0</color>

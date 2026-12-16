@@ -128,7 +128,7 @@ internal fun AnchoredRail(
             contentPadding = PaddingValues(start = Margin, end = (maxWidth - Margin - width).coerceAtLeast(0.dp))) {
             items(total) { slot ->
                 card(slot % count, slot - cursor, focused, idle,
-                    Modifier.size(width, height).enterPoster(entrance, slot - startSlot).focusProperties { canFocus = false })
+                    Modifier.size(width, height).enterPoster(entrance, slot - startSlot, width + gap).focusProperties { canFocus = false })
             }
         }
     }

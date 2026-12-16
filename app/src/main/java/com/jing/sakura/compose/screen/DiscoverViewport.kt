@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -30,10 +31,13 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.jing.sakura.TvOptions
@@ -71,22 +75,51 @@ internal fun rememberDiscoverScroll(): BringIntoViewSpec {
 
 // Record one display list. Only a shallow, downsampled strip is rendered offscreen.
 // On older boxes bilinear downsampling still softens the cover without a GPU blur.
+private class HeaderBand(
+    cache: CacheDrawScope, edge: Float, blurRadius: Dp, fallbackStep: Float, strength: Float = 1f
+) {
+    private val source = cache.obtainGraphicsLayer()
+    private val band = cache.obtainGraphicsLayer()
+    private val blur = Build.VERSION.SDK_INT >= 31 && !TvOptions.constrained
+    private val step = if (blur) 4f else fallbackStep
+    private val bandSize = with(cache) {
+        IntSize(ceil(size.width / step).toInt(), ceil((edge + 16.dp.toPx()) / step).toInt())
+    }
+    private val softness = Brush.verticalGradient(0f to Color.White, .44f to Color.White,
+        .73f to Color.White.copy(.76f), 1f to Color.Transparent, endY = edge / step)
+
+    init {
+        band.compositingStrategy = CompositingStrategy.Offscreen
+        band.alpha = strength
+        if (blur) {
+            val radius = with(cache) { blurRadius.toPx() } / step
+            band.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+        }
+    }
+
+    fun draw(scope: ContentDrawScope) = with(scope) {
+        source.record { scope.drawContent() }
+        drawLayer(source)
+        band.record(size = bandSize) {
+            scale(1f / step, Offset.Zero) { drawLayer(source) }
+            drawRect(softness, blendMode = BlendMode.DstIn)
+        }
+        drawBand(scope)
+    }
+
+    fun drawBand(scope: DrawScope) = scope.scale(step, Offset.Zero) { drawLayer(band) }
+}
+
+internal fun Modifier.softHeaderFade(height: Dp) = drawWithCache {
+    val band = HeaderBand(this, height.toPx(), 3.dp, fallbackStep = 5f, strength = .58f)
+    onDrawWithContent { band.draw(this) }
+}
+
 internal fun Modifier.discoverHeaderFade(state: LazyGridState, filter: DiscoverFilter) = onGloballyPositioned {
     filter.gridOrigin = it.positionInRoot()
 }.drawWithCache {
-    val grid = obtainGraphicsLayer()
-    val band = obtainGraphicsLayer()
-    val blur = Build.VERSION.SDK_INT >= 31 && !TvOptions.constrained
-    val step = if (blur) 4f else 9f
     val edge = DiscoverHeaderHeight.toPx() + 10.dp.toPx()
-    val bandSize = IntSize(ceil(size.width / step).toInt(), ceil((edge + 16.dp.toPx()) / step).toInt())
-    band.compositingStrategy = CompositingStrategy.Offscreen
-    if (blur) {
-        val radius = 9.dp.toPx() / step
-        band.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
-    }
-    val softness = Brush.verticalGradient(0f to Color.White, .44f to Color.White,
-        .73f to Color.White.copy(.76f), 1f to Color.Transparent, endY = edge / step)
+    val band = HeaderBand(this, edge, 9.dp, fallbackStep = 9f)
     val shade = Brush.verticalGradient(0f to Ink.copy(.88f), .45f to Ink.copy(.68f),
         .72f to Ink.copy(.34f), 1f to Color.Transparent, endY = edge)
     val lens = filter.bounds.translate(-filter.gridOrigin)
@@ -98,18 +131,12 @@ internal fun Modifier.discoverHeaderFade(state: LazyGridState, filter: DiscoverF
         if (!state.canScrollBackward) {
             drawContent()
         } else {
-            grid.record { this@onDrawWithContent.drawContent() }
-            drawLayer(grid)
-            band.record(size = bandSize) {
-                scale(1f / step, Offset.Zero) { drawLayer(grid) }
-                drawRect(softness, blendMode = BlendMode.DstIn)
-            }
-            scale(step, Offset.Zero) { drawLayer(band) }
+            band.draw(this)
             // Reuse the blurred strip. A slight optical magnification inside the capsule
             // bends its background without tinting the artwork or blurring the label.
             if (!lens.isEmpty) clipPath(path) {
                 scale(1.065f, 1.12f, lens.center) {
-                    scale(step, Offset.Zero) { drawLayer(band) }
+                    band.drawBand(this)
                 }
             }
             drawRect(shade, size = Size(size.width, edge))

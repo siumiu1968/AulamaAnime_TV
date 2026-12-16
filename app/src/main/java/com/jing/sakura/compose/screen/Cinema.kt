@@ -153,7 +153,8 @@ internal val InPanel = staticCompositionLocalOf { false }
     label: String, modifier: Modifier = Modifier, icon: ImageVector? = null,
     selected: Boolean = false, compact: Boolean = false, onFocus: () -> Unit = {},
     opacity: Float = 1f, labelModifier: Modifier = Modifier, idleColor: Color? = null,
-    showCheck: Boolean = false, iconModifier: Modifier = Modifier, destructive: Boolean = false, onClick: () -> Unit
+    showCheck: Boolean = false, iconModifier: Modifier = Modifier, destructive: Boolean = false,
+    selectedColor: Color = Rose, onClick: () -> Unit
 ) {
     var focus by remember { mutableStateOf(false) }
     val track = if (compact) LocalPillTrack.current else null
@@ -165,7 +166,7 @@ internal val InPanel = staticCompositionLocalOf { false }
     val fg = when {
         progress > .46f -> Ink
         destructive -> coral
-        selected -> Rose
+        selected -> selectedColor
         else -> Color.White
     }
     val idle = idleColor ?: when {
@@ -269,7 +270,8 @@ private fun LoadingArtwork(modifier: Modifier) {
 
 @Composable internal fun CinematicArt(
     url: String, modifier: Modifier = Modifier, preview: HeroPreviewState? = null, titleId: String = "", armed: Boolean = false,
-    hasHeader: Boolean = false, nearby: List<String> = emptyList(), onCopyWidth: ((Dp) -> Unit)? = null
+    hasHeader: Boolean = false, nearby: List<String> = emptyList(), coverModifier: Modifier = Modifier,
+    onCopyWidth: ((Dp) -> Unit)? = null
 ): State<Float> {
     val reduced = motion(285)
     val resumed = interactive()
@@ -293,7 +295,7 @@ private fun LoadingArtwork(modifier: Modifier) {
             animationSpec = tween(reduced), label = "hero") { frame ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
                 if (frame != null) {
-                    Image(frame.image, null, Modifier.width(frame.width).fillMaxHeight(),
+                    Image(frame.image, null, Modifier.width(frame.width).fillMaxHeight().then(coverModifier),
                         alignment = Alignment.TopCenter, contentScale = ContentScale.Crop)
                     Image(frame.blend, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
                 }

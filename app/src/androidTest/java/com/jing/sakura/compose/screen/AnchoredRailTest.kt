@@ -22,6 +22,25 @@ import org.junit.Test
 class AnchoredRailTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun shelfMarksFollowTheFocusedRowEvenWhenTheSameTitleIsInEveryRow() {
+        val rows = listOf("推薦", "繼續", "今日", "劇場").map { name ->
+            NamedValue(name, listOf(AnimeData("a", "", "作品", sourceId = "test")))
+        }
+        val featured = mutableStateOf(true)
+        compose.setContent {
+            val entry = remember { FocusRequester() }
+            Shelves(rows, Modifier.fillMaxWidth().height(HomeShelfHeight), entry, remember { FocusRequester() },
+                {}, home = true, showFirst = featured.value) {}
+            TakeFocus(entry)
+        }
+        compose.onNodeWithContentDescription("第1層，共4層").assertDoesNotExist()
+        compose.runOnIdle { featured.value = false }
+        for (index in 1..4) {
+            if (index > 1) compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+            compose.onNodeWithContentDescription("第${index}層，共4層").assertIsDisplayed()
+        }
+    }
+
     @Test fun switchingShelvesMidScrollRestoresTheCardAndOpensTheFocusedShow() {
         val rows = listOf("推薦", "繼續", "今日", "劇場").mapIndexed { i, label ->
             NamedValue(label, (1..3).map { AnimeData("$i-$it", "", "$i-$it", sourceId = "test") })

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/anime_launcher_background" />
+    <item>
+        <inset
+            android:drawable="@drawable/aulama_anime_wordmark"
+            android:insetLeft="10%"
+            android:insetTop="19%"
+            android:insetRight="10%"
+            android:insetBottom="19%" />
+    </item>
+</layer-list>

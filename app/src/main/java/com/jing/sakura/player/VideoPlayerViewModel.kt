@@ -328,7 +328,8 @@ class VideoPlayerViewModel(
                     sourceRating = item?.rating?.toDoubleOrNull() ?: 0.0,
                     sourceTypeId = anime.sourceId,
                     summary = item?.description.orEmpty()
-                )
+                ),
+                expectedOwner = historyOwner
             )
         }
         if (saved) _seasonFinale.value = content.copy(savedRating = score)
