@@ -1,10 +1,12 @@
 package com.jing.sakura.compose.screen
 
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.*
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import com.jing.sakura.TvSession
 import androidx.test.filters.SdkSuppress
 import java.util.concurrent.atomic.AtomicBoolean
 import com.jing.sakura.compose.common.ChineseText
@@ -19,7 +21,7 @@ import org.junit.Test
 
 @OptIn(ExperimentalTestApi::class)
 class FirstLanguageScreenTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun systemLanguageSetsFocusButDoesNotRewriteTheOtherChoices() {
         val selected = mutableListOf<TvLanguage>()
@@ -131,7 +133,7 @@ class FirstLanguageScreenTest {
         compose.runOnIdle { assertEquals(1, finished) }
     }
 
-    @Test fun openingDoesNotAcceptKeysOrTouchBeforeTheTravellerIsReady() {
+    @Test fun hiddenControlsDoNotAcceptKeysOrTouchDuringTheWordmark() {
         val selected = mutableListOf<TvLanguage>()
         compose.setContent {
             CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
@@ -148,13 +150,59 @@ class FirstLanguageScreenTest {
         compose.runOnIdle { assertEquals(emptyList<TvLanguage>(), selected) }
     }
 
+    private fun showActiveSetup(content: @Composable () -> Unit) {
+        // The test host is not a CinemaActivity, so it has no foreground TV session.
+        val host = compose.activity
+        compose.setContent {
+            DisposableEffect(host) {
+                val previous = TvSession.foreground.value
+                val awake = TvSession.awake.value
+                TvSession.foreground.value = host
+                TvSession.awake.value = true
+                onDispose {
+                    TvSession.foreground.value = previous
+                    TvSession.awake.value = awake
+                }
+            }
+            content()
+        }
+    }
+
+    @Test fun languageCanBeSelectedDuringThePeek() {
+        val selected = mutableListOf<TvLanguage>()
+        compose.mainClock.autoAdvance = false
+        showActiveSetup {
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                FirstLaunchPages(true, SupportAudience.NewInstall, onDismiss = {}, animate = true) { selected.add(it) }
+            }
+        }
+        compose.mainClock.advanceTimeBy(5_200)
+        compose.onNodeWithText("繁體中文").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithText("简体中文").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals(listOf(TvLanguage.Simplified), selected) }
+    }
+
+    @Test fun upgradeCanContinueDuringThePeek() {
+        var next = 0
+        compose.mainClock.autoAdvance = false
+        showActiveSetup {
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                FirstLaunchPages(true, SupportAudience.Upgrade, onDismiss = {}, animate = true) { next++ }
+            }
+        }
+        compose.mainClock.advanceTimeBy(5_200)
+        compose.onNodeWithText("下一步").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+        compose.runOnIdle { assertEquals(1, next) }
+    }
+
     @Test fun returningFromPairingRestoresTheLoginButton() {
         var page by mutableStateOf<AuthUiState>(AuthUiState.Welcome)
         val pairing = DeviceCode("test", "TEST-ONLY", "https://example.test/device", 120000, 5)
         compose.setContent {
             CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
                 DeviceLoginScreen(page, { page = AuthUiState.RequestingCode }, {},
-                    { page = AuthUiState.Welcome }, {}, emptyList())
+                    { page = AuthUiState.Welcome }, {}, welcomeSlide = null)
             }
         }
         repeat(3) {
