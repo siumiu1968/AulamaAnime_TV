@@ -153,7 +153,7 @@ internal val InPanel = staticCompositionLocalOf { false }
     label: String, modifier: Modifier = Modifier, icon: ImageVector? = null,
     selected: Boolean = false, compact: Boolean = false, onFocus: () -> Unit = {},
     opacity: Float = 1f, labelModifier: Modifier = Modifier, idleColor: Color? = null,
-    showCheck: Boolean = false, iconModifier: Modifier = Modifier, onClick: () -> Unit
+    showCheck: Boolean = false, iconModifier: Modifier = Modifier, destructive: Boolean = false, onClick: () -> Unit
 ) {
     var focus by remember { mutableStateOf(false) }
     val track = if (compact) LocalPillTrack.current else null
@@ -161,8 +161,19 @@ internal val InPanel = staticCompositionLocalOf { false }
     val progress by animateFloatAsState(if (focus && track == null) 1f else 0f,
         tween(motion(140), easing = LinearOutSlowInEasing), label = "focus")
     val shape = RoundedCornerShape(50)
-    val fg = if (progress > .46f) Ink else if (selected) Rose else Color.White
-    val idle = idleColor ?: if (compact) Color.Transparent else if (InPanel.current) Color.White.copy(.09f) else Color(0xe62c2c32)
+    val coral = Color(0xffff8585)
+    val fg = when {
+        progress > .46f -> Ink
+        destructive -> coral
+        selected -> Rose
+        else -> Color.White
+    }
+    val idle = idleColor ?: when {
+        destructive -> coral.copy(alpha = .13f)
+        compact -> Color.Transparent
+        InPanel.current -> Color.White.copy(.09f)
+        else -> Color(0xe62c2c32)
+    }
     val scaleOnFocus = track == null && (!compact || !InPanel.current)
     val origin = LocalCardOrigin.current
     val button = remember { CardOrigin() }
@@ -176,7 +187,7 @@ internal val InPanel = staticCompositionLocalOf { false }
             scaleX = if (scaleOnFocus) 1f + .035f * progress else 1f
             scaleY = scaleX
         }
-        .background(lerp(idle, Color.White, progress), shape)
+        .background(lerp(idle, if (destructive) coral else Color.White, progress), shape)
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { origin?.activate(button.bounds); onClick() }
         .height(if (compact && !large) 34.dp else 40.dp)
         .padding(horizontal = if (large) 15.dp else if (compact) 12.dp else 17.dp),
@@ -328,8 +339,8 @@ internal fun artworkCopyWidth(viewport: Dp, cover: Dp): Dp =
     (viewport - cover - Margin - 22.dp).coerceIn(0.dp, 516.dp)
 
 internal fun artworkBrush(accent: Color, length: Float = Float.POSITIVE_INFINITY) = Brush.horizontalGradient(
-    0f to lerp(accent, Color.White, .32f), .32f to accent,
-    .65f to lerp(accent, Color.White, .49f), 1f to accent, endX = length.coerceAtLeast(1f)
+    0f to lerp(accent, Color.Black, .045f),
+    1f to lerp(accent, Color.White, .25f), endX = length.coerceAtLeast(1f)
 )
 
 @Composable

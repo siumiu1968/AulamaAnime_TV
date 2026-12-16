@@ -1,0 +1,119 @@
+package com.jing.sakura.compose.screen
+
+import android.view.SoundEffectConstants
+import android.view.View
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.paging.PagingData
+import androidx.paging.compose.collectAsLazyPagingItems
+import com.jing.sakura.TvOptions
+import com.jing.sakura.data.AnimeData
+import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(ExperimentalTestApi::class)
+class CatalogNavigationTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val covers = (1..15).map { AnimeData("$it", "", "Cover $it", sourceId = "test") }
+
+    @Test fun posterSoundsFollowActualMovesIncludingRepeatsAndRespectMute() {
+        val sounds = mutableListOf<Int>()
+        val original = TvOptions.effects
+        try {
+            TvOptions.effects = true
+            compose.setContent {
+                val context = LocalContext.current
+                val entry = remember { FocusRequester() }
+                val view = remember {
+                    object : View(context) {
+                        override fun playSoundEffect(soundConstant: Int) { sounds.add(soundConstant) }
+                    }
+                }
+                CompositionLocalProvider(LocalView provides view) {
+                    PosterRail(covers, 98.dp, 152.dp, Modifier.focusRequester(entry), loop = false,
+                        entrance = rememberPosterEntrance(6), focus = {}, open = {})
+                }
+                TakeFocus(entry)
+            }
+            compose.onRoot().performKeyInput {
+                pressKey(Key.DirectionLeft)
+                repeat(8) { pressKey(Key.DirectionRight) }
+                pressKey(Key.DirectionLeft)
+            }
+            compose.onNodeWithContentDescription("Cover 8").assertIsFocused()
+            compose.runOnIdle {
+                assertEquals(List(8) { SoundEffectConstants.NAVIGATION_RIGHT } + SoundEffectConstants.NAVIGATION_LEFT, sounds)
+            }
+            compose.onRoot().performKeyInput {
+                keyDown(Key.DirectionRight)
+                advanceEventTime(1000)
+                keyUp(Key.DirectionRight)
+            }
+            compose.onNodeWithContentDescription("Cover 15").assertIsFocused()
+            compose.runOnIdle {
+                assertEquals(16, sounds.size)
+                TvOptions.effects = false
+            }
+            compose.onRoot().performKeyInput { pressKey(Key.DirectionLeft) }
+            compose.onNodeWithContentDescription("Cover 14").assertIsFocused()
+            compose.runOnIdle { assertEquals(16, sounds.size) }
+        } finally {
+            compose.runOnIdle { TvOptions.effects = original }
+        }
+    }
+
+    @Test fun fiveAcrossAndDownKeepsTheColumn() {
+        val items = flowOf(PagingData.from(covers))
+        compose.setContent {
+            Box(Modifier.fillMaxSize()) {
+                CatalogGrid(items.collectAsLazyPagingItems()) {}
+            }
+        }
+        compose.waitUntil(5000) { compose.onAllNodesWithText("Cover 1").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Cover 1").assertIsFocused()
+        compose.onRoot().performKeyInput { repeat(4) { pressKey(Key.DirectionRight) } }
+        compose.onNodeWithText("Cover 5").assertIsFocused()
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText("Cover 10").assertIsFocused()
+    }
+
+    @Test fun revealWaitsForVisibilityAndNavigationCanFinishIt() {
+        val visible = mutableStateOf(false)
+        val simple = TvOptions.simpleMotion
+        var wave: PosterEntrance? = null
+        try {
+            TvOptions.simpleMotion = false
+            compose.mainClock.autoAdvance = false
+            compose.setContent { wave = rememberPosterEntrance(5, visible.value) }
+            compose.mainClock.advanceTimeBy(700)
+            compose.runOnIdle {
+                assertEquals(0f, wave!!.progress(0))
+                visible.value = true
+            }
+            compose.mainClock.advanceTimeBy(192)
+            compose.runOnIdle {
+                assertTrue(wave!!.progress(0) > wave!!.progress(4))
+                wave!!.finish()
+                assertEquals(1f, wave!!.progress(4))
+            }
+            compose.mainClock.advanceTimeBy(600)
+            compose.runOnIdle { assertNull(wave) }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            compose.runOnIdle { TvOptions.simpleMotion = simple }
+        }
+    }
+}

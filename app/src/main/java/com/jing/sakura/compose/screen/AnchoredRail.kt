@@ -1,5 +1,6 @@
 package com.jing.sakura.compose.screen
 
+import android.view.SoundEffectConstants
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusable
@@ -15,6 +16,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import com.jing.sakura.TvOptions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -34,13 +37,25 @@ import kotlinx.coroutines.delay
 internal val RailPosterWidth = 149.dp
 internal val RailPosterHeight = 212.dp
 
+@Composable
+internal fun rememberPosterSound(): (Int) -> Unit {
+    val view = LocalView.current
+    return remember(view) {
+        { direction ->
+            if (TvOptions.effects) view.playSoundEffect(
+                if (direction > 0) SoundEffectConstants.NAVIGATION_RIGHT else SoundEffectConstants.NAVIGATION_LEFT
+            )
+        }
+    }
+}
+
 /** Keep remote input on the row, but draw the highlight on the moving card itself. */
 @Composable
 internal fun AnchoredRail(
     count: Int, initial: Int, width: Dp, height: Dp, gap: Dp, modifier: Modifier,
     loop: Boolean, label: (Int) -> String,
     select: (Int) -> Unit, open: (Int) -> Unit, itemKeys: List<String>? = null, entrance: PosterEntrance? = null,
-    idleDelayMs: Long = 900L,
+    idleDelayMs: Long = 900L, onMove: ((Int) -> Unit)? = null,
     card: @Composable (index: Int, distance: Int, focused: Boolean, idle: Boolean, modifier: Modifier) -> Unit
 ) {
     if (count == 0) return
@@ -92,7 +107,9 @@ internal fun AnchoredRail(
                         val delta = if (event.key == Key.DirectionRight) 1 else -1
                         val next = (cursor + delta).coerceIn(0, total - 1)
                         if (next != cursor) {
+                            entrance?.finish()
                             cursor = next
+                            if (count > 1) onMove?.invoke(delta)
                             glide.glideTo(next, reduced)
                             highlight()
                         }
@@ -127,7 +144,7 @@ internal fun PosterRail(
     AnchoredRail(items.size, 0, width, height, 13.dp, modifier, loop, { items[it].title },
         { focus(items[it]) }, { open(items[it]) },
         itemKeys = remember(items) { items.map { it.sourceId + ":" + it.id } }, entrance = entrance,
-        idleDelayMs = previewDimDelayMs(dwell)
+        idleDelayMs = previewDimDelayMs(dwell), onMove = rememberPosterSound()
     ) { index, distance, focused, idle, m ->
         val current = distance == 0 && focused
         val target = when {

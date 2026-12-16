@@ -125,6 +125,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var playerHeaderTitle: TextView? = null
     private var playerHeaderEpisode: TextView? = null
     private var overlay: DanmakuView? = null
+    private var hasEpisodeComments by androidx.compose.runtime.mutableStateOf(false)
     private var commentJob: kotlinx.coroutines.Job? = null
     private var menu by androidx.compose.runtime.mutableStateOf<String?>(null)
     private var menuTrigger: View? = null
@@ -426,7 +427,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     }
                 }
                 when (menu) {
-                    "comments" -> com.jing.sakura.compose.screen.CommentControls(viewModel.allowComments, close, restoreControls) {
+                    "comments" -> com.jing.sakura.compose.screen.CommentControls(
+                        viewModel.allowComments, close, restoreControls, hasEpisodeComments
+                    ) {
                         if (!TvOptions.comments || commentJob == null) loadComments(true)
                         else this@AnimePlayerFragment.overlay?.applySettings()
                     }
@@ -763,6 +766,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun clearComments() {
         commentJob?.cancel()
         commentJob = null
+        hasEpisodeComments = false
         overlay?.submit(emptyList())
     }
 
@@ -779,6 +783,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             catch (_: Exception) { null }
             if (!isActive || !isAdded || index != viewModel.playIndex ||
                 line != viewModel.currentPlaylistIndex() || !TvOptions.comments) return@launch
+            hasEpisodeComments = !data.isNullOrEmpty()
             overlay?.submit(data.orEmpty())
             overlay?.setPlaying(player?.isPlaying == true)
             if (notify && data.isNullOrEmpty()) requireContext().showShortToast(

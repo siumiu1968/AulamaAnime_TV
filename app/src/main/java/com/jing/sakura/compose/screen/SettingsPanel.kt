@@ -124,10 +124,13 @@ internal fun Preferences(
             back()
         }) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
+                val width = 326.dp
+                val end = 24.dp
+                if (page == Section.Comments && !closing) DanmakuPreview(width + end, dimBackground = true)
                 Box(Modifier.fillMaxSize().focusProperties { canFocus = false }
                     .clickable(remember { MutableInteractionSource() }, null, onClick = back))
                 FitWelcomeType(1.24f) {
-                    Column(Modifier.padding(top = 14.dp, end = 24.dp, bottom = 16.dp).width(326.dp)
+                    Column(Modifier.padding(top = 14.dp, end = end, bottom = 16.dp).width(width)
                         .fromAvatar(panel).animateContentSize(tween(motion(190)))
                         .padding(PanelInset).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {

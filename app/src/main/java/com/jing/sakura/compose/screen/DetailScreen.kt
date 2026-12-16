@@ -233,6 +233,8 @@ fun DetailScreen(
             Modifier.padding(start = Margin, top = 28.dp).width(421.dp).height(218.dp)
                 .graphicsLayer { alpha = rel.value; translationY = 18.dp.toPx() * (1f - rel.value) })
         if (recommendations.isNotEmpty()) {
+            val rowVisible by remember(entrance) { derivedStateOf { entrance.value >= .66f } }
+            val posterEntrance = rememberPosterEntrance(minOf(6, recommendations.size), rowVisible)
             Column(Modifier.align(Alignment.BottomStart).arrive(3).belowExpansion(expansion).graphicsLayer {
                 translationY = (1f - rel.value) * (size.height - 78.dp.toPx()) + lift.value.dp.toPx()
             }.padding(bottom = 20.dp)) {
@@ -248,7 +250,7 @@ fun DetailScreen(
                         if (e.type == KeyEventType.KeyDown) returnToEpisodes()
                         true
                     } else false
-                }, preview = playingPreview, focus = { related = it }) { anime ->
+                }, preview = playingPreview, entrance = posterEntrance, focus = { related = it }) { anime ->
                     DetailActivity.startActivity(context, anime, anime.sourceId.ifBlank { viewModel.sourceId })
                 }
             }

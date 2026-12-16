@@ -1,11 +1,19 @@
 package com.jing.sakura.compose.screen
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import com.jing.sakura.TvOptions
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.test.filters.SdkSuppress
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvPreviewPreferences
@@ -138,6 +146,112 @@ class SettingsPanelTest {
             prefs.setPreviewEnabled(enabled)
             prefs.setAutoEnterPlayer(automatic)
             timers.forEach { (timer, value) -> prefs.setTiming(timer, value) }
+        }
+    }
+
+    @Test fun playerCommentPreviewYieldsToEpisodeCommentsAndStopsOnClose() {
+        val original = TvOptions.comments
+        val hasComments = mutableStateOf(false)
+        val allowed = mutableStateOf(true)
+        try {
+            TvOptions.comments = true
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Simplified) {
+                    CommentControls(allowed.value, {}, hasEpisodeComments = hasComments.value) {}
+                }
+            }
+            val preview = compose.onNodeWithContentDescription("弹幕预览")
+            val toggle = compose.onNodeWithText("显示弹幕")
+            preview.assertIsDisplayed()
+            assertTrue(preview.fetchSemanticsNode().boundsInRoot.right < toggle.fetchSemanticsNode().boundsInRoot.left)
+            compose.runOnIdle { hasComments.value = true }
+            preview.assertDoesNotExist()
+            toggle.assertIsFocused()
+            compose.runOnIdle {
+                hasComments.value = false
+                allowed.value = false
+            }
+            preview.assertDoesNotExist()
+            compose.runOnIdle { allowed.value = true }
+            preview.assertIsDisplayed()
+            compose.onNodeWithText("返回播放").performTouchInput { click() }
+            preview.assertDoesNotExist()
+        } finally {
+            compose.runOnIdle { TvOptions.comments = original }
+        }
+    }
+
+    @Test fun homeCommentPreviewFollowsToggleAndStopsOnReturn() {
+        val original = TvOptions.comments
+        try {
+            TvOptions.comments = false
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Cantonese) {
+                    Preferences(null, false, {}, {}, {}, {}, {}, null, {})
+                }
+            }
+            val preview = compose.onNodeWithContentDescription("彈幕預覽")
+            compose.onNodeWithText("彈幕").performTouchInput { click() }
+            preview.assertDoesNotExist()
+            val toggle = compose.onNodeWithText("顯示彈幕")
+            toggle.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            preview.assertIsDisplayed()
+            assertTrue(preview.fetchSemanticsNode().boundsInRoot.right < toggle.fetchSemanticsNode().boundsInRoot.left)
+            toggle.performTouchInput { click() }
+            preview.assertDoesNotExist()
+            toggle.performTouchInput { click() }
+            preview.assertIsDisplayed()
+            compose.onNodeWithText("返回設定").performTouchInput { click() }
+            preview.assertDoesNotExist()
+            compose.onNodeWithText("彈幕").assertIsFocused()
+        } finally {
+            compose.runOnIdle { TvOptions.comments = original }
+        }
+    }
+
+    @SdkSuppress(minSdkVersion = 26)
+    @Test fun previewRedrawsAllThreeSettingsEvenWithMotionDisabled() {
+        val comments = TvOptions.comments
+        val simple = TvOptions.simpleMotion
+        val size = TvOptions.size
+        val opacity = TvOptions.opacity
+        val lanes = TvOptions.lanes
+        try {
+            TvOptions.comments = true
+            TvOptions.simpleMotion = true
+            TvOptions.size = 14
+            TvOptions.opacity = 100
+            TvOptions.lanes = 1
+            compose.setContent {
+                Box(Modifier.fillMaxSize().background(Color.Black)) { DanmakuPreview(250.dp) }
+            }
+            fun ink(): Float {
+                val image = compose.onNodeWithContentDescription("彈幕預覽").captureToImage().toPixelMap()
+                var total = 0f
+                for (y in 0 until image.height step 2) for (x in 0 until image.width step 2) {
+                    total += image[x, y].green
+                }
+                return total
+            }
+            val small = ink()
+            assertTrue(small > 0)
+            compose.runOnIdle { TvOptions.size = 22 }
+            val large = ink()
+            assertTrue(large > small)
+            compose.runOnIdle { TvOptions.lanes = 8 }
+            val full = ink()
+            assertTrue(full > large * 4)
+            compose.runOnIdle { TvOptions.opacity = 25 }
+            val dim = ink()
+            assertTrue(dim > 0 && dim < full / 2)
+        } finally {
+            compose.runOnIdle {
+                TvOptions.comments = comments
+                TvOptions.simpleMotion = simple
+                TvOptions.size = size
+                TvOptions.opacity = opacity
+                TvOptions.lanes = lanes
+            }
         }
     }
 
