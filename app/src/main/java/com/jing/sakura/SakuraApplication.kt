@@ -285,7 +285,7 @@ class SakuraApplication : Application(), ImageLoaderFactory {
 
     private fun viewModelModule() = module {
         viewModel { holder ->
-            DetailPageViewModel(holder.get(), get(), get(), get(), get(), holder.get(), get(), holder.get())
+            DetailPageViewModel(holder.get(), get(), get(), get(), get(), holder.get(), get(), holder.get(), holder.get())
         }
         viewModel { holder -> VideoPlayerViewModel(holder.get(), get(), get(), get(), get()) }
         viewModelOf(::HomeViewModel)

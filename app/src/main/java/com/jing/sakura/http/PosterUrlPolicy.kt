@@ -5,6 +5,14 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private val reviewedPosterHosts = setOf("img1.cycapp.org", "img2.cycimg.me", "lain.bgm.tv")
+private val editorialPoster = Regex("""https://aulama\.org/anime/api/image\?artwork=[0-9a-f]{64}\.webp""")
+
+internal fun isEditorialPosterUrl(url: String): Boolean = editorialPoster.matches(url)
+
+/** A catalogue edit takes priority over provider artwork, including a cached provider detail. */
+internal fun preferredPosterUrl(primary: String, fallback: String): String =
+    if (primary.isBlank() || isEditorialPosterUrl(fallback)) fallback else primary
+
 private val reviewedPosterPath = Regex(
     "^/pic/cover/[lms]/[a-f0-9]{2}/[a-f0-9]{2}/[0-9]+_[A-Za-z0-9]+\\.(jpg|jpeg|png|webp)$",
     RegexOption.IGNORE_CASE
@@ -32,6 +40,7 @@ internal fun reviewedPosterImageUrl(imageUrl: HttpUrl): HttpUrl? {
 
 /** Only canonical public versioned paths are safe to store verbatim. */
 internal fun isPublicPosterUrl(url: String): Boolean {
+    if (isEditorialPosterUrl(url)) return true
     val source = url.toHttpUrlOrNull() ?: return false
     return source.toString() == url && source.query == null && source.fragment == null &&
         reviewedPosterImageUrl(source) == source

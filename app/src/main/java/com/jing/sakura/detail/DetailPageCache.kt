@@ -3,6 +3,7 @@ package com.jing.sakura.detail
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.jing.sakura.data.AnimeDetailPageData
+import com.jing.sakura.http.isEditorialPosterUrl
 import okio.ByteString.Companion.decodeBase64
 import okio.ByteString.Companion.encodeUtf8
 import java.io.File
@@ -170,6 +171,12 @@ class DetailPageCache(
         private const val RATING_AGE_MS = 15L * 60L * 1_000L
     }
 }
+
+// A newly loaded card can replace or remove an edit before the detail cache expires.
+internal fun AnimeDetailPageData.withCardPoster(cardUrl: String): AnimeDetailPageData =
+    if (cardUrl.isNotBlank() && cardUrl != imageUrl && (isEditorialPosterUrl(cardUrl) || isEditorialPosterUrl(imageUrl))) {
+        copy(imageUrl = cardUrl)
+    } else this
 
 internal fun detailExpectedEpisodeCount(episodeInfo: String): Int =
     Regex("""^\s*(?:更新至\s*第?|全|第)?\s*(\d{1,4})(?:集|\s|[·・•]|$)""")

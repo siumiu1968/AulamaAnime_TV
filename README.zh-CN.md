@@ -126,14 +126,21 @@
 
 ## 技术简介
 
-- **界面**　用 Kotlin 和 Jetpack Compose 制作电视界面、遥控器焦点和转场动画。
-- **播放与数据**　用 Media3 ExoPlayer 播放 HLS 视频流，Coil 加载封面，Room 保存本地记录。
+电视版使用 **Kotlin** 和 **Jetpack Compose for TV** 构建界面与遥控器导航，通过 **AndroidX Media3 ExoPlayer** 播放 HLS 视频流。OkHttp 负责网络请求，Coil 加载并缓存封面，Room 保存本地记录。网页版使用 React、TypeScript 和 JavaScript，两个版本共用 Node.js 后端。
+
+## 片头与片尾时间
+
+播放器参考 **AniSkip、Anime Skip 和 IntroDB** 的时间标记。同一集在不同播放线路上的片头可能相差几秒。Aulama 将逐集核对的修正保存在服务器上，也可以为个别线路设置专属时间。播放时优先采用适用的人工修正，缺少的片段再由第三方数据补充。
+
+## 视频来源与版权声明
+
+视频流均来自网络上的公开第三方来源。Aulama Anime TV 不建立或永久存储视频库，播放时可能产生临时缓冲或缓存。视频版权归各权利人所有，播放情况受来源、网络和所在地区影响。
 
 ## 开发与致谢
 
 由 [siumiu1968](https://github.com/siumiu1968) 设计与开发，OpenAI Codex 协助编写代码、测试遥控器操作和整理使用说明。项目基于 [sakura-animation](https://github.com/peacefulprogram/sakura-animation) 继续开发。
 
-视频来自第三方，能否播放取决于片源、网络和所在地区。遇到问题请[提交反馈](https://github.com/siumiu1968/AulamaAnime_TV/issues/new)或发邮件至 [support@aulama.org](mailto:support@aulama.org)，附上电视型号、应用版本和操作步骤。请勿公开账户信息或登录二维码。
+遇到问题请[提交反馈](https://github.com/siumiu1968/AulamaAnime_TV/issues/new)或发邮件至 [support@aulama.org](mailto:support@aulama.org)，附上电视型号、应用版本和操作步骤。请勿公开账户信息或登录二维码。
 
 ## 版本里程碑
 

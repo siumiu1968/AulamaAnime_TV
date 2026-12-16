@@ -1,6 +1,7 @@
 package com.jing.sakura.auth
 
 import com.jing.sakura.detail.buildEpisodeProgress
+import com.jing.sakura.data.AnimeData
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -9,12 +10,46 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DetailHistoryTest {
-    private class Storage : AulamaAuthStorage {
-        override fun loadSession() = AuthSession("test-token", "Bearer", Long.MAX_VALUE,
+    private class Storage(private val guest: Boolean = false) : AulamaAuthStorage {
+        override fun loadSession() = if (guest) null else AuthSession("test-token", "Bearer", Long.MAX_VALUE,
             AulamaAccount("Test", "free", "a@example.com"))
         override fun saveSession(session: AuthSession) = Unit
         override fun clearSession() = Unit
         override fun stableDeviceId() = "test-device"
+    }
+
+    @Test fun guestPostersUseBatchesAndKeepLocalImagesWhenAnEditIsUnavailable() = runBlocking {
+        MockWebServer().use { server ->
+            val cover = "https://aulama.org/anime/api/image?artwork=${"f".repeat(64)}.webp"
+            val otherHost = cover.replace("aulama.org", "images.example")
+            repeat(2) {
+                server.enqueue(MockResponse().setBody("""{"posters":{"1":"$cover","2":"$otherHost","33":"$cover"}}"""))
+            }
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.start()
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                val localUrl = server.url(request.url.encodedPath).newBuilder().encodedQuery(request.url.encodedQuery).build()
+                chain.proceed(request.newBuilder().url(localUrl).build())
+            }.build()
+            val repository = AulamaAuthRepository(client, Storage(guest = true))
+            val items = (1..33).map { AnimeData("cycani:$it", "", "作品", imageUrl = "old", sourceId = "cycani") }
+            val updated = repository.withCatalogRatings(items + items.first(), refreshPosters = true)
+            assertEquals(2, server.requestCount)
+            val batches = List(2) {
+                val request = server.takeRequest()
+                assertNull(request.getHeader("Authorization"))
+                assertEquals("/anime/api/catalog-ratings", request.requestUrl?.encodedPath)
+                request.requestUrl!!.queryParameter("ids")!!.split(",")
+            }
+            assertEquals(listOf(1, 32), batches.map { it.size }.sorted())
+            assertEquals((1..33).map(Int::toString).toSet(), batches.flatten().toSet())
+            assertEquals(cover, updated.first().imageUrl)
+            assertEquals(cover, updated[32].imageUrl)
+            assertEquals(cover, updated.last().imageUrl)
+            assertEquals(items.subList(1, 32), updated.subList(1, 32))
+            assertEquals(updated.take(2), repository.withCatalogRatings(updated.take(2), refreshPosters = true))
+        }
     }
 
     @Test fun aBrokenLibraryEndpointDoesNotEraseTheOtherPage() = runBlocking {

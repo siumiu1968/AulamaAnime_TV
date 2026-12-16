@@ -10,6 +10,7 @@ import com.jing.sakura.data.AnimePageData
 import com.jing.sakura.data.UpdateTimeLine
 import com.jing.sakura.detail.DetailPageCache
 import com.jing.sakura.extend.executeWithCoroutine
+import com.jing.sakura.http.isEditorialPosterUrl
 import com.jing.sakura.repo.isSuppressedAnime
 import com.jing.sakura.remote.RemoteCommandAckStatus
 import com.jing.sakura.remote.RemotePlaybackCommand
@@ -26,7 +27,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -36,6 +39,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.Calendar
+import java.util.concurrent.ConcurrentHashMap
 
 internal enum class LibraryPage { Home, History, Favorites }
 
@@ -235,12 +239,18 @@ class AulamaAuthRepository(
         SakuraApplication.context.getSharedPreferences("catalog_ratings", android.content.Context.MODE_PRIVATE)
     }
 
-    suspend fun withCatalogRatings(items: List<AnimeData>): List<AnimeData> {
+    suspend fun withCatalogRatings(items: List<AnimeData>, refreshPosters: Boolean = false): List<AnimeData> {
         val now = System.currentTimeMillis()
-        val ids = items.filter { it.rating.isBlank() &&
+        val guestPosters = refreshPosters && _session.value == null
+        // Provider rows and guest libraries may contain an old cover even with a fresh score.
+        val ids = if (refreshPosters) items.map { it.id.removePrefix("cycani:") }
+            .filter { it.isNotBlank() && ',' !in it }.distinct()
+        else items.filter { it.rating.isBlank() &&
             (ratingPreferences.getString(it.id, "").isNullOrBlank() ||
                 now - ratingPreferences.getLong("${it.id}:checked", 0) > 86_400_000L) }
             .map { it.id }.distinct().take(96)
+        val posters = ConcurrentHashMap<String, String>()
+        val limiter = Semaphore(3)
         // Fetch whole rows together; cards never launch their own score requests.
         withTimeoutOrNull(2_000L) {
             coroutineScope {
@@ -248,8 +258,23 @@ class AulamaAuthRepository(
                     try {
                         val url = "$API_BASE/catalog-ratings".toHttpUrl().newBuilder()
                             .addQueryParameter("ids", batch.joinToString(",")).build()
-                        val body = authenticatedBody(url) ?: return@async
-                        val values = JsonParser.parseString(body).asJsonObject.getAsJsonObject("ratings") ?: return@async
+                        val body = limiter.withPermit {
+                            if (guestPosters) {
+                                executeResponseOnIo(Request.Builder().url(url).build()) { response, body ->
+                                    body.takeIf { response.isSuccessful }
+                                }
+                            } else authenticatedBody(url)
+                        } ?: return@async
+                        val result = JsonParser.parseString(body).asJsonObject
+                        if (refreshPosters) {
+                            val overrides = result.getAsJsonObject("posters")
+                            batch.forEach { id ->
+                                overrides?.get(id)?.takeIf { it.isJsonPrimitive }?.asString
+                                    ?.takeIf(::isEditorialPosterUrl)?.let { posters[id] = it }
+                            }
+                        }
+                        if (guestPosters) return@async
+                        val values = result.getAsJsonObject("ratings") ?: return@async
                         val editor = ratingPreferences.edit()
                         batch.forEach { id ->
                             val item = values.getAsJsonObject(id) ?: return@forEach
@@ -267,8 +292,13 @@ class AulamaAuthRepository(
                 } }.awaitAll()
             }
         }
-        return items.map { item -> if (item.rating.isNotBlank()) item else
-            item.copy(rating = ratingPreferences.getString(item.id, "").orEmpty()) }
+        return items.map { item ->
+            val id = if (refreshPosters) item.id.removePrefix("cycani:") else item.id
+            item.copy(
+                imageUrl = posters[id] ?: item.imageUrl,
+                rating = if (guestPosters) item.rating else item.rating.ifBlank { ratingPreferences.getString(id, "").orEmpty() }
+            )
+        }
     }
 
     suspend fun fetchRecommendations(): List<AnimeData> {

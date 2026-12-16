@@ -31,7 +31,8 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
         val videoId = intent.getStringExtra("id")!!
         val sourceId = intent.getStringExtra("source")!!
         val expectedEpisodes = detailExpectedEpisodeCount(intent.getStringExtra(EXTRA_EPISODE_INFO).orEmpty())
-        val viewModel by viewModel<DetailPageViewModel> { parametersOf(videoId, sourceId, expectedEpisodes) }
+        val initialImageUrl = intent.getStringExtra(EXTRA_IMAGE_URL).orEmpty()
+        val viewModel by viewModel<DetailPageViewModel> { parametersOf(videoId, sourceId, expectedEpisodes, initialImageUrl) }
         setAulamaTvContent {
             Box(
                 modifier = Modifier
@@ -49,7 +50,7 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
                     DetailScreen(
                         viewModel = viewModel,
                         initialTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty(),
-                        initialImageUrl = intent.getStringExtra(EXTRA_IMAGE_URL).orEmpty(),
+                        initialImageUrl = initialImageUrl,
                         initialDescription = intent.getStringExtra(EXTRA_DESCRIPTION).orEmpty(),
                         initialTags = intent.getStringExtra(EXTRA_TAGS).orEmpty(),
                         initialEpisodeInfo = intent.getStringExtra(EXTRA_EPISODE_INFO).orEmpty(),

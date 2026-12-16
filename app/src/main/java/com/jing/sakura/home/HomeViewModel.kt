@@ -540,11 +540,11 @@ class HomeViewModel(
             remoteHistory = emptyList(),
             localHistory = localHistory
         )
-        val upNext = buildHomeUpNext(
+        val upNext = authRepository.withCatalogRatings(buildHomeUpNext(
             inProgress = recent,
             favorites = favoriteAnime,
             lastWatchedAt = lastWatchedLookup(emptyList(), localHistory)
-        )
+        ), refreshPosters = true)
         if (authRepository.session.value != null) return
         _syncedRows.value = buildList {
             if (upNext.isNotEmpty()) add(NamedValue(HOME_UP_NEXT_TITLE, upNext))

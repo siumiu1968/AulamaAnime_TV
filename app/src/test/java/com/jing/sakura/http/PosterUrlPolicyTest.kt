@@ -4,6 +4,8 @@ import com.jing.sakura.compose.common.guestPosterUrl
 import com.jing.sakura.compose.common.posterDownloadUrl
 import com.jing.sakura.compose.common.posterCacheKey
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import java.net.URLEncoder
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -11,6 +13,30 @@ import org.junit.Test
 class PosterUrlPolicyTest {
     private val coverPath = "/pic/cover/l/55/e2/568244_e64dA.jpg"
     private val canonical = "https://lain.bgm.tv$coverPath"
+
+    @Test fun onlyExactFirstPartyArtworkUrlsCanOverrideTheProviderCover() {
+        val edited = "https://aulama.org/anime/api/image?artwork=${"a".repeat(64)}.webp"
+        val replacement = edited.replace("a".repeat(64), "b".repeat(64))
+        assertTrue(isEditorialPosterUrl(edited))
+        assertTrue(isPublicPosterUrl(edited))
+        assertEquals(edited, posterDownloadUrl(edited))
+        assertEquals(edited, guestPosterUrl(edited, 420, 21))
+        assertNotEquals(posterCacheKey(edited), posterCacheKey(replacement))
+        assertEquals(edited, preferredPosterUrl(canonical, edited))
+        assertEquals(edited, preferredPosterUrl(edited, canonical))
+        assertEquals(replacement, preferredPosterUrl(edited, replacement))
+        assertEquals(canonical, preferredPosterUrl("", canonical))
+        for (invalid in listOf(
+            edited.replace("https:", "http:"), edited.replace("aulama.org", "aulama.org.example"),
+            edited.replace("aulama.org", "aulama.org@other.example"), edited.replace("org/", "org:8443/"),
+            edited.replace("artwork=a", "artwork="), edited.replace(".webp", ".jpg"),
+            "$edited&url=https://example.com", "$edited#fragment", "$edited&token=opaque"
+        )) {
+            assertFalse(isEditorialPosterUrl(invalid))
+            assertFalse(isPublicPosterUrl(invalid))
+            assertEquals(canonical, preferredPosterUrl(canonical, invalid))
+        }
+    }
 
     @Test fun publicKeysRemainCompatibleButOpaqueUrlsStayOutOfTheIndex() {
         val proxy = posterDownloadUrl(canonical)

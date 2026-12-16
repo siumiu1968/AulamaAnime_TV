@@ -28,6 +28,18 @@ class DetailPageCacheTest {
         infoList = listOf("評分：7.8"), lastPlayEpisodePosition = 0 to 5
     )
 
+    @Test fun aNewCardUpdatesCachedArtworkWithoutInvalidatingEpisodes() {
+        val first = "https://aulama.org/anime/api/image?artwork=${"d".repeat(64)}.webp"
+        val second = first.replace("d".repeat(64), "e".repeat(64))
+        val original = detail()
+        val edited = original.withCardPoster(first)
+        assertEquals(original.copy(imageUrl = first), edited)
+        assertEquals(second, edited.withCardPoster(second).imageUrl)
+        assertEquals(edited, edited.withCardPoster(""))
+        assertEquals(original, edited.withCardPoster(original.imageUrl))
+        assertEquals(original, original.withCardPoster("https://example.org/provider.jpg"))
+    }
+
     @Test fun restartRetainsRelatedIdsRatingsAndStableEpisodeReferencesWithoutWatchProgress() {
         cache().put("cycani", detail(), now)
         val restored = cache().get("cycani", "cw:3963")!!

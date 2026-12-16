@@ -15,6 +15,7 @@ import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.data.Resource
 import com.jing.sakura.home.HeroPreviewSpec
 import com.jing.sakura.home.HeroPreviewState
+import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.player.PlaybackCompletionPolicy
 import com.jing.sakura.repo.selectNonJapaneseSynopsis
@@ -43,13 +44,14 @@ class DetailPageViewModel constructor(
     private val guestLibraryStore: GuestLibraryStore,
     val sourceId: String,
     private val detailCache: DetailPageCache,
-    private val expectedEpisodes: Int = 0
+    private val expectedEpisodes: Int = 0,
+    private val initialImageUrl: String = ""
 ) : ViewModel() {
 
     private val historyOwner = authRepository.session.value.historyKey
     private var _detailPageData = MutableStateFlow<Resource<AnimeDetailPageData>>(
         detailCache.peek(sourceId, animeId)?.takeUnless { it.isBehind(expectedEpisodes) }
-            ?.let { Resource.Success(it.detail) } ?: Resource.Loading
+            ?.let { Resource.Success(it.detail.withCardPoster(initialImageUrl)) } ?: Resource.Loading
     )
 
     val detailPageData: StateFlow<Resource<AnimeDetailPageData>>
@@ -105,7 +107,7 @@ class DetailPageViewModel constructor(
             val cached = detailCache.get(sourceId, animeId)
             val needsCoreRefresh = cached == null || cached.isBehind(expectedEpisodes)
             var visibleData = if (cached?.isBehind(expectedEpisodes) == true) null
-                else cached?.detail ?: _detailPageData.value.getOrNull()
+                else cached?.detail?.withCardPoster(initialImageUrl) ?: _detailPageData.value.getOrNull()
             if (visibleData != null) _detailPageData.emit(Resource.Success(visibleData))
             else _detailPageData.emit(Resource.Loading)
             _latestProgress.emit(Resource.Loading)
@@ -126,7 +128,7 @@ class DetailPageViewModel constructor(
                     }
                 }
                 val cloudDetailJob = async {
-                    if (authRepository.session.value == null ||
+                    if ((authRepository.session.value == null && !authRepository.trialActive) ||
                         cached?.needsEnrichment(System.currentTimeMillis()) == false
                     ) {
                         null
@@ -138,9 +140,14 @@ class DetailPageViewModel constructor(
                 val freshSourceData = if (needsCoreRefresh) repository.fetchDetailPage(animeId, sourceId)
                     else checkNotNull(cached).detail
                 val coreCheckedAt = if (needsCoreRefresh) System.currentTimeMillis() else checkNotNull(cached).savedAt
-                val sourceData = cached?.mergeCore(freshSourceData, sourceId) ?: freshSourceData
+                val merged = cached?.mergeCore(freshSourceData, sourceId) ?: freshSourceData
+                val sourceData = if (needsCoreRefresh) merged.copy(
+                    imageUrl = preferredPosterUrl(merged.imageUrl, initialImageUrl)
+                ) else merged.withCardPoster(initialImageUrl)
                 val localHistory = localHistoryJob.await()
-                if (needsCoreRefresh) detailCache.put(sourceId, sourceData, cached?.enrichedAt ?: 0L, coreCheckedAt)
+                if (needsCoreRefresh || sourceData.imageUrl != cached?.detail?.imageUrl) {
+                    detailCache.put(sourceId, sourceData, cached?.enrichedAt ?: 0L, coreCheckedAt)
+                }
                 if (visibleData == null) {
                     // Let the first artwork loading screen settle; cached visits skip it entirely.
                     delay((450L - (System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0L))
@@ -156,6 +163,7 @@ class DetailPageViewModel constructor(
                 val history = applyCloudHistory(sourceData, cloudHistoryJob.await())
                 val cloudDetail = cloudDetailJob.await()
                 val data = if (cloudDetail == null) sourceData else sourceData.copy(
+                    imageUrl = preferredPosterUrl(sourceData.imageUrl, cloudDetail.catalogItem?.imageUrl.orEmpty()),
                     otherAnimeList = mergeRelatedAnime(
                         cloud = cloudDetail.related,
                         source = if (needsCoreRefresh) freshSourceData.otherAnimeList else emptyList(),
@@ -304,7 +312,7 @@ class DetailPageViewModel constructor(
         val playerArg = NavigateToPlayerArg(
             animeName = detail.animeName.ifBlank { anime.title },
             animeId = anime.id,
-            coverUrl = detail.imageUrl.ifBlank { anime.imageUrl },
+            coverUrl = preferredPosterUrl(detail.imageUrl, anime.imageUrl),
             playIndex = 0,
             playlist = playlist.episodeList,
             sourceId = relatedSourceId,
@@ -537,7 +545,7 @@ class DetailPageViewModel constructor(
                 durationMs = durationSeconds.toPositionMs(),
                 completed = completed
             ),
-            coverUrl = anime.imageUrl.ifBlank { detail.imageUrl },
+            coverUrl = preferredPosterUrl(anime.imageUrl, detail.imageUrl),
             videoDuration = durationSeconds.toPositionMs(),
             sourceId = sourceId
         )

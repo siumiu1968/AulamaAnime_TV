@@ -126,14 +126,21 @@ Android 電視盒都裝到。4.0.0 用通用 APK，32 位元同 64 位元都係�
 
 ## 用咗咩技術
 
-- **介面**　用 Kotlin 同 Jetpack Compose 做電視介面、遙控焦點同轉場動畫。
-- **播放同資料**　用 Media3 ExoPlayer 播 HLS 串流，Coil 載入封面，Room 儲存本機紀錄。
+電視版用 **Kotlin** 同 **Jetpack Compose for TV** 製作介面同遙控器導覽，用 **AndroidX Media3 ExoPlayer** 播放 HLS 串流。OkHttp 負責網絡請求，Coil 載入同快取封面，Room 儲存本機紀錄。網頁版用 React、TypeScript 同 JavaScript，兩個版本共用 Node.js 後端。
+
+## 片頭同片尾時間
+
+播放器會參考 **AniSkip、Anime Skip 同 IntroDB** 嘅時間標記。同一集用唔同線路播，片頭有時會相差幾秒。Aulama 會將逐集核對過嘅修正儲存喺伺服器，亦可以為個別線路設定專屬時間。播放時會優先用適用嘅人工修正，未有標記嘅段落再用第三方資料補上。
+
+## 影片來源同版權聲明
+
+所有影片串流都嚟自網上公開嘅第三方來源。Aulama Anime TV 唔會建立或者永久儲存影片庫，播放期間可能會有短暫緩衝或者快取。影片版權屬於各權利人，播唔播到視乎來源、網絡同所在地區。
 
 ## 開發同鳴謝
 
 由 [siumiu1968](https://github.com/siumiu1968) 設計同開發，OpenAI Codex 幫手寫程式、測試遙控操作同整理使用教學。專案喺 [sakura-animation](https://github.com/peacefulprogram/sakura-animation) 嘅基礎上繼續開發。
 
-影片由第三方提供，播唔播到視乎片源、網絡同所在地區。遇到問題可以喺 [GitHub 回報](https://github.com/siumiu1968/AulamaAnime_TV/issues/new)，或者電郵去 [support@aulama.org](mailto:support@aulama.org)。記得寫埋電視型號、App 版本同點樣遇到個問題，唔好公開帳戶資料或者登入 QR Code。
+遇到問題可以喺 [GitHub 回報](https://github.com/siumiu1968/AulamaAnime_TV/issues/new)，或者電郵去 [support@aulama.org](mailto:support@aulama.org)。記得寫埋電視型號、App 版本同點樣遇到個問題，唔好公開帳戶資料或者登入 QR Code。
 
 ## 版本里程碑
 
