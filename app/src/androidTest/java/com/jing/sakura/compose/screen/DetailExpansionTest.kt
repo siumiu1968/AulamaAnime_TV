@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -88,10 +89,50 @@ class DetailExpansionTest {
         show(initial = 4)
         compose.onNodeWithText("4 / 5").performClick()
         compose.onNodeWithContentDescription("為作品評分").performKeyInput { pressKey(Key.DirectionDown) }
-        compose.onNodeWithText("取消評分").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("移除").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithText("評分").assertIsFocused().performClick()
         compose.onNodeWithContentDescription("5 / 5").performTouchInput { click() }
         compose.onNodeWithText("5 / 5").assertIsFocused()
         compose.runOnIdle { assertEquals(listOf(0, 5), changes) }
+    }
+
+    @Test fun movingLeftAndRightAnimatesTheFillWithoutSavingADraft() {
+        show()
+        compose.onNodeWithText("評分").performClick()
+        val stars = compose.onNodeWithContentDescription("為作品評分").assertIsFocused()
+        val second = compose.onNodeWithContentDescription("2 / 5")
+        fun goldPixels(): Int {
+            val pixels = second.captureToImage().toPixelMap()
+            var count = 0
+            for (x in 0 until pixels.width) for (y in 0 until pixels.height) {
+                val color = pixels[x, y]
+                if (color.red > .85f && color.green > .6f && color.blue < .55f) count++
+            }
+            return count
+        }
+        compose.mainClock.autoAdvance = false
+        try {
+            assertEquals(0, goldPixels())
+            stars.performKeyInput { pressKey(Key.DirectionRight) }
+            compose.mainClock.advanceTimeBy(80)
+            val filling = goldPixels()
+            compose.mainClock.advanceTimeBy(530)
+            val full = goldPixels()
+            stars.performKeyInput { pressKey(Key.DirectionLeft) }
+            compose.mainClock.advanceTimeBy(80)
+            val draining = goldPixels()
+            compose.mainClock.advanceTimeBy(530)
+            assertTrue("fill: $filling / $full, drain: $draining", filling in 1 until full && draining in 1 until full)
+            assertEquals(0, goldPixels())
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        stars.performKeyInput {
+            pressKey(Key.DirectionRight); pressKey(Key.DirectionRight); pressKey(Key.DirectionLeft)
+        }
+        stars.assert(hasStateDescription("2 / 5")).performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText("移除").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("評分").assertIsFocused()
+        compose.runOnIdle { assertTrue(changes.isEmpty()) }
     }
 }

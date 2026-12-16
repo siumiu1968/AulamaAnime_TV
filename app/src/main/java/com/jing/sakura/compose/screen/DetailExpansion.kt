@@ -10,8 +10,10 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -21,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import com.jing.sakura.compose.common.AulamaMotion
 import com.jing.sakura.detail.DetailRatingState
 import com.jing.sakura.extend.showShortToast
 import kotlinx.coroutines.launch
@@ -152,6 +155,10 @@ private fun DetailStars(
     val below = remember { FocusRequester() }
     val failure = words("未能更新評分，請稍後再試")
     val label = words("為作品評分")
+    val fillTime = motion(180)
+    val reduced = fillTime == 0
+    // One moving edge can reverse mid-star without queuing remote key repeats.
+    val level = animateFloatAsState(chosen.toFloat(), tween(fillTime, easing = AulamaMotion.EaseInOut), label = "rating fill")
     LaunchedEffect(rating.score) {
         if (!edited && !pending) chosen = rating.score.coerceIn(1, 5)
     }
@@ -191,22 +198,37 @@ private fun DetailStars(
                 }
             }.focusable(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (n in 1..5) {
-                val pop = animateFloatAsState(if (focused && n == chosen) 1.18f else 1f, tween(motion(135)), label = "star")
-                Icon(if (n <= chosen) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                    "$n / 5", Modifier.size(48.dp).graphicsLayer {
+                val active = focused && n == chosen
+                val pop = animateFloatAsState(if (active) 1.18f else 1f, AulamaMotion.focusSpring(reduced), label = "star")
+                val lift = remember { Animatable(0f) }
+                LaunchedEffect(active, reduced) {
+                    if (reduced) lift.snapTo(0f) else {
+                        if (active && edited) lift.animateTo(1f, tween(90, easing = LinearOutSlowInEasing))
+                        if (lift.value > 0f) lift.animateTo(0f, tween(150))
+                    }
+                }
+                Box(Modifier.size(48.dp).graphicsLayer {
                         val t = ((state.amount.value - .055f * (n - 1)) / .78f).coerceIn(0f, 1f)
                         val x = state.originX - Margin.toPx() - (54 * (n - 1)).dp.toPx()
                         translationX = (1f - t) * x
-                        translationY = (1f - t) * 12.dp.toPx()
+                        translationY = (1f - t) * 12.dp.toPx() - lift.value * 6.dp.toPx()
                         alpha = t * if (focused) 1f else .72f
                         scaleX = (.38f + t * .62f) * pop.value
                         scaleY = scaleX
-                    }.focusProperties { canFocus = false }
-                        .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { submit(n) },
-                    tint = if (n <= chosen) Color(0xffffd264) else Fog)
+                    }.semantics { contentDescription = "$n / 5" }.focusProperties { canFocus = false }
+                    .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { submit(n) }) {
+                    Icon(Icons.Rounded.StarBorder, null, Modifier.fillMaxSize().drawWithContent {
+                        val fill = (level.value - (n - 1)).coerceIn(0f, 1f)
+                        if (fill < 1f) clipRect(left = size.width * fill) { this@drawWithContent.drawContent() }
+                    }, tint = Fog)
+                    Icon(Icons.Rounded.Star, null, Modifier.fillMaxSize().drawWithContent {
+                        val fill = (level.value - (n - 1)).coerceIn(0f, 1f)
+                        if (fill > 0f) clipRect(right = size.width * fill) { this@drawWithContent.drawContent() }
+                    }, tint = Color(0xffffd264))
+                }
             }
         }
-        Action(if (rating.score > 0) words("取消評分") else words("取消"),
+        Action(words("移除"),
             Modifier.focusRequester(below).graphicsLayer {
                 alpha = ((state.amount.value - .35f) / .65f).coerceIn(0f, 1f)
                 translationY = (1f - alpha) * 12.dp.toPx()
