@@ -1025,6 +1025,15 @@ class CycaniSource(
         return PAYLOAD_PREFIX + raw.encodeUtf8().base64()
     }
 
+    // Only forward the public line and numeric section, never the playback payload or URL.
+    internal fun danmakuRoute(episodeId: String): Pair<String, String?> {
+        val payload = runCatching { decodeEpisodePayload(episodeId) }.getOrNull()
+        val provider = payload?.externalProvider?.takeIf {
+            it in setOf("girigiri_cht", "girigiri_chs", "sakura", "age")
+        } ?: SOURCE_ID
+        return provider to payload?.webSectionId?.takeIf { provider == SOURCE_ID && it.matches(Regex("[0-9]{1,16}")) }
+    }
+
     private fun decodeEpisodePayload(episodeId: String): EpisodePayload {
         if (!episodeId.startsWith(PAYLOAD_PREFIX)) {
             return EpisodePayload(url = episodeId, needParse = false)

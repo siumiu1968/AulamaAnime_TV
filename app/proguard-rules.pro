@@ -22,6 +22,13 @@
 
 -keep class com.jing.sakura.http.** {*;}
 
+# OpenCC's Instances.singleton creates the segmenter, converter and dictionaries by reflection.
+-keep,allowobfuscation class com.github.houbb.opencc4j.support.segment.impl.FastForwardSegment { public <init>(); }
+-keep,allowobfuscation class com.github.houbb.opencc4j.support.datamap.impl.DataMapDefault { public <init>(); }
+-keep,allowobfuscation class com.github.houbb.opencc4j.support.convert.core.impl.DefaultUnitConvert { public <init>(); }
+-keep,allowobfuscation class com.github.houbb.opencc4j.support.data.impl.ST*Data { public <init>(); }
+-keep,allowobfuscation class com.github.houbb.opencc4j.support.data.impl.TS*Data { public <init>(); }
+
 # These names are part of the existing on-disk JSON format. Retain fields read
 # through Gson even when upgrading from a build that did not use R8.
 -keep,allowoptimization class com.jing.sakura.data.** { <fields>; }

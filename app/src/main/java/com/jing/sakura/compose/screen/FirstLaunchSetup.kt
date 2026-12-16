@@ -124,22 +124,30 @@ internal fun FirstLaunchSetup(
                 }, nextLabel = if (enteredApp) words("進入首頁", "入首頁", "进入首页") else words("繼續"))
             }
         } else {
-            FirstLaunchPages(choosing, audience, onDismiss = {
-                if (!choosing && !links) {
-                    TvAudio.effect(R.raw.tv_star)
-                    if (upgrade) {
-                        onShowLinks()
-                        links = true
-                    } else onDismiss()
-                }
-            }, skipIntro = introduced && choosing) { choice ->
-                if (choosing) {
-                    TvAudio.effect(R.raw.tv_language)
-                    if (!upgrade) languages.setLanguage(choice)
-                    introduced = true
-                    choosing = false
+            // Keep this branch mounted through selection and the pull into the next page.
+            val useMovie = remember { choosing && !introduced && duration > 0 && !TvOptions.constrained }
+            var fallback by remember { mutableStateOf(false) }
+            val pages: @Composable (Int) -> Unit = { initialMillis ->
+                FirstLaunchPages(choosing, audience, onDismiss = {
+                    if (!choosing && !links) {
+                        TvAudio.effect(R.raw.tv_star)
+                        if (upgrade) {
+                            onShowLinks()
+                            links = true
+                        } else onDismiss()
+                    }
+                }, skipIntro = introduced && choosing, initialMillis = initialMillis) { choice ->
+                    if (choosing) {
+                        TvAudio.effect(R.raw.tv_language)
+                        if (!upgrade) languages.setLanguage(choice)
+                        introduced = true
+                        choosing = false
+                    }
                 }
             }
+            if (useMovie && !fallback) {
+                OpeningMovie(interactive(), onFailure = { fallback = true }) { pages(WordmarkTrace.DURATION) }
+            } else pages(0)
         }
     }
 }
@@ -156,11 +164,12 @@ internal fun FirstLaunchPages(
     onDismiss: () -> Unit,
     animate: Boolean = motion() > 0,
     skipIntro: Boolean = false,
+    initialMillis: Int = 0,
     onChoose: (TvLanguage) -> Unit
 ) {
     val intro = animate && !skipIntro
     val clock = sceneClock(choosing && intro && interactive(), CHOICES_START + SetupFilm.Peek.durationMs,
-        smoothUntilMs = DOCK_START + DOCK_DURATION)
+        smoothUntilMs = DOCK_START + DOCK_DURATION, initialMillis = initialMillis)
     val time = remember(choosing, intro) {
         { if (!choosing || !intro) INTRO_MS.toFloat() else clock().coerceAtMost(INTRO_MS.toFloat()) }
     }
@@ -312,7 +321,12 @@ internal fun WelcomeAurora(time: () -> Float = { INTRO_MS.toFloat() }, showStars
     }
     // Keep the moving light mesh independent of the completed logo trace.
     Box(Modifier.fillMaxSize().graphicsLayer().drawBehind {
-        light.drawWelcome(drawContext.canvas.nativeCanvas, size.width, size.height, cycle.value, dock(time()))
+        val now = time()
+        val travel = dock(now)
+        val canvas = drawContext.canvas.nativeCanvas
+        // Match the movie's final light field, then narrow it to leave room for the choices.
+        if (travel < 1f) light.draw(canvas, size.width, size.height, now / AURORA_PERIOD_MS, 1f - travel)
+        if (travel > 0f) light.drawWelcome(canvas, size.width, size.height, cycle.value, travel)
     })
     if (showStars) StarSky(twinCodes) { cycle.value }
 }
@@ -444,20 +458,20 @@ internal fun ReturnOpening(active: Boolean, ready: Boolean, onPrepare: (draw: Bo
         if (animate && !fallback && Build.VERSION.SDK_INT >= 26 && !TvOptions.constrained) {
             SurfaceOpening(active, ready, onPrepare, done, onFailure = { fallback = true })
         } else {
-            ComposedOpening(active, ready, { onPrepare(true) }, animate, done)
+            ComposedOpening(active, ready, { onPrepare(true) }, animate, done = done)
         }
     }
 }
 
 @Composable
 internal fun ComposedOpening(
-    active: Boolean, ready: Boolean, onPrepare: () -> Unit, animate: Boolean, done: () -> Unit
+    active: Boolean, ready: Boolean, onPrepare: () -> Unit, animate: Boolean, initialMillis: Int = 0, done: () -> Unit
 ) {
     val end = if (animate) OPENING_END else 600
     // Hold the fully drawn wordmark until the destination is ready. Do not
     // flash a second centred loading logo after docking on a slow connection.
     val time = sceneClock(active, if (ready || !animate) end else DOCK_START,
-        smoothUntilMs = if (animate) DOCK_START + DOCK_DURATION else 0)
+        smoothUntilMs = if (animate) DOCK_START + DOCK_DURATION else 0, initialMillis = initialMillis)
     val prepare by rememberUpdatedState(onPrepare)
     LaunchedEffect(animate) {
         if (animate) {
@@ -475,7 +489,7 @@ internal fun ComposedOpening(
     Box(Modifier.fillMaxSize().graphicsLayer {
         alpha = if (animate) openingLightAlpha(time()) else 1f
     }.background(Ink)) {
-        Aurora()
+        Aurora(initialMillis)
     }
     if (animate) IntroArtwork(time, home = true)
     else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Logo(LoadingLogoWidth) }

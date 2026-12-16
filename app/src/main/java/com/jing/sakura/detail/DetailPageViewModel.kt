@@ -70,6 +70,7 @@ class DetailPageViewModel constructor(
     private var remoteHistoryItem: TvHistoryItem? = null
 
     private val _ratingState = MutableStateFlow(DetailRatingState())
+    private var ratingLoad: Job? = null
     val ratingState: StateFlow<DetailRatingState> = _ratingState
 
     private val _favoriteUiState = MutableStateFlow(FavoriteUiState())
@@ -361,23 +362,28 @@ class DetailPageViewModel constructor(
     private fun loadRating() {
         if (authRepository.session.value == null) return
         _ratingState.value = DetailRatingState(available = true)
-        viewModelScope.launch(Dispatchers.IO) {
+        ratingLoad = viewModelScope.launch {
             val score = runCatching { authRepository.fetchMyRating(animeId) }
                 .onFailure { if (it is CancellationException) throw it }
                 .getOrNull()
                 ?: return@launch
-            _ratingState.value = _ratingState.value.copy(score = score)
+            if (authRepository.session.value.historyKey == historyOwner) {
+                _ratingState.value = _ratingState.value.copy(score = score)
+            }
         }
     }
 
     /** Saves the viewer's stars to the same Aulama ID store the web and finale sheet use. */
     suspend fun saveRating(detail: AnimeDetailPageData, score: Int): Boolean {
-        if (!_ratingState.value.available) return false
+        if (!_ratingState.value.available || _ratingState.value.saving || score !in 0..5 ||
+            authRepository.session.value.historyKey != historyOwner) return false
+        ratingLoad?.cancel()
         _ratingState.value = _ratingState.value.copy(saving = true)
         val favorite = detail.toFavoritePayload()
         val saved = withContext(Dispatchers.IO) {
             runCatching {
-                authRepository.saveRating(
+                if (score == 0) authRepository.deleteRating(detail.animeId.ifBlank { animeId }, historyOwner)
+                else authRepository.saveRating(
                     AnimeRatingPayload(
                         animeId = detail.animeId.ifBlank { animeId },
                         animeTitle = detail.animeName,
@@ -388,7 +394,7 @@ class DetailPageViewModel constructor(
                         sourceRating = favorite.providerRating,
                         sourceTypeId = sourceId,
                         summary = detail.description
-                    )
+                    ), historyOwner
                 )
             }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
         }

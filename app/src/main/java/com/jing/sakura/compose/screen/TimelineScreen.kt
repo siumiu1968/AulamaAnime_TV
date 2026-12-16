@@ -73,13 +73,14 @@ import com.jing.sakura.timeline.TimelineViewModel
     BackHandler(rail) { tabs[day].requestFocus() }
     Box(Modifier.fillMaxSize().background(Ink)) {
         var copyWidth by remember(selected?.imageUrl) { mutableStateOf(362.dp) }
-        val reveal = if (selected != null) CinematicArt(selected.imageUrl, Modifier.fillMaxSize(), preview, selected.id, armed, hasHeader = true) {
+        val reveal = if (selected != null) CinematicArt(selected.imageUrl, Modifier.fillMaxSize(), preview, selected.id, armed,
+            hasHeader = true, nearby = remember(list, selected) { list.nearbyCovers(selected) }) {
             copyWidth = it
         } else null
         val playingPreview by remember(reveal) { derivedStateOf { (reveal?.value ?: 0f) > .02f } }
         if (selected != null && reveal != null) {
             HeroText(selected,synopses[selected.id].orEmpty().ifBlank { selected.description },
-                Modifier.padding(start = Margin, top = 75.dp).width(copyWidth).height(160.dp),
+                Modifier.padding(start = Margin, top = 75.dp).width(copyWidth).height(188.dp),
                 airing = timelineDisplayStatus(selected.currentEpisode, selected.year).substringAfter(" · "))
         } else Caption(if (days.fromCache) words("當日沒有離線資料","呢日冇離線資料")
             else words("當日暫無更新","呢日暫時未有更新"),Modifier.align(Alignment.Center),size = 19)
@@ -95,10 +96,10 @@ import com.jing.sakura.timeline.TimelineViewModel
             }
         }
         if (list.isNotEmpty()) key(day) {
-            Column(Modifier.padding(top = 243.dp)) {
+            Column(Modifier.padding(top = 271.dp)) {
                 val label = if (day == days.current) words("今日更新") else days.timeline[day].first
                 Heading(if (days.fromCache) "$label  ·  ${words("離線資料")}" else label, 18, Modifier.padding(start = Margin))
-                PosterRail(list, 160.dp, 240.dp, Modifier.focusRequester(first).focusProperties { up = tabs[day] },
+                PosterRail(list, RailPosterWidth, RailPosterHeight, Modifier.focusRequester(first).focusProperties { up = tabs[day] },
                     entrance = rememberPosterEntrance(minOf(list.size, 6)),
                     preview = playingPreview, focus = { rail = true; item = it }) { DetailActivity.startActivity(context, it, viewModel.sourceId) }
             }

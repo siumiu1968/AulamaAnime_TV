@@ -5,10 +5,14 @@ import com.google.gson.JsonParser
 import com.jing.sakura.compose.common.TvLanguage
 
 internal data class Cue(val ms: Long, val text: String, val type: String, val rgb: Int)
+private const val MAX_CUES = 12_000
 internal fun parseDanmaku(json: String, language: TvLanguage): List<Cue> {
     val rows = JsonParser.parseString(json).asJsonObject.getAsJsonArray("items") ?: return emptyList()
     val cache = HashMap<String, String>()
-    return rows.asSequence().take(12000).mapNotNull { row ->
+    // The service sorts by time. Sample the full episode, including its final cue.
+    val count = minOf(rows.size(), MAX_CUES)
+    return (0 until count).asSequence().mapNotNull { i ->
+        val row = rows[if (count == rows.size()) i else (i.toLong() * (rows.size() - 1) / (count - 1)).toInt()]
         if (!row.isJsonObject) return@mapNotNull null
         val obj = row.asJsonObject
         fun field(name: String) = obj.get(name)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()

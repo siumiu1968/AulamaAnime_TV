@@ -1,0 +1,223 @@
+package com.jing.sakura.compose.screen
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+import com.jing.sakura.detail.DetailRatingState
+import com.jing.sakura.extend.showShortToast
+import kotlinx.coroutines.launch
+
+internal enum class DetailPane { Synopsis, Stars }
+
+@Stable
+internal class DetailExpansion {
+    val amount = Animatable(0f)
+    val scroll = ScrollState(0)
+    val synopsis = FocusRequester()
+    val stars = FocusRequester()
+    var truncated by mutableStateOf(false)
+    var readingHeight by mutableIntStateOf(0)
+    var pane by mutableStateOf<DetailPane?>(null)
+        private set
+    var open by mutableStateOf(false)
+        private set
+    val reading get() = pane == DetailPane.Synopsis
+    val active get() = pane != null
+    var originX = 0f
+        private set
+
+    fun show(which: DetailPane, start: Float) {
+        if (active) return
+        originX = start
+        pane = which
+        open = true
+    }
+    fun close() { open = false }
+    fun finish() { pane = null }
+}
+
+// The rails stay mounted so closing restores the exact scroll position and focus.
+internal fun Modifier.belowExpansion(state: DetailExpansion): Modifier {
+    if (!state.active) return this
+    return graphicsLayer {
+        translationY = 262.dp.toPx() * state.amount.value
+        alpha = 1f - state.amount.value
+    }.clearAndSetSemantics { }.onPreviewKeyEvent { true }.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        }
+    }
+}
+
+@Composable
+internal fun DetailTriggers(state: DetailExpansion, rating: DetailRatingState) {
+    @Composable fun trigger(pane: DetailPane, label: String, target: FocusRequester) {
+        var start by remember { mutableFloatStateOf(0f) }
+        Action(label, Modifier.focusRequester(target).onGloballyPositioned {
+            if (!state.active) start = it.positionInRoot().x
+        }.graphicsLayer {
+            if (state.pane == pane) {
+                translationY = -262.dp.toPx() * state.amount.value
+                alpha = (1f - 5f * state.amount.value).coerceAtLeast(0f)
+            }
+        }, if (pane == DetailPane.Synopsis) Icons.Rounded.Info else Icons.Rounded.Star) {
+            state.show(pane, start)
+        }
+    }
+    if (state.truncated) trigger(DetailPane.Synopsis, words("簡介"), state.synopsis)
+    if (rating.available) trigger(DetailPane.Stars, if (rating.score > 0) "${rating.score} / 5" else words("評分"), state.stars)
+}
+
+@Composable
+internal fun DetailExpansionContent(
+    state: DetailExpansion, rating: DetailRatingState, fallback: FocusRequester, save: suspend (Int) -> Boolean
+) {
+    val duration = motion(if (state.open) 350 else 270)
+    LaunchedEffect(state, state.open) {
+        val pane = state.pane ?: return@LaunchedEffect
+        if (state.open) {
+            state.amount.animateTo(1f, tween(duration, easing = LinearOutSlowInEasing))
+        } else {
+            if (state.reading) launch { state.scroll.animateScrollTo(0, tween(duration)) }
+            state.amount.animateTo(0f, tween(duration))
+            state.finish()
+            withFrameNanos { }
+            val target = when {
+                pane == DetailPane.Synopsis && state.truncated -> state.synopsis
+                pane == DetailPane.Stars && rating.available -> state.stars
+                else -> fallback
+            }
+            target.requestFocus()
+        }
+    }
+    if (!state.active) return
+    BackHandler { state.close() }
+    val initial = remember { FocusRequester() }
+    TakeFocus(initial)
+    Box(Modifier.padding(start = Margin, top = DetailHeaderHeight).onPreviewKeyEvent { !state.open }) {
+        if (state.reading) {
+            val scope = rememberCoroutineScope()
+            val step = with(LocalDensity.current) { 90.dp.toPx().toInt() }
+            val scrollDuration = motion(165)
+            Action(words("返回"), Modifier.focusRequester(initial).graphicsLayer {
+                val t = state.amount.value
+                translationX = (state.originX - Margin.toPx()) * (1f - t)
+                translationY = ((state.readingHeight + 34.dp.toPx()) - DetailHeaderHeight.toPx()).coerceAtLeast(0f) * t
+                alpha = (t * 5f).coerceAtMost(1f)
+            }.onPreviewKeyEvent { e ->
+                when (e.key) {
+                    Key.DirectionUp, Key.DirectionDown -> {
+                        if (e.type == KeyEventType.KeyDown) {
+                            val next = state.scroll.value + if (e.key == Key.DirectionDown) step else -step
+                            scope.launch { state.scroll.animateScrollTo(next, tween(scrollDuration)) }
+                        }
+                        true
+                    }
+                    Key.DirectionLeft, Key.DirectionRight -> true
+                    else -> false
+                }
+            }, Icons.Rounded.ArrowBack, onClick = state::close)
+        } else DetailStars(state, rating, initial, save)
+    }
+}
+
+@Composable
+private fun DetailStars(
+    state: DetailExpansion, rating: DetailRatingState, initial: FocusRequester, save: suspend (Int) -> Boolean
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var chosen by remember { mutableIntStateOf(rating.score.coerceIn(1, 5)) }
+    var edited by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val below = remember { FocusRequester() }
+    val failure = words("未能更新評分，請稍後再試")
+    val label = words("為作品評分")
+    LaunchedEffect(rating.score) {
+        if (!edited && !pending) chosen = rating.score.coerceIn(1, 5)
+    }
+    fun submit(score: Int) {
+        if (pending || rating.saving || !state.open) return
+        pending = true
+        scope.launch {
+            if (save(score)) state.close() else {
+                pending = false
+                context.showShortToast(failure)
+            }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(Modifier.focusRequester(initial).onFocusChanged { focused = it.isFocused }
+            .semantics {
+                contentDescription = label
+                stateDescription = "$chosen / 5"
+                onClick { submit(chosen); true }
+            }.onPreviewKeyEvent { e ->
+                val down = e.type == KeyEventType.KeyDown && !pending
+                when (e.key) {
+                    Key.DirectionLeft, Key.DirectionRight -> {
+                        if (down) {
+                            edited = true
+                            chosen = (chosen + if (e.key == Key.DirectionRight) 1 else -1).coerceIn(1, 5)
+                        }
+                        true
+                    }
+                    Key.Enter, Key.NumPadEnter, Key.DirectionCenter, Key.Spacebar -> {
+                        if (down && e.nativeKeyEvent.repeatCount == 0) submit(chosen)
+                        true
+                    }
+                    Key.DirectionDown -> { if (down) below.requestFocus(); true }
+                    Key.DirectionUp -> true
+                    else -> false
+                }
+            }.focusable(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (n in 1..5) {
+                val pop = animateFloatAsState(if (focused && n == chosen) 1.18f else 1f, tween(motion(135)), label = "star")
+                Icon(if (n <= chosen) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                    "$n / 5", Modifier.size(48.dp).graphicsLayer {
+                        val t = ((state.amount.value - .055f * (n - 1)) / .78f).coerceIn(0f, 1f)
+                        val x = state.originX - Margin.toPx() - (54 * (n - 1)).dp.toPx()
+                        translationX = (1f - t) * x
+                        translationY = (1f - t) * 12.dp.toPx()
+                        alpha = t * if (focused) 1f else .72f
+                        scaleX = (.38f + t * .62f) * pop.value
+                        scaleY = scaleX
+                    }.focusProperties { canFocus = false }
+                        .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { submit(n) },
+                    tint = if (n <= chosen) Color(0xffffd264) else Fog)
+            }
+        }
+        Action(if (rating.score > 0) words("取消評分") else words("取消"),
+            Modifier.focusRequester(below).graphicsLayer {
+                alpha = ((state.amount.value - .35f) / .65f).coerceIn(0f, 1f)
+                translationY = (1f - alpha) * 12.dp.toPx()
+            }.onPreviewKeyEvent { e ->
+                when (e.key) {
+                    Key.DirectionUp -> { if (e.type == KeyEventType.KeyDown) initial.requestFocus(); true }
+                    Key.DirectionLeft, Key.DirectionRight, Key.DirectionDown -> true
+                    else -> false
+                }
+            }, Icons.Rounded.Close) {
+            if (rating.score > 0) submit(0) else state.close()
+        }
+    }
+}

@@ -625,8 +625,8 @@ class AulamaAuthRepository(
     }
 
     /** Saves a 1–5 star rating to the same store the web uses, so it feeds recommendations. */
-    suspend fun saveRating(payload: AnimeRatingPayload): Boolean {
-        val session = _session.value ?: return false
+    suspend fun saveRating(payload: AnimeRatingPayload, expectedOwner: String = _session.value.historyKey): Boolean {
+        val session = _session.value?.takeIf { it.historyKey == expectedOwner } ?: return false
         val body = JsonObject().apply {
             addProperty("animeId", payload.animeId)
             addProperty("animeTitle", payload.animeTitle)
@@ -644,6 +644,17 @@ class AulamaAuthRepository(
             detailCache?.putRating(session.account.email, payload.animeId, payload.rating.coerceIn(1, 5))
         }
         return saved
+    }
+
+    suspend fun deleteRating(animeId: String, expectedOwner: String): Boolean {
+        val session = _session.value?.takeIf { it.historyKey == expectedOwner } ?: return false
+        if (animeId.isBlank()) return false
+        val url = "$API_BASE/ratings".toHttpUrl().newBuilder().addQueryParameter("animeId", animeId).build()
+        val deleted = executeAuthenticatedMutation(authenticatedRequest(url.toString(), session).delete().build())
+        if (deleted) withContext(Dispatchers.IO) {
+            detailCache?.putRating(session.account.email, animeId, 0)
+        }
+        return deleted
     }
 
     suspend fun deleteFavorite(animeId: String, expectedOwner: String = _session.value.historyKey): Boolean {
@@ -822,15 +833,29 @@ class AulamaAuthRepository(
             .header("Authorization", "${session.tokenType} ${session.accessToken}")
             .header("Accept", "application/json")
 
-    internal suspend fun episodeDanmaku(id: String, index: Int, simplified: Boolean): String? {
+    internal suspend fun episodeDanmaku(id: String, index: Int, simplified: Boolean,
+                                        provider: String = "cycani", sectionId: String? = null): String? {
         val url = "$API_BASE/community/danmaku".toHttpUrl().newBuilder()
             .addQueryParameter("animeId", id).addQueryParameter("episodeIndex", index.toString())
-            .addQueryParameter("provider", if (simplified) "girigiri_chs" else "girigiri_cht").build()
-        val request = _session.value?.let { authenticatedRequest(url.toString(),it) } ?: trialRequest(url) ?: return null
-        return executeResponseOnIo(request.get().build()) { response, body ->
-            if (response.code == 403) recordRegionBlock(response, body)
-            body.takeIf { response.isSuccessful }
+            .addQueryParameter("provider", provider)
+            .addQueryParameter("commentLanguage", if (simplified) "chs" else "cht")
+            .apply { if (sectionId != null) addQueryParameter("episodeId", sectionId) }.build()
+        val session = _session.value
+        // A single retry for a dropped connection or an unavailable gateway. Never
+        // retry an access decision, empty episode, or a request from a previous login.
+        repeat(2) { attempt ->
+            if (_session.value != session) return null
+            val request = session?.let { authenticatedRequest(url.toString(), it) } ?: trialRequest(url) ?: return null
+            val result = try {
+                executeResponseOnIo(request.get().build()) { response, body ->
+                    if (response.code == 403) recordRegionBlock(response, body)
+                    response.code to body.takeIf { response.isSuccessful }
+                }
+            } catch (_: java.io.IOException) { null }
+            if (result != null && result.first !in 500..599) return result.second
+            if (attempt == 0) delay(600)
         }
+        return null
     }
 
     internal val trialActive get() = guest?.isEnabled() == true && _session.value == null

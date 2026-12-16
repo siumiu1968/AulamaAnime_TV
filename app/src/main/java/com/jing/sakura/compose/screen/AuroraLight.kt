@@ -80,12 +80,7 @@ internal class AuroraLight {
         }
     }
 
-    fun prepare() {
-        texture.prepareToDraw()
-        curtain.prepareToDraw()
-    }
-
-    fun draw(canvas: Canvas, width: Float, height: Float, phase: Float) {
+    fun draw(canvas: Canvas, width: Float, height: Float, phase: Float, opacity: Float = 1f) {
         val wave = phase * (2 * Math.PI).toFloat()
         // Three waves per cycle. Adjacent waves overlap at the corners even when
         // the moving dark trough between them passes through the centre.
@@ -97,7 +92,7 @@ internal class AuroraLight {
             if (strength == 0f) continue
             val turn = wave + pass * (2 * Math.PI / 3).toFloat()
             for (layer in 0..1) {
-                paint.alpha = (strength * (if (layer == 0) 199 else 69)).toInt()
+                paint.alpha = (opacity * strength * (if (layer == 0) 199 else 69)).toInt()
                 for (i in 0..COLUMNS) {
                     val u = i.toFloat() / COLUMNS - .5f
                     val x = .5f + 1.64f * u + travel * .22f + .035f * sin(7f * u - turn)
@@ -124,7 +119,7 @@ internal class AuroraLight {
         val wave = cycle * (2 * Math.PI).toFloat()
         val drift = .105f * sin(wave - 1.25f)
         drawMesh(canvas, width * (1f - .38f * dock), height, drift, wave,
-            .82f - .30f * dock + .055f * sin(2f * wave))
+            dock * (.82f - .30f * dock + .055f * sin(2f * wave)))
     }
 
     private fun drawMesh(canvas: Canvas, width: Float, height: Float, t: Float, wave: Float, alpha: Float) {

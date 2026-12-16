@@ -20,6 +20,17 @@ internal class WordmarkTrace(private val bitmap: Bitmap) {
         const val DURATION = 2680
     }
 
+    private val still = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val fallback by lazy(LazyThreadSafetyMode.NONE) { PenTrace(bitmap) }
+
+    fun draw(canvas: Canvas, time: Float) {
+        if (time >= DURATION) canvas.drawBitmap(bitmap, 0f, 0f, still)
+        else fallback.draw(canvas, time)
+    }
+}
+
+// No path or gradient allocation for a decoded opening that only needs to dock the still.
+private class PenTrace(private val bitmap: Bitmap) {
     private class Stroke(val start: Int, val duration: Int, val width: Float, path: String) {
         val fullPath = PathParser.createPathFromPathData(path)!!
         val measure = PathMeasure(fullPath, false)
@@ -72,14 +83,7 @@ internal class WordmarkTrace(private val bitmap: Bitmap) {
     private val point = FloatArray(2)
     private val trail = Path()
 
-    fun prepare() = bitmap.prepareToDraw()
-
     fun draw(canvas: Canvas, time: Float) {
-        if (time >= DURATION) {
-            fill.alpha = 255
-            canvas.drawBitmap(bitmap, 0f, 0f, fill)
-            return
-        }
         // Keep the cat centred at first, making room as the letters are written.
         val write = progress(time, 1030, 1370)
         canvas.translate(274f * (1f - write * write * (3f - 2f * write)), 0f)
@@ -125,7 +129,7 @@ internal class WordmarkTrace(private val bitmap: Bitmap) {
         }
         // Blend the fine highlights back in before the complete mark moves away.
         if (time > 2570f) {
-            fill.alpha = (255 * progress(time, 2570, DURATION - 2570)).toInt()
+            fill.alpha = (255 * progress(time, 2570, WordmarkTrace.DURATION - 2570)).toInt()
             canvas.drawBitmap(bitmap, 0f, 0f, fill)
         }
     }

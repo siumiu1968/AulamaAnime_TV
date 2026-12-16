@@ -45,9 +45,14 @@ class VideoPlayerViewModel(
     private val historyOwner = playbackAccount.historyKey
 
     internal val allowComments get() = authRepository.session.value != null || authRepository.trialActive
-    internal suspend fun comments(index: Int, language: TvLanguage) = withContext(Dispatchers.IO) {
-        authRepository.episodeDanmaku(anime.animeId, index, language == TvLanguage.Simplified)
-            ?.let { parseDanmaku(it, language) }
+    internal suspend fun comments(index: Int, language: TvLanguage): List<Cue>? {
+        val episode = _playList.getOrNull(index) ?: return null
+        return withContext(Dispatchers.IO) {
+            val source = repository.requireAnimationSource(repository.resolveAnimationSourceId(anime.sourceId))
+            val route = (source as? com.jing.sakura.repo.CycaniSource)?.danmakuRoute(episode.episodeId)
+            authRepository.episodeDanmaku(anime.animeId, index, language == TvLanguage.Simplified,
+                route?.first ?: "cycani", route?.second)?.let { parseDanmaku(it, language) }
+        }
     }
 
     private var _playList = emptyList<AnimePlayListEpisode>()

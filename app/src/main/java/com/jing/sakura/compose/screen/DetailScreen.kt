@@ -17,9 +17,11 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -38,15 +40,12 @@ import kotlin.math.cos
 import kotlin.math.sin
 import com.jing.sakura.TvOptions
 import com.jing.sakura.TvSession
-import com.jing.sakura.compose.common.LocalTvLanguage
-import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.localizedText
 import com.jing.sakura.compose.common.rememberPosterImageRequest
 import com.jing.sakura.compose.common.rememberReducedMotion
 import com.jing.sakura.data.*
 import com.jing.sakura.detail.DetailActivity
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 import com.jing.sakura.detail.DetailPageViewModel
 import com.jing.sakura.detail.relatedAnimeKey
@@ -63,7 +62,6 @@ fun DetailScreen(
     initialDescription: String = "", initialTags: String = "", initialEpisodeInfo: String = "",
     initialResumeEpisode: String = "", initialTitleTop: Float = -1f, fromFeatured: Boolean = false
 ) {
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val state by viewModel.detailPageData.collectAsState()
     val history = viewModel.latestProgress.collectAsState().value.getOrNull()
@@ -83,7 +81,8 @@ fun DetailScreen(
     var related by remember { mutableStateOf<AnimeData?>(null) }
     val preview by viewModel.relatedPreviewState.collectAsState()
     val summaries by viewModel.relatedDescriptions.collectAsState()
-    val armed = PreviewRequest(related?.takeIf { dialog.isEmpty() }, viewModel::prepareRelatedPreview, viewModel::cancelRelatedPreview)
+    val expansion = remember(data?.animeId) { DetailExpansion() }
+    val armed = PreviewRequest(related?.takeIf { dialog.isEmpty() && !expansion.active }, viewModel::prepareRelatedPreview, viewModel::cancelRelatedPreview)
     LaunchedEffect(related, active) { if (active) { delay(160); related?.let(viewModel::loadRelatedDescription) } }
     if (data == null) {
         if (state is Resource.Error || initialTitle.isBlank()) ProgressScreen(state is Resource.Error, retry = viewModel::loadData)
@@ -127,14 +126,9 @@ fun DetailScreen(
     val more = remember { FocusRequester() }
     val showing = related != null && recommendations.isNotEmpty()
     val rel = animateFloatAsState(if (showing) 1f else 0f, tween(motion(290)), label = "related")
-    val about = animateFloatAsState(if (dialog == "about") 1f else 0f, tween(motion(270)), label = "read")
-    val headerAlpha = animateFloatAsState(if (dialog in listOf("about", "line", "rate")) 0f else 1f,
+    val headerAlpha = animateFloatAsState(if (dialog == "line") 0f else 1f,
         tween(motion(165)), label = "card background")
-    val lift = animateFloatAsState(when (dialog) {
-        "about" -> 108f
-        "line", "rate" -> 70f
-        else -> 0f
-    }, tween(motion(270)), label = "make room")
+    val lift = animateFloatAsState(if (dialog == "line") 70f else 0f, tween(motion(270)), label = "make room")
     val image = data.imageUrl.ifBlank { initialImageUrl }
     val accent = artworkColor(image)
     val meta = remember(data.infoList, initialEpisodeInfo) {
@@ -146,7 +140,7 @@ fun DetailScreen(
         related = null
         if (episodes.isNotEmpty()) rail.requestFocus() else focus.requestFocus()
     }
-    BackHandler(showing && dialog.isEmpty()) { returnToEpisodes() }
+    BackHandler(showing && dialog.isEmpty() && !expansion.active) { returnToEpisodes() }
     val revealRelated = Modifier.onPreviewKeyEvent { event ->
         if (event.key == Key.DirectionDown && recommendations.isNotEmpty()) {
             if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) more.requestFocus()
@@ -154,7 +148,10 @@ fun DetailScreen(
         } else false
     }
     Box(Modifier.fillMaxSize().background(Ink)) {
-        val reveal = CinematicArt(pick?.imageUrl ?: image, Modifier.fillMaxSize(), preview, pick?.id.orEmpty(), armed) {
+        val reveal = CinematicArt(pick?.imageUrl ?: image, Modifier.fillMaxSize(), preview, pick?.id.orEmpty(), armed,
+            nearby = remember(recommendations, pick) {
+                if (pick != null) recommendations.nearbyCovers(pick) else listOfNotNull(recommendations.firstOrNull()?.imageUrl)
+            }) {
             if (pick == null) copyWidth = it
         }
         val playingPreview by remember(reveal) { derivedStateOf { reveal.value > .02f } }
@@ -165,9 +162,9 @@ fun DetailScreen(
             alpha = 1f - rel.value
         }) {
             Box(Modifier.graphicsLayer { alpha = headerAlpha.value }) {
-                DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance.asState())
+                DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance.asState(), expansion = expansion)
             }
-            Row(Modifier.padding(start = Margin).arrive(0).graphicsLayer {
+            Row(Modifier.padding(start = Margin).arrive(0).belowExpansion(expansion).graphicsLayer {
                 compositingStrategy = CompositingStrategy.ModulateAlpha
                 alpha = headerAlpha.value
             }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -179,14 +176,12 @@ fun DetailScreen(
                 FavoriteAction(fav, if (episodes.isEmpty()) Modifier.focusRequester(focus) else Modifier) {
                     viewModel.toggleFavorite(data)
                 }
-                Action(words("簡介"), icon = Icons.Rounded.Info) { dialog = "about" }
-                if (rating.available) Action(if (rating.score > 0) "${rating.score} / 5" else words("評分"), icon = Icons.Rounded.Star) { dialog = "rate" }
+                DetailTriggers(expansion, rating)
             }
             Spacer(Modifier.height(19.dp))
-            SlidingRow(Modifier.padding(start = Margin).arrive(1).graphicsLayer {
+            SlidingRow(Modifier.padding(start = Margin).arrive(1).belowExpansion(expansion).graphicsLayer {
                 compositingStrategy = CompositingStrategy.ModulateAlpha
-                translationY = 108.dp.toPx() * about.value
-                alpha = (headerAlpha.value + about.value).coerceIn(0f, 1f)
+                alpha = headerAlpha.value
             }.then(if (episodes.isEmpty()) revealRelated else Modifier).focusGroup(), verticalAlignment = Alignment.CenterVertically) {
                 if (lines.isNotEmpty()) Action(lines[line].name, Modifier.focusRequester(selector).widthIn(max = 210.dp),
                     Icons.Rounded.ExpandMore, compact = true) { dialog = "line" }
@@ -198,7 +193,7 @@ fun DetailScreen(
             Spacer(Modifier.height(5.dp))
             if (episodes.isNotEmpty()) key(line) {
                 val duration = motion(255)
-                AnimatedContent(reverse, modifier = Modifier.arrive(2).graphicsLayer { translationY = lift.value.dp.toPx() },
+                AnimatedContent(reverse, modifier = Modifier.arrive(2).belowExpansion(expansion).graphicsLayer { translationY = lift.value.dp.toPx() },
                     transitionSpec = {
                         val direction = if (targetState) 1 else -1
                         (fadeIn(tween(duration)) + slideInHorizontally(tween(duration)) { it / 7 * direction })
@@ -238,7 +233,7 @@ fun DetailScreen(
             Modifier.padding(start = Margin, top = 28.dp).width(421.dp).height(218.dp)
                 .graphicsLayer { alpha = rel.value; translationY = 18.dp.toPx() * (1f - rel.value) })
         if (recommendations.isNotEmpty()) {
-            Column(Modifier.align(Alignment.BottomStart).arrive(3).graphicsLayer {
+            Column(Modifier.align(Alignment.BottomStart).arrive(3).belowExpansion(expansion).graphicsLayer {
                 translationY = (1f - rel.value) * (size.height - 78.dp.toPx()) + lift.value.dp.toPx()
             }.padding(bottom = 20.dp)) {
                 Row(Modifier.padding(start = Margin).focusProperties { canFocus = false }
@@ -248,7 +243,7 @@ fun DetailScreen(
                     Icon(Icons.Rounded.ExpandMore, null, Modifier.graphicsLayer { rotationZ = 180f * rel.value }, tint = accent)
                     Heading(words("相關作品", "你可能都鍾意"), 20, Modifier.padding(start = 5.dp))
                 }
-                PosterRail(recommendations, 147.dp, 208.dp, Modifier.focusRequester(more).onPreviewKeyEvent { e ->
+                PosterRail(recommendations, RailPosterWidth, RailPosterHeight, Modifier.focusRequester(more).onPreviewKeyEvent { e ->
                     if (e.key == Key.DirectionUp) {
                         if (e.type == KeyEventType.KeyDown) returnToEpisodes()
                         true
@@ -259,6 +254,7 @@ fun DetailScreen(
             }
         }
         TakeFocus(focus, data.animeId)
+        DetailExpansionContent(expansion, rating, focus) { viewModel.saveRating(data, it) }
     }
     fun close() { dialog = "" }
     if (dialog == "episodes") TvDialog(::close) {
@@ -284,16 +280,6 @@ fun DetailScreen(
                 if (index == line) Icons.Rounded.Check else null) { if (p.episodeList.isNotEmpty()) { chosen = index; close() } }
         }
         TakeFocus(panelFocus)
-    }
-    if (dialog == "rate") DetailCard(words("為作品評分"), ::close, accent, width = 377, bottom = 352) {
-        for (n in 5 downTo 1) Action("★".repeat(n), if (n == rating.score.coerceIn(1,5)) Modifier.fillMaxWidth().focusRequester(panelFocus) else Modifier.fillMaxWidth(),
-            selected = n == rating.score) { scope.launch { viewModel.saveRating(data, n) }; close() }
-        TakeFocus(panelFocus)
-    }
-    if (dialog == "about") DetailCard(words("作品簡介"), ::close, accent, width = 525, bottom = 417, readable = true) {
-        Caption(data.animeName, lines = Int.MAX_VALUE, size = 20, color = accent)
-        if (meta.isNotBlank()) Caption(meta, lines = Int.MAX_VALUE)
-        Caption(description, lines = Int.MAX_VALUE, size = 16, color = Color.White)
     }
 }
 
@@ -341,13 +327,13 @@ internal fun FavoriteAction(state: FavoriteUiState, modifier: Modifier, onToggle
     }
 }
 
-private val DetailHeaderHeight = 300.dp
+internal val DetailHeaderHeight = 300.dp
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-private fun DetailHeading(title: String, meta: String, description: String, accent: Color,
+internal fun DetailHeading(title: String, meta: String, description: String, accent: Color,
                           initialTop: Float, copyWidth: Dp, entrance: State<Float>? = null,
-                          fromFeatured: Boolean = false) {
+                          fromFeatured: Boolean = false, expansion: DetailExpansion? = null) {
     val text = localizedText(title)
     val profile = remember(text) { DetailTitleLayoutPolicy.forTitle(text) }
     val measure = rememberTextMeasurer(cacheSize = 6)
@@ -374,32 +360,56 @@ private fun DetailHeading(title: String, meta: String, description: String, acce
             .filter { it.isNotBlank() }.distinct()
     }
     val flowing = lines > 4 && motion() > 0 && interactive()
-    Box(Modifier.padding(start = Margin).width(copyWidth).height(DetailHeaderHeight).padding(vertical = 14.dp),
-        contentAlignment = Alignment.CenterStart) {
-        Column(Modifier.graphicsLayer {
+    val reading = expansion?.reading == true
+    var compactHeight by remember { mutableIntStateOf(0) }
+    var compactText by remember { mutableIntStateOf(0) }
+    LaunchedEffect(description) { if (description.isBlank()) expansion?.truncated = false }
+    // Keep the rail layout stable while the synopsis grows over the vacated area.
+    Box(Modifier.padding(start = Margin).width(copyWidth).height(DetailHeaderHeight)
+        .wrapContentHeight(Alignment.Top, unbounded = true)
+        .height(if (reading) 454.dp else DetailHeaderHeight).padding(vertical = 14.dp),
+        contentAlignment = if (reading) Alignment.TopStart else Alignment.CenterStart) {
+        Column(Modifier.onSizeChanged {
+            if (!reading) compactHeight = it.height else expansion?.readingHeight = it.height
+        }.graphicsLayer {
             val landing = (DetailHeaderHeight.toPx() - size.height) / 2f
             val start = if (initialTop >= 0f) initialTop.dp.toPx() else (540.dp.toPx() - size.height) / 2f
             val p = FastOutSlowInEasing.transform(((entrance?.value ?: 0f) / .68f).coerceIn(0f, 1f))
-            translationY = (start - landing) * (1f - p)
+            translationY = if (reading) ((DetailHeaderHeight.toPx() - compactHeight) / 2f - 14.dp.toPx()) *
+                (1f - expansion!!.amount.value) else (start - landing) * (1f - p)
         }) {
             if (fromFeatured) {
                 // Keep the same one-line fit as the featured title until the details arrive.
                 Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterStart) {
                     ArtworkTitle(title, copyWidth, accent, velocity = 30.dp)
                 }
-            } else if (flowing) Heading(title, font, Modifier.fillMaxWidth(), scroll = true, color = accent)
-            else Text(text, Modifier.fillMaxWidth(), color = accent, style = style,
+            } else if (flowing) ArtworkTitle(title, copyWidth, accent, large = font, small = font)
+            else Text(text, Modifier.fillMaxWidth(), style = style.copy(brush = remember(accent) { artworkBrush(accent) }),
                 fontSize = font.sp, lineHeight = (font + 6).sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
             if (meta.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(13.dp), maxLines = 3) {
-                    facts.forEach { Caption(it, size = 14, color = lerp(accent, Color.White, .67f)) }
+                    facts.forEach { EpisodeCaption(it, size = 14, color = lerp(accent, Color.White, .67f)) }
                 }
             }
             if (description.isNotBlank()) {
                 Spacer(Modifier.height(12.dp))
-                Caption(description.trim().replace('\n', ' '), Modifier.fillMaxWidth(), profile.descriptionMaxLines + 2, 15,
-                    lerp(accent, Fog, .80f))
+                val body = localizedText(description.trim().replace('\n', ' '))
+                val viewport = if (!reading) Modifier else Modifier.drawWithContent {
+                    clipRect(bottom = compactText + (size.height - compactText) * expansion!!.amount.value) {
+                        this@drawWithContent.drawContent()
+                    }
+                }.verticalScroll(expansion!!.scroll)
+                Text(body, Modifier.fillMaxWidth().then(viewport),
+                    maxLines = if (reading) Int.MAX_VALUE else profile.descriptionMaxLines + 2,
+                    overflow = TextOverflow.Ellipsis, color = lerp(accent, Fog, .80f), fontSize = 15.sp, lineHeight = 22.5.sp,
+                    onTextLayout = { layout ->
+                        if (!reading) {
+                            compactText = layout.size.height
+                            expansion?.truncated = layout.hasVisualOverflow ||
+                                (layout.lineCount > 0 && layout.isLineEllipsized(layout.lineCount - 1))
+                        }
+                    })
             }
             if (entrance == null) {
                 Spacer(Modifier.height(20.dp))
@@ -411,11 +421,8 @@ private fun DetailHeading(title: String, meta: String, description: String, acce
 
 @Composable
 private fun DetailCard(title: String, close: () -> Unit, accent: Color, width: Int, bottom: Int,
-                       readable: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+                       content: @Composable ColumnScope.() -> Unit) {
     val scroll = rememberScrollState()
-    val scope = rememberCoroutineScope()
-    val step = with(LocalDensity.current) { 100.dp.toPx() }
-    val dismiss = remember { FocusRequester() }
     TvDialog(close) {
         ClearVideoDim()
         Box(Modifier.fillMaxSize().focusProperties { canFocus = false }
@@ -426,21 +433,12 @@ private fun DetailCard(title: String, close: () -> Unit, accent: Color, width: I
                 .padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Heading(title, 20, Modifier.weight(1f))
-                    Action(words("收起"), Modifier.focusRequester(dismiss).onPreviewKeyEvent { e ->
-                        if (!readable || (e.key != Key.DirectionDown && e.key != Key.DirectionUp)) false else {
-                            if (e.type == KeyEventType.KeyDown) {
-                                val delta = if (e.key == Key.DirectionDown) step else -step
-                                scope.launch { scroll.animateScrollTo((scroll.value + delta).toInt()) }
-                            }
-                            true
-                        }
-                    }, Icons.Rounded.ExpandLess, compact = true, onClick = close)
+                    Action(words("收起"), icon = Icons.Rounded.ExpandLess, compact = true, onClick = close)
                 }
                 CompositionLocalProvider(InPanel provides true) {
                     Column(Modifier.verticalScroll(scroll).padding(5.dp), verticalArrangement = Arrangement.spacedBy(7.dp), content = content)
                 }
             }
-            if (readable) TakeFocus(dismiss)
         }
     }
 }

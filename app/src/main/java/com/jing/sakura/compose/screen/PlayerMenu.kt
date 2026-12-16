@@ -124,6 +124,9 @@ internal fun PlayerChoices(
 
 private typealias FinishPanel = (() -> Unit) -> Unit
 
+// The dialog keeps its focus during the return animation, but held keys must stop immediately.
+internal val LocalPlayerPanelActive = staticCompositionLocalOf<() -> Boolean> { { true } }
+
 @Composable
 private fun PlayerPanel(
     close: () -> Unit,
@@ -134,6 +137,7 @@ private fun PlayerPanel(
     // Keep the dialog alive until the return flight ends. A second press must not
     // run a second selection or pass through to the playback controls underneath.
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val active = remember { { pending == null } }
     val finish: FinishPanel = { action ->
         if (pending == null) {
             pending = action
@@ -154,7 +158,7 @@ private fun PlayerPanel(
                     close()
                     pending?.invoke()
                 }.floatingPanel(outline = false)) {
-                CompositionLocalProvider(InPanel provides true) { content(finish) }
+                CompositionLocalProvider(InPanel provides true, LocalPlayerPanelActive provides active) { content(finish) }
             }
             if (pending != null) Box(Modifier.fillMaxSize().focusProperties { canFocus = false }
                 .clickable(remember { MutableInteractionSource() }, null) {})

@@ -31,6 +31,9 @@ import com.jing.sakura.home.homeRowShouldLoop
 import com.jing.sakura.home.previewDimDelayMs
 import kotlinx.coroutines.delay
 
+internal val RailPosterWidth = 149.dp
+internal val RailPosterHeight = 212.dp
+
 /** Keep remote input on the row, but draw the highlight on the moving card itself. */
 @Composable
 internal fun AnchoredRail(

@@ -1,0 +1,10 @@
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:interpolator/fast_out_slow_in"
+    android:zAdjustment="top">
+    <scale
+        android:duration="260"
+        android:fromXScale="0.62" android:toXScale="1"
+        android:fromYScale="0.62" android:toYScale="1"
+        android:pivotX="11%" android:pivotY="72%" />
+    <alpha android:duration="205" android:fromAlpha="0" android:toAlpha="1" />
+</set>

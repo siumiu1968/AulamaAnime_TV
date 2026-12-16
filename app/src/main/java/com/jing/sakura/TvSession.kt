@@ -26,7 +26,7 @@ object TvSession {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 screenOff = intent.action == Intent.ACTION_SCREEN_OFF
-                sleeping = true
+                sleeping = screenOff || foreground.value !is MainActivity
                 if (screenOff) (foreground.value as? com.jing.sakura.player.PlaybackActivity)?.pauseForSleep()
                 refresh()
             }
@@ -40,6 +40,8 @@ object TvSession {
     fun resume(activity: Activity) {
         foreground.value = activity
         screenOff = (activity.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == false
+        // A launcher intent following wake can arrive before the first remote key.
+        if (activity is MainActivity && !screenOff) sleeping = false
         checkTrial()
         refresh()
     }
@@ -110,9 +112,13 @@ abstract class CinemaActivity : FragmentActivity() {
             overridePendingTransition(R.anim.tv_enter, R.anim.tv_hold)
     }
 
-    @Suppress("DEPRECATION")
     override fun finish() {
         super.finish()
+        applyFinishTransition()
+    }
+
+    @Suppress("DEPRECATION")
+    protected open fun applyFinishTransition() {
         if (!TvOptions.simpleMotion) overridePendingTransition(R.anim.tv_hold, R.anim.tv_exit)
     }
 }
@@ -159,15 +165,15 @@ object TvOptions {
     var comments: Boolean
         get() = commentsState.value
         set(v) { commentsState.value = v; prefs.edit().putBoolean("comments", v).apply() }
-    private val opacityState by lazy { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("opacity", 85)) }
+    private val opacityState by lazy { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("opacity", 85).coerceIn(1, 100)) }
     var opacity: Int
         get() = opacityState.intValue
         set(v) { opacityState.intValue = v; prefs.edit().putInt("opacity", v).apply() }
-    private val sizeState by lazy { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("size", 18)) }
+    private val sizeState by lazy { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("size", 18).coerceIn(14, 22)) }
     var size: Int
         get() = sizeState.intValue
         set(v) { sizeState.intValue = v; prefs.edit().putInt("size", v).apply() }
-    private val lanesState by lazy { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("lanes", if (constrained) 3 else 5)) }
+    private val lanesState by lazy { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("lanes", if (constrained) 3 else 5).coerceIn(1, 8)) }
     var lanes: Int
         get() = lanesState.intValue
         set(v) { lanesState.intValue = v; prefs.edit().putInt("lanes", v).apply() }

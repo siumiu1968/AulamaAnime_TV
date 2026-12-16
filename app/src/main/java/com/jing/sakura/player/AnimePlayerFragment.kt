@@ -67,6 +67,7 @@ import com.jing.sakura.extend.secondsToMinuteAndSecondText
 import com.jing.sakura.extend.showLongToast
 import com.jing.sakura.extend.showShortToast
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import org.koin.android.ext.android.get
@@ -426,7 +427,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
                 when (menu) {
                     "comments" -> com.jing.sakura.compose.screen.CommentControls(viewModel.allowComments, close, restoreControls) {
-                        if (!TvOptions.comments || commentJob == null) loadComments(true) else this@AnimePlayerFragment.overlay?.reset()
+                        if (!TvOptions.comments || commentJob == null) loadComments(true)
+                        else this@AnimePlayerFragment.overlay?.applySettings()
                     }
                     "episode" -> com.jing.sakura.compose.screen.PlayerChoices(
                         getString(R.string.player_episode_picker_title), viewModel.playList.map { it.episode },
@@ -768,13 +770,15 @@ class AnimePlayerFragment : VideoSupportFragment() {
         clearComments()
         if (!TvOptions.comments || !viewModel.allowComments) return
         val index = viewModel.playIndex
+        val line = viewModel.currentPlaylistIndex()
         val language = TvLanguagePreferences.get(requireContext()).language.value
         commentJob = viewLifecycleOwner.lifecycleScope.launch {
             com.jing.sakura.TvSession.awaitActive()
             val data = try { viewModel.comments(index, language) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
-            if (!isAdded || index != viewModel.playIndex || !TvOptions.comments) return@launch
+            if (!isActive || !isAdded || index != viewModel.playIndex ||
+                line != viewModel.currentPlaylistIndex() || !TvOptions.comments) return@launch
             overlay?.submit(data.orEmpty())
             overlay?.setPlaying(player?.isPlaying == true)
             if (notify && data.isNullOrEmpty()) requireContext().showShortToast(
