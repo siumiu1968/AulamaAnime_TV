@@ -20,7 +20,11 @@
 
 ## 本機 4K 升頻
 
-**不用連接電腦。** 支援 4K 輸出的電視或電視盒，可以在播放時把相容的 1080p 動畫即時升頻至 4K（3840 × 2160）。運算在裝置上完成，片源本身仍是 1080p。
+**AniLuma4K 電視版由 Aulama 獨家開發，專為動畫即時升頻而設。** 在支援的電視或電視盒上，相容的 1080p 動畫可即時升頻至 4K（3840 × 2160），不用連接電腦。片源本身仍是 1080p。
+
+放大動畫時，髮絲、眼睛輪廓等細線容易在鏡頭移動時閃爍。部分 Android TV 會用輕量模型重建線條的明暗細節。Google TV Streamer 的「畫質」模式則由 GPU 先橫向、再縱向放大畫面，根據相鄰像素的亮度差調整銳化強度，減少細線閃爍。
+
+在 [AniLuma4K 獨立播放器實測](https://github.com/siumiu1968/AniLuma4K/blob/main/android-tv/benchmarks/README.md#sustained-playback)中，Android TV 和 Google TV Streamer（平衡模式）各自把同一段 1080p SDR 影片升頻至 4K，連續播放 **61 分鐘**，平均 **24 fps**。
 
 播放時打開控制列，選「畫質」，用左右鍵調整。建議先試「平衡」，播放流暢再試「畫質」。選「關閉」即可切回原畫。
 
@@ -28,7 +32,7 @@
 | :---: | :---: |
 | ![4K 滑桿調至「平衡」](./docs/screenshots/4k-balanced.webp) | ![4K 滑桿調至「畫質」](./docs/screenshots/4k-quality.webp) |
 
-**電腦協作模式仍在測試中。**日後有望讓同一區域網路內的電腦（例如 Mac）分擔升頻運算，再把處理後的畫面傳回電視。
+**電腦協作模式仍在測試中。** 日後有望讓同一區域網路內的電腦（例如 Mac）分擔升頻運算，再把處理後的畫面傳回電視。
 
 ## 安裝與登入
 
@@ -146,7 +150,7 @@ Android 電視盒也可以安裝。採用通用 APK，32 位元和 64 位元裝�
 
 ## 開發與致謝
 
-由 [siumiu1968](https://github.com/siumiu1968) 設計與開發，OpenAI Codex 協助撰寫程式、測試遙控器操作與整理使用說明。專案參考並延伸自 [sakura-animation](https://github.com/peacefulprogram/sakura-animation)。
+由 [siumiu1968](https://github.com/siumiu1968) 設計與開發。專案參考並延伸自 [sakura-animation](https://github.com/peacefulprogram/sakura-animation)。
 
 遇到問題可[在 GitHub 回報](https://github.com/siumiu1968/AulamaAnime_TV/issues/new)或來信 [support@aulama.org](mailto:support@aulama.org)，附上電視型號、App 版本和操作步驟。請勿公開帳戶資料或登入 QR Code。
 
