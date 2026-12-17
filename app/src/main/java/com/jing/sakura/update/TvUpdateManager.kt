@@ -11,6 +11,9 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import com.jing.sakura.BuildConfig
+import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.compose.common.TvLanguagePreferences
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import java.io.InputStream
 import java.security.MessageDigest
@@ -33,8 +37,15 @@ data class TvUpdate(
     val versionCode: Int?,
     val downloadUrl: String,
     val sha256: String,
-    val notes: String
-)
+    val notes: String,
+    val localizedNotes: Map<String, String> = emptyMap()
+) {
+    fun notesFor(language: TvLanguage): String =
+        localizedNotes[language.storageValue] ?: notes.ifBlank {
+            localizedNotes[TvLanguage.Traditional.storageValue]
+                ?: localizedNotes[TvLanguage.Simplified.storageValue].orEmpty()
+        }
+}
 
 sealed interface TvUpdateCheckResult {
     data class Available(val update: TvUpdate) : TvUpdateCheckResult
@@ -50,13 +61,16 @@ sealed interface TvUpdateDownloadState {
         val percent: Int?
     ) : TvUpdateDownloadState
     data object PreparingInstall : TvUpdateDownloadState
+    data object CheckingSaved : TvUpdateDownloadState
+    class Verified(val onFilled: () -> Unit) : TvUpdateDownloadState
     data class ReadyToInstall(val message: String? = null) : TvUpdateDownloadState
     data class Failed(val message: String) : TvUpdateDownloadState
 }
 
 internal val TvUpdateDownloadState.busy: Boolean get() =
     this is TvUpdateDownloadState.Starting || this is TvUpdateDownloadState.Downloading ||
-        this is TvUpdateDownloadState.PreparingInstall
+        this is TvUpdateDownloadState.PreparingInstall || this is TvUpdateDownloadState.CheckingSaved ||
+        this is TvUpdateDownloadState.Verified
 
 internal data class TvDownloadSnapshot(
     val status: Int,
@@ -139,7 +153,8 @@ class TvUpdateManager(private val activity: ComponentActivity) {
         // Some TV settings activities never return a result. A fresh press must still retry.
         permissionRequest = null
         monitorJob?.cancel()
-        _downloadState.value = TvUpdateDownloadState.Starting
+        _downloadState.value = if (_downloadState.value is TvUpdateDownloadState.ReadyToInstall)
+            TvUpdateDownloadState.CheckingSaved else TvUpdateDownloadState.Starting
         monitor(update, userInitiated = true)
     }
 
@@ -163,6 +178,13 @@ class TvUpdateManager(private val activity: ComponentActivity) {
 
     fun close() = scope.cancel()
 
+    private fun text(standard: String, hk: String, cn: String): String =
+        when (TvLanguagePreferences.get(activity).language.value) {
+            TvLanguage.Traditional -> standard
+            TvLanguage.Cantonese -> hk
+            TvLanguage.Simplified -> cn
+        }
+
     private fun canInstall(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
         activity.packageManager.canRequestPackageInstalls()
 
@@ -174,7 +196,7 @@ class TvUpdateManager(private val activity: ComponentActivity) {
         try {
             if (!canInstall()) {
                 permissionRequest = update
-                _downloadState.value = TvUpdateDownloadState.ReadyToInstall("請允許安裝更新，或選擇稍後再試")
+                _downloadState.value = TvUpdateDownloadState.ReadyToInstall(text("請允許安裝更新，或選擇稍後再試", "請允許安裝更新，或者遲啲再試", "请允许安装更新，或稍后再试"))
                 activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
             } else {
                 activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_MIME_TYPE)
@@ -182,7 +204,7 @@ class TvUpdateManager(private val activity: ComponentActivity) {
             }
         } catch (_: Exception) {
             permissionRequest = null
-            _downloadState.value = TvUpdateDownloadState.ReadyToInstall("無法開啟安裝程式，請檢查安裝權限")
+            _downloadState.value = TvUpdateDownloadState.ReadyToInstall(text("無法開啟安裝程式，請檢查安裝權限", "開唔到安裝程式，請檢查安裝權限", "无法打开安装程序，请检查安装权限"))
         }
     }
 
@@ -192,7 +214,7 @@ class TvUpdateManager(private val activity: ComponentActivity) {
         PRODUCTION_TV_UPDATE_URL_POLICY.requireDownloadUrl(update.downloadUrl)
         val request = DownloadManager.Request(Uri.parse(update.downloadUrl))
             .setTitle("Aulama Anime TV ${update.version}")
-            .setDescription("下載完成後即可安裝")
+            .setDescription(text("下載完成後即可安裝", "下載好就可以安裝", "下载完成后即可安装"))
             .setMimeType(APK_MIME_TYPE)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
             .setAllowedOverMetered(true)
@@ -215,7 +237,7 @@ class TvUpdateManager(private val activity: ComponentActivity) {
                     val failure = when (snapshot?.status) {
                         DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PAUSED -> {
                             if (stall.hasStalled(snapshot.downloadedBytes, SystemClock.elapsedRealtime())) {
-                                "下載超過 90 秒沒有進度，請檢查網絡後重試"
+                                text("下載超過 90 秒沒有進度，請檢查網絡後重試", "下載超過 90 秒冇進度，請檢查網絡再試", "下载超过 90 秒没有进度，请检查网络后重试")
                             } else {
                                 _downloadState.value = TvUpdateDownloadState.Downloading(
                                     snapshot.downloadedBytes, snapshot.totalBytes, snapshot.percent)
@@ -224,16 +246,25 @@ class TvUpdateManager(private val activity: ComponentActivity) {
                             }
                         }
                         DownloadManager.STATUS_SUCCESSFUL -> {
-                            _downloadState.value = TvUpdateDownloadState.PreparingInstall
+                            val retry = _downloadState.value == TvUpdateDownloadState.CheckingSaved
+                            if (!retry && (userInitiated || _downloadState.value.busy)) {
+                                _downloadState.value = TvUpdateDownloadState.PreparingInstall
+                            }
                             val uri = withContext(Dispatchers.IO) { verifiedUri(id, update) }
                             if (uri != null) {
+                                if (!retry && userInitiated && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                                    // Let the real progress animation finish. Never wait indefinitely for a detached view.
+                                    val filled = CompletableDeferred<Unit>()
+                                    _downloadState.value = TvUpdateDownloadState.Verified { filled.complete(Unit) }
+                                    withTimeoutOrNull(2_000L) { filled.await() }
+                                }
                                 offerInstallation(update, uri, userInitiated)
                                 return@launch
                             }
-                            "更新檔案驗證失敗，請重新下載"
+                            text("更新檔案驗證失敗，請重新下載", "更新檔驗證失敗，請重新下載", "更新文件验证失败，请重新下载")
                         }
                         DownloadManager.STATUS_FAILED -> downloadFailureMessage(snapshot.reason)
-                        else -> "找不到下載項目，請重新下載"
+                        else -> text("找不到下載項目，請重新下載", "搵唔到下載項目，請重新下載", "找不到下载项目，请重新下载")
                     }
                     withContext(Dispatchers.IO) { files.discard(id) }
                     _downloadState.value = TvUpdateDownloadState.Failed(failure)
@@ -242,7 +273,7 @@ class TvUpdateManager(private val activity: ComponentActivity) {
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                _downloadState.value = TvUpdateDownloadState.Failed("下載服務暫時無法使用，請稍後重試")
+                _downloadState.value = TvUpdateDownloadState.Failed(text("下載服務暫時無法使用，請稍後重試", "暫時用唔到下載服務，請遲啲再試", "下载服务暂时不可用，请稍后重试"))
             }
         }
     }
@@ -273,17 +304,17 @@ class TvUpdateManager(private val activity: ComponentActivity) {
     }
 
     private fun downloadFailureMessage(reason: Int): String = when (reason) {
-        DownloadManager.ERROR_INSUFFICIENT_SPACE -> "儲存空間不足，請清理空間後再試"
-        DownloadManager.ERROR_CANNOT_RESUME -> "下載連線中斷，請重新下載"
+        DownloadManager.ERROR_INSUFFICIENT_SPACE -> text("儲存空間不足，請清理空間後再試", "儲存空間唔夠，請清理空間再試", "存储空间不足，请清理空间后再试")
+        DownloadManager.ERROR_CANNOT_RESUME -> text("下載連線中斷，請重新下載", "下載連線斷咗，請重新下載", "下载连接中断，请重新下载")
         DownloadManager.ERROR_HTTP_DATA_ERROR,
-        DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "下載伺服器暫時未能回應，請稍後再試"
-        DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "更新檔案已存在，請重新下載"
-        else -> "下載失敗，請檢查網絡後再試"
+        DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> text("下載伺服器暫時未能回應，請稍後再試", "下載伺服器暫時冇回應，請遲啲再試", "下载服务器暂时没有响应，请稍后再试")
+        DownloadManager.ERROR_FILE_ALREADY_EXISTS -> text("更新檔案已存在，請重新下載", "已經有呢個更新檔，請重新下載", "更新文件已存在，请重新下载")
+        else -> text("下載失敗，請檢查網絡後再試", "下載失敗，請檢查網絡再試", "下载失败，请检查网络后再试")
     }
 
     companion object {
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
-        private const val DOWNLOAD_POLL_INTERVAL_MS = 500L
+        private const val DOWNLOAD_POLL_INTERVAL_MS = 350L
         private const val DOWNLOAD_STALL_TIMEOUT_MS = 90_000L
         private val RESUMABLE_DOWNLOAD_STATUSES = setOf(
             DownloadManager.STATUS_PENDING,

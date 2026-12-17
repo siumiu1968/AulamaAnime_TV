@@ -37,6 +37,8 @@ class TvUpdateFilesTest {
         assertTrue(TvUpdateDownloadState.Starting.busy)
         assertTrue(TvUpdateDownloadState.Downloading(10, 100, 10).busy)
         assertTrue(TvUpdateDownloadState.PreparingInstall.busy)
+        assertTrue(TvUpdateDownloadState.CheckingSaved.busy)
+        assertTrue(TvUpdateDownloadState.Verified {}.busy)
         assertFalse(TvUpdateDownloadState.ReadyToInstall().busy)
         assertFalse(TvUpdateDownloadState.ReadyToInstall("需要安裝權限").busy)
         assertFalse(TvUpdateDownloadState.Failed("安裝失敗").busy)

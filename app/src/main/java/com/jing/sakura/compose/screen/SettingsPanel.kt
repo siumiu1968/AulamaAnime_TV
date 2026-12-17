@@ -25,8 +25,6 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,6 +58,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val PanelInset = 18.dp
+private val SettingFill = Brush.horizontalGradient(listOf(Color(0xff4ad8ff), Color(0xffa799ff), Color(0xffff8bbb)))
 private val SettingHeight = 44.dp
 
 private enum class Section(val icon: ImageVector, val accent: Color) {
@@ -390,23 +389,7 @@ private fun NumberSetting(
         val interval = (2600L / steps).coerceIn(35L, 155L)
         while (held == direction && focused && step(direction)) delay(interval)
     }
-    Row(modifier.height(40.dp).clip(CircleShape)
-        .drawWithCache {
-            val gradient = Brush.horizontalGradient(listOf(Color(0xff4ad8ff), Color(0xffa799ff), Color(0xffff8bbb)))
-            val width = 16.dp.toPx()
-            val glint = Brush.horizontalGradient(listOf(Color.White.copy(0f), Color.White, Color.White.copy(0f)), endX = width)
-            onDrawBehind {
-                // Keep inactive text readable even over a white video frame.
-                drawRect(if (focused) Color.White else Color(0x99303044))
-                val edge = size.width * fill.value
-                clipRect(right = edge) {
-                    drawRect(gradient, alpha = if (focused) 1f else .28f)
-                    if (focused && edge < size.width) translate(left = edge - width * .65f) {
-                        drawRect(glint, size = Size(width, size.height), alpha = .36f)
-                    }
-                }
-            }
-        }
+    Row(modifier.height(40.dp).pillFill(SettingFill, focused) { fill.value }
         .onFocusChanged {
             focused = it.isFocused
             if (!focused) held = 0

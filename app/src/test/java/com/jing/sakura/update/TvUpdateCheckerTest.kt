@@ -1,5 +1,6 @@
 package com.jing.sakura.update
 
+import com.jing.sakura.compose.common.TvLanguage
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -41,6 +42,23 @@ class TvUpdateCheckerTest {
         assertEquals("primary notes", update.notes)
         assertEquals("/primary", server.takeRequest().path)
         assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun prefersLocalizedNotesAndFallsBackToTheOriginalManifest() {
+        val body = aulamaManifest("4.0.1", 1052).replace("\"notes\":", """
+            "notesI18n": {"yue-HK":"睇片","zh-Hant":"觀看","zh-Hans":"观看","unused":"extra"},
+            "notes":
+        """)
+        server.enqueue(jsonResponse(body))
+        val update = (checker().checkForUpdateDetailed() as TvUpdateCheckResult.Available).update
+        assertEquals(3, update.localizedNotes.size)
+        assertEquals("睇片", update.notesFor(TvLanguage.Cantonese))
+        assertEquals("觀看", update.notesFor(TvLanguage.Traditional))
+        assertEquals("观看", update.notesFor(TvLanguage.Simplified))
+        val partial = update.copy(localizedNotes = mapOf("zh-Hant" to "觀看"))
+        assertEquals("primary notes", partial.notesFor(TvLanguage.Cantonese))
+        assertEquals("觀看", partial.copy(notes = "").notesFor(TvLanguage.Simplified))
     }
 
     @Test
