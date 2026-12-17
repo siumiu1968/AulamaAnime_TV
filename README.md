@@ -20,9 +20,12 @@
 
 ## 本機 4K 升頻
 
-**AniLuma4K 電視版由 Aulama 獨家開發，專為動畫即時升頻而設。** 在支援的電視或電視盒上，相容的 1080p 動畫可即時升頻至 4K（3840 × 2160），不用連接電腦。片源本身仍是 1080p。
+**不用連接電腦，也能在電視上即時升頻至 4K。** Aulama 將自家開發的 AniLuma4K 電視版整合到播放器。支援的裝置可在本機將相容的 1080p 動畫升頻至 3840 × 2160，片源本身仍是 1080p。
 
-放大動畫時，髮絲、眼睛輪廓等細線容易在鏡頭移動時閃爍。部分 Android TV 會用輕量模型重建線條的明暗細節。Google TV Streamer 的「畫質」模式則由 GPU 先橫向、再縱向放大畫面，根據相鄰像素的亮度差調整銳化強度，減少細線閃爍。
+播放 24 fps 動畫時，每隔約 42 毫秒就要顯示一幀。為了在這段時間內盡量保留髮絲和眼睛輪廓等細節，我們會按裝置選擇處理方式。
+
+- **部分 Android TV** 使用輕量模型，從 [Anime4K x2 S](https://github.com/bloc97/Anime4K/blob/master/glsl/Upscale/Anime4K_Upscale_CNN_x2_S.glsl) 的升頻結果學習如何重建線條。
+- **Google TV Streamer** 的「畫質」模式則由 GPU 先橫向、再縱向放大畫面，按相鄰像素的亮度差調整銳化強度，減少細線閃爍。
 
 在 [AniLuma4K 獨立播放器實測](https://github.com/siumiu1968/AniLuma4K/blob/main/android-tv/benchmarks/README.md#sustained-playback)中，Android TV 和 Google TV Streamer（平衡模式）各自把同一段 1080p SDR 影片升頻至 4K，連續播放 **61 分鐘**，平均 **24 fps**。
 
@@ -32,7 +35,7 @@
 | :---: | :---: |
 | ![4K 滑桿調至「平衡」](./docs/screenshots/4k-balanced.webp) | ![4K 滑桿調至「畫質」](./docs/screenshots/4k-quality.webp) |
 
-**電腦協作模式仍在測試中。** 日後有望讓同一區域網路內的電腦（例如 Mac）分擔升頻運算，再把處理後的畫面傳回電視。
+**同樣輸出 4K，細節處理仍有差別。** 電視版優先維持播放流暢，簡化了高效能電腦版的影像修復流程。我們正在測試 [Mac 協作模式](https://github.com/siumiu1968/AniLuma4K/tree/main/android-tv/assist)，讓同一區域網路內的 Mac 負責較繁重的畫面處理，再把影片傳回電視播放。
 
 ## 安裝與登入
 
@@ -151,6 +154,8 @@ Android 電視盒也可以安裝。採用通用 APK，32 位元和 64 位元裝�
 ## 開發與致謝
 
 由 [siumiu1968](https://github.com/siumiu1968) 設計與開發。專案參考並延伸自 [sakura-animation](https://github.com/peacefulprogram/sakura-animation)。
+
+感謝 bloc97 與 [Anime4K](https://github.com/bloc97/Anime4K) 的貢獻者。我們以 Anime4K x2 S 處理合成線條圖，透過[知識蒸餾](https://github.com/siumiu1968/AniLuma4K/blob/main/android-tv/distill.py)訓練電視用的輕量模型。Aulama 負責電視端的硬體適配、即時渲染與播放器整合。
 
 遇到問題可[在 GitHub 回報](https://github.com/siumiu1968/AulamaAnime_TV/issues/new)或來信 [support@aulama.org](mailto:support@aulama.org)，附上電視型號、App 版本和操作步驟。請勿公開帳戶資料或登入 QR Code。
 
