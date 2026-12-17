@@ -84,6 +84,8 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         secondaryActionsAdapter.add(fast4kAction)
     }
 
+    private val heldSeek = PlaybackHeldSeekController()
+    private var heldStepMs: Long? = null
     private var transportPresenter: PlaybackTransportRowPresenter? = null
 
     override fun onCreateRowPresenter(): PlaybackRowPresenter = super.onCreateRowPresenter().also {
@@ -92,7 +94,44 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     }
 
     private fun updateSeekIncrement() {
-        transportPresenter?.defaultSeekIncrement = PlaybackSeekPolicy.fraction(playerAdapter.duration)
+        val duration = playerAdapter.duration
+        transportPresenter?.defaultSeekIncrement = PlaybackSeekPolicy.fraction(
+            duration, heldStepMs ?: PlaybackSeekPolicy.incrementMs(duration))
+    }
+
+    fun resetProgressSeek() {
+        heldSeek.reset()
+        clearHeldStep()
+    }
+
+    private fun clearHeldStep() {
+        if (heldStepMs == null) return
+        heldStepMs = null
+        updateSeekIncrement()
+    }
+
+    /** Consume only throttled repeats. Accepted keys travel to the native SeekBar exactly once. */
+    fun prepareProgressSeekKeyEvent(event: KeyEvent, progressFocused: Boolean): Boolean {
+        val direction = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> -1
+            KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+            else -> 0
+        }
+        if (!progressFocused || direction == 0 || event.isCanceled || !isSeekEnabled ||
+            seekProvider != null || playerAdapter.duration <= 0L) {
+            resetProgressSeek()
+            return false
+        }
+        if (event.action == KeyEvent.ACTION_UP) {
+            heldSeek.onKeyUp(direction, event.deviceId, event.eventTime)
+            clearHeldStep()
+            return false
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        heldStepMs = heldSeek.onKeyDown(direction, event.downTime, event.eventTime,
+            event.repeatCount, playerAdapter.duration, event.deviceId) ?: return true
+        updateSeekIncrement()
+        return false
     }
 
     override fun onUpdateProgress() {

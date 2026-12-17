@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import com.jing.sakura.TvOptions
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
@@ -127,6 +128,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private val skipExitGrace = PlaybackSkipExitGracePolicy()
     private var primaryControlsDock: ViewGroup? = null
     private var playbackProgress: View? = null
+    private val progressFocusListener = ViewTreeObserver.OnGlobalFocusChangeListener { old, next ->
+        if (old?.id == LeanbackR.id.playback_progress && next !== old) glue?.resetProgressSeek()
+    }
     private var scrubbing = false
     private var lastPrimaryControl: View? = null
     private var lastTransportFocus: View? = null
@@ -384,6 +388,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        view.viewTreeObserver.addOnGlobalFocusChangeListener(progressFocusListener)
         backgroundType = BG_NONE
         view.background = Color.BLACK.toDrawable()
         progressBarManager.setRootView(view as ViewGroup)
@@ -547,6 +552,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     override fun onStop() {
+        glue?.resetProgressSeek()
         pendingCenterAction = null
         view?.removeCallbacks(centerLongPressRunnable)
         menu = null
@@ -584,6 +590,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun loadEpisode(payload: EpisodeUrlAndHistory) {
+        glue?.resetProgressSeek()
         val localPlayer = player ?: return
         progressBarManager.show()
         handledEndedEpisodeIndex = -1
@@ -927,6 +934,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun openMenu(name: String) {
+        glue?.resetProgressSeek()
         applyCenterKeyAction(centerKeyController.cancel())
         cancelControlsAutoHide()
         // A menu shortcut and a pointer click need not focus the clicked chip.
@@ -1280,6 +1288,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
 
             override fun onSeekFinished(cancelled: Boolean) {
+                glue?.resetProgressSeek()
                 scrubbing = false
                 client.onSeekFinished(cancelled)
                 scheduleControlsAutoHide()
@@ -1333,6 +1342,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         if (primaryFocused || continueFocused) {
             return handleSkipActionKey(event, continueFocused)
         }
+
+        if (glue?.prepareProgressSeekKeyEvent(event, bar?.hasFocus() == true) == true) return true
 
         if (isCenterKey(event.keyCode)) {
             // Defer the focused action until release, so a hold never clicks it as well.
@@ -1724,6 +1735,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     override fun onDestroyView() {
+        view?.viewTreeObserver?.removeOnGlobalFocusChangeListener(progressFocusListener)
         view?.removeCallbacks(centerLongPressRunnable)
         clearSkipState()
         cancelControlsAutoHide()
