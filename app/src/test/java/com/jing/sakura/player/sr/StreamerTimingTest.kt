@@ -9,6 +9,25 @@ import org.junit.Test
 class StreamerTimingTest {
     private val period = 41_708_333L
 
+    private class Playback(initial: Tv4kMode = Tv4kMode.QUALITY, val periodNs: Long = 41_708_333L) {
+        val budget = StreamerBudget(initial)
+        private var nowNs = 0L
+
+        fun tick(lead: Long = 2 * periodNs, dropped: Boolean = false, thermal: Int = 0,
+                 elapsedNs: Long = periodNs): Tv4kMode {
+            nowNs += elapsedNs
+            return budget.sample(lead, periodNs, dropped, thermal, nowNs / 1_000_000)
+        }
+
+        fun expectRecoveryAfter(seconds: Int) {
+            val start = (nowNs + periodNs) / 1_000_000
+            while ((nowNs + periodNs) / 1_000_000 - start < seconds * 1000L) {
+                assertEquals(Tv4kMode.BALANCED, tick())
+            }
+            assertEquals(Tv4kMode.QUALITY, tick())
+        }
+    }
+
     @Test fun targetAndRateAreRestrictedToTheMeasuredInputs() {
         assertTrue(SrSupport.isStreamer(34, "Google", "Google TV Streamer"))
         assertFalse(SrSupport.isStreamer(33, "Google", "Google TV Streamer"))
@@ -52,7 +71,8 @@ class StreamerTimingTest {
                 val stamp = queue.submit(due - 78_000_000, due)
                 val frame = checkNotNull(queue.take(stamp))
                 assertEquals(due, frame.dueNs)
-                assertEquals(Tv4kMode.QUALITY, budget.sample(frame.dueNs - stamp, period, queue.consumeDrop(), 0))
+                assertEquals(Tv4kMode.QUALITY, budget.sample(frame.dueNs - stamp, period,
+                    queue.consumeDrop(), 0, stamp / 1_000_000))
             }
         }
     }
@@ -90,10 +110,56 @@ class StreamerTimingTest {
         assertFalse(queue.consumeDrop())
     }
 
-    @Test fun briefLoadIsAbsorbedAndPersistentLoadRevertsToSource() {
-        val budget = StreamerBudget(Tv4kMode.QUALITY)
-        fun tick(lead: Long = 2 * period, dropped: Boolean = false) =
-            budget.sample(lead, period, dropped, 0)
+    @Test fun smallTimingDipsAreToleratedAtBothFrameRates() {
+        for (ns in listOf(period, 41_666_667L)) with(Playback(periodNs = ns)) {
+            repeat(30) { tick() }
+            repeat(100) {
+                assertEquals(Tv4kMode.QUALITY, tick(40_859_000))
+                assertEquals(Tv4kMode.QUALITY, tick(ns))
+            }
+            repeat(7) { assertEquals(Tv4kMode.QUALITY, tick(40_859_000)) }
+            assertEquals(Tv4kMode.BALANCED, tick(40_859_000))
+        }
+    }
+
+    @Test fun onlyAutomaticBalancedRetriesWithCappedBackoff() {
+        for (ns in listOf(period, 41_666_667L)) with(Playback(periodNs = ns)) {
+            repeat(30) { tick() }
+            for (seconds in listOf(20, 40, 80, 160, 300, 300)) {
+                // Even the first frames after a retry retain the dropped-frame guard.
+                assertEquals(Tv4kMode.QUALITY, tick(dropped = true))
+                assertEquals(Tv4kMode.BALANCED, tick(dropped = true))
+                expectRecoveryAfter(seconds)
+            }
+        }
+        for (manual in listOf(Tv4kMode.BALANCED, Tv4kMode.FAST)) with(Playback(manual)) {
+            repeat(8_000) { assertEquals(manual, tick()) }
+        }
+    }
+
+    @Test fun recoveryNeedsContinuousCoolPlaybackAndSeeksDoNotResetBackoff() = with(Playback()) {
+        repeat(30) { tick() }
+        assertEquals(Tv4kMode.BALANCED, tick(-3 * period))
+        fun shortRun() = repeat(360) { assertEquals(Tv4kMode.BALANCED, tick()) }
+        shortRun()
+        assertEquals(Tv4kMode.BALANCED, tick(elapsedNs = 60_000_000_000L))
+        shortRun()
+        tick(thermal = 1)
+        shortRun()
+        tick(dropped = true)
+        shortRun()
+        tick(lead = period)
+        shortRun()
+        budget.resume()
+        expectRecoveryAfter(20)
+        repeat(3) { assertEquals(Tv4kMode.QUALITY, tick(period / 2)) }
+        assertEquals(Tv4kMode.BALANCED, tick(period / 2))
+        shortRun()
+        budget.resume()
+        expectRecoveryAfter(40)
+    }
+
+    @Test fun briefLoadIsAbsorbedAndPersistentLoadRevertsToSource() = with(Playback()) {
         assertEquals(29, budget.mode.streamerFilter)
         repeat(30) { tick() }
         tick(0, true)
@@ -108,13 +174,13 @@ class StreamerTimingTest {
         assertEquals(0, Tv4kMode.RESOURCE_SAVER.streamerFilter)
     }
 
-    @Test fun hotBoxBacksOffAndSeekingDoesNotRestoreAHeavierFilter() {
-        val budget = StreamerBudget(Tv4kMode.QUALITY)
-        assertEquals(Tv4kMode.FAST, budget.sample(period * 2, period, false, 2))
+    @Test fun hotBoxBacksOffAndSeekingDoesNotRestoreAHeavierFilter() = with(Playback()) {
+        assertEquals(Tv4kMode.FAST, tick(thermal = 2))
         budget.resume()
-        repeat(12) { assertEquals(Tv4kMode.FAST, budget.sample(0, period, false, 0)) }
-        assertEquals(Tv4kMode.OFF, budget.sample(period * 2, period, false, 3))
-        assertEquals(Tv4kMode.OFF, budget.sample(period * 2, period, false, 0))
+        repeat(12) { assertEquals(Tv4kMode.FAST, tick(0)) }
+        repeat(8_000) { assertEquals(Tv4kMode.FAST, tick()) }
+        assertEquals(Tv4kMode.OFF, tick(thermal = 3))
+        assertEquals(Tv4kMode.OFF, tick())
     }
 
     @Test fun stalledOutputRecoversEvenWhenTheDecoderStopsSubmitting() {

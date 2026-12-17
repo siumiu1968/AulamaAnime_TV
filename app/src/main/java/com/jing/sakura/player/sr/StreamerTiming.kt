@@ -12,32 +12,51 @@ internal val Tv4kMode.streamerFilter: Int
         else -> 0
     }
 
-internal class StreamerBudget(initial: Tv4kMode) {
+internal class StreamerBudget(private val initial: Tv4kMode) {
     var mode = initial
         private set
     private var pressure = 0
     private var grace = if (initial == Tv4kMode.FAST) 12 else 4
     private var hot = false
+    private var stableSinceMs = -1L
+    private var lastSampleMs = -1L
+    private var retryAfterMs = 20_000L
 
     init { require(initial.streamerFilter != 0) }
 
     fun resume() {
         pressure = 0
         grace = if (mode == Tv4kMode.FAST) 12 else 4
+        stableSinceMs = -1L // Seeking restarts the clean run, not the retry schedule.
     }
 
-    /** Called on the GL thread. Never increase workload automatically during an episode. */
-    fun sample(leadNs: Long, periodNs: Long, disrupted: Boolean, thermal: Int): Tv4kMode {
+    /** Called on the GL thread. Only a load-induced step from Quality to Balanced is reversible. */
+    fun sample(leadNs: Long, periodNs: Long, disrupted: Boolean, thermal: Int, nowMs: Long): Tv4kMode {
         if (mode == Tv4kMode.OFF || thermal >= 3) return lower(Tv4kMode.OFF)
         val warming = thermal >= 2 && !hot
         hot = thermal >= 2
         if (warming && mode != Tv4kMode.FAST) return lower(Tv4kMode.FAST)
+        if (initial == Tv4kMode.QUALITY && mode == Tv4kMode.BALANCED) {
+            // A pause or buffering gap cannot earn a retry. Require spare capacity before
+            // returning to the heavier shader, and keep protection active from its first frame.
+            if (thermal != 0 || disrupted || pressure != 0 || leadNs < periodNs + periodNs / 8) {
+                stableSinceMs = -1L
+            } else if (stableSinceMs < 0 || nowMs - lastSampleMs > 125L) {
+                stableSinceMs = nowMs
+            } else if (nowMs - stableSinceMs >= retryAfterMs) {
+                mode = Tv4kMode.QUALITY
+                retryAfterMs = minOf(retryAfterMs * 2, 300_000L)
+                return mode
+            }
+            lastSampleMs = nowMs
+        }
         if (grace > 0) { grace--; return mode }
+        // A small loss of scheduling headroom is not a missed frame.
         pressure = when {
             disrupted -> pressure + 5
-            mode != Tv4kMode.FAST && leadNs < periodNs -> pressure + 5
-            mode != Tv4kMode.FAST && leadNs < periodNs + periodNs / 8 -> pressure + 2
-            leadNs < periodNs / 4 -> pressure + 2
+            leadNs < periodNs / 4 -> pressure + if (mode == Tv4kMode.FAST) 2 else 5
+            mode != Tv4kMode.FAST && leadNs < periodNs * 3 / 4 -> pressure + 2
+            mode != Tv4kMode.FAST && leadNs < periodNs -> pressure + 1
             else -> maxOf(0, pressure - 1)
         }
         if (pressure < 8 && leadNs >= -2 * periodNs) return mode
@@ -46,6 +65,7 @@ internal class StreamerBudget(initial: Tv4kMode) {
 
     private fun lower(next: Tv4kMode): Tv4kMode {
         mode = next
+        stableSinceMs = -1L
         grace = 36 // let submissions using the previous program drain
         pressure = 0
         return mode

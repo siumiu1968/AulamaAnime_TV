@@ -98,7 +98,7 @@ internal class StreamerSession(
             thermal = power.currentThermalStatus
             nextCheck = now + 1_000
         }
-        val mode = budget.sample(frame.dueNs - System.nanoTime(), periodNs, frames.consumeDrop(), thermal)
+        val mode = budget.sample(frame.dueNs - System.nanoTime(), periodNs, frames.consumeDrop(), thermal, now)
         if (mode == Tv4kMode.OFF || !request.surface.isValid) return fail()
         window.draw(texture, mode)
         if (closing || failed.get() || frames.generation != frame.generation) return

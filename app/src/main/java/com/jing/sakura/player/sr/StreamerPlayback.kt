@@ -27,7 +27,7 @@ internal class StreamerRequest(
 internal class StreamerPlayback(
     private val player: ExoPlayer,
     private val holder: SurfaceHolder,
-    private val mode: Tv4kMode,
+    val requestedMode: Tv4kMode,
     private val onMode: (Tv4kMode) -> Unit
 ) : SurfaceHolder.Callback {
     private val main = Handler(Looper.getMainLooper())
@@ -75,7 +75,7 @@ internal class StreamerPlayback(
     private fun attach() {
         if (closed || request != null) return
         val surface = holder.surface?.takeIf { it.isValid } ?: return
-        val next = StreamerRequest(surface, mode) { actual ->
+        val next = StreamerRequest(surface, requestedMode) { actual ->
             main.post {
                 if (!closed) {
                     started = true

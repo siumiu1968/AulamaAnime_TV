@@ -940,19 +940,25 @@ class AnimePlayerFragment : VideoSupportFragment() {
         pending4kMode = null
     }
 
+    // A manual selection of Balanced must cancel a pending Quality retry, even if
+    // the player stepped down while the remote input was being debounced.
+    private fun alreadySelected(mode: Tv4kMode): Boolean =
+        mode == current4kMode && (mode != Tv4kMode.BALANCED || Build.VERSION.SDK_INT < 34 ||
+            streamer?.requestedMode != Tv4kMode.QUALITY)
+
     private fun request4kMode(mode: Tv4kMode) {
         macSuppressed = true
         pairing.cancel()
         if (macActive) restoreLocal()
         cancelModeChange()
-        if (mode == current4kMode) return
+        if (alreadySelected(mode)) return
         pending4kMode = mode
         // Move the thumb immediately. Start only the last filter in a burst of remote events.
         modeChange = viewLifecycleOwner.lifecycleScope.launch {
             kotlinx.coroutines.delay(300)
             modeChange = null
             pending4kMode = null
-            if (mode != current4kMode) apply4kMode(mode)
+            if (!alreadySelected(mode)) apply4kMode(mode)
         }
     }
 
@@ -963,7 +969,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     @androidx.annotation.RequiresApi(34)
     private fun applyStreamerMode(local: ExoPlayer, mode: Tv4kMode, announce: Boolean): Tv4kMode {
-        if (streamer != null && current4kMode == mode) return mode
+        if (streamer != null && current4kMode == mode && (!announce || alreadySelected(mode))) return mode
         closeStreamer()
         drops.reset()
         fun select(actual: Tv4kMode) {
@@ -1001,6 +1007,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
             select(actual)
             when {
                 actual == Tv4kMode.OFF -> toast(getString(R.string.player_sr_fallback))
+                actual == Tv4kMode.QUALITY && previous == Tv4kMode.BALANCED ->
+                    toast(getString(R.string.player_4k_mode_applied, getString(actual.labelRes)))
                 actual != previous -> toast(getString(R.string.player_4k_mode_downgraded, getString(actual.labelRes)))
                 announce -> toast(getString(R.string.player_sr_ready))
             }
