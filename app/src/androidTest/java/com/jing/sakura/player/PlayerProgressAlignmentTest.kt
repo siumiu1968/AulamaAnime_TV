@@ -21,6 +21,7 @@ import androidx.leanback.widget.SeekBar
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -97,6 +98,16 @@ class PlayerProgressAlignmentTest {
                 fun bar(dockId: Int) = host.findViewById<ViewGroup>(dockId).findViewById<ViewGroup>(R.id.control_bar)
                 val first = bar(R.id.controls_dock).getChildAt(0) as ControlChip
                 val last = bar(R.id.secondary_controls_dock).getChildAt(3) as ControlChip
+                for (index in 0..3) {
+                    val chip = bar(R.id.secondary_controls_dock).getChildAt(index) as ControlChip
+                    val caption = chip.findViewById<TextView>(R.id.transport_caption)
+                    assertTrue(chip.requestFocus())
+                    assertEquals(0f, caption.shadowRadius, 0f)
+                    assertEquals(0xff11121a.toInt(), caption.currentTextColor)
+                    assertTrue(first.requestFocus())
+                    assertTrue(caption.shadowRadius > 0f)
+                    assertEquals(android.graphics.Color.WHITE, caption.currentTextColor)
+                }
                 val seek = host.findViewById<SeekBar>(R.id.playback_progress)
                 val track = SeekBar::class.java.getDeclaredField("mBackgroundRect")
                     .apply { isAccessible = true }.get(seek) as RectF

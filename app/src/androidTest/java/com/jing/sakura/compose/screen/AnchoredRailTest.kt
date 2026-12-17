@@ -39,6 +39,10 @@ class AnchoredRailTest {
             if (index > 1) compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
             compose.onNodeWithContentDescription("第${index}層，共4層").assertIsDisplayed()
         }
+        compose.runOnIdle { featured.value = true }
+        compose.onNodeWithContentDescription("共4層", substring = true).assertDoesNotExist()
+        compose.runOnIdle { featured.value = false }
+        compose.onNodeWithContentDescription("第1層，共4層").assertIsDisplayed()
     }
 
     @Test fun switchingShelvesMidScrollRestoresTheCardAndOpensTheFocusedShow() {

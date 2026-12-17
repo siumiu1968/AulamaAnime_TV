@@ -4,7 +4,6 @@ package com.jing.sakura.compose.screen
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import com.jing.sakura.player.PlayerReturn
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -49,6 +48,7 @@ import com.jing.sakura.compose.common.rememberReducedMotion
 import com.jing.sakura.data.*
 import com.jing.sakura.detail.DetailActivity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 import com.jing.sakura.detail.DetailPageViewModel
 import com.jing.sakura.detail.relatedAnimeKey
@@ -67,10 +67,8 @@ fun DetailScreen(
 ) {
     val context = LocalContext.current
     var returnCount by remember { mutableIntStateOf(0) }
-    var returnFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     val playerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) {
-            returnFrame = PlayerReturn.take(result.data)
             returnCount++
         }
     }
@@ -110,10 +108,24 @@ fun DetailScreen(
         return
     }
     val returning = returnCount > 0
-    val durationMs = motion(if (returning) 680 else 500)
-    val entrance = remember(data.animeId, returnCount) { Animatable(if (durationMs == 0) 1f else 0f) }
+    val durationMs = motion(if (returning) 460 else 500)
+    val entrance = remember(data.animeId, returnCount) { mutableFloatStateOf(if (durationMs == 0) 1f else 0f) }
     LaunchedEffect(entrance) {
-        entrance.animateTo(1f, tween(durationMs, easing = LinearEasing))
+        if (durationMs == 0) return@LaunchedEffect
+        if (!returning) {
+            animate(0f, 1f, animationSpec = tween(durationMs, easing = LinearEasing)) { p, _ ->
+                entrance.floatValue = p
+            }
+            return@LaunchedEffect
+        }
+        // A slow decoder teardown must not spend the whole entrance off-screen.
+        var previous = withFrameNanos { it }
+        while (entrance.floatValue < 1f) {
+            val now = withFrameNanos { it }
+            val stepMs = ((now - previous) / 1_000_000f).coerceIn(0f, 32f)
+            entrance.floatValue = (entrance.floatValue + stepMs / durationMs).coerceAtMost(1f)
+            previous = now
+        }
     }
     fun Modifier.arrive(row: Int) = graphicsLayer {
         val p = LinearOutSlowInEasing.transform(((entrance.value - .39f - row * .09f) / .34f).coerceIn(0f, 1f))
@@ -133,19 +145,21 @@ fun DetailScreen(
         ?: data.lastPlayEpisodePosition.takeIf { it.first == line && it.second in episodes.indices }?.second ?: 0
     fun play(index: Int) {
         if (index in episodes.indices) PlaybackActivity.startFromDetail(context, NavigateToPlayerArg(
-            data.animeName, data.animeId, data.imageUrl, index, episodes, viewModel.sourceId,
+            data.animeName, data.animeId, data.imageUrl.ifBlank { initialImageUrl }, index, episodes, viewModel.sourceId,
             playlists = lines, playlistIndex = line
         ), playerLauncher)
     }
     // Key only the drawing clocks: the rail cursors, focus and chosen source survive a return.
     val episodeEntrance = remember(entrance) {
         if (durationMs == 0 || episodes.isEmpty()) null else PosterEntrance(
-            minOf(10, episodes.size), delayMs = if (returning) 350 else 240, stepMs = 41, duration = 260
+            minOf(10, episodes.size), delayMs = if (returning) 0 else 240, stepMs = 41, duration = 260
         )
     }
     LaunchedEffect(episodeEntrance) {
-        episodeEntrance?.play()
-        episodeEntrance?.finish()
+        if (episodeEntrance == null) return@LaunchedEffect
+        if (returning) snapshotFlow { entrance.floatValue }.first { it >= .46f }
+        episodeEntrance.play()
+        episodeEntrance.finish()
     }
     val recommendations = data.otherAnimeList
     val rail = remember { FocusRequester() }
@@ -187,7 +201,7 @@ fun DetailScreen(
             translationY = -rel.value * 195.dp.toPx()
             alpha = 1f - rel.value
         }) {
-            DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance.asState(), expansion = expansion)
+            DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance, expansion = expansion)
             Row(Modifier.padding(start = Margin).arrive(0).belowExpansion(expansion).graphicsLayer {
                 alpha = actionOpacity.value
             }.onFocusChanged { actionsFocused = it.hasFocus }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -282,9 +296,6 @@ fun DetailScreen(
                     DetailActivity.startActivity(context, anime, anime.sourceId.ifBlank { viewModel.sourceId })
                 }
             }
-        }
-        returnFrame?.let { frame ->
-            PlayerReturnOverlay(frame, Modifier.matchParentSize()) { returnFrame = null }
         }
         TakeFocus(focus, data.animeId)
         DetailExpansionContent(expansion, rating, focus, lines, line, accent, { chosen = it }) {

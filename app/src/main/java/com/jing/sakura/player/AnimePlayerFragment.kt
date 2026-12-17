@@ -379,6 +379,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         progressBarManager.enableProgressBar()
         progressBarManager.initialDelay = 300L
         val waiting = requireActivity().findViewById<android.widget.ProgressBar>(R.id.player_buffering)
+        waiting.indeterminateDrawable = PlayerLoadingRing(TvOptions.simpleMotion)
         progressBarManager.setProgressBarView(waiting)
         skipSegmentActions = requireActivity().findViewById(R.id.player_skip_actions)
         skipSegmentButton = requireActivity().findViewById<CountdownActionButton>(R.id.player_skip_segment).apply {

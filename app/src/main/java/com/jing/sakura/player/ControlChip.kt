@@ -22,6 +22,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
     private val shape = GradientDrawable().apply { cornerRadius = 32f * resources.displayMetrics.density }
     private var caption: TextView? = null
     private var image: ImageView? = null
+    private var transport = false
 
     override fun onFinishInflate() {
         super.onFinishInflate()
@@ -38,7 +39,8 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         super.onAttachedToWindow()
         // Leanback uses its secondary layout in both transport rows.
         val dock = (parent as? android.view.View)?.parent as? android.view.View
-        if (dock?.id == androidx.leanback.R.id.controls_dock) {
+        transport = dock?.id == androidx.leanback.R.id.controls_dock
+        if (transport) {
             caption?.visibility = GONE
             val density = resources.displayMetrics.density
             val diameter = (40f*density).toInt()
@@ -50,6 +52,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             }
             image?.let { it.layoutParams = it.layoutParams.apply { width = (23f*density).toInt(); height = width } }
         }
+        paintState()
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -89,9 +92,23 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
     }
 
     private fun paintState() {
-        val fg = if (isFocused) 0xff11121a.toInt() else Color.WHITE
-        shape.setColor(if (isFocused) Color.WHITE else 0x70232630)
-        image?.setColorFilter(fg)
-        caption?.setTextColor(fg)
+        val focused = isFocused
+        val ink = 0xff11121a.toInt()
+        // Keep the circular controls legible even over a white video frame.
+        shape.setColor(when {
+            focused -> Color.WHITE
+            transport -> 0xad11131d.toInt()
+            else -> 0x70232630
+        })
+        image?.setColorFilter(when {
+            focused -> ink
+            transport -> 0xffe9ecf3.toInt()
+            else -> Color.WHITE
+        })
+        caption?.apply {
+            setTextColor(if (focused) ink else Color.WHITE)
+            if (focused || transport) setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            else setShadowLayer(3f, 0f, 1f, 0xa0000000.toInt())
+        }
     }
 }

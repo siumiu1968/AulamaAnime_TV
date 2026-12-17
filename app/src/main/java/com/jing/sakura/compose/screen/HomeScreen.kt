@@ -114,15 +114,31 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
 // Keep the marks in the text gutter even as the shelf below moves. Long archives
 // show a window around the current month, with faded ends where more rows follow.
 @Composable
-private fun ShelfPosition(state: LazyListState, stride: Int, count: Int, home: Boolean, preview: Boolean) {
+private fun ShelfPosition(
+    state: LazyListState, stride: Int, count: Int, home: Boolean, preview: Boolean, shown: Boolean
+) {
     if (count < 2) return
+    val visible = minOf(7, count)
+    // One reversible sweep. Only the marks redraw as focus moves to or from the hero.
+    val slideMs = 150
+    val staggerMs = 24
+    val totalMs = slideMs + (visible - 1) * staggerMs
+    val sweep = if (home && motion() > 0) {
+        val progress = animateFloatAsState(if (shown) 1f else 0f,
+            tween(totalMs, easing = LinearEasing), label = "home shelf marks")
+        val hidden by remember(progress) { derivedStateOf { progress.value == 0f } }
+        if (hidden) return
+        progress
+    } else {
+        if (!shown) return
+        null
+    }
     val current by remember(state, stride, count) {
         derivedStateOf {
             (state.firstVisibleItemIndex + if (state.firstVisibleItemScrollOffset * 2 >= stride) 1 else 0)
                 .coerceIn(0, count - 1)
         }
     }
-    val visible = minOf(7, count)
     val start = (current - visible / 2).coerceIn(0, count - visible)
     val label = words("第${current + 1}層，共${count}層", cn = "第${current + 1}层，共${count}层")
     val duration = motion(155)
@@ -137,8 +153,13 @@ private fun ShelfPosition(state: LazyListState, stride: Int, count: Int, home: B
             Canvas(Modifier.size(19.dp, 20.dp)) {
                 val length = (8f + 10f * amount).dp.toPx()
                 val stroke = (2f + 1.5f * amount).dp.toPx()
+                val left = if (sweep == null) 0f else {
+                    val t = ((sweep.value * totalMs - slot * staggerMs) / slideMs).coerceIn(0f, 1f)
+                    if (t == 0f) return@Canvas
+                    (LinearOutSlowInEasing.transform(t) - 1f) * (14.dp.toPx() + size.width)
+                }
                 drawLine(lerp(Color.White.copy(if (more) .24f else .5f), Color(0xff139aff), amount),
-                    Offset(stroke / 2, center.y), Offset(length - stroke / 2, center.y), stroke, StrokeCap.Round)
+                    Offset(left + stroke / 2, center.y), Offset(left + length - stroke / 2, center.y), stroke, StrokeCap.Round)
             }
         }
     }
@@ -163,7 +184,7 @@ private fun ShelfPosition(state: LazyListState, stride: Int, count: Int, home: B
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = offset - heading
         }
     }
-    if (ready && !showFirst) ShelfPosition(state, stride, rows.size, home, previewActive)
+    if (ready) ShelfPosition(state, stride, rows.size, home, previewActive, shown = !showFirst)
     LaunchedEffect(showFirst) {
         if (showFirst && state.canScrollBackward) {
             if (reduced) state.scrollToItem(0) else state.animateScrollToItem(0)
@@ -184,20 +205,22 @@ private fun ShelfPosition(state: LazyListState, stride: Int, count: Int, home: B
                         Heading(row.name, 18, Modifier.padding(start = Margin).height(26.dp)
                             .graphicsLayer { alpha = if (previewActive) .38f else 1f })
                     }
-                    val visible by remember(state, index, stride) {
-                        derivedStateOf {
-                            state.layoutInfo.visibleItemsInfo.any {
-                                it.index == index && it.offset < state.layoutInfo.viewportEndOffset - stride / 8
+                    val entrance = if (home) null else {
+                        val visible by remember(state, index, stride) {
+                            derivedStateOf {
+                                state.layoutInfo.visibleItemsInfo.any {
+                                    it.index == index && it.offset < state.layoutInfo.viewportEndOffset - stride / 8
+                                }
                             }
                         }
-                    }
-                    val previousSlots = remember(previousRows, row) {
-                        val old = previousRows?.firstOrNull { it.name == row.name }?.value?.take(6)
-                        if (old == null) emptyList() else row.value.take(6).map { item ->
-                            old.indexOfFirst { it.sourceId == item.sourceId && it.id == item.id }
+                        val previousSlots = remember(previousRows, row) {
+                            val old = previousRows?.firstOrNull { it.name == row.name }?.value?.take(6)
+                            if (old == null) emptyList() else row.value.take(6).map { item ->
+                                old.indexOfFirst { it.sourceId == item.sourceId && it.id == item.id }
+                            }
                         }
+                        rememberPosterEntrance(minOf(6, row.value.size), ready && visible, previousSlots = previousSlots)
                     }
-                    val entrance = rememberPosterEntrance(minOf(6, row.value.size), ready && visible, previousSlots = previousSlots)
                     PosterRail(row.value, RailPosterWidth, RailPosterHeight,
                         Modifier.focusProperties { if (index == 0) this.up = up },
                         unfocused = if (home) .15f else .70f, preview = previewActive, entrance = entrance,
@@ -291,7 +314,9 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     val displayed = hero ?: target
     val item = displayed?.item
     val ready = item != null || state is Resource.Error
-    LaunchedEffect(ready) { onReadyChanged(ready) }
+    var heroArtReady by remember(item?.imageUrl) { mutableStateOf(item?.imageUrl.isNullOrBlank()) }
+    val destinationReady = ready && (!opening || heroArtReady || state is Resource.Error)
+    LaunchedEffect(destinationReady) { onReadyChanged(destinationReady) }
     LaunchedEffect(top) { if (top) viewModel.refreshSyncedContent() }
     LaunchedEffect(target, top) {
         if (!top || target == null) return@LaunchedEffect
@@ -331,7 +356,10 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             mutableStateOf(artworkCopyWidth(960.dp, 532.dp))
         }
         val reveal = if (item != null) CinematicArt(item.imageUrl, Modifier.fillMaxSize(),
-            preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true, nearby = nearby) { copyWidth = it } else null
+            preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true, nearby = nearby) {
+            copyWidth = it
+            heroArtReady = true
+        } else null
         if (item != null && reveal != null) {
             val active by remember(reveal) { derivedStateOf { reveal.value > .02f } }
             val expansion by animateFloatAsState(if (expanded) 1f else 0f,

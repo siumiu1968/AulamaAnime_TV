@@ -24,7 +24,6 @@
             android:layout_marginStart="5dp"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:textSize="13sp"
-            android:shadowRadius="3" android:shadowDy="1" android:shadowColor="#A0000000" />
+            android:textSize="13sp" />
     </LinearLayout>
 </com.jing.sakura.player.ControlChip>

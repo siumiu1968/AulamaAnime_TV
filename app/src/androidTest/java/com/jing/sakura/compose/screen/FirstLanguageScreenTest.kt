@@ -7,6 +7,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.jing.sakura.TvSession
+import com.jing.sakura.TvOptions
 import androidx.test.filters.SdkSuppress
 import java.util.concurrent.atomic.AtomicBoolean
 import com.jing.sakura.compose.common.ChineseText
@@ -22,6 +23,35 @@ import org.junit.Test
 @OptIn(ExperimentalTestApi::class)
 class FirstLanguageScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun onlyColdLaunchHoldsTheDockedLogoAndMissingArtworkCannotBlockIt() {
+        val original = TvOptions.simpleMotion
+        compose.mainClock.autoAdvance = false
+        try {
+            TvOptions.simpleMotion = false
+            var drawing by mutableStateOf(false)
+            var ready by mutableStateOf(true)
+            var cold = false
+            var warm = false
+            compose.setContent {
+                cold = homeRevealReady(true, drawing, ready, coldStart = true)
+                warm = homeRevealReady(true, drawing, ready, coldStart = false)
+            }
+            compose.mainClock.advanceTimeBy(3_000)
+            compose.runOnIdle { assertEquals(false, cold); drawing = true }
+            compose.mainClock.advanceTimeBy(1_850)
+            compose.runOnIdle { assertEquals(true, warm); assertEquals(false, cold) }
+            compose.mainClock.advanceTimeBy(350)
+            compose.runOnIdle { assertEquals(true, cold); ready = false }
+            compose.mainClock.advanceTimeBy(80)
+            compose.runOnIdle { assertEquals(false, cold) }
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.runOnIdle { assertEquals(true, cold) }
+        } finally {
+            TvOptions.simpleMotion = original
+            compose.mainClock.autoAdvance = true
+        }
+    }
 
     @Test fun systemLanguageSetsFocusButDoesNotRewriteTheOtherChoices() {
         val selected = mutableListOf<TvLanguage>()

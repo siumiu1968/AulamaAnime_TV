@@ -1,5 +1,8 @@
 package com.jing.sakura.player
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.view.animation.AnimationUtils
 import android.view.animation.Transformation
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,6 +16,30 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PlayerWindowMotionTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test fun loadingArcGrowsAndShrinksContinuouslyAcrossTheLoop() {
+        val surface = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
+        val ring = PlayerLoadingRing().apply { setBounds(0, 0, 144, 144) }
+        val pixels = IntArray(144 * 144)
+        fun ink(ms: Long): Int {
+            surface.eraseColor(Color.TRANSPARENT)
+            ring.drawAt(Canvas(surface), ms)
+            surface.getPixels(pixels, 0, 144, 0, 0, 144, 144)
+            return pixels.count { Color.alpha(it) > 128 }
+        }
+        assertEquals(0, ink(0))
+        val short = ink(1350)
+        val first = pixels.copyOf()
+        val middle = ink(1350 + 338)
+        val long = ink(1350 + 675)
+        assertTrue(short > 0 && long > short * 3 && middle in (short + 1) until long)
+        assertTrue(ink(1350 + 1013) in (short + 1) until long)
+        assertEquals(short.toFloat(), ink(2700).toFloat(), 12f)
+        assertTrue(!first.contentEquals(pixels))
+        // The 1600 ms turn and 1350 ms sweep realign after 43.2 seconds.
+        ink(1350 + 43_200)
+        assertTrue(first.contentEquals(pixels))
+    }
 
     @Test fun episodeOpensAtRailAndFallsBackToBottomCentreOnExit() {
         val motion = PlayerWindowMotion.select(null, reduced = false)

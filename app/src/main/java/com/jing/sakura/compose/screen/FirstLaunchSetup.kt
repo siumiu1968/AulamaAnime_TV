@@ -70,6 +70,7 @@ import com.jing.sakura.compose.theme.animeDisplayFontFamily
 import com.jing.sakura.home.SupportAudience
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 // Keeps a single playing track across the welcome, support and device pairing screens.
 @Composable
@@ -447,6 +448,27 @@ internal fun FitWelcomeType(limit: Float, content: @Composable () -> Unit) {
         if (density.fontScale <= limit) density else Density(density.density, limit)
     }
     CompositionLocalProvider(LocalDensity provides fitted, content = content)
+}
+
+/** The home movie hands off at the docked logo. Leave the real home tree drawing
+ * underneath it, but never let a stalled cover or catalogue keep input locked. */
+@Composable
+internal fun homeRevealReady(active: Boolean, drawing: Boolean, ready: Boolean, coldStart: Boolean): Boolean {
+    if (!drawing) return false
+    val hold = coldStart && motion() > 0
+    var settled by remember(hold) { mutableStateOf(!hold) }
+    var expired by remember(hold) { mutableStateOf(false) }
+    LaunchedEffect(active, hold) {
+        if (!active) return@LaunchedEffect
+        if (hold) {
+            withFrameNanos { }
+            delay(2_000L)
+            settled = true
+        }
+        delay(2_000L)
+        expired = true
+    }
+    return active && settled && (ready || expired)
 }
 
 @Composable

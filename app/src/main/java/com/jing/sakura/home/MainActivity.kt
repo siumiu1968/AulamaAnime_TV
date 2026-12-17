@@ -20,6 +20,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import com.jing.sakura.compose.screen.ReturnOpening
+import com.jing.sakura.compose.screen.homeRevealReady
 import com.jing.sakura.TvSession
 import androidx.lifecycle.lifecycleScope
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -214,9 +215,12 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                     }
                 }
                 if (opening) androidx.compose.runtime.key(entry) {
+                    val destinationReady = if (enteredApp) {
+                        homeRevealReady(active, drawDestination, homeReady, coldStart = entry == 0)
+                    } else signingIn
                     ReturnOpening(
                         active = active,
-                        ready = showDestination && (if (enteredApp) homeReady else signingIn),
+                        ready = showDestination && destinationReady,
                         onPrepare = { draw ->
                             showDestination = true
                             if (draw) drawDestination = true
