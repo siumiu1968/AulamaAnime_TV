@@ -1,0 +1,53 @@
+package com.jing.sakura.player.mac
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import androidx.annotation.RequiresApi
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetSocketAddress
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
+
+@RequiresApi(34)
+internal suspend fun discoverMac(context: Context, bound: String?): MacEndpoint {
+    val manager = context.getSystemService(NsdManager::class.java)
+    val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    val network = connectivity.activeNetwork ?: throw IOException()
+    val caps = connectivity.getNetworkCapabilities(network) ?: throw IOException()
+    if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+        !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) throw IOException()
+    val routes = connectivity.getLinkProperties(network)?.routes ?: throw IOException()
+    val found = CompletableDeferred<MacEndpoint>()
+    val listener = object : NsdManager.DiscoveryListener {
+        override fun onDiscoveryStarted(type: String) = Unit
+        override fun onDiscoveryStopped(type: String) = Unit
+        override fun onStopDiscoveryFailed(type: String, code: Int) = Unit
+        override fun onStartDiscoveryFailed(type: String, code: Int) { found.completeExceptionally(IOException()) }
+        override fun onServiceLost(info: NsdServiceInfo) = Unit
+        @Suppress("DEPRECATION")
+        override fun onServiceFound(info: NsdServiceInfo) {
+            if (!info.serviceName.matches(Regex("AniLuma4K-[0-9a-f]{48}")) || found.isCompleted) return
+            if (bound != null && info.serviceName != "AniLuma4K-$bound") return
+            manager.resolveService(info, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(service: NsdServiceInfo, code: Int) = Unit
+                override fun onServiceResolved(service: NsdServiceInfo) {
+                    if (service.serviceName != info.serviceName || service.port !in 1024..65535) return
+                    val ip = service.hostAddresses.firstOrNull { addr ->
+                        addr is Inet4Address && addr.isSiteLocalAddress && routes.any {
+                            !it.hasGateway() && it.destination.prefixLength > 0 && it.matches(addr)
+                        }
+                    } ?: return
+                    found.complete(MacEndpoint(network.socketFactory, InetSocketAddress(ip,service.port),
+                        info.serviceName.substringAfter('-')))
+                }
+            })
+        }
+    }
+    manager.discoverServices("_aniluma._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+    return try { withTimeoutOrNull(8000L) { found.await() } ?: throw IOException() }
+    finally { runCatching { manager.stopServiceDiscovery(listener) } }
+}

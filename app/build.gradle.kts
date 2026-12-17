@@ -25,6 +25,9 @@ android {
         applicationId = "com.codex.ciyuanbox.tv"
         minSdk = 21
         targetSdk = 34
+        val macPreview = providers.gradleProperty("macPreview").orNull == "true"
+        manifestPlaceholders["appLabel"] = if (macPreview) "Aulama Anime TV · Mac" else "@string/app_name"
+        if (macPreview) applicationIdSuffix = ".macpreview"
         versionCode = 1052
         versionName = "4.0.0"
         buildConfigField("boolean", "TV_SR_PACKAGED", (!tvNdk.isNullOrEmpty()).toString())

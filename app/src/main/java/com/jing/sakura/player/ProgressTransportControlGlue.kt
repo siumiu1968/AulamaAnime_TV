@@ -178,11 +178,11 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         }
     }
 
-    fun update4kAction(mode: Tv4kMode) {
-        fast4kAction.label1 = appContext.getString(mode.labelRes)
+    fun update4kAction(mode: Tv4kMode, mac: Boolean = false) {
+        fast4kAction.label1 = if (mac) "Mac 4K HDR" else appContext.getString(mode.labelRes)
         fast4kAction.icon = ContextCompat.getDrawable(
             appContext,
-            if (mode.isEnabled) R.drawable.ic_player_4k_on else R.drawable.ic_player_4k_off
+            if (mac || mode.isEnabled) R.drawable.ic_player_4k_on else R.drawable.ic_player_4k_off
         )
         secondaryActionsAdapter?.let { adapter ->
             val index = adapter.indexOf(fast4kAction)

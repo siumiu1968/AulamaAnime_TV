@@ -771,6 +771,23 @@ class AulamaAuthRepository(
         return executeSearchHistoryMutation(request)
     }
 
+    internal suspend fun assistKey(session: AuthSession, challenge: ByteArray): ByteArray {
+        require(challenge.size == 32 && currentSession()?.accessToken == session.accessToken)
+        val body = JsonObject().apply {
+            addProperty("challenge", challenge.joinToString("") { "%02x".format(it.toInt() and 255) })
+        }.toString().toRequestBody(JSON_MEDIA_TYPE)
+        val request = authenticatedRequest("$API_BASE/device/assist-proof",session).post(body).build()
+        return executeResponseOnIo(request) { response, json ->
+            if (response.code == 401) clearSessionFor(request)
+            if (response.code == 403) recordRegionBlock(response,json)
+            check(response.isSuccessful && currentSession()?.accessToken == session.accessToken)
+            val result = JsonParser.parseString(json).asJsonObject
+            val key = result.get("key").asString
+            check(result.get("ok").asBoolean && key.matches(Regex("[0-9a-f]{64}")))
+            key.toByteArray(Charsets.US_ASCII)
+        }
+    }
+
     suspend fun sendRemoteHeartbeat(): Boolean {
         val session = _session.value ?: return false
         val capabilities = com.google.gson.JsonArray().apply {

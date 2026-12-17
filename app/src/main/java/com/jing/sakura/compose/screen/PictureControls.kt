@@ -56,6 +56,7 @@ internal fun PictureControls(
     close: () -> Unit,
     showControls: () -> Unit,
     includeSaver: Boolean,
+    mac: com.jing.sakura.player.mac.MacControl? = null,
     onChange: (Tv4kMode) -> Unit
 ) {
     PlayerPanel(close, showControls, width = 280.dp,
@@ -69,9 +70,37 @@ internal fun PictureControls(
             Tv4kMode.BALANCED -> words("平衡")
             Tv4kMode.QUALITY -> words("畫質", cn = "画质")
         }
-        FitWelcomeType(1.2f) {
-            PictureRow(display, levels.indexOf(mode).coerceAtLeast(0), levels.lastIndex,
-                focus, dismiss = { finish {} }, change = { onChange(levels[it]) })
+        if (mac != null && (mac.active || mac.code != null)) {
+            val active = LocalPlayerPanelActive.current
+            Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                mac.code?.let { digits ->
+                    Text(words("在 Mac 輸入配對碼", "喺 Mac 輸入配對碼", "在 Mac 输入配对码"),
+                        color = Thumb, fontSize = 15.sp)
+                    Text(digits, Modifier.padding(vertical = 10.dp), color = Color.White,
+                        fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+                }
+                Action(words(mac.label), Modifier.fillMaxWidth().focusRequester(focus)) {
+                    if (active()) mac.activate()
+                }
+            }
+            TakeFocus(focus)
+            return@PlayerPanel
+        }
+        Column {
+            FitWelcomeType(1.2f) {
+                PictureRow(display, levels.indexOf(mode).coerceAtLeast(0), levels.lastIndex,
+                    focus, dismiss = { finish {} }, change = { onChange(levels[it]) })
+            }
+            if (mac != null) {
+                val active = LocalPlayerPanelActive.current
+                Action(words(mac.label), Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) { if (active()) mac.activate() }
+                mac.forget?.let { forget ->
+                    Action(words("解除 Mac 配對",cn = "解除 Mac 配对"),
+                        Modifier.fillMaxWidth().padding(start = 14.dp,end = 14.dp,bottom = 14.dp)) {
+                        if (active()) finish { forget() }
+                    }
+                }
+            }
         }
         TakeFocus(focus)
     }

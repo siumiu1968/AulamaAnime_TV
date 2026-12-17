@@ -94,6 +94,67 @@ class PictureControlsTest {
         }
     }
 
+    @Test fun macPairingFollowsRemoteTouchAndBack() {
+        var presses = 0
+        compose.setContent {
+            var stage by remember { mutableIntStateOf(0) }
+            var open by remember { mutableStateOf(true) }
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                if (open) PictureControls(Tv4kMode.OFF, close = { open = false }, showControls = {},
+                    includeSaver = false, mac = com.jing.sakura.player.mac.MacControl(
+                        listOf("Mac 4K HDR","停止 Mac 4K HDR")[stage],
+                        { presses++; stage = 1 - stage }, active = stage == 1
+                    )) {}
+            }
+        }
+        quality.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText("Mac 4K HDR").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        quality.assertDoesNotExist()
+        compose.onNodeWithText("停止 Mac 4K HDR").assertIsFocused().performTouchInput { click() }
+        quality.assertIsFocused().performKeyInput { pressKey(Key.Tab) }
+        compose.onNodeWithText("Mac 4K HDR").assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        quality.assertIsFocused()
+        Espresso.pressBack()
+        compose.waitForIdle()
+        quality.assertDoesNotExist()
+        assertEquals(2, presses)
+    }
+
+    @Test fun firstPairingKeepsLeadingZeroAndCanBeCancelled() {
+        compose.setContent {
+            var pin by remember { mutableStateOf<String?>("012345") }
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Cantonese) {
+                PictureControls(Tv4kMode.OFF, close = {}, showControls = {}, includeSaver = false,
+                    mac = com.jing.sakura.player.mac.MacControl("取消連線", { pin = null }, code = pin)) {}
+            }
+        }
+        compose.onNodeWithText("012345").assertExists()
+        compose.onNodeWithText("取消連線").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("012345").assertDoesNotExist()
+        quality.assertIsFocused()
+    }
+
+    @Test fun forgetMacRunsOnceAndClosesPanel() {
+        var removed = 0
+        compose.setContent {
+            var open by remember { mutableStateOf(true) }
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                if (open) PictureControls(Tv4kMode.OFF, close = { open = false }, showControls = {},
+                    includeSaver = false, mac = com.jing.sakura.player.mac.MacControl(
+                        "Mac 4K HDR", {}, forget = { removed++ })) {}
+            }
+        }
+        quality.performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText("Mac 4K HDR").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText("解除 Mac 配對").assertIsFocused().performKeyInput {
+            pressKey(Key.DirectionCenter)
+            pressKey(Key.DirectionCenter)
+        }
+        compose.waitForIdle()
+        quality.assertDoesNotExist()
+        assertEquals(1,removed)
+    }
+
     @Test fun saverIsSelectableWhereSupported() {
         open(includeSaver = true)
         quality.performKeyInput { pressKey(Key.DirectionRight) }

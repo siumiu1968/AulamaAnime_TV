@@ -1,0 +1,265 @@
+package com.jing.sakura.player.mac
+
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.io.Closeable
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+import javax.net.SocketFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509TrustManager
+
+private fun hash(data: ByteArray) = MessageDigest.getInstance("SHA-256").digest(data)
+private fun DataInputStream.block(size: Int) = ByteArray(size).also { readFully(it) }
+
+// One non-exportable signing key per installation. No account details
+// or platform device identifiers are sent to the computer.
+private fun signChallenge(challenge: ByteArray): Pair<ByteArray,ByteArray> {
+    val alias = "aniluma.tv.v1"
+    val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    if (!keys.containsAlias(alias)) {
+        val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+            .setDigests(KeyProperties.DIGEST_SHA256).build()
+        KeyPairGenerator.getInstance("EC","AndroidKeyStore").apply { initialize(spec) }.generateKeyPair()
+    }
+    val entry = keys.getEntry(alias,null) as KeyStore.PrivateKeyEntry
+    val signature = Signature.getInstance("SHA256withECDSA").run {
+        initSign(entry.privateKey)
+        update(challenge)
+        sign()
+    }
+    return entry.certificate.publicKey.encoded to signature
+}
+
+/** The advertised pin identifies a candidate. Require independent proofs of
+ * the same Aulama login, bound to the actual TLS leaf and both nonces. */
+internal class MacEndpoint(
+    private val network: SocketFactory, private val address: InetSocketAddress,
+    val pin: String
+) {
+    init { require(pin.matches(Regex("[0-9a-f]{48}"))) }
+
+    fun connect(register: (Socket) -> Unit): SSLSocket {
+        val trust = object : X509TrustManager {
+            override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
+            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) =
+                throw CertificateException()
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+                val cert = chain.singleOrNull() ?: throw CertificateException()
+                cert.checkValidity()
+                val digest = hash(cert.encoded).take(24).joinToString("") { "%02x".format(it.toInt() and 255) }
+                if (digest != pin) throw CertificateException()
+            }
+        }
+        val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+        val base = network.createSocket()
+        try {
+            register(base)
+            base.connect(address, 4000)
+            base.tcpNoDelay = true
+            base.soTimeout = 6000
+            val peer = tls.socketFactory.createSocket(base, address.address.hostAddress, address.port, true) as SSLSocket
+            peer.enabledProtocols = arrayOf("TLSv1.3")
+            peer.startHandshake()
+            return peer
+        } catch (e: Exception) {
+            base.close()
+            throw e
+        }
+    }
+
+    // Bind every playback channel (including after a seek) to the TLS
+    // certificate, a fresh Aulama check and a signature from this installation.
+    suspend fun authenticate(peer: SSLSocket, op: Byte,
+                             assistKey: suspend (ByteArray) -> ByteArray): Pair<Mac,ByteArray> {
+        val input = DataInputStream(peer.inputStream)
+        val output = DataOutputStream(peer.outputStream)
+        val nonce = ByteArray(32).also(SecureRandom()::nextBytes)
+        output.writeByte(op.toInt())
+        output.write(nonce)
+        val server = input.block(32)
+        val challenge = hash(byteArrayOf(op) + hash(peer.session.peerCertificates.first().encoded) + server + nonce)
+        val key = assistKey(challenge)
+        check(key.size == 64)
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key,"HmacSHA256"))
+        output.write(mac.doFinal(byteArrayOf(1) + challenge))
+        peer.soTimeout = 14000
+        val expected = mac.doFinal(byteArrayOf(2) + challenge)
+        if (!MessageDigest.isEqual(expected,input.block(32))) throw IOException()
+        val (identity, signature) = signChallenge(challenge)
+        check(identity.size == 91 && signature.size in 8..72)
+        output.write(identity)
+        output.writeByte(signature.size)
+        output.write(signature)
+        return mac to (challenge + identity)
+    }
+
+    suspend fun pair(register: (Socket) -> Unit, showCode: suspend (String) -> Unit,
+                     bound: String?, newCode: () -> Int = { SecureRandom().nextInt(1000000) },
+                     assistKey: suspend (ByteArray) -> ByteArray): MacTicket {
+        require(bound == null || pin == bound)
+        connect(register).use { peer ->
+            val input = DataInputStream(peer.inputStream)
+            val (mac, binding) = authenticate(peer, if (bound == null) 3 else 4, assistKey)
+            if (bound == null) {
+                if (input.readUnsignedByte() != 1) throw IOException()
+                val code = newCode().toString().padStart(6,'0')
+                val expected = mac.doFinal(byteArrayOf(3) + binding + code.toByteArray())
+                peer.soTimeout = 95000
+                showCode(code)
+                var accepted = false
+                for (attempt in 1..3) {
+                    accepted = MessageDigest.isEqual(expected,input.block(32))
+                    peer.outputStream.write(if (accepted) 1 else 0)
+                    if (accepted) break
+                }
+                if (!accepted) throw IOException()
+            }
+            return MacTicket(this, input.block(32), assistKey)
+        }
+    }
+}
+
+internal class MacTicket(private val endpoint: MacEndpoint, private val key: ByteArray,
+                         private val assistKey: suspend (ByteArray) -> ByteArray) {
+    suspend fun renew() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching { open(renew = true) {}.use { true } }.getOrDefault(false)
+    }
+
+    fun open(renew: Boolean = false, register: (Socket) -> Unit): SSLSocket {
+        val peer = endpoint.connect(register)
+        try {
+            kotlinx.coroutines.runBlocking { endpoint.authenticate(peer,if (renew) 5 else 2,assistKey) }
+            peer.outputStream.write(key)
+            if (peer.inputStream.read() != 1) throw IOException()
+            peer.soTimeout = 0 // Pausing playback must not expire a quiet connection.
+            return peer
+        } catch (e: Exception) {
+            peer.close()
+            throw e
+        }
+    }
+}
+
+internal class Picture(val pts: Long, val sync: Boolean, val data: ByteArray)
+
+/** One decoder session per seek. Network and pipe back pressure stay off Media3's playback thread. */
+internal class MacLink(
+    ticket: MacTicket, config: ByteArray, denominator: Int
+) : Closeable {
+    private val send = java.util.concurrent.ArrayBlockingQueue<Picture>(12)
+    private val received = java.util.concurrent.ArrayBlockingQueue<Picture>(36)
+    private val outstanding = java.util.concurrent.ConcurrentSkipListSet<Long>()
+    @Volatile private var raw: Socket? = null
+    @Volatile private var closed = false
+    @Volatile private var failed = false
+    @Volatile var setup: ByteArray? = null
+        private set
+    @Volatile private var writer: Thread? = null
+    @Volatile private var ended = false
+    private var waitingSince = 0L
+    private var submitted = 0
+    private var consumed = 0
+
+    private val reader = Thread({
+        try {
+            ticket.open {
+                raw = it
+                if (closed) { it.close(); throw IOException() }
+            }.use { peer ->
+                val input = DataInputStream(peer.inputStream.buffered(65536))
+                writer = Thread({
+                    try {
+                        val out = DataOutputStream(peer.outputStream.buffered(65536))
+                        out.writeInt(denominator)
+                        out.writeInt(config.size)
+                        out.write(config)
+                        out.flush()
+                        while (!closed) {
+                            val p = send.take()
+                            out.writeLong(p.pts)
+                            out.writeInt(p.data.size)
+                            out.write(p.data)
+                            out.flush()
+                            if (p.data.isEmpty()) break
+                        }
+                    } catch (_: Exception) { fail() }
+                }, "AniLuma AVC").apply { start() }
+                val size = input.readInt()
+                if (size !in 24..65536) throw IOException()
+                val header = input.block(size)
+                if (!header.startCode() || (header[4].toInt() shr 1 and 63) != 32) throw IOException()
+                setup = header
+                var first = true
+                while (!closed) {
+                    val pts = input.readLong()
+                    val key = input.readInt()
+                    val length = input.readInt()
+                    if (length == 0) {
+                        if (!ended || outstanding.isNotEmpty()) throw IOException()
+                        received.put(Picture(0,false,ByteArray(0)))
+                        break
+                    }
+                    if (length !in 6..2097152 || key !in 0..1 || first && key == 0 ||
+                        outstanding.pollFirst() != pts) throw IOException()
+                    val bytes = input.block(length)
+                    if (!bytes.startCode()) throw IOException()
+                    received.put(Picture(pts,key == 1,bytes))
+                    first = false
+                }
+            }
+        } catch (_: Exception) { fail() }
+    }, "AniLuma HEVC")
+
+    init { reader.start() }
+
+    private fun ByteArray.startCode() = this[0].toInt() == 0 && this[1].toInt() == 0 &&
+        this[2].toInt() == 0 && this[3].toInt() == 1
+
+    fun room() = !closed && !ended && send.remainingCapacity() > 0 && submitted - consumed < 64
+    fun submit(picture: Picture) {
+        check(room())
+        if (picture.data.isEmpty()) ended = true
+        else {
+            if (picture.data.size > 2097152 || submitted == 0 && !picture.sync ||
+                !outstanding.add(picture.pts)) throw IOException()
+            submitted++
+        }
+        send.add(picture)
+    }
+    // Both counters belong to the playback thread. A frame moving between
+    // the network and display queues must never change the in-flight count.
+    fun next(peek: Boolean) = if (peek) received.peek() else received.poll()?.also { consumed++ }
+    fun checkProgress(nowMs: Long) {
+        if (failed) throw IOException("Mac connection closed")
+        if (received.isNotEmpty() || !ended && outstanding.size < 32) waitingSince = 0
+        else if (waitingSince == 0L) waitingSince = nowMs
+        else if (nowMs - waitingSince > 7500) throw IOException("Mac video timeout")
+    }
+    private fun fail() {
+        if (!closed) failed = true
+        close()
+    }
+    override fun close() {
+        closed = true
+        writer?.interrupt()
+        reader.interrupt()
+        runCatching { raw?.close() }
+    }
+}
