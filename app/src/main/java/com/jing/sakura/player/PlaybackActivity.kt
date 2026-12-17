@@ -44,7 +44,7 @@ internal enum class PlayerWindowMotion(val enter: Int, val openBehind: Int, val 
         }
 
         fun forLaunch(context: Context, arg: NavigateToPlayerArg) = select(
-            arg.previewHandoffId,
+            arg.previewHandoffId.takeUnless { arg.detailWarm },
             TvOptions.simpleMotion || TvOptions.constrained ||
                 Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f ||
                 Settings.Global.getFloat(context.contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) == 0f

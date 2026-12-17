@@ -17,6 +17,7 @@ import com.jing.sakura.home.HeroPreviewSpec
 import com.jing.sakura.home.HeroPreviewState
 import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.player.NavigateToPlayerArg
+import com.jing.sakura.player.resolveEpisode
 import com.jing.sakura.player.PlaybackCompletionPolicy
 import com.jing.sakura.repo.selectNonJapaneseSynopsis
 import com.jing.sakura.repo.shouldFetchSynopsisEnrichment
@@ -218,6 +219,13 @@ class DetailPageViewModel constructor(
             }
         }
     }
+
+    @MainThread
+    internal fun samePlaybackOwner() = authRepository.session.value.historyKey == historyOwner
+
+    internal suspend fun resolveForWarmup(id: String, episode: com.jing.sakura.data.AnimePlayListEpisode) =
+        if (samePlaybackOwner()) repository.resolveEpisode(videoHistoryDao, historyOwner, sourceId, id, episode)
+            .getOrNull()?.takeIf { samePlaybackOwner() } else null
 
     @MainThread
     fun prepareRelatedPreview(anime: AnimeData) {

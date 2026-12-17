@@ -26,14 +26,10 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -49,6 +45,7 @@ import com.jing.sakura.player.PreviewContinuationClock
 import com.jing.sakura.player.PreviewPlaybackHandoff
 import com.jing.sakura.player.PreviewHandoffLoadControl
 import com.jing.sakura.player.tvPlayerBuilder
+import com.jing.sakura.player.episodeMediaSource
 import okhttp3.OkHttpClient
 import org.koin.androidx.compose.get
 import org.koin.core.qualifier.qualifier
@@ -365,22 +362,9 @@ internal class HeroPreviewController(
             playbackRetryCount = 0
             loadGeneration += 1
         }
-        val dataSourceFactory = OkHttpDataSource.Factory { request ->
-            okHttpClient.newCall(request)
-        }.apply {
-            setDefaultRequestProperties(spec.headers)
-        }
-        val mediaItem = MediaItem.Builder()
-            .setUri(spec.url)
-            .apply {
-                if (spec.url.contains("m3u8", ignoreCase = true)) {
-                    setMimeType(MimeTypes.APPLICATION_M3U8)
-                }
-            }
-            .build()
         ensurePlayer().apply {
-            setMediaSource(DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(mediaItem))
-            seekTo(spec.startPositionMs.coerceAtLeast(0L))
+            setMediaSource(episodeMediaSource(okHttpClient, spec.url, spec.headers,
+                checkNotNull(this@HeroPreviewController.loadControl)), spec.startPositionMs.coerceAtLeast(0L))
             prepare()
             playWhenReady = playbackEnabled
         }
@@ -415,7 +399,7 @@ internal class HeroPreviewController(
         }.getOrNull()
         val continuationLoadControl = loadControl
         val arg = PreviewPlaybackHandoff.register(spec.navigateToPlayerArg, spec.url, spec.headers,
-            current, selector, snapshot, promoteBuffer = { continuationLoadControl?.promote() }) { previewView?.player = null }
+            current, selector, snapshot, control = continuationLoadControl) { previewView?.player = null }
         player = null
         trackSelector = null
         loadControl = null

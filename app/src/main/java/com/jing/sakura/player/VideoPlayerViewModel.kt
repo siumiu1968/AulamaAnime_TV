@@ -1,5 +1,6 @@
 package com.jing.sakura.player
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -109,6 +110,24 @@ class VideoPlayerViewModel(
     private var pendingStart: PendingStart? = null
     private var previewSourceConsumed = false
 
+    private class Ahead(val line: Int, val index: Int, val readyAtMs: Long, val data: EpisodeUrlAndHistory)
+    private var ahead: Ahead? = null
+
+    internal suspend fun resolveNext(): EpisodeUrlAndHistory? {
+        val line = currentPlaylistIndex
+        val index = findNextEpisodeIndex() ?: return null
+        val episode = _playList[index]
+        if (authRepository.session.value.historyKey != historyOwner) return null
+        val result = repository.resolveEpisode(videoHistoryDao, historyOwner, anime.sourceId, anime.animeId, episode)
+            .getOrNull() ?: return null
+        if (line != currentPlaylistIndex || index != findNextEpisodeIndex() ||
+            authRepository.session.value.historyKey != historyOwner) return null
+        ahead = Ahead(line, index, SystemClock.elapsedRealtime(), result)
+        return result
+    }
+
+    internal fun clearNext() { ahead = null }
+
     @Volatile
     private var seasonFinale: SeasonFinaleContent? = null
     private var seasonFinaleJob: Job? = null
@@ -173,38 +192,30 @@ class VideoPlayerViewModel(
                     previewSourceConsumed = true
                     PreviewPlaybackHandoff.source(anime, episode.episodeId)
                 } else null
-                val result = if (preview != null) {
-                    Resource.Success(EpisodeUrlAndHistory(
+                val next = ahead?.takeIf {
+                    !force && start == null && it.line == currentPlaylistIndex && it.index == playIndex &&
+                        it.data.episode == episode && SystemClock.elapsedRealtime() - it.readyAtMs <= 90_000 &&
+                        authRepository.session.value.historyKey == historyOwner
+                }
+                ahead = null
+                val result = when {
+                    preview != null -> Resource.Success(EpisodeUrlAndHistory(
                         videoUrl = preview.url,
                         videoDuration = preview.durationMs,
                         lastPlayPosition = preview.positionMs,
                         headers = preview.headers,
                         episode = episode,
-                        previewHandoffId = anime.previewHandoffId
+                        previewHandoffId = anime.previewHandoffId,
+                        danmakuTrack = preview.danmakuTrack
                     ))
-                } else withContext(Dispatchers.IO) {
-                    when (val response = repository.fetchVideoUrl(
-                        episode.episodeId, animeId = anime.animeId, sourceId = anime.sourceId
-                    )) {
-                        is Resource.Error -> Resource.Error(response.message)
-                        is Resource.Success -> {
-                            val history = videoHistoryDao.queryHistoryByEpisodeId(
-                                accountKey = historyOwner,
-                                animeId = anime.animeId,
-                                episodeId = episode.episodeId,
-                                sourceId = anime.sourceId
-                            )
-                            Resource.Success(EpisodeUrlAndHistory(
-                                videoUrl = response.data.url,
-                                videoDuration = history?.videoDuration ?: 0L,
-                                lastPlayPosition = start?.positionMs ?: history?.lastPlayTime ?: 0L,
-                                headers = response.data.headers,
-                                danmakuTrack = response.data.danmakuTrack,
-                                episode = episode,
-                                sourceSwitchPlaying = start?.playWhenReady
-                            ))
-                        }
-                        else -> Resource.Loading
+                    next != null -> Resource.Success(next.data)
+                    else -> {
+                        val resolved = repository.resolveEpisode(videoHistoryDao, historyOwner,
+                            anime.sourceId, anime.animeId, episode)
+                        if (start != null && resolved is Resource.Success) Resource.Success(
+                            resolved.data.copy(lastPlayPosition = start.positionMs,
+                                sourceSwitchPlaying = start.playWhenReady)
+                        ) else resolved
                     }
                 }
                 if (result is Resource.Success) pendingStart = null

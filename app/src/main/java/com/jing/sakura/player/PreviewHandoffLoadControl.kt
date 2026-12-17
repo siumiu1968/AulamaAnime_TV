@@ -1,5 +1,6 @@
 package com.jing.sakura.player
 
+import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
@@ -14,7 +15,7 @@ import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 import com.jing.sakura.player.sr.SrSupport
 
-// Keep the preceding keyframe for in-buffer AVC ↔ MJPEG switches on the C3APRO.
+// Retain the preceding keyframe for in-buffer decoder switches.
 // Media3 reads this policy when it creates the player, before preview promotion.
 @UnstableApi
 internal fun playbackLoadControl(allocator: DefaultAllocator? = null): DefaultLoadControl =
@@ -27,9 +28,14 @@ internal fun playbackLoadControl(allocator: DefaultAllocator? = null): DefaultLo
 @UnstableApi
 internal class PreviewHandoffLoadControl private constructor(
     private val normal: LoadControl,
-    private val preview: LoadControl
+    private val preview: LoadControl,
+    previewing: Boolean
 ) : LoadControl {
-    @Volatile private var promoted = false
+    @Volatile private var promoted = !previewing
+    @Volatile var bufferedMs = 0L
+        private set
+    val playingFullEpisode get() = promoted
+    private var policy = PlaybackBufferPolicy()
     private val active: LoadControl get() = if (promoted) normal else preview
 
     fun promote() { promoted = true }
@@ -43,6 +49,8 @@ internal class PreviewHandoffLoadControl private constructor(
         normal.retainBackBufferFromKeyframe(playerId)
 
     override fun onPrepared(playerId: PlayerId) {
+        bufferedMs = 0L
+        policy = PlaybackBufferPolicy()
         normal.onPrepared(playerId)
         preview.onPrepared(playerId)
     }
@@ -64,19 +72,28 @@ internal class PreviewHandoffLoadControl private constructor(
         preview.onReleased(playerId)
     }
 
-    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
-        active.shouldContinueLoading(parameters)
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
+        bufferedMs = parameters.bufferedDurationUs / 1000
+        return active.shouldContinueLoading(parameters)
+    }
 
-    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean =
-        active.shouldStartPlayback(parameters)
+    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
+        // Keep Media3's memory and live-stream safeguards and the preview's 400 ms profile.
+        if (!promoted || parameters.targetLiveOffsetUs != C.TIME_UNSET)
+            return active.shouldStartPlayback(parameters)
+        val minimum = policy.thresholdMs(parameters.rebuffering, SystemClock.elapsedRealtime())
+        val enough = parameters.bufferedDurationUs >= minimum * 1000 * parameters.playbackSpeed
+        return (enough || normal.shouldStartPlayback(parameters)).also { if (it) policy.started() }
+    }
 
     companion object {
-        fun create(): PreviewHandoffLoadControl {
+        fun create(previewing: Boolean = true): PreviewHandoffLoadControl {
             val allocator = DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
             return PreviewHandoffLoadControl(
                 normal = playbackLoadControl(allocator),
                 preview = DefaultLoadControl.Builder().setAllocator(allocator)
-                    .setBufferDurationsMs(1_500, 5_000, 400, 800).setBackBuffer(0, false).build()
+                    .setBufferDurationsMs(1_500, 5_000, 400, 800).setBackBuffer(0, false).build(),
+                previewing = previewing
             )
         }
     }

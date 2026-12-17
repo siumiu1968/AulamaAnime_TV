@@ -35,17 +35,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Effect
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.effect.LanczosResample
 import androidx.media3.effect.Presentation
@@ -105,6 +101,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private var player: ExoPlayer? = null
     private var adoptedPreviewHandoffId: String? = null
+    private lateinit var bufferControl: PreviewHandoffLoadControl
+    private var nextBuffer: NextEpisodeBuffer? = null
+    private var openingWarmSource = false
+    private var nextAttempted = false
     private var previewQualityPromotionPending = false
     private var trackSelector: DefaultTrackSelector? = null
     private var glue: ProgressTransportControlGlue<LeanbackPlayerAdapter>? = null
@@ -266,6 +266,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
 
         override fun onRenderedFirstFrame() {
+            if (openingWarmSource) {
+                openingWarmSource = false
+                releaseNextBuffer()
+            }
             progressBarManager.hide()
             if (macActive && player?.videoFormat?.width == 3840)
                 glue?.update4kAction(current4kMode,mac = true)
@@ -296,6 +300,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
             (activity as? PlaybackActivity)?.clearPreviewSnapshot()
             Log.e(TAG, "playerError=${error.errorCodeName}: ${error.message}", error)
             val local = player
+            if (local != null && openingWarmSource && !macActive) {
+                // A speculative URL may have expired or failed before the handoff. Resolve once afresh.
+                openingWarmSource = false
+                releaseNextBuffer()
+                viewModel.retryLoadEpisode()
+                return
+            }
             if (local != null && macActive) {
                 if (error.errorCode in 4000..4999) macSuppressed = true
                 restoreLocal(failed = true)
@@ -503,6 +514,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 launch {
                     viewModel.videoUrl.collectLatest(::renderVideoState)
                 }
+                // Leanback can stop progress callbacks while the controls are hidden.
+                launch {
+                    while (isActive) {
+                        kotlinx.coroutines.delay(1_000)
+                        maybePrepareNext()
+                    }
+                }
                 launch {
                     viewModel.playbackSegments.collectLatest {
                         renderSkipSegment(player?.currentPosition ?: 0L)
@@ -556,6 +574,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 showPlayerHeader()
             }
             is Resource.Error -> {
+                releaseNextBuffer()
                 (activity as? PlaybackActivity)?.clearPreviewSnapshot()
                 progressBarManager.hide()
                 showPlaybackFailure(resource.message)
@@ -577,6 +596,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             failedPlaylistIndexes.clear()
         }
 
+        nextAttempted = false
         val retainsPreview = payload.previewHandoffId != null &&
             payload.previewHandoffId == adoptedPreviewHandoffId &&
             localPlayer.currentMediaItem?.localConfiguration?.uri?.toString() == payload.videoUrl &&
@@ -615,11 +635,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
         (activity as? PlaybackActivity)?.clearPreviewSnapshot()
 
-        val mediaSource = episodeSource(payload)
-        val startPositionMs = if (payload.sourceSwitchPlaying != null) payload.lastPlayPosition else PlaybackCompletionPolicy.resumePosition(
-            payload.lastPlayPosition,
-            payload.videoDuration
-        )
+        val prepared = nextBuffer?.takeIf { it.episode === payload }
+        if (prepared == null) releaseNextBuffer()
+        openingWarmSource = prepared != null
+        val mediaSource = prepared?.claim() ?: episodeSource(payload)
+        val startPositionMs = payload.startMs
         if (payload.lastPlayPosition > 0L && payload.sourceSwitchPlaying == null) {
             if (startPositionMs == 0L) {
                 requireContext().showShortToast(getString(R.string.player_finished_restart))
@@ -641,22 +661,50 @@ class AnimePlayerFragment : VideoSupportFragment() {
         localPlayer.prepare()
     }
 
-    private fun episodeSource(payload: EpisodeUrlAndHistory): androidx.media3.exoplayer.source.MediaSource {
-        val dataSourceFactory = OkHttpDataSource.Factory { request ->
-            okHttpClient.newCall(request)
-        }.apply {
-            setDefaultRequestProperties(payload.headers)
+    private fun episodeSource(payload: EpisodeUrlAndHistory) =
+        episodeMediaSource(okHttpClient, payload.videoUrl, payload.headers, bufferControl)
+
+    private fun releaseNextBuffer() {
+        nextBuffer?.release()
+        nextBuffer = null
+        viewModel.clearNext()
+    }
+
+    private suspend fun maybePrepareNext() {
+        val current = player ?: return
+        if (openingWarmSource) return
+        if (nextBuffer != null && (macActive || nextBuffer?.expired == true || !hasPlaybackHeadroom())) {
+            releaseNextBuffer()
+            nextAttempted = false
         }
-        val mediaItem = MediaItem.Builder()
-            .setUri(payload.videoUrl)
-            .apply {
-                if (payload.videoUrl.contains("m3u8", ignoreCase = true)) {
-                    setMimeType(MimeTypes.APPLICATION_M3U8)
-                }
+        if (handledEndedEpisodeIndex >= 0 || seasonFinaleVisible ||
+            !viewModel.hasNextEpisode() || viewModel.videoUrl.value !is Resource.Success) return
+        if (current.contentDuration <= 0L || current.isCurrentMediaItemLive) return
+        val left = current.contentDuration - current.currentPosition
+        if (left > 65_000 && nextAttempted) {
+            releaseNextBuffer()
+            nextAttempted = false
+        }
+        if (nextAttempted || left !in 2_000L..60_000L || scrubbing || !current.isPlaying ||
+            macActive || current.totalBufferedDuration < minOf(10_000L, left - 500L)) return
+        if (!canWarmEpisode(requireContext())) return
+        nextAttempted = true
+        try {
+            val episode = kotlinx.coroutines.withTimeoutOrNull(8_000L) { viewModel.resolveNext() } ?: return
+            if (player !== current || !current.isPlaying || macActive ||
+                current.contentDuration - current.currentPosition !in 1L..60_000L ||
+                !canWarmEpisode(requireContext())) {
+                viewModel.clearNext()
+                nextAttempted = false
+                return
             }
-            .build()
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-        return mediaSourceFactory.createMediaSource(mediaItem)
+            nextBuffer = NextEpisodeBuffer(requireContext().applicationContext, current, okHttpClient,
+                bufferControl, episode, allowNativeUhd())
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            releaseNextBuffer()
+        }
     }
 
     // Continue local playback throughout discovery. Only a saved TLS
@@ -759,6 +807,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun buildPlayer(): ExoPlayer {
         (activity as? PlaybackActivity)?.takePreviewPlayer()?.let { transfer ->
+            bufferControl = transfer.control ?: PreviewHandoffLoadControl.create(previewing = false)
+            openingWarmSource = true
             trackSelector = transfer.trackSelector
             adoptedPreviewHandoffId = viewModel.anime.previewHandoffId
             previewQualityPromotionPending = true
@@ -771,18 +821,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 playWhenReady = true
             }
         }
-        val initialConstraint = current4kMode.trackConstraint
-        val selector = DefaultTrackSelector(requireContext()).apply {
-            setParameters(
-                buildUponParameters()
-                    .setMaxVideoSize(initialConstraint.maxWidth, initialConstraint.maxHeight)
-                    .setMaxVideoBitrate(initialConstraint.maxBitrate)
-                    .setExceedVideoConstraintsIfNecessary(allowNativeUhd())
-            )
-        }
+        val selector = episodeSelector(requireContext(), allowNativeUhd())
+        bufferControl = PreviewHandoffLoadControl.create(previewing = false)
         trackSelector = selector
         return tvPlayerBuilder(requireContext())
-            .setLoadControl(playbackLoadControl())
+            .setLoadControl(bufferControl)
             .setTrackSelector(selector)
             .setSeekBackIncrementMs(SEEK_INCREMENT_MS)
             .setSeekForwardIncrementMs(SEEK_INCREMENT_MS)
@@ -852,6 +895,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun destroyPlayer() {
+        releaseNextBuffer()
+        openingWarmSource = false
+        nextAttempted = false
         clearMac()
         macSearch?.cancel()
         macSearch = null

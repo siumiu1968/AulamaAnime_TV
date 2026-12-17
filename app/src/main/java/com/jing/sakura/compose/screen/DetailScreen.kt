@@ -56,9 +56,15 @@ import com.jing.sakura.extend.showShortToast
 import com.jing.sakura.auth.favoriteEpisodeNumber
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.player.PlaybackActivity
+import com.jing.sakura.player.DetailEpisodeWarmup
+import com.jing.sakura.SakuraApplication
+import okhttp3.OkHttpClient
+import org.koin.compose.koinInject
+import org.koin.core.qualifier.qualifier
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun DetailScreen(
     viewModel: DetailPageViewModel, initialTitle: String = "", initialImageUrl: String = "",
@@ -143,11 +149,34 @@ fun DetailScreen(
     val resume = episodes.indexOfFirst { it.episodeId == history?.episodeId }.takeIf { it >= 0 }
         ?: episodes.indexOfFirst { it.episode == initialResumeEpisode && it.episode.isNotBlank() }.takeIf { it >= 0 }
         ?: data.lastPlayEpisodePosition.takeIf { it.first == line && it.second in episodes.indices }?.second ?: 0
+    val mediaClient = koinInject<OkHttpClient>(qualifier(SakuraApplication.KoinOkHttpClient.MEDIA))
+    val warmup = remember(viewModel, data.animeId) { DetailEpisodeWarmup(context.applicationContext, mediaClient) }
+    var playFocused by remember { mutableStateOf(false) }
+    var railFocused by remember { mutableStateOf(false) }
+    var tile by remember(line, reverse) { mutableIntStateOf(-1) }
+    var gridTile by remember(showEpisodes, line) { mutableIntStateOf(-1) }
+    val candidate = when {
+        !active || expansion.active || related != null -> -1
+        showEpisodes -> gridTile
+        playFocused -> resume
+        railFocused -> tile
+        else -> -1
+    }
+    val target = episodes.getOrNull(candidate)
+    LaunchedEffect(warmup, line, target) {
+        if (target != null) warmup.watch(line) { viewModel.resolveForWarmup(data.animeId, target) }
+    }
     fun play(index: Int) {
-        if (index in episodes.indices) PlaybackActivity.startFromDetail(context, NavigateToPlayerArg(
-            data.animeName, data.animeId, data.imageUrl.ifBlank { initialImageUrl }, index, episodes, viewModel.sourceId,
-            playlists = lines, playlistIndex = line
-        ), playerLauncher)
+        if (index !in episodes.indices) return
+        val arg = NavigateToPlayerArg(data.animeName, data.animeId, data.imageUrl.ifBlank { initialImageUrl },
+            index, episodes, viewModel.sourceId, playlists = lines, playlistIndex = line)
+        val ticket = if (viewModel.samePlaybackOwner()) warmup.take(arg) else arg
+        try {
+            PlaybackActivity.startFromDetail(context, ticket, playerLauncher)
+        } catch (error: RuntimeException) {
+            PlaybackActivity.discardPreviewContinuation(ticket)
+            throw error
+        }
     }
     // Key only the drawing clocks: the rail cursors, focus and chosen source survive a return.
     val episodeEntrance = remember(entrance) {
@@ -208,7 +237,8 @@ fun DetailScreen(
                 if (episodes.isNotEmpty()) {
                     val playing = history?.episodeId == episodes[resume].episodeId
                     val label = (if (playing) words("繼續觀看","繼續睇") else words("播放")) + "  " + episodes[resume].episode
-                    Action(label, Modifier.widthIn(max = 215.dp).focusRequester(focus), Icons.Rounded.PlayArrow) { play(resume) }
+                    Action(label, Modifier.widthIn(max = 215.dp).focusRequester(focus)
+                        .onFocusChanged { playFocused = it.isFocused }, Icons.Rounded.PlayArrow) { play(resume) }
                 }
                 FavoriteAction(fav, if (episodes.isEmpty()) Modifier.focusRequester(focus) else Modifier) {
                     viewModel.toggleFavorite(data)
@@ -242,7 +272,8 @@ fun DetailScreen(
                         .focusProperties { up = expansion.line }
                     else Modifier.focusProperties { canFocus = false }
                     AnchoredRail(episodes.size, if (reversed) 0 else resume, 102.dp, 44.dp, 9.dp,
-                        destination.then(revealRelated), false, { episodes[index(it)].episode }, {},
+                        destination.then(revealRelated).onFocusChanged { if (reversed == reverse) railFocused = it.isFocused },
+                        false, { episodes[index(it)].episode }, { tile = index(it) },
                         { play(index(it)) }, entrance = episodeEntrance?.takeUnless { it.finished }) { i, distance, focused, idle, m ->
                         val idx = index(i)
                         val ep = episodes[idx]
@@ -313,7 +344,7 @@ fun DetailScreen(
                 items(episodes.size) { i ->
                     val idx = if (reverse) episodes.lastIndex-i else i
                     Action(episodes[idx].episode, if (idx == resume) Modifier.focusRequester(panelFocus) else Modifier,
-                        selected = idx == resume) { close(); play(idx) }
+                        selected = idx == resume, onFocus = { gridTile = idx }) { play(idx); close() }
                     if (idx == resume) TakeFocus(panelFocus)
                 }
             }
