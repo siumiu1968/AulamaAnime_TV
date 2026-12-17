@@ -3,8 +3,8 @@
     android:zAdjustment="top">
     <scale
         android:duration="220"
-        android:fromXScale="1" android:toXScale="0.62"
-        android:fromYScale="1" android:toYScale="0.62"
-        android:pivotX="11%" android:pivotY="72%" />
+        android:fromXScale="1" android:toXScale="0.04"
+        android:fromYScale="1" android:toYScale="0.02"
+        android:pivotX="50%" android:pivotY="100%" />
     <alpha android:duration="220" android:fromAlpha="1" android:toAlpha="0" />
 </set>

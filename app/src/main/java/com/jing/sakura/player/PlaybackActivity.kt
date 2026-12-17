@@ -1,6 +1,8 @@
 package com.jing.sakura.player
 
 import android.app.ActivityOptions
+import androidx.activity.result.ActivityResultLauncher
+import androidx.core.app.ActivityOptionsCompat
 import android.graphics.Bitmap
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -51,6 +53,7 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     private var previewSnapshot: ImageView? = null
     private var previewBitmap: Bitmap? = null
     private var windowMotion = PlayerWindowMotion.None
+    private var returningToDetail = false
     private var launchCover: ImageView? = null
     private val coverTimeout = Runnable { fadeLaunchCover() }
 
@@ -108,6 +111,28 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
                     TAG_PLAYER
                 )
                 .commit()
+        }
+    }
+
+    override fun finish() {
+        if (returningToDetail) return
+        if (windowMotion != PlayerWindowMotion.Episode || !intent.getBooleanExtra(RETURN_TO_DETAIL, false) ||
+            !hasWindowFocus() || isFinishing || isDestroyed || isChangingConfigurations) {
+            super.finish()
+            return
+        }
+        returningToDetail = true
+        val player = supportFragmentManager.findFragmentByTag(TAG_PLAYER) as? AnimePlayerFragment
+        player?.pauseForSleep()
+        PlayerReturn.capture(player?.surfaceView, findViewById(R.id.playback_root)) { result ->
+            if (!isDestroyed && !isFinishing) {
+                if (result != null) {
+                    windowMotion = PlayerWindowMotion.None
+                    if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+                }
+                setResult(RESULT_OK, result)
+                super.finish()
+            }
         }
     }
 
@@ -192,6 +217,7 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     // ComponentActivity override carries a library restriction on its own declaration.
     @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (returningToDetail) return true
         if (event.action == KeyEvent.ACTION_DOWN) com.jing.sakura.TvSession.interact()
         val playerFragment = supportFragmentManager.findFragmentByTag(TAG_PLAYER)
             as? AnimePlayerFragment
@@ -201,6 +227,13 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
 
     companion object {
         private const val TAG_PLAYER = "leanback_player"
+        private const val RETURN_TO_DETAIL = "return_to_detail"
+
+        internal fun startFromDetail(context: Context, arg: NavigateToPlayerArg, launcher: ActivityResultLauncher<Intent>) {
+            val motion = PlayerWindowMotion.forLaunch(context, arg)
+            launcher.launch(createIntent(context, arg).putExtra(RETURN_TO_DETAIL, true),
+                ActivityOptionsCompat.makeCustomAnimation(context, motion.enter, motion.openBehind))
+        }
 
         fun startActivity(context: Context, arg: NavigateToPlayerArg) {
             val motion = PlayerWindowMotion.forLaunch(context, arg)

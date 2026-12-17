@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 class PlayerWindowMotionTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
-    @Test fun episodeZoomKeepsTheRailAnchorFixedInBothDirections() {
+    @Test fun episodeOpensAtRailAndFallsBackToBottomCentreOnExit() {
         val motion = PlayerWindowMotion.select(null, reduced = false)
         for (opening in listOf(true, false)) {
             val animation = AnimationUtils.loadAnimation(context, if (opening) motion.enter else motion.exit)
@@ -32,10 +32,12 @@ class PlayerWindowMotionTest {
             assertTrue(middle.matrix.mapRadius(1f) < 1f)
             assertEquals(1f, full.matrix.mapRadius(1f), .001f)
             for (frame in listOf(small, middle)) {
-                val anchor = floatArrayOf(1920 * .11f, 1080 * .72f)
+                val x = if (opening) 1920 * .11f else 960f
+                val y = if (opening) 1080 * .72f else 1080f
+                val anchor = floatArrayOf(x, y)
                 frame.matrix.mapPoints(anchor)
-                assertEquals(1920 * .11f, anchor[0], .5f)
-                assertEquals(1080 * .72f, anchor[1], .5f)
+                assertEquals(x, anchor[0], .5f)
+                assertEquals(y, anchor[1], .5f)
             }
         }
     }

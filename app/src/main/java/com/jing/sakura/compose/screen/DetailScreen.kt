@@ -2,6 +2,9 @@
 package com.jing.sakura.compose.screen
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.jing.sakura.player.PlayerReturn
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -63,6 +66,14 @@ fun DetailScreen(
     initialResumeEpisode: String = "", initialTitleTop: Float = -1f, fromFeatured: Boolean = false
 ) {
     val context = LocalContext.current
+    var returnCount by remember { mutableIntStateOf(0) }
+    var returnFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val playerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            returnFrame = PlayerReturn.take(result.data)
+            returnCount++
+        }
+    }
     val state by viewModel.detailPageData.collectAsState()
     val history = viewModel.latestProgress.collectAsState().value.getOrNull()
     val fav by viewModel.favoriteUiState.collectAsState()
@@ -98,8 +109,9 @@ fun DetailScreen(
         }
         return
     }
-    val entrance = remember(data.animeId) { Animatable(0f) }
-    val durationMs = motion(500)
+    val returning = returnCount > 0
+    val durationMs = motion(if (returning) 680 else 500)
+    val entrance = remember(data.animeId, returnCount) { Animatable(if (durationMs == 0) 1f else 0f) }
     LaunchedEffect(entrance) {
         entrance.animateTo(1f, tween(durationMs, easing = LinearEasing))
     }
@@ -120,10 +132,20 @@ fun DetailScreen(
         ?: episodes.indexOfFirst { it.episode == initialResumeEpisode && it.episode.isNotBlank() }.takeIf { it >= 0 }
         ?: data.lastPlayEpisodePosition.takeIf { it.first == line && it.second in episodes.indices }?.second ?: 0
     fun play(index: Int) {
-        if (index in episodes.indices) PlaybackActivity.startActivity(context, NavigateToPlayerArg(
+        if (index in episodes.indices) PlaybackActivity.startFromDetail(context, NavigateToPlayerArg(
             data.animeName, data.animeId, data.imageUrl, index, episodes, viewModel.sourceId,
             playlists = lines, playlistIndex = line
-        ))
+        ), playerLauncher)
+    }
+    // Key only the drawing clocks: the rail cursors, focus and chosen source survive a return.
+    val episodeEntrance = remember(entrance) {
+        if (durationMs == 0 || episodes.isEmpty()) null else PosterEntrance(
+            minOf(10, episodes.size), delayMs = if (returning) 350 else 240, stepMs = 41, duration = 260
+        )
+    }
+    LaunchedEffect(episodeEntrance) {
+        episodeEntrance?.play()
+        episodeEntrance?.finish()
     }
     val recommendations = data.otherAnimeList
     val rail = remember { FocusRequester() }
@@ -207,7 +229,7 @@ fun DetailScreen(
                     else Modifier.focusProperties { canFocus = false }
                     AnchoredRail(episodes.size, if (reversed) 0 else resume, 102.dp, 44.dp, 9.dp,
                         destination.then(revealRelated), false, { episodes[index(it)].episode }, {},
-                        { play(index(it)) }) { i, distance, focused, idle, m ->
+                        { play(index(it)) }, entrance = episodeEntrance?.takeUnless { it.finished }) { i, distance, focused, idle, m ->
                         val idx = index(i)
                         val ep = episodes[idx]
                         val current = focused && distance == 0
@@ -238,7 +260,9 @@ fun DetailScreen(
                 .graphicsLayer { alpha = rel.value; translationY = 18.dp.toPx() * (1f - rel.value) })
         if (recommendations.isNotEmpty()) {
             val rowVisible by remember(entrance) { derivedStateOf { entrance.value >= .66f } }
-            val posterEntrance = rememberPosterEntrance(minOf(6, recommendations.size), rowVisible)
+            val posterEntrance = key(returnCount) {
+                rememberPosterEntrance(minOf(6, recommendations.size), rowVisible)
+            }
             Column(Modifier.align(Alignment.BottomStart).arrive(3).belowExpansion(expansion).graphicsLayer {
                 translationY = (1f - rel.value) * (size.height - 78.dp.toPx())
             }.padding(bottom = 20.dp)) {
@@ -258,6 +282,9 @@ fun DetailScreen(
                     DetailActivity.startActivity(context, anime, anime.sourceId.ifBlank { viewModel.sourceId })
                 }
             }
+        }
+        returnFrame?.let { frame ->
+            PlayerReturnOverlay(frame, Modifier.matchParentSize()) { returnFrame = null }
         }
         TakeFocus(focus, data.animeId)
         DetailExpansionContent(expansion, rating, focus, lines, line, accent, { chosen = it }) {
