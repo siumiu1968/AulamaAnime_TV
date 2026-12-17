@@ -20,7 +20,11 @@
 
 ## 本地 4K 超分
 
-**无需连接电脑。** 支持 4K 输出的电视或电视盒子可以在播放时将兼容的 1080p 动画实时提升至 4K（3840 × 2160）。运算在设备上完成，片源本身仍是 1080p。
+**AniLuma4K 电视版由 Aulama 独家开发，专为动画实时超分辨率处理而设计。** 在支持的电视或电视盒子上，兼容的 1080p 动画可以实时提升至 4K（3840 × 2160），无需连接电脑。片源本身仍是 1080p。
+
+动画放大后，发丝、眼睛轮廓等细线容易在镜头移动时闪烁。部分 Android TV 会用轻量模型重建线条的明暗细节。Google TV Streamer 的「画质」模式则由 GPU 先横向、再纵向放大画面，根据相邻像素的亮度差调整锐化强度，减少细线闪烁。
+
+在 [AniLuma4K 独立播放器实测](https://github.com/siumiu1968/AniLuma4K/blob/main/android-tv/benchmarks/README.md#sustained-playback)中，Android TV 和 Google TV Streamer（平衡模式）分别将同一段 1080p SDR 视频提升至 4K，连续播放 **61 分钟**，平均 **24 fps**。
 
 播放时打开控制栏，选择「画质」，用左右键调节。建议先试「平衡」，播放流畅后再试「画质」。选「关闭」即可切回原画。
 
@@ -28,7 +32,7 @@
 | :---: | :---: |
 | ![4K 滑杆调至「平衡」](./docs/screenshots/4k-balanced.webp) | ![4K 滑杆调至「画质」](./docs/screenshots/4k-quality.webp) |
 
-**电脑协作模式仍在测试中。**未来有望让同一局域网内的电脑（例如 Mac）分担 4K 画面处理，再将处理后的画面传回电视。
+**电脑协作模式仍在测试中。** 未来有望让同一局域网内的电脑（例如 Mac）分担 4K 画面处理，再将处理后的画面传回电视。
 
 ## 安装与登录
 
@@ -146,7 +150,7 @@
 
 ## 开发与致谢
 
-由 [siumiu1968](https://github.com/siumiu1968) 设计与开发，OpenAI Codex 协助编写代码、测试遥控器操作和整理使用说明。项目基于 [sakura-animation](https://github.com/peacefulprogram/sakura-animation) 继续开发。
+由 [siumiu1968](https://github.com/siumiu1968) 设计与开发。项目基于 [sakura-animation](https://github.com/peacefulprogram/sakura-animation) 继续开发。
 
 遇到问题请[提交反馈](https://github.com/siumiu1968/AulamaAnime_TV/issues/new)或发邮件至 [support@aulama.org](mailto:support@aulama.org)，附上电视型号、应用版本和操作步骤。请勿公开账户信息或登录二维码。
 
