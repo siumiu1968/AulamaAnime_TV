@@ -56,20 +56,21 @@ internal fun DanmakuPreview(panelWidth: Dp, dimBackground: Boolean = false) {
             // Clip to the free space, but keep the full playback scale and speed.
             val width = size.width + inset.roundToPx()
             painter.configure(width, size.height)
-            val pitch = width * .75f
-            val restingWidth = size.width - painter.paint.measureText(samples.first())
+            val cycle = (width * .75f).coerceAtLeast(1f)
+            val textWidth = samples.maxOf { painter.paint.measureText(it) }
+            val copies = (cycle / (textWidth + painter.paint.textSize * 1.5f)).toInt().coerceIn(1, 4)
+            val pitch = cycle / copies
             onDrawBehind {
                 val phase = progress?.value ?: 0f
+                val canvas = drawContext.canvas.nativeCanvas
                 for (lane in samples.indices) {
-                    val offset = (.44f + lane * .37f - phase + 1f) % 1f
-                    val rgb = SampleColors[lane % SampleColors.size]
-                    val canvas = drawContext.canvas.nativeCanvas
-                    if (progress == null) {
-                        painter.draw(canvas, samples[lane], restingWidth * offset, lane, rgb)
-                    } else {
-                        val x = offset * pitch
-                        painter.draw(canvas, samples[lane], x, lane, rgb)
-                        painter.draw(canvas, samples[lane], x - pitch, lane, rgb)
+                    val offset = (.44f + lane * .37f - phase * copies) % 1f
+                    var x = (offset - 1f) * pitch
+                    while (x < size.width) {
+                        if (x + textWidth > 0f) {
+                            painter.draw(canvas, samples[lane], x, lane, SampleColors[lane % SampleColors.size])
+                        }
+                        x += pitch
                     }
                 }
             }

@@ -105,10 +105,10 @@ internal fun PlayerChoices(
 
 @Composable internal fun CommentControls(
     allowComments: Boolean, close: () -> Unit, showControls: () -> Unit = {},
-    hasEpisodeComments: Boolean = false, changed: () -> Unit
+    episodeCommentsEmpty: Boolean, changed: () -> Unit
 ) {
     val first = remember { FocusRequester() }
-    PlayerPanel(close, showControls, previewComments = allowComments && !hasEpisodeComments) { finish ->
+    PlayerPanel(close, showControls, previewComments = allowComments && episodeCommentsEmpty) { finish ->
         Column(Modifier.padding(horizontal = 19.dp, vertical = 20.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Heading(words("彈幕"), 21, Modifier.padding(start = 7.dp))

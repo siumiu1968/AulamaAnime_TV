@@ -136,12 +136,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var playerHeaderTitle: TextView? = null
     private var playerHeaderEpisode: TextView? = null
     private var overlay: DanmakuView? = null
-    private var hasEpisodeComments by androidx.compose.runtime.mutableStateOf(false)
+    private var episodeCommentsEmpty by androidx.compose.runtime.mutableStateOf(false)
     private var commentJob: kotlinx.coroutines.Job? = null
     private var menu by androidx.compose.runtime.mutableStateOf<String?>(null)
     private var menuTrigger: View? = null
     private var speedBoostIndicator: SpeedBoostOverlay? = null
     private val centerKeyController = PlaybackCenterKeyController()
+    private var pendingCenterAction: ControlChip? = null
     private var speedBeforeBoost = 1f
     private var wasPlayingBeforeBoost = true
     private val drops = DropWindow()
@@ -203,8 +204,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
             val now = SystemClock.uptimeMillis()
             applyCenterKeyAction(centerKeyController.onReleaseTimeout(now))
             applyCenterKeyAction(centerKeyController.onLongPressTimeout(now))
-            speedBoostIndicator?.updateCharge(centerKeyController.charge(now), centerKeyController.isLocked)
-            if (centerKeyController.isActive && !centerKeyController.isLocked) view?.postDelayed(this, 32L)
+            if (centerKeyController.isBoosting) {
+                speedBoostIndicator?.updateCharge(centerKeyController.charge(now), centerKeyController.isLocked)
+            }
+            if (centerKeyController.isActive && !centerKeyController.isLocked) view?.postOnAnimation(this)
         }
     }
 
@@ -449,7 +452,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
                 when (menu) {
                     "comments" -> com.jing.sakura.compose.screen.CommentControls(
-                        viewModel.allowComments, close, restoreControls, hasEpisodeComments
+                        viewModel.allowComments, close, restoreControls, episodeCommentsEmpty
                     ) {
                         if (!TvOptions.comments || commentJob == null) loadComments(true)
                         else this@AnimePlayerFragment.overlay?.applySettings()
@@ -525,6 +528,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     override fun onStop() {
+        pendingCenterAction = null
+        view?.removeCallbacks(centerLongPressRunnable)
         menu = null
         menuTrigger = null
         clearComments()
@@ -900,7 +905,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun clearComments() {
         commentJob?.cancel()
         commentJob = null
-        hasEpisodeComments = false
+        episodeCommentsEmpty = false
         overlay?.submit(emptyList())
     }
 
@@ -917,7 +922,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             catch (_: Exception) { null }
             if (!isActive || !isAdded || index != viewModel.playIndex ||
                 line != viewModel.currentPlaylistIndex() || !TvOptions.comments) return@launch
-            hasEpisodeComments = !data.isNullOrEmpty()
+            episodeCommentsEmpty = data?.isEmpty() == true
             overlay?.submit(data.orEmpty())
             overlay?.setPlaying(player?.isPlaying == true)
             if (notify && data.isNullOrEmpty()) requireContext().showShortToast(
@@ -1236,6 +1241,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     fun handlePlaybackKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            centerKeyController.onBackKey(event.action == KeyEvent.ACTION_DOWN, event.repeatCount)?.let {
+                applyCenterKeyAction(it)
+                return true
+            }
+        }
+        if (menu != null) return false
         // Leanback temporarily removes both button rows during a seek. The progress
         // bar must finish/cancel it before Back or a skip prompt can take the key.
         val bar = playbackProgress
@@ -1276,19 +1288,15 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
 
         if (isCenterKey(event.keyCode)) {
-            return when (
-                PlaybackCenterKeyRoutingPolicy.route(
-                    controlsOverlayVisible = areTransportControlsVisible()
-                )
-            ) {
-                CenterKeyRoute.GLOBAL_PLAYBACK -> handleCenterKey(event)
-                CenterKeyRoute.FOCUSED_CONTROL -> {
-                    // Let Android dispatch OK to the focused action or progress bar.
-                    view?.removeCallbacks(centerLongPressRunnable)
-                    applyCenterKeyAction(centerKeyController.cancel())
-                    false
-                }
+            // Defer the focused action until release, so a hold never clicks it as well.
+            val chip = activity?.currentFocus as? ControlChip
+            pendingCenterAction = when (PlaybackCenterKeyRoutingPolicy.route(
+                controlsOverlayVisible = areTransportControlsVisible(), actionFocused = chip != null
+            )) {
+                CenterKeyRoute.GLOBAL_PLAYBACK -> null
+                CenterKeyRoute.FOCUSED_CONTROL -> chip
             }
+            return handleCenterKey(event)
         }
 
         if (event.action == KeyEvent.ACTION_DOWN && !centerKeyController.isLocked) {
@@ -1370,7 +1378,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 view?.post(centerLongPressRunnable)
             }
             KeyEvent.ACTION_UP -> {
-                applyCenterKeyAction(centerKeyController.onKeyUp(event.eventTime))
+                applyCenterKeyAction(if (event.isCanceled) centerKeyController.cancel()
+                    else centerKeyController.onKeyUp(event.eventTime))
+                pendingCenterAction = null
                 view?.removeCallbacks(centerLongPressRunnable)
                 if (centerKeyController.isActive && !centerKeyController.isLocked) view?.post(centerLongPressRunnable)
             }
@@ -1383,12 +1393,19 @@ class AnimePlayerFragment : VideoSupportFragment() {
         when (action) {
             CenterKeyAction.NONE -> Unit
             CenterKeyAction.SHORT_PRESS -> {
+                scheduleControlsAutoHide()
+                val chip = pendingCenterAction
+                if (chip != null) {
+                    if (chip.isAttachedToWindow && chip.hasFocus()) chip.performClick()
+                    return
+                }
                 if (localPlayer.isPlaying) localPlayer.pause() else localPlayer.play()
                 glue?.host?.showControlsOverlay(true)
                 scheduleControlsAutoHide()
                 showPlayerHeader()
             }
             CenterKeyAction.START_BOOST -> {
+                pendingCenterAction = null
                 speedBeforeBoost = localPlayer.playbackParameters.speed
                 wasPlayingBeforeBoost = localPlayer.isPlaying
                 if (!wasPlayingBeforeBoost) localPlayer.play()
@@ -1417,6 +1434,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun hidePlayerChromeForBoost() {
+        cancelControlsAutoHide()
+        if (areSkipActionsShown()) hideSkipUi(allowPlayerControlsRestore = false)
         glue?.host?.hideControlsOverlay(false)
         hidePlayerHeaderNow()
     }
@@ -1732,8 +1751,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         cancelScheduledSkipUiExit()
         val decision = skipUiState.update(active)
         activePlaybackSkip = decision.active
-        if (menu != null) {
-            // Keep tracking the segment behind the sheet without stealing focus or counting down.
+        if (menu != null || centerKeyController.isBoosting) {
+            // Keep tracking the segment without stealing focus or counting down.
             skipUiState.onRemoteInteraction()
             return
         }

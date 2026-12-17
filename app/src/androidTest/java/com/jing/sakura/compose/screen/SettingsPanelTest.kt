@@ -157,7 +157,7 @@ class SettingsPanelTest {
             TvOptions.comments = true
             compose.setContent {
                 CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Simplified) {
-                    CommentControls(allowed.value, {}, hasEpisodeComments = hasComments.value) {}
+                    CommentControls(allowed.value, {}, episodeCommentsEmpty = !hasComments.value) {}
                 }
             }
             val preview = compose.onNodeWithContentDescription("弹幕预览")
@@ -265,7 +265,7 @@ class SettingsPanelTest {
             TvOptions.lanes = 5
             compose.setContent {
                 CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Simplified) {
-                    CommentControls(true, {}) {}
+                    CommentControls(true, {}, episodeCommentsEmpty = true) {}
                 }
             }
             compose.onNodeWithText("显示弹幕").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
@@ -354,7 +354,7 @@ class SettingsPanelTest {
             TvOptions.opacity = 40
             compose.setContent {
                 CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
-                    CommentControls(true, {}, showControls = { atClose = TvOptions.opacity }) {}
+                    CommentControls(true, {}, episodeCommentsEmpty = true, showControls = { atClose = TvOptions.opacity }) {}
                 }
             }
             compose.onNodeWithText("顯示彈幕").performKeyInput { repeat(2) { pressKey(Key.DirectionDown) } }

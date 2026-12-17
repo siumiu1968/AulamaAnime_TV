@@ -266,7 +266,7 @@ class FirstLanguageScreenTest {
             CompositionLocalProvider(LocalTvLanguage provides language) {
                 Row {
                     HomeTools(null, onSearch = {}, onSettings = {})
-                    CommentControls(allowComments = true, close = {}, changed = {})
+                    CommentControls(allowComments = true, close = {}, episodeCommentsEmpty = false, changed = {})
                 }
             }
         }

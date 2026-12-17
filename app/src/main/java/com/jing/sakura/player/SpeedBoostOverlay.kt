@@ -1,154 +1,134 @@
 package com.jing.sakura.player
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
-import android.view.animation.LinearInterpolator
-import kotlin.math.abs
+import androidx.core.content.res.ResourcesCompat
+import com.jing.sakura.R
+import com.jing.sakura.TvOptions
+import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.compose.common.TvLanguagePreferences
 
-/** Lightweight single-view overlay for the temporary 2x remote hold gesture. */
+/** Draw from the remote's hold clock, so a late frame cannot finish charging early. */
 class SpeedBoostOverlay @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
-
     private val density = resources.displayMetrics.density
-    private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(196, 13, 18, 25)
-        style = Paint.Style.FILL
-    }
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(92, 255, 255, 255)
-        style = Paint.Style.STROKE
-        strokeWidth = density
-    }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE610111B.toInt() }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        textSize = 18f * resources.displayMetrics.scaledDensity
-        typeface = androidx.core.content.res.ResourcesCompat.getFont(
-            context, com.jing.sakura.R.font.resource_han_rounded_hk_heavy)
+        textSize = 19f * resources.displayMetrics.scaledDensity
+        typeface = ResourcesCompat.getFont(context, R.font.resource_han_rounded_hk_heavy)
     }
-    private val trianglePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        style = Paint.Style.FILL
-    }
-    private val bounds = RectF()
-    private val triangle = Path()
-    private var charge = 0f
-    private var locked = false
-    private val chargePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(83, 217, 233)
-        style = Paint.Style.STROKE
+    private val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeWidth = 2f * density
         strokeCap = Paint.Cap.ROUND
     }
-    private val chargePath = Path()
-    private val chargeSegment = Path()
-    private val pathMeasure = android.graphics.PathMeasure()
-    private var phase = 0f
-    private var phaseAnimator: ValueAnimator? = null
+    private val bounds = RectF()
+    private val filled = RectF()
+    private val clip = Path()
+    private val arrows = Path()
+    private var charge = 0f
+    private var locked = false
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        bounds.set(0f, 0f, w.toFloat(), h.toFloat())
+        fill.shader = LinearGradient(0f, 0f, bounds.right, 0f,
+            intArrayOf(0xff88e6ff.toInt(), 0xffc5afff.toInt(), 0xffff93c9.toInt()),
+            null, Shader.TileMode.CLAMP)
+        arrows.rewind()
+        val y = h / 2f
+        for (offset in floatArrayOf(-24f, -15f)) {
+            val x = w / 2f + offset * density
+            arrows.moveTo(x, y - 6f * density)
+            arrows.lineTo(x + 8f * density, y)
+            arrows.lineTo(x, y + 6f * density)
+            arrows.close()
+        }
+    }
 
     override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val inset = density
-        bounds.set(inset, inset, width - inset, height - inset)
-        val radius = bounds.height() / 2f
-        canvas.drawRoundRect(bounds, radius, radius, backgroundPaint)
-        canvas.drawRoundRect(bounds, radius, radius, borderPaint)
+        val radius = height / 2f
+        canvas.drawRoundRect(bounds, radius, radius, track)
+        drawLabel(canvas, Color.WHITE)
+        if (charge <= 0f) return
+        filled.set(0f, 0f, width * charge, bounds.bottom)
+        clip.rewind()
+        clip.addRoundRect(bounds, radius, radius, Path.Direction.CW)
+        val save = canvas.save()
+        canvas.clipPath(clip)
+        canvas.drawRoundRect(filled, radius, radius, fill)
+        // Keep the part of the label over the light fill dark, even mid-transition.
+        clip.rewind()
+        clip.addRoundRect(filled, radius, radius, Path.Direction.CW)
+        canvas.clipPath(clip)
+        drawLabel(canvas, 0xFF141322.toInt())
+        canvas.restoreToCount(save)
+    }
 
-        chargePath.reset()
-        chargePath.addRoundRect(bounds, radius, radius, Path.Direction.CW)
-        pathMeasure.setPath(chargePath, false)
-        chargeSegment.reset()
-        pathMeasure.getSegment(0f, pathMeasure.length * charge, chargeSegment, true)
-        if (!locked) canvas.drawPath(chargeSegment, chargePaint)
+    private fun drawLabel(canvas: Canvas, tint: Int) {
+        val x = width / 2f
+        val y = height / 2f
+        label.color = tint
+        canvas.drawText("2×", x + 12f * density, y - (label.ascent() + label.descent()) / 2f, label)
+        icon.color = tint
+        icon.style = Paint.Style.FILL
+        if (!locked) {
+            canvas.drawPath(arrows, icon)
+        } else {
+            val cx = x - 16f * density
+            canvas.drawRoundRect(cx - 7f * density, y - 2f * density, cx + 7f * density,
+                y + 8f * density, 2.5f * density, 2.5f * density, icon)
+            icon.style = Paint.Style.STROKE
+            canvas.drawArc(cx - 4.5f * density, y - 9f * density, cx + 4.5f * density,
+                y + 4f * density, 180f, 180f, false, icon)
+        }
+    }
 
-        val centerY = height / 2f
-        val textBaseline = centerY - (textPaint.ascent() + textPaint.descent()) / 2f
-        canvas.drawText("2×", width * 0.36f, textBaseline, textPaint)
-
-        val triangleSize = 8f * density
-        val gap = 4f * density
-        val firstX = width * 0.58f + phase * 3f * density
-        drawTriangle(canvas, firstX, centerY, triangleSize, pulseAlpha(phase))
-        drawTriangle(
-            canvas,
-            firstX + triangleSize + gap,
-            centerY,
-            triangleSize,
-            pulseAlpha((phase + 0.56f) % 1f)
-        )
+    private fun describe() {
+        contentDescription = when (TvLanguagePreferences.get(context).language.value) {
+            TvLanguage.Cantonese -> if (locked) "2 倍速已鎖定，撳返回解除" else "2 倍速，撳住 3 秒鎖定"
+            TvLanguage.Traditional -> if (locked) "2 倍速已鎖定，按返回解除" else "2 倍速，長按 3 秒鎖定"
+            TvLanguage.Simplified -> if (locked) "2 倍速已锁定，按返回解除" else "2 倍速，长按 3 秒锁定"
+        }
     }
 
     fun updateCharge(value: Float, isLocked: Boolean) {
         charge = value.coerceIn(0f, 1f)
-        val wasLocked = locked
-        locked = isLocked
-        if (isLocked && !wasLocked) {
+        if (isLocked && !locked) {
+            locked = true
+            describe()
             animate().cancel()
-            animate().alpha(0.55f).translationY(-12f * density).setDuration(260L).start()
+            animate().alpha(.86f).translationY(-8f * density)
+                .setDuration(if (TvOptions.simpleMotion) 0L else 180L).start()
         }
-        contentDescription = if (locked) "2 倍速已鎖定，再按確認解除" else "2 倍速，長按 3 秒鎖定"
         invalidate()
     }
 
     fun showBoost() {
+        animate().cancel()
         charge = 0f
         locked = false
-        translationY = 0f
-        animate().cancel()
+        describe()
         visibility = VISIBLE
         alpha = 0f
-        animate().alpha(1f).setDuration(160L).start()
-        if (phaseAnimator?.isRunning == true) return
-        phaseAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 720L
-            repeatCount = ValueAnimator.INFINITE
-            interpolator = LinearInterpolator()
-            addUpdateListener {
-                phase = it.animatedValue as Float
-                invalidate()
-            }
-            start()
-        }
+        translationY = if (TvOptions.simpleMotion) 0f else -6f * density
+        animate().alpha(1f).translationY(0f).setDuration(if (TvOptions.simpleMotion) 0L else 130L).start()
+        invalidate()
     }
 
     fun hideBoost() {
-        phaseAnimator?.cancel()
-        phaseAnimator = null
         animate().cancel()
-        animate()
-            .alpha(0f)
-            .setDuration(100L)
-            .withEndAction { visibility = GONE }
-            .start()
-    }
-
-    override fun onDetachedFromWindow() {
-        phaseAnimator?.cancel()
-        phaseAnimator = null
-        super.onDetachedFromWindow()
-    }
-
-    private fun drawTriangle(canvas: Canvas, left: Float, centerY: Float, size: Float, alpha: Int) {
-        triangle.reset()
-        triangle.moveTo(left, centerY - size / 2f)
-        triangle.lineTo(left + size * 0.82f, centerY)
-        triangle.lineTo(left, centerY + size / 2f)
-        triangle.close()
-        trianglePaint.alpha = alpha
-        canvas.drawPath(triangle, trianglePaint)
-    }
-
-    private fun pulseAlpha(value: Float): Int {
-        val pulse = (1f - abs(value - 0.32f) / 0.34f).coerceIn(0f, 1f)
-        return (92 + 163 * pulse).toInt()
+        animate().alpha(0f).setDuration(if (TvOptions.simpleMotion) 0L else 100L)
+            .withEndAction { visibility = GONE }.start()
     }
 }
