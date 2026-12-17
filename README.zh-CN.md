@@ -16,9 +16,7 @@
 
 从首页切换精选作品，向下浏览推荐，再到「发现」和「时间表」找新番。视频和截图来自测试版，部分画面与正式版略有不同。
 
-<a href="https://github.com/siumiu1968/AulamaAnime_TV/raw/refs/heads/main/docs/assets/interface-tour.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/cover.png"><img src="./docs/screenshots/home-featured.webp" width="100%" alt="用遥控器浏览首页、发现和时间表"></picture></a>
-
-[观看完整操作视频（约 1 分钟 · 1080p MP4）](https://github.com/siumiu1968/AulamaAnime_TV/raw/refs/heads/main/docs/assets/interface-tour.mp4)
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/cover.png"><img src="./docs/screenshots/home-featured.webp" width="100%" alt="用遥控器浏览首页、发现和时间表"></picture>
 
 ## 安装与登录
 
