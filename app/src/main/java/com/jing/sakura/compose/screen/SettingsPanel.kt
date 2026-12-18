@@ -64,13 +64,26 @@ private val PanelInset = 18.dp
 private val SettingFill = Brush.horizontalGradient(listOf(Color(0xff4ad8ff), Color(0xffa799ff), Color(0xffff8bbb)))
 private val SettingHeight = 44.dp
 
-internal class SettingsFocusSlot(initialColor: Color = Color.White, initialRowIndex: Int = 0) {
+internal data class PillGradient(val start: Color, val end: Color)
+
+private fun softThemePill(accent: Color, accentEnd: Color): PillGradient = PillGradient(
+    start = lerp(Color.White, accent, 0.30f),
+    end = lerp(Color.White, accentEnd, 0.20f)
+)
+
+internal class SettingsFocusSlot(
+    initialGradient: PillGradient = PillGradient(Color.White, Color.White),
+    initialRowIndex: Int = 0
+) {
     var bounds by mutableStateOf(Rect.Zero)
-    var color by mutableStateOf(initialColor)
+    var gradient by mutableStateOf(initialGradient)
     var rowIndex by mutableIntStateOf(initialRowIndex)
 }
 
-internal class SettingsFocusTrack {
+internal class SettingsFocusTrack(
+    val idleAccent: Color? = null,
+    val idleAccentEnd: Color? = null
+) {
     var active by mutableStateOf<SettingsFocusSlot?>(null)
 
     fun focus(slot: SettingsFocusSlot, focused: Boolean) {
@@ -88,11 +101,11 @@ private fun rowAppearProgress(appear: Float, rowIndex: Int): Float =
 private fun Modifier.trackSettingsRow(
     track: SettingsFocusTrack,
     rowIndex: Int,
-    color: Color = Color.White
+    gradient: PillGradient
 ): Modifier {
-    val slot = remember(track, rowIndex) { SettingsFocusSlot(color, rowIndex) }
+    val slot = remember(track, rowIndex) { SettingsFocusSlot(gradient, rowIndex) }
     SideEffect {
-        slot.color = color
+        slot.gradient = gradient
         slot.rowIndex = rowIndex
     }
     DisposableEffect(slot) { onDispose { track.focus(slot, false) } }
@@ -100,15 +113,21 @@ private fun Modifier.trackSettingsRow(
         .onFocusChanged { track.focus(slot, it.isFocused) }
 }
 
-private enum class Section(val icon: ImageVector, val accent: Color) {
-    Account(Icons.Rounded.Person, Color(0xff68aeff)),
-    Interface(Icons.Rounded.Tune, Color(0xffbe8cff)),
-    Playback(Icons.Rounded.PlayCircle, Color(0xffff7497)),
-    Comments(Icons.Rounded.ChatBubbleOutline, Color(0xff51d9ac)),
-    System(Icons.Rounded.SystemUpdateAlt, Color(0xffff995e)),
-    Feedback(Icons.Rounded.BugReport, Color(0xffff8ea4)),
-    Apps(Icons.Rounded.QrCode2, Color(0xff47d8f8)),
-    Star(Icons.Rounded.Star, Gold);
+private enum class Section(val icon: ImageVector, val accent: Color, val accentEnd: Color) {
+    Account(Icons.Rounded.Person, Color(0xff68aeff), Color(0xffa894ff)),
+    Interface(Icons.Rounded.Tune, Color(0xffbe8cff), Color(0xff6ad9ff)),
+    Playback(Icons.Rounded.PlayCircle, Color(0xffff7497), Color(0xffc49bff)),
+    Comments(Icons.Rounded.ChatBubbleOutline, Color(0xff51d9ac), Color(0xff62c8ff)),
+    System(Icons.Rounded.SystemUpdateAlt, Color(0xffff995e), Color(0xffff86a8)),
+    Feedback(Icons.Rounded.BugReport, Color(0xffff8ea4), Color(0xffffc078)),
+    Apps(Icons.Rounded.QrCode2, Color(0xff47d8f8), Color(0xff9c96ff)),
+    Star(Icons.Rounded.Star, Gold, Color(0xffffe082));
+
+    fun focusedPill(): PillGradient = if (this == Star) {
+        PillGradient(Color(0xffffe494), Gold)
+    } else {
+        softThemePill(accent, accentEnd)
+    }
 
     @Composable fun label() = when (this) {
         Account -> words("帳戶", cn = "账号")
@@ -178,15 +197,17 @@ internal fun Preferences(
                             val start = remember { if (panel.value == 0f) 190 else 0 }
                             val delay = motion(start)
                             val duration = motion(410)
-                            val focusTrack = remember { SettingsFocusTrack() }
+                            val initialSection = page ?: selected
+                            val initialGradient = remember(initialSection) { initialSection.focusedPill() }
+                            val focusTrack = remember(page) {
+                                SettingsFocusTrack(page?.accent, page?.accentEnd)
+                            }
                             val reduced = motion() == 0
                             val targetBounds = focusTrack.active?.bounds?.takeUnless { it.isEmpty }
-                            val targetColor = focusTrack.active?.color ?: Color.White
-                            val pillColor by animateColorAsState(
-                                targetColor,
-                                if (reduced) snap() else tween(motion(180), easing = FastOutSlowInEasing),
-                                label = "settings pill color"
-                            )
+                            val targetGradient = focusTrack.active?.gradient ?: initialGradient
+                            val pillColorSpec = if (reduced) snap<Color>() else tween(motion(200), easing = FastOutSlowInEasing)
+                            val pillStart by animateColorAsState(targetGradient.start, pillColorSpec, label = "settings pill start")
+                            val pillEnd by animateColorAsState(targetGradient.end, pillColorSpec, label = "settings pill end")
                             val pillRect = remember { Animatable(Rect.Zero, Rect.VectorConverter) }
                             var hasPlaced by remember { mutableStateOf(false) }
                             LaunchedEffect(targetBounds, reduced) {
@@ -210,9 +231,10 @@ internal fun Preferences(
                                 alpha = p
                                 translationY = (1f - p) * 9.dp.toPx()
                             }
+                            val defaultRowGradient = page?.focusedPill() ?: Section.Account.focusedPill()
                             // Measure layout bounds before graphicsLayer so translationY never offsets the focus pill.
-                            @Composable fun row(i: Int, color: Color = Color.White) = Modifier
-                                .trackSettingsRow(focusTrack, i, color)
+                            @Composable fun row(i: Int, gradient: PillGradient = defaultRowGradient) = Modifier
+                                .trackSettingsRow(focusTrack, i, gradient)
                                 .then(appearRow(i))
                             val heading = appearRow(0).padding(start = 11.dp, bottom = 6.dp)
                             val full = if (page != null) row(1).focusRequester(first) else Modifier
@@ -228,12 +250,26 @@ internal fun Preferences(
                                             if (!r.isEmpty) {
                                                 val p = rowAppearProgress(appear.value, active.rowIndex)
                                                 val dy = (1f - p) * 9.dp.toPx()
+                                                val topLeft = Offset(r.left, r.top + dy)
+                                                val corner = CornerRadius(r.height / 2f)
+                                                val brush = Brush.horizontalGradient(
+                                                    colors = listOf(pillStart, pillEnd),
+                                                    startX = r.left,
+                                                    endX = r.right
+                                                )
                                                 drawRoundRect(
-                                                    color = pillColor,
-                                                    topLeft = Offset(r.left, r.top + dy),
+                                                    brush = brush,
+                                                    topLeft = topLeft,
                                                     size = r.size,
-                                                    cornerRadius = CornerRadius(r.height / 2f),
+                                                    cornerRadius = corner,
                                                     alpha = p
+                                                )
+                                                drawRoundRect(
+                                                    color = Color.White.copy(alpha = 0.45f * p),
+                                                    topLeft = topLeft,
+                                                    size = r.size,
+                                                    cornerRadius = corner,
+                                                    style = Stroke(0.75.dp.toPx())
                                                 )
                                             }
                                         }
@@ -244,7 +280,7 @@ internal fun Preferences(
                                     when (page) {
                                         null -> Section.entries.filterNot { it == Section.Star && TvOptions.hideStarEntry }
                                             .forEachIndexed { index, section ->
-                                                GroupButton(section, account, row(index + 1, if (section == Section.Star) Gold else Color.White)
+                                                GroupButton(section, account, row(index + 1, section.focusedPill())
                                                     .then(if (selected == section) Modifier.focusRequester(first) else Modifier)) {
                                                     TvAudio.effect()
                                                     selected = section
@@ -374,19 +410,33 @@ private fun SettingsTransition(
     val highlight by animateFloatAsState(if (focused) 1f else 0f, tween(motion(150), easing = FastOutSlowInEasing), label = "setting focus")
     val star = section == Section.Star
     val text = lerp(if (star) Gold else Color.White, Ink, highlight)
-    val icon = if (star) text else lerp(section.accent, lerp(Ink, section.accent, .41f), highlight)
-    val bg = when {
-        tracked && star -> Color(0x80482e07).copy(alpha = 0.5f * (1f - highlight))
-        tracked -> Color.Transparent
-        star -> lerp(Color(0x80482e07), Gold, highlight)
-        else -> Color.White.copy(alpha = highlight)
+    val icon = if (star) text else lerp(section.accent, lerp(Ink, section.accent, .48f), highlight)
+    val idleAlpha = 1f - highlight
+    val focusedPill = remember(section) { section.focusedPill() }
+    val bgBrush = when {
+        tracked && star -> Brush.horizontalGradient(listOf(
+            Color(0x99583808).copy(alpha = 0.58f * idleAlpha),
+            Color(0x55362104).copy(alpha = 0.34f * idleAlpha)
+        ))
+        tracked -> Brush.horizontalGradient(listOf(
+            section.accent.copy(alpha = 0.12f * idleAlpha),
+            section.accentEnd.copy(alpha = 0.04f * idleAlpha)
+        ))
+        star -> Brush.horizontalGradient(listOf(
+            lerp(Color(0x8c583808), focusedPill.start, highlight),
+            lerp(Color(0x55362104), focusedPill.end, highlight)
+        ))
+        else -> Brush.horizontalGradient(listOf(
+            lerp(section.accent.copy(alpha = 0.12f), focusedPill.start, highlight),
+            lerp(section.accentEnd.copy(alpha = 0.04f), focusedPill.end, highlight)
+        ))
     }
     Row(modifier.height(SettingHeight).onGloballyPositioned {
         val center = it.boundsInRoot().center
         val root = it.findRootCoordinates().size
         if (root.width > 0 && root.height > 0) origin = TransformOrigin(center.x / root.width, center.y / root.height)
     }.onFocusChanged { focused = it.isFocused }
-        .clip(CircleShape).background(bg)
+        .clip(CircleShape).background(bgBrush)
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { enter(origin) }
         .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -425,14 +475,23 @@ private fun SettingSwitch(
     icon: ImageVector? = null, description: String? = null, change: (Boolean) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val tracked = LocalSettingsFocusTrack.current != null
+    val settingsTrack = LocalSettingsFocusTrack.current
+    val tracked = settingsTrack != null
     val highlight by animateFloatAsState(if (focused) 1f else 0f, tween(motion(150), easing = FastOutSlowInEasing), label = "switch focus")
     val slide = animateFloatAsState(if (checked) 1f else 0f, tween(motion(155)), label = "switch")
     val textColor = lerp(Color.White, Ink, highlight)
-    val bg = if (tracked) Color.White.copy(alpha = .09f * (1f - highlight))
-        else lerp(Color.White.copy(.09f), Color.White, highlight)
+    val idleAlpha = 1f - highlight
+    val idleStart = settingsTrack?.idleAccent?.let { lerp(Color.White, it, 0.35f).copy(alpha = 0.13f * idleAlpha) }
+        ?: Color.White.copy(alpha = .09f * idleAlpha)
+    val idleEnd = settingsTrack?.idleAccentEnd?.let { lerp(Color.White, it, 0.25f).copy(alpha = 0.06f * idleAlpha) }
+        ?: Color.White.copy(alpha = .05f * idleAlpha)
+    val bgModifier = if (tracked) {
+        Modifier.background(Brush.horizontalGradient(listOf(idleStart, idleEnd)))
+    } else {
+        Modifier.background(lerp(Color.White.copy(.09f), Color.White, highlight))
+    }
     Row(modifier.height(40.dp).onFocusChanged { focused = it.isFocused }
-        .clip(CircleShape).background(bg)
+        .clip(CircleShape).then(bgModifier)
         .toggleable(value = checked, interactionSource = remember { MutableInteractionSource() },
             indication = null, role = Role.Switch, onValueChange = change)
         .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,

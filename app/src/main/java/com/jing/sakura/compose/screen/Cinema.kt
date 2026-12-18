@@ -189,7 +189,12 @@ internal val InPanel = staticCompositionLocalOf { false }
             .onFocusChanged {
                 focus = it.isFocused
                 if (focus) {
-                    if (destructive) settingsTrack.active?.color = coral
+                    if (destructive) {
+                        settingsTrack.active?.gradient = PillGradient(
+                            lerp(Color.White, coral, 0.36f),
+                            lerp(Color.White, Color(0xffffb89c), 0.24f)
+                        )
+                    }
                     onFocus()
                 }
             }
@@ -199,10 +204,23 @@ internal val InPanel = staticCompositionLocalOf { false }
             if (focus) onFocus()
         }
     }
-    val bgColor = if (settingsTrack != null) {
-        idle.copy(alpha = idle.alpha * (1f - progress))
+    val bgModifier = if (settingsTrack != null) {
+        val idleAlpha = 1f - progress
+        val accent = settingsTrack.idleAccent
+        val accentEnd = settingsTrack.idleAccentEnd
+        if (!compact && !destructive && idleColor == null && accent != null && accentEnd != null) {
+            Modifier.background(
+                Brush.horizontalGradient(listOf(
+                    lerp(Color.White, accent, 0.35f).copy(alpha = 0.13f * idleAlpha),
+                    lerp(Color.White, accentEnd, 0.25f).copy(alpha = 0.06f * idleAlpha)
+                )),
+                shape
+            )
+        } else {
+            Modifier.background(idle.copy(alpha = idle.alpha * idleAlpha), shape)
+        }
     } else {
-        lerp(idle, if (destructive) coral else Color.White, progress)
+        Modifier.background(lerp(idle, if (destructive) coral else Color.White, progress), shape)
     }
     Row(trackedModifier
         .graphicsLayer {
@@ -211,7 +229,7 @@ internal val InPanel = staticCompositionLocalOf { false }
             scaleX = if (scaleOnFocus) 1f + .035f * progress else 1f
             scaleY = scaleX
         }
-        .background(bgColor, shape)
+        .then(bgModifier)
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { origin?.activate(button.bounds); onClick() }
         .height(if (compact && !large) 34.dp else 40.dp)
         .padding(horizontal = if (large) 15.dp else if (compact) 12.dp else 17.dp),
