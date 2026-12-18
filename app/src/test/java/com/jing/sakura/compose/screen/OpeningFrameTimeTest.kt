@@ -29,8 +29,8 @@ class OpeningFrameTimeTest {
         assertEquals(2430f, time, .01f)
     }
 
-    @Test fun centerHoldSitsBetweenFinishedWordmarkAndDockStart() {
-        assertTrue(OPENING_CENTER_HOLD_MS in WordmarkTrace.DURATION until DOCK_START)
+    @Test fun wordmarkFinishesBeforeDockStarts() {
+        assertTrue(WordmarkTrace.DURATION < DOCK_START)
     }
 
     @Test fun openingPlaysOncePerProcessUntilExplicitRestart() {

@@ -14,34 +14,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.jing.sakura.R
 
-// 1 ms past the 2.683 s keyframe in tv_opening_home.mp4: logo is fully drawn in the
-// centre and stationary for ~116 ms before DOCK_START (2.800 s) begins the move.
-internal const val OPENING_CENTER_HOLD_MS = WordmarkTrace.DURATION + 4
-
 @Composable
 internal fun SurfaceOpening(
     active: Boolean, ready: Boolean, onPrepare: (Boolean) -> Unit, done: () -> Unit, onFailure: () -> Unit
 ) {
-    var held by remember { mutableStateOf(false) }
-    var holdReleased by remember { mutableStateOf(false) }
-    if (held && ready) holdReleased = true
-    val canProceed = ready || holdReleased
-    // Pause the home cut on the centred logo while Home draws underneath, then resume
-    // the hardware-decoded glide to the top-left so it reveals without stalling there.
-    OpeningMovie(
-        active = active,
-        movie = R.raw.tv_opening_home,
-        holdAtMs = OPENING_CENTER_HOLD_MS,
-        releaseHold = canProceed,
-        onStarted = { onPrepare(false) },
-        onHold = {
-            held = true
-            onPrepare(true)
-        },
-        onFailure = onFailure
-    ) {
-        ComposedOpening(active, canProceed, { onPrepare(true) }, animate = true,
-            initialMillis = DOCK_END, done = done)
+    // tv_opening physically ends on the centred, completed wordmark (2.683 s), so a busy
+    // main thread during cold start can never overshoot into the docking move.
+    OpeningMovie(active, R.raw.tv_opening, onStarted = { onPrepare(false) }, onFailure = onFailure) {
+        var readyLatched by remember { mutableStateOf(false) }
+        if (ready) readyLatched = true
+        ComposedOpening(active, readyLatched, { onPrepare(true) }, animate = true,
+            initialMillis = WordmarkTrace.DURATION, done = done)
     }
 }
 
@@ -49,14 +32,11 @@ internal fun SurfaceOpening(
 @Composable
 internal fun OpeningMovie(
     active: Boolean, @RawRes movie: Int = R.raw.tv_opening,
-    holdAtMs: Int? = null, releaseHold: Boolean = true,
-    onStarted: () -> Unit = {}, onHold: () -> Unit = {},
-    onFailure: () -> Unit, content: @Composable () -> Unit
+    onStarted: () -> Unit = {}, onFailure: () -> Unit, content: @Composable () -> Unit
 ) {
     var finished by remember { mutableStateOf(false) }
     var handedOff by remember { mutableStateOf(false) }
     val started by rememberUpdatedState(onStarted)
-    val held by rememberUpdatedState(onHold)
     val failed by rememberUpdatedState(onFailure)
     if (finished) {
         content()
@@ -70,12 +50,9 @@ internal fun OpeningMovie(
     if (!handedOff) AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
-            OpeningSurface(context, movie, holdAtMs, { started() }, { held() }, { finished = true }, { failed() })
+            OpeningSurface(context, movie, { started() }, { finished = true }, { failed() })
         },
-        update = {
-            it.setReleaseHold(releaseHold)
-            it.setActive(active)
-        },
+        update = { it.setActive(active) },
         onReset = null,
         onRelease = { it.close() }
     )
@@ -85,9 +62,7 @@ internal fun OpeningMovie(
 private class OpeningSurface(
     context: Context,
     @RawRes private val resource: Int,
-    private val holdAtMs: Int?,
     private val onStarted: () -> Unit,
-    private val onHold: () -> Unit,
     private val onFinished: () -> Unit,
     private val onFailure: () -> Unit
 ) : SurfaceView(context), SurfaceHolder.Callback {
@@ -97,11 +72,7 @@ private class OpeningSurface(
     private var started = false
     private var finished = false
     private var position = 0
-    private var releaseHold = holdAtMs == null
-    private var holdReached = false
-    private var holding = false
-    private val timeout = Runnable { if (active && !finished && !holding) fail() }
-    private val holdCheck = Runnable { checkHold() }
+    private val timeout = Runnable { if (active && !finished) fail() }
 
     init {
         setZOrderOnTop(true)
@@ -109,31 +80,11 @@ private class OpeningSurface(
         holder.addCallback(this)
     }
 
-    fun setReleaseHold(value: Boolean) {
-        if (releaseHold == value) return
-        releaseHold = value
-        if (value && holding && active && prepared && !finished) {
-            val movie = player ?: return
-            holding = false
-            try {
-                movie.start()
-                armTimeout(movie)
-            } catch (_: IllegalStateException) {
-                fail()
-            }
-        }
-    }
-
     fun setActive(value: Boolean) {
         if (active == value || finished) return
         active = value
         removeCallbacks(timeout)
-        removeCallbacks(holdCheck)
         if (active) {
-            if (holding && !releaseHold) {
-                if (holder.surface.isValid && player == null) play()
-                return
-            }
             // Also bound the wait for a surface on older vendor implementations.
             postDelayed(timeout, 2_000L)
             if (holder.surface.isValid) play()
@@ -188,66 +139,17 @@ private class OpeningSurface(
 
     private fun start(movie: MediaPlayer) {
         try {
-            val target = holdAtMs
-            if (target != null && !releaseHold && (holding || (!holdReached && position >= target))) {
-                if (Build.VERSION.SDK_INT >= 26) movie.seekTo(target.toLong(), MediaPlayer.SEEK_PREVIOUS_SYNC)
-                else movie.seekTo(target)
-                position = 0
-                holding = true
-                removeCallbacks(timeout)
-                removeCallbacks(holdCheck)
-                if (!holdReached) {
-                    holdReached = true
-                    onHold()
-                }
-                return
-            }
             if (position > 0) {
                 if (Build.VERSION.SDK_INT >= 26) movie.seekTo(position.toLong(), MediaPlayer.SEEK_CLOSEST)
                 else movie.seekTo(position)
                 position = 0
             }
-            holding = false
             movie.start()
-            armTimeout(movie)
-            scheduleHoldCheck(movie)
+            removeCallbacks(timeout)
+            postDelayed(timeout, movie.duration.coerceAtLeast(WordmarkTrace.DURATION) + 1_000L)
         } catch (_: IllegalStateException) {
             fail()
         }
-    }
-
-    private fun armTimeout(movie: MediaPlayer) {
-        removeCallbacks(timeout)
-        val remaining = (movie.duration.coerceAtLeast(WordmarkTrace.DURATION) -
-            runCatching { movie.currentPosition }.getOrDefault(0)).coerceAtLeast(500)
-        postDelayed(timeout, remaining + 1_500L)
-    }
-
-    private fun checkHold() {
-        val movie = player ?: return
-        scheduleHoldCheck(movie)
-    }
-
-    private fun scheduleHoldCheck(movie: MediaPlayer) {
-        removeCallbacks(holdCheck)
-        val target = holdAtMs ?: return
-        if (holdReached || releaseHold || finished || !active || !prepared || holding) return
-        val current = runCatching { movie.currentPosition }.getOrDefault(0)
-        if (current >= target) {
-            firstFrame()
-            if (current > target + 40 && Build.VERSION.SDK_INT >= 26) {
-                // Snap back to the centred 2.683 s keyframe if a slow frame overshot toward DOCK_START.
-                runCatching { movie.seekTo(target.toLong(), MediaPlayer.SEEK_PREVIOUS_SYNC) }
-            }
-            holdReached = true
-            holding = true
-            removeCallbacks(timeout)
-            runCatching { movie.pause() }
-            onHold()
-            return
-        }
-        val gap = target - current
-        postDelayed(holdCheck, if (gap > 80) (gap - 60).toLong() else 16L)
     }
 
     private fun firstFrame() {
@@ -266,9 +168,7 @@ private class OpeningSurface(
 
     private fun finish() {
         removeCallbacks(timeout)
-        removeCallbacks(holdCheck)
         finished = true
-        holding = false
         onFinished()
     }
 
@@ -288,9 +188,7 @@ private class OpeningSurface(
 
     fun close() {
         finished = true
-        holding = false
         removeCallbacks(timeout)
-        removeCallbacks(holdCheck)
         holder.removeCallback(this)
         releasePlayer()
     }
