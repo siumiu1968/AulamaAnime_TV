@@ -298,10 +298,10 @@ fun AulamaActionButton(
     }
 }
 
-private fun Modifier.avatarRing(tier: AvatarTier?): Modifier {
+private fun Modifier.avatarRing(tier: AvatarTier?, ringWidth: Dp = 2.dp): Modifier {
     if (tier == null) return this
     return drawWithCache {
-        val stroke = Stroke(2.dp.toPx())
+        val stroke = Stroke(ringWidth.toPx())
         val radius = (size.minDimension - stroke.width) / 2f
         val brush = when (tier) {
             AvatarTier.PRO -> Brush.linearGradient(
@@ -321,13 +321,15 @@ private fun Modifier.avatarRing(tier: AvatarTier?): Modifier {
                 drawCircle(brush, radius = radius, style = stroke)
             }
         }
-    }.padding(3.dp)
+    }.padding(ringWidth + 1.dp)
 }
 
 @Composable
 fun AulamaAccountAvatar(
     account: AulamaAccount,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    ringWidth: Dp = 2.dp,
+    initialSize: androidx.compose.ui.unit.TextUnit = 16.sp
 ) {
     val photoModel = remember(account.photoUrl) { accountPhotoModel(account.photoUrl) }
     val initial = remember(account.name) {
@@ -336,11 +338,11 @@ fun AulamaAccountAvatar(
     }
     val placeholder: @Composable () -> Unit = {
         Text(initial, Modifier.wrapContentSize(), color = AulamaTvColors.TextPrimary,
-            fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            fontSize = initialSize, fontWeight = FontWeight.Bold, maxLines = 1)
     }
     Box(
         modifier = modifier
-            .avatarRing(account.avatarTier)
+            .avatarRing(account.avatarTier, ringWidth)
             .clip(CircleShape)
             .background(AulamaTvColors.BackgroundTeal),
         contentAlignment = Alignment.Center

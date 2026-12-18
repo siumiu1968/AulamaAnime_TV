@@ -176,7 +176,13 @@ internal fun Preferences(
                 panel.animateTo(1f, tween(openMs))
             }
         }
-        SettingsTransition(feature, pivot, closing, back, hideStar = {
+        SettingsTransition(feature, pivot, closing, account, back, onLogin = {
+            close()
+            login()
+        }, onLogout = {
+            close()
+            logout()
+        }, hideStar = {
             TvOptions.hideStarEntry = true
             selected = Section.Account
             back()
@@ -197,8 +203,13 @@ internal fun Preferences(
                             val start = remember { if (panel.value == 0f) 190 else 0 }
                             val delay = motion(start)
                             val duration = motion(410)
-                            val initialGradient = remember(page, selected) {
-                                if (page == null) selected.focusedPill() else WhitePill
+                            val accountPill = remember(account?.avatarTier) {
+                                accountTierStyle(account?.avatarTier).entryFocusedPill()
+                            }
+                            fun sectionPill(section: Section) =
+                                if (section == Section.Account) accountPill else section.focusedPill()
+                            val initialGradient = remember(page, selected, accountPill) {
+                                if (page == null) sectionPill(selected) else WhitePill
                             }
                             val focusTrack = remember { SettingsFocusTrack() }
                             val reduced = motion() == 0
@@ -290,29 +301,17 @@ internal fun Preferences(
                                     when (page) {
                                         null -> Section.entries.filterNot { it == Section.Star && TvOptions.hideStarEntry }
                                             .forEachIndexed { index, section ->
-                                                GroupButton(section, account, row(index + 1, section.focusedPill())
+                                                GroupButton(section, account, row(index + 1, sectionPill(section))
                                                     .then(if (selected == section) Modifier.focusRequester(first) else Modifier)) {
                                                     TvAudio.effect()
                                                     selected = section
-                                                    if (section == Section.Star || section == Section.Apps || section == Section.Feedback) {
+                                                    if (section == Section.Account || section == Section.Star || section == Section.Apps || section == Section.Feedback) {
                                                         pivot = it
                                                         feature = section
                                                     } else page = section
                                                 }
                                             }
-                                        Section.Account -> {
-                                            var confirm by remember { mutableStateOf(false) }
-                                            Caption(account?.name ?: words("訪客模式"), appearRow(0).padding(start = 11.dp, bottom = 6.dp))
-                                            Action(if (account == null) words("登入 Aulama ID", cn = "登录 Aulama ID")
-                                                else if (confirm) words("確認登出", cn = "确认退出登录") else words("登出", cn = "退出登录"),
-                                                full, if (account == null) Icons.Rounded.Login else Icons.Rounded.Logout) {
-                                                if (account == null) {
-                                                    TvAudio.effect(R.raw.tv_login)
-                                                    close()
-                                                    login()
-                                                } else if (!confirm) confirm = true else { close(); logout() }
-                                            }
-                                        }
+                                        Section.Account -> Unit
                                         Section.Interface -> {
                                             val languages = TvLanguagePreferences.get(LocalContext.current)
                                             val lang = LocalTvLanguage.current
@@ -392,7 +391,8 @@ internal fun Preferences(
 
 @Composable
 private fun SettingsTransition(
-    feature: Section?, pivot: TransformOrigin, closing: Boolean, back: () -> Unit,
+    feature: Section?, pivot: TransformOrigin, closing: Boolean, account: AulamaAccount?,
+    back: () -> Unit, onLogin: () -> Unit, onLogout: () -> Unit,
     hideStar: () -> Unit, groups: @Composable () -> Unit
 ) {
     val enterMs = motion(330)
@@ -414,6 +414,7 @@ private fun SettingsTransition(
             else fadeIn(tween(exitMs)) togetherWith (shrink + fadeOut(tween(exitMs)))
         }) { visible ->
         when (visible) {
+            Section.Account -> FitWelcomeType(1.12f) { AccountScreen(account, onLogin, onLogout, back) }
             Section.Star -> StarFromSettings(back, hideStar)
             Section.Apps -> FitWelcomeType(1.12f) { AppLinksScreen(back) }
             Section.Feedback -> FitWelcomeType(1.24f) { FeedbackScreen(back) }
@@ -428,9 +429,11 @@ private fun SettingsTransition(
     val tracked = LocalSettingsFocusTrack.current != null
     val highlight by animateFloatAsState(if (focused) 1f else 0f, tween(motion(150), easing = FastOutSlowInEasing), label = "setting focus")
     val star = section == Section.Star
+    val profile = section == Section.Account && account != null
+    val tierStyle = if (profile) remember(account?.avatarTier) { accountTierStyle(account?.avatarTier) } else null
     val text = lerp(if (star) Gold else Color.White, Ink, highlight)
     val icon = if (star) text else lerp(section.accent, lerp(Ink, section.accent, .48f), highlight)
-    val focusedPill = remember(section) { section.focusedPill() }
+    val focusedPill = remember(section, tierStyle) { tierStyle?.entryFocusedPill() ?: section.focusedPill() }
     val bgModifier = when {
         tracked && star -> Modifier.background(Color(0x80482e07).copy(alpha = 0.5f * (1f - highlight)))
         tracked -> Modifier
@@ -443,20 +446,40 @@ private fun SettingsTransition(
             focusedPill.end.copy(alpha = highlight)
         )))
     }
-    Row(modifier.height(SettingHeight).onGloballyPositioned {
+    Row(modifier.height(if (profile) 56.dp else SettingHeight).onGloballyPositioned {
         val center = it.boundsInRoot().center
         val root = it.findRootCoordinates().size
         if (root.width > 0 && root.height > 0) origin = TransformOrigin(center.x / root.width, center.y / root.height)
     }.onFocusChanged { focused = it.isFocused }
         .clip(CircleShape).then(bgModifier)
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { enter(origin) }
-        .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
+        .padding(start = if (profile) 10.dp else 14.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(section.icon, null, Modifier.size(20.dp), tint = icon)
-        Text(section.label(), Modifier.weight(1f), color = text, fontSize = 16.sp, fontWeight = FontWeight.Black,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (section == Section.Account) Text(account?.name ?: words("訪客", cn = "访客"), Modifier.widthIn(max = 114.dp),
-            color = text.copy(.75f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (profile && account != null && tierStyle != null) {
+            AulamaAccountAvatar(
+                account = account,
+                modifier = Modifier.size(if (account.avatarTier != null) 38.dp else 34.dp),
+                ringWidth = 1.9.dp,
+                initialSize = 14.sp
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(account.name, color = text, fontSize = 15.5.sp, fontWeight = FontWeight.Black,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val tierColor = lerp(
+                    if (account.avatarTier != null) tierStyle.badgeText.copy(alpha = 0.90f) else Fog.copy(alpha = 0.85f),
+                    lerp(Ink, tierStyle.accent, 0.42f),
+                    highlight
+                )
+                Text(tierStyle.label, color = tierColor, fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            Icon(section.icon, null, Modifier.size(20.dp), tint = icon)
+            Text(section.label(), Modifier.weight(1f), color = text, fontSize = 16.sp, fontWeight = FontWeight.Black,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (section == Section.Account) Text(words("訪客", cn = "访客"), Modifier.widthIn(max = 114.dp),
+                color = text.copy(.75f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = text.copy(.78f))
     }
 }

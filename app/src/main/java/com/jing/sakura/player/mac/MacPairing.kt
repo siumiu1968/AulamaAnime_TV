@@ -18,6 +18,19 @@ import kotlinx.coroutines.*
 internal data class MacControl(val label: String, val activate: () -> Unit, val active: Boolean = false,
                                val code: String? = null, val forget: (() -> Unit)? = null)
 
+internal object MacPairingStore {
+    private val pinPattern = Regex("[0-9a-f]{48}")
+    fun store(context: Context) = context.getSharedPreferences("aniluma", Context.MODE_PRIVATE)
+    fun slot(email: String) = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(email.trim().lowercase().toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
+    fun bound(context: Context, email: String): String? =
+        if (email.isBlank()) null else store(context).getString(slot(email), null)?.takeIf(pinPattern::matches)
+    fun isBound(context: Context, email: String): Boolean = bound(context, email) != null
+    fun forget(context: Context, email: String) {
+        if (email.isNotBlank()) store(context).edit().remove(slot(email)).apply()
+    }
+}
+
 @UnstableApi
 internal class MacPairing(private val auth: AulamaAuthRepository) {
     private var job: Job? = null
@@ -38,19 +51,17 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
 
     fun current() = auth.session.value?.takeUnless { it.isExpired() }?.accessToken
 
-    private fun store(context: Context) = context.getSharedPreferences("aniluma",Context.MODE_PRIVATE)
-    private fun slot(email: String) = java.security.MessageDigest.getInstance("SHA-256")
-        .digest(email.trim().lowercase().toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
+    private fun store(context: Context) = MacPairingStore.store(context)
+    private fun slot(email: String) = MacPairingStore.slot(email)
 
     fun bound(context: Context): String? {
         val email = auth.session.value?.takeUnless { it.isExpired() }?.account?.email ?: return null
-        if (email.isBlank()) return null
-        return store(context).getString(slot(email),null)?.takeIf { it.matches(Regex("[0-9a-f]{48}")) }
+        return MacPairingStore.bound(context, email)
     }
 
     fun forget(context: Context) {
         cancel()
-        auth.session.value?.account?.email?.let { store(context).edit().remove(slot(it)).apply() }
+        auth.session.value?.account?.email?.let { MacPairingStore.forget(context, it) }
     }
 
     fun eligible(player: ExoPlayer, display: Display): Boolean {
