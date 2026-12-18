@@ -31,6 +31,7 @@ class OpeningFrameTimeTest {
 
     @Test fun wordmarkFinishesBeforeDockStarts() {
         assertTrue(WordmarkTrace.DURATION < DOCK_START)
+        assertTrue(OPENING_HOME_MOVIE_MS >= WordmarkTrace.DURATION + 2_000)
     }
 
     @Test fun openingPlaysOncePerProcessUntilExplicitRestart() {

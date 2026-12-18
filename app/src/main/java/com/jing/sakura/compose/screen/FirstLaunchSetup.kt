@@ -486,7 +486,8 @@ internal fun ReturnOpening(active: Boolean, ready: Boolean, onPrepare: (draw: Bo
 
 @Composable
 internal fun ComposedOpening(
-    active: Boolean, ready: Boolean, onPrepare: () -> Unit, animate: Boolean, initialMillis: Int = 0, done: () -> Unit
+    active: Boolean, ready: Boolean, onPrepare: () -> Unit, animate: Boolean, initialMillis: Int = 0,
+    auroraMillis: Int = initialMillis, done: () -> Unit
 ) {
     val end = if (animate) OPENING_END else 600
     // A slow home request holds the last pose without replaying the move.
@@ -509,7 +510,7 @@ internal fun ComposedOpening(
     Box(Modifier.fillMaxSize().graphicsLayer {
         alpha = if (animate) openingLightAlpha(time()) else 1f
     }.background(Ink)) {
-        Aurora(initialMillis)
+        Aurora(auroraMillis)
     }
     if (animate) IntroArtwork(time, home = true)
     else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Logo(LoadingLogoWidth) }

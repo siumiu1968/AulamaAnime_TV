@@ -13,18 +13,44 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.jing.sakura.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+internal const val OPENING_HOME_MOVIE_MS = 4_800
+private const val OPENING_PREPARE_DRAW_DELAY_MS = 1_200L
 
 @Composable
 internal fun SurfaceOpening(
     active: Boolean, ready: Boolean, onPrepare: (Boolean) -> Unit, done: () -> Unit, onFailure: () -> Unit
 ) {
-    // tv_opening physically ends on the centred, completed wordmark (2.683 s), so a busy
-    // main thread during cold start can never overshoot into the docking move.
-    OpeningMovie(active, R.raw.tv_opening, onStarted = { onPrepare(false) }, onFailure = onFailure) {
+    var started by remember { mutableStateOf(false) }
+    var drawPrepared by remember { mutableStateOf(false) }
+    val prepare by rememberUpdatedState(onPrepare)
+    LaunchedEffect(started) {
+        if (started) withContext(Dispatchers.Default) { AuroraLight.warmUp() }
+    }
+    LaunchedEffect(active, started, drawPrepared) {
+        if (!active || !started || drawPrepared) return@LaunchedEffect
+        delay(OPENING_PREPARE_DRAW_DELAY_MS)
+        drawPrepared = true
+        prepare(true)
+    }
+    // tv_opening_home draws the wordmark and holds it dead-centre (~2.1 s, 4.800 s total) on
+    // the hardware decoder so cold-start home loading cannot stall the aurora, then hands off
+    // to ComposedOpening for the single docking glide without overshoot.
+    OpeningMovie(active, R.raw.tv_opening_home, onStarted = {
+        started = true
+        prepare(false)
+    }, onFailure = onFailure) {
         var readyLatched by remember { mutableStateOf(false) }
         if (ready) readyLatched = true
-        ComposedOpening(active, readyLatched, { onPrepare(true) }, animate = true,
-            initialMillis = WordmarkTrace.DURATION, done = done)
+        ComposedOpening(active, readyLatched, {
+            if (!drawPrepared) {
+                drawPrepared = true
+                prepare(true)
+            }
+        }, animate = true, initialMillis = DOCK_START, auroraMillis = OPENING_HOME_MOVIE_MS, done = done)
     }
 }
 
