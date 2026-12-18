@@ -55,7 +55,7 @@ internal class StreamerRenderer(
 
     private fun supported(format: Format?, decoded: MediaFormat?): Boolean =
         format != null && codecInfo?.hardwareAccelerated == true && codecInfo?.secure == false &&
-            SrSupport.video(format) && SrSupport.confirmed709(format, decoded)
+            SrSupport.streamerVideo(format) && SrSupport.streamerColorSafe(format, decoded)
 
     private fun activate(request: StreamerRequest) {
         val format = source
@@ -64,8 +64,8 @@ internal class StreamerRenderer(
             Log.i("AniLuma4K", "renderer gate rejected: format=${format != null} " +
                 "sameSurface=${screen === request.surface} valid=${request.surface.isValid} " +
                 "hw=${codecInfo?.hardwareAccelerated} secure=${codecInfo?.secure} " +
-                "videoOk=${format != null && SrSupport.video(format)} " +
-                "color709=${format != null && SrSupport.confirmed709(format, codecOutputMediaFormat)} " +
+                "videoOk=${format != null && SrSupport.streamerVideo(format)} " +
+                "colorSafe=${format != null && SrSupport.streamerColorSafe(format, codecOutputMediaFormat)} " +
                 "inColor=${format?.colorInfo} outColor=${codecOutputMediaFormat?.getString("mime")}/" +
                 "${runCatching { codecOutputMediaFormat?.getInteger(MediaFormat.KEY_COLOR_STANDARD) }.getOrNull()}/" +
                 "${runCatching { codecOutputMediaFormat?.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }.getOrNull()}/" +
@@ -77,8 +77,15 @@ internal class StreamerRenderer(
         // Changing the decoder output detaches the old producer. EGL can now use the
         // same physical SurfaceView without an extra full-screen layer or a new player.
         try {
-            val periodNs = if (format.frameRate == 24f) 41_666_667L else 41_708_333L
-            val active = StreamerSession(application, request, periodNs)
+            val periodNs = SrSupport.streamerPeriodNs(format.frameRate)
+            val active = StreamerSession(
+                application,
+                request,
+                periodNs,
+                sourceWidth = format.width,
+                sourceHeight = format.height,
+                pixelAspect = format.pixelWidthHeightRatio
+            )
             session = active
             super.handleMessage(Renderer.MSG_SET_VIDEO_OUTPUT, active.input)
             active.start()
@@ -105,13 +112,23 @@ internal class StreamerRenderer(
         source = null
         val next = formatHolder.format
         // Leave the texture path before Media3 negotiates a secure or HDR decoder.
-        if (session != null && (next == null || !SrSupport.video(next))) restore(notify = true)
+        if (session != null && (next == null || !SrSupport.streamerVideo(next))) restore(notify = true)
         return super.onInputFormatChanged(formatHolder)
     }
 
     override fun onOutputFormatChanged(format: Format, mediaFormat: MediaFormat?) {
         source = format
-        if (session != null && !supported(format, mediaFormat)) restore(notify = true)
+        val active = session
+        if (active != null) {
+            if (!supported(format, mediaFormat)) {
+                restore(notify = true)
+            } else if (active.sourceWidth != format.width || active.sourceHeight != format.height) {
+                // Smoothly rebuild GL intermediate buffers on HLS ABR resolution switch.
+                val activeRequest = active.request
+                restore(notify = false)
+                activate(activeRequest)
+            }
+        }
         super.onOutputFormatChanged(format, mediaFormat)
     }
 

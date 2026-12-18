@@ -203,4 +203,53 @@ class StreamerTimingTest {
         assertFalse(progress.stalled(800_001, true))
         assertTrue(progress.stalled(802_501, true))
     }
+
+    @Test fun streamerVideoAcceptsHevcAvcVp9Av1SdrAndRejectsHdrOrNative4k() {
+        val hevc1080 = Format.Builder()
+            .setSampleMimeType(androidx.media3.common.MimeTypes.VIDEO_H265)
+            .setWidth(1920).setHeight(1080).setFrameRate(23.976f).build()
+        val avc720 = Format.Builder()
+            .setSampleMimeType(androidx.media3.common.MimeTypes.VIDEO_H264)
+            .setWidth(1280).setHeight(720).setFrameRate(29.97f).build()
+        val av1Movie = Format.Builder()
+            .setSampleMimeType(androidx.media3.common.MimeTypes.VIDEO_AV1)
+            .setWidth(1920).setHeight(800).setFrameRate(24f).build()
+        val hdr10 = hevc1080.buildUpon()
+            .setColorInfo(androidx.media3.common.ColorInfo.Builder()
+                .setColorSpace(C.COLOR_SPACE_BT2020)
+                .setColorTransfer(C.COLOR_TRANSFER_ST2084).build())
+            .build()
+        val native4k = hevc1080.buildUpon().setWidth(3840).setHeight(2160).build()
+
+        assertTrue(SrSupport.streamerVideo(hevc1080))
+        assertTrue(SrSupport.streamerVideo(avc720))
+        assertTrue(SrSupport.streamerVideo(av1Movie))
+        assertFalse(SrSupport.streamerVideo(hdr10))
+        assertFalse(SrSupport.streamerVideo(native4k))
+
+        assertArrayEquals(intArrayOf(0, 0, 3840, 2160), SrSupport.streamerOutputViewport(1920, 1080))
+        assertArrayEquals(intArrayOf(0, 0, 3840, 2160), SrSupport.streamerOutputViewport(1280, 720))
+        assertArrayEquals(intArrayOf(0, 280, 3840, 1600), SrSupport.streamerOutputViewport(1920, 800))
+        assertArrayEquals(intArrayOf(480, 0, 2880, 2160), SrSupport.streamerOutputViewport(1440, 1080))
+
+        assertEquals(41_666_667L, SrSupport.streamerPeriodNs(24f))
+        assertEquals(41_708_333L, SrSupport.streamerPeriodNs(23.976f))
+        assertEquals(33_333_333L, SrSupport.streamerPeriodNs(30f))
+    }
+
+    @Test fun streamerCadenceAcceptsStandardAndVfrFrameRates() {
+        for (stepUs in listOf(41_708L, 40_000L, 33_333L, 16_667L)) {
+            val cadence = StreamerCadence()
+            repeat(8) { i -> cadence.accept(i * stepUs) }
+            assertTrue("expected verified for step=$stepUs", cadence.verified)
+        }
+        // VFR transition (24fps -> 30fps OP/ED) stays verified without failing
+        val vfr = StreamerCadence()
+        var pts = 0L
+        repeat(8) { pts += 41_708L; vfr.accept(pts) }
+        assertTrue(vfr.verified)
+        repeat(8) { pts += 33_333L; vfr.accept(pts) }
+        assertTrue(vfr.verified)
+        assertTrue(vfr.periodNs in 33_000_000L..34_000_000L)
+    }
 }

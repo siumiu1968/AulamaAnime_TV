@@ -3,6 +3,7 @@
 #ifndef VERTICAL
 uniform highp mat4 st;
 #endif
+uniform highp vec2 srcStep;
 out highp vec2 centerUV;
 out highp vec4 pairX;
 out highp vec4 pairY;
@@ -14,7 +15,7 @@ void main() {
 #else
     centerUV = (st * vec4(uv, 0., 1.)).xy;
 #endif
-    vec2 d = vec2(1.25 / 1920., 1.25 / 1080.);
+    vec2 d = srcStep;
     pairX = centerUV.xyxy + vec4(-d.x, 0., d.x, 0.);
     pairY = centerUV.xyxy + vec4(0., -d.y, 0., d.y);
 }

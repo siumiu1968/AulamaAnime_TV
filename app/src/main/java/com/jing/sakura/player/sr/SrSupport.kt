@@ -92,6 +92,80 @@ internal object SrSupport {
         }
     }
 
+    /**
+     * Eligibility for Google TV Streamer's hardware MediaCodec -> SurfaceTexture -> GLES3 4K SR.
+     * Unlike the Realtek FFmpeg H.264 pipeline ([video]), Streamer relies on the system hardware
+     * decoder, so H.264, H.265/HEVC, VP9 and AV1 SDR streams up to 1080p at standard frame rates
+     * are all supported cleanly while native 4K, DRM and HDR/BT.2020 stay on stock passthrough.
+     */
+    fun streamerVideo(format: Format): Boolean {
+        val mime = format.sampleMimeType
+        if ((mime != MimeTypes.VIDEO_H264 && mime != MimeTypes.VIDEO_H265 &&
+                mime != MimeTypes.VIDEO_VP9 && mime != MimeTypes.VIDEO_AV1) ||
+            !clear(format) || format.width !in 320..1920 || format.height !in 240..1080 ||
+            format.rotationDegrees != 0 || ColorInfo.isTransferHdr(format.colorInfo) ||
+            format.colorInfo?.colorSpace == C.COLOR_SPACE_BT2020
+        ) return false
+        val rate = format.frameRate
+        if (rate != Format.NO_VALUE.toFloat() && (!rate.isFinite() || rate < 12f || rate > 60.5f)) return false
+        val par = format.pixelWidthHeightRatio
+        if (!par.isFinite() || par <= 0f) return false
+        return true
+    }
+
+    /** Ensures neither container nor decoder signals HDR/BT.2020 before entering the 8-bit SDR GL path. */
+    @RequiresApi(24)
+    fun streamerColorSafe(format: Format, decoded: MediaFormat?): Boolean {
+        val color = format.colorInfo
+        if (ColorInfo.isTransferHdr(color) || color?.colorSpace == C.COLOR_SPACE_BT2020) return false
+        if (decoded != null) {
+            val outStandard = runCatching {
+                if (decoded.containsKey(MediaFormat.KEY_COLOR_STANDARD)) decoded.getInteger(MediaFormat.KEY_COLOR_STANDARD)
+                else Format.NO_VALUE
+            }.getOrDefault(Format.NO_VALUE)
+            val outTransfer = runCatching {
+                if (decoded.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) decoded.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
+                else Format.NO_VALUE
+            }.getOrDefault(Format.NO_VALUE)
+            if (outStandard == C.COLOR_SPACE_BT2020 ||
+                outTransfer == C.COLOR_TRANSFER_ST2084 ||
+                outTransfer == C.COLOR_TRANSFER_HLG) return false
+        }
+        return true
+    }
+
+    fun streamerPeriodNs(frameRate: Float): Long = when {
+        frameRate == Format.NO_VALUE.toFloat() || !frameRate.isFinite() || frameRate <= 0f -> 41_708_333L
+        abs(frameRate - 24f) < 0.01f -> 41_666_667L
+        abs(frameRate - 24000f / 1001f) < 0.01f -> 41_708_333L
+        else -> (1_000_000_000.0 / frameRate.coerceIn(12f, 60f)).toLong()
+    }
+
+    /** Aspect-preserving even-sized viewport [x, y, width, height] inside the 3840x2160 output surface. */
+    fun streamerOutputViewport(
+        srcWidth: Int,
+        srcHeight: Int,
+        pixelAspect: Float = 1f,
+        dstWidth: Int = 3840,
+        dstHeight: Int = 2160
+    ): IntArray {
+        val safePar = if (pixelAspect.isFinite() && pixelAspect > 0f) pixelAspect.toDouble() else 1.0
+        val displayW = srcWidth.coerceAtLeast(1).toDouble() * safePar
+        val displayH = srcHeight.coerceAtLeast(1).toDouble()
+        val srcAspect = displayW / displayH
+        val dstAspect = dstWidth.toDouble() / dstHeight.toDouble()
+        if (abs(srcAspect - dstAspect) < 0.005) return intArrayOf(0, 0, dstWidth, dstHeight)
+        return if (srcAspect > dstAspect) {
+            val h = ((dstWidth / srcAspect).roundToInt().coerceIn(2, dstHeight)) and 1.inv()
+            val y = ((dstHeight - h) / 2) and 1.inv()
+            intArrayOf(0, y, dstWidth, h)
+        } else {
+            val w = ((dstHeight * srcAspect).roundToInt().coerceIn(2, dstWidth)) and 1.inv()
+            val x = ((dstWidth - w) / 2) and 1.inv()
+            intArrayOf(x, 0, w, dstHeight)
+        }
+    }
+
     /** Eligibility for Mac 4K HDR assist: supports both H.264 and H.265 SDR streams (720p–1080p, 12–120fps). */
     fun macVideo(format: Format): Boolean {
         val mime = format.sampleMimeType

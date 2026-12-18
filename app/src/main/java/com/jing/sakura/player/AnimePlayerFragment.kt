@@ -146,6 +146,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var menu by androidx.compose.runtime.mutableStateOf<String?>(null)
     private var menuTrigger: View? = null
     private var speedBoostIndicator: SpeedBoostOverlay? = null
+    private var quickSeekOverlay: QuickSeekOverlay? = null
+    private val quickSeekController = PlaybackQuickSeekController()
+    private var pendingWakeDirectionKey: Int? = null
+    private val quickSeekCommitRunnable = Runnable {
+        quickSeekController.consumePendingCommit()?.let(::commitQuickSeekPosition)
+    }
     private val centerKeyController = PlaybackCenterKeyController()
     private var pendingCenterAction: ControlChip? = null
     private var speedBeforeBoost = 1f
@@ -366,7 +372,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
             if (local.srRoute()?.requested != true && streamer == null) return
             val video = local.videoFormat ?: return
             val audio = local.audioFormat
-            if (!SrSupport.video(video) || audio != null &&
+            val videoSupported = if (streamer != null) SrSupport.streamerVideo(video) else SrSupport.video(video)
+            if (!videoSupported || audio != null &&
                 (if (streamer != null) !SrSupport.clear(audio) else !SrSupport.audio(audio))) {
                 apply4kMode(Tv4kMode.OFF, announce = false)
             }
@@ -517,6 +524,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
         }
         speedBoostIndicator = requireActivity().findViewById(R.id.player_speed_boost)
+        quickSeekOverlay = requireActivity().findViewById(R.id.player_quick_seek)
         seasonFinaleView = requireActivity().findViewById<ComposeView>(R.id.player_season_finale).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         }
@@ -569,6 +577,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     override fun onStop() {
+        flushAndHideQuickSeek()
+        pendingWakeDirectionKey = null
         glue?.resetProgressSeek()
         pendingCenterAction = null
         view?.removeCallbacks(centerLongPressRunnable)
@@ -590,6 +600,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun renderVideoState(resource: Resource<EpisodeUrlAndHistory>) {
         when (resource) {
             is Resource.Loading -> {
+                resetQuickSeekWithoutCommit()
                 remainingFallbackUrls = emptyList()
                 clearComments()
                 progressBarManager.show()
@@ -922,6 +933,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun destroyPlayer() {
+        flushAndHideQuickSeek()
+        pendingWakeDirectionKey = null
         releaseNextBuffer()
         openingWarmSource = false
         nextAttempted = false
@@ -954,6 +967,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun openMenu(name: String) {
+        flushAndHideQuickSeek()
         glue?.resetProgressSeek()
         applyCenterKeyAction(centerKeyController.cancel())
         cancelControlsAutoHide()
@@ -1036,6 +1050,17 @@ class AnimePlayerFragment : VideoSupportFragment() {
         // Move the thumb immediately. Start only the last filter in a burst of remote events.
         modeChange = viewLifecycleOwner.lifecycleScope.launch {
             kotlinx.coroutines.delay(300)
+            // If returning from Mac 4K or still loading an episode, wait briefly for the local video
+            // track format to settle instead of rejecting 4K prematurely while buffering.
+            if (mode.isEnabled) {
+                val deadline = SystemClock.uptimeMillis() + 6_000L
+                while (SystemClock.uptimeMillis() < deadline) {
+                    val p = player ?: break
+                    val state = p.playbackState
+                    if (p.videoFormat != null || state == Player.STATE_IDLE || state == Player.STATE_ENDED) break
+                    kotlinx.coroutines.delay(120)
+                }
+            }
             modeChange = null
             pending4kMode = null
             if (!alreadySelected(mode)) apply4kMode(mode)
@@ -1068,13 +1093,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val video = local.videoFormat
         val uhd = supports4kOutput()
         val holder = surfaceView?.holder
-        if (!uhd || holder == null || video == null || !SrSupport.video(video) ||
+        if (!uhd || holder == null || video == null || !SrSupport.streamerVideo(video) ||
             local.audioFormat?.let { !SrSupport.clear(it) } == true ||
             local.playbackParameters.speed != 1f || local.isTunnelingEnabled || !SrSupport.resourcesAvailable(requireContext())) {
             Log.i("AniLuma4K", "streamer gate rejected: uhd=$uhd holder=${holder != null} " +
                 "video=${video?.sampleMimeType} ${video?.width}x${video?.height}@${video?.frameRate} " +
                 "color=${video?.colorInfo} init=${video?.initializationData?.size} " +
-                "videoOk=${video != null && SrSupport.video(video)} " +
+                "videoOk=${video != null && SrSupport.streamerVideo(video)} " +
                 "audioClear=${local.audioFormat?.let { SrSupport.clear(it) }} " +
                 "speed=${local.playbackParameters.speed} tunnel=${local.isTunnelingEnabled} " +
                 "res=${SrSupport.resourcesAvailable(requireContext())}")
@@ -1357,23 +1382,72 @@ class AnimePlayerFragment : VideoSupportFragment() {
             // Everything else belongs to the sheet's own focus targets.
             return false
         }
+        if (pendingWakeDirectionKey != null) {
+            if (event.keyCode == pendingWakeDirectionKey) {
+                if (event.action == KeyEvent.ACTION_UP) pendingWakeDirectionKey = null
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_DOWN) pendingWakeDirectionKey = null
+        }
         if (isCenterKey(event.keyCode) && centerKeyController.isActive) return handleCenterKey(event)
+
+        val primaryFocused = skipSegmentButton?.hasFocus() == true
+        val continueFocused = continueOutroButton?.hasFocus() == true
+        val controlsVisible = areTransportControlsVisible()
+        val isLeftRight = event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+        val isUpDown = event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+
+        // When player UI is hidden (and no skip prompt owns focus), Left/Right silently seeks ±5s
+        // without waking controls or the header; rapid taps accumulate cleanly.
+        if (!controlsVisible && !scrubbing && !primaryFocused && !continueFocused && isLeftRight) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                cancelAutoNextForRemoteInteraction()
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && !centerKeyController.isLocked) {
+                view?.removeCallbacks(centerLongPressRunnable)
+                applyCenterKeyAction(centerKeyController.cancel())
+            }
+            handleSilentQuickSeekKey(event)
+            return true
+        }
+
         if (handleTransientSkipPromptKey(event)) return true
+
+        // Waking player UI via Up/Down defaults focus directly to the progress bar so Left/Right
+        // immediately engages the smooth scrubber.
+        if (!controlsVisible && !scrubbing && !primaryFocused && !continueFocused && isUpDown) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                pendingWakeDirectionKey = event.keyCode
+                cancelAutoNextForRemoteInteraction()
+                refreshTransientSkipAutoHideForRemoteInteraction()
+                flushAndHideQuickSeek()
+                glue?.host?.showControlsOverlay(true)
+                showPlayerHeader()
+                scheduleControlsAutoHide()
+                focusPlaybackProgress()
+            }
+            return true
+        }
+
         updateControlsAutoHideFor(event)
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             cancelAutoNextForRemoteInteraction()
             refreshTransientSkipAutoHideForRemoteInteraction()
-            if (!isCenterKey(event.keyCode)) showPlayerHeader()
+            if (!isCenterKey(event.keyCode) && event.keyCode != KeyEvent.KEYCODE_BACK) showPlayerHeader()
         }
 
-        val primaryFocused = skipSegmentButton?.hasFocus() == true
-        val continueFocused = continueOutroButton?.hasFocus() == true
         if (handleSkipFocusDirection(event, primaryFocused, continueFocused)) return true
         if (primaryFocused || continueFocused) {
             return handleSkipActionKey(event, continueFocused)
         }
 
-        if (glue?.prepareProgressSeekKeyEvent(event, bar as? androidx.leanback.widget.SeekBar, scrubbing) == true) return true
+        if (glue?.prepareProgressSeekKeyEvent(
+                event, bar as? androidx.leanback.widget.SeekBar, scrubbing, controlsVisible
+            ) == true
+        ) {
+            flushAndHideQuickSeek()
+            return true
+        }
 
         if (isCenterKey(event.keyCode)) {
             // Defer the focused action until release, so a hold never clicks it as well.
@@ -1398,9 +1472,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val keyKind = when {
             isCenterKey(event.keyCode) -> PlaybackSkipPromptKeyKind.CONFIRM
             event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
-                event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
-                event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
-                event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> {
                 PlaybackSkipPromptKeyKind.DIRECTION
             }
             else -> return false
@@ -1425,10 +1497,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
             PlaybackSkipPromptKeyAction.SHOW_PLAYER_CONTROLS -> {
                 skipUiState.onPlayerControlsShown()
+                flushAndHideQuickSeek()
                 glue?.host?.showControlsOverlay(true)
                 showPlayerHeader()
                 scheduleControlsAutoHide()
                 scheduleTransientSkipAutoHide()
+                focusPlaybackProgress()
                 true
             }
             PlaybackSkipPromptKeyAction.ACTIVATE_SKIP -> {
@@ -1481,6 +1555,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         when (action) {
             CenterKeyAction.NONE -> Unit
             CenterKeyAction.SHORT_PRESS -> {
+                flushAndHideQuickSeek()
                 scheduleControlsAutoHide()
                 val chip = pendingCenterAction
                 if (chip != null) {
@@ -1493,6 +1568,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 showPlayerHeader()
             }
             CenterKeyAction.START_BOOST -> {
+                flushAndHideQuickSeek()
                 pendingCenterAction = null
                 speedBeforeBoost = localPlayer.playbackParameters.speed
                 wasPlayingBeforeBoost = localPlayer.isPlaying
@@ -1511,6 +1587,78 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 view?.removeCallbacks(centerLongPressRunnable)
             }
         }
+    }
+
+    private fun handleSilentQuickSeekKey(event: KeyEvent) {
+        val direction = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> -1
+            KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+            else -> return
+        }
+        val localPlayer = player ?: return
+        val duration = localPlayer.contentDuration.takeIf { it > 0L }
+            ?: localPlayer.duration.takeIf { it > 0L }
+            ?: return
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                val step = quickSeekController.onKeyDown(
+                    direction = direction,
+                    repeatCount = event.repeatCount,
+                    currentPositionMs = localPlayer.currentPosition.coerceAtLeast(0L),
+                    durationMs = duration,
+                    nowMs = SystemClock.uptimeMillis()
+                ) ?: return
+                quickSeekOverlay?.showStep(step.direction, step.displayedDeltaSec)
+                view?.removeCallbacks(quickSeekCommitRunnable)
+                if (step.commitImmediately) {
+                    commitQuickSeekPosition(step.targetPositionMs)
+                } else {
+                    step.debounceCommitDelayMs?.let { delayMs ->
+                        view?.postDelayed(quickSeekCommitRunnable, delayMs)
+                    }
+                }
+            }
+            KeyEvent.ACTION_UP -> {
+                val flushTarget = quickSeekController.onKeyUp(direction) ?: return
+                view?.removeCallbacks(quickSeekCommitRunnable)
+                commitQuickSeekPosition(flushTarget)
+            }
+        }
+    }
+
+    private fun commitQuickSeekPosition(targetMs: Long) {
+        val localPlayer = player ?: return
+        val duration = localPlayer.contentDuration.takeIf { it > 0L }
+            ?: localPlayer.duration.takeIf { it > 0L }
+            ?: 0L
+        val clamped = if (duration > 0L) targetMs.coerceIn(0L, duration) else targetMs.coerceAtLeast(0L)
+        localPlayer.seekTo(clamped)
+        glue?.syncQuickSeekPosition(clamped)
+        if (duration > 0L) viewModel.onPlayPositionChange(clamped, duration)
+    }
+
+    private fun resetQuickSeekWithoutCommit() {
+        view?.removeCallbacks(quickSeekCommitRunnable)
+        quickSeekController.reset()
+        quickSeekOverlay?.hideNow()
+    }
+
+    private fun flushAndHideQuickSeek() {
+        view?.removeCallbacks(quickSeekCommitRunnable)
+        quickSeekController.consumePendingCommit()?.let(::commitQuickSeekPosition)
+        quickSeekController.reset()
+        quickSeekOverlay?.hideNow()
+    }
+
+    private fun focusPlaybackProgress() {
+        if (playbackProgress == null) bindPlaybackFocusTargets()
+        val bar = playbackProgress ?: return
+        val request = Runnable {
+            if (!areTransportControlsVisible() || menu != null || seasonFinaleVisible || scrubbing) return@Runnable
+            if (bar.isAttachedToWindow && bar.isFocusable) bar.requestFocus()
+        }
+        if (bar.isAttachedToWindow && bar.isFocusable) bar.requestFocus()
+        bar.post(request)
     }
 
     private fun showSpeedBoostIndicator() {
@@ -1767,6 +1915,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
     override fun onDestroyView() {
         view?.viewTreeObserver?.removeOnGlobalFocusChangeListener(progressFocusListener)
         view?.removeCallbacks(centerLongPressRunnable)
+        view?.removeCallbacks(quickSeekCommitRunnable)
+        quickSeekController.reset()
+        quickSeekOverlay?.hideNow()
+        quickSeekOverlay = null
+        pendingWakeDirectionKey = null
         clearSkipState()
         cancelControlsAutoHide()
         applyCenterKeyAction(centerKeyController.cancel())
@@ -2060,6 +2213,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         clearSkipState()
         cancelControlsAutoHide()
         view?.removeCallbacks(centerLongPressRunnable)
+        flushAndHideQuickSeek()
         applyCenterKeyAction(centerKeyController.cancel())
         glue?.host?.hideControlsOverlay(false)
         hidePlayerHeaderNow()

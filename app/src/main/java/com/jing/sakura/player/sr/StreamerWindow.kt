@@ -23,8 +23,29 @@ internal class StreamerWindow : Closeable {
     private val value = IntArray(1)
     private var framebuffer = 0
     private var bound = 0
+    private var srcWidth = 1920
+    private var srcHeight = 1080
+    private var outX = 0
+    private var outY = 0
+    private var outWidth = 3840
+    private var outHeight = 2160
 
-    fun open(assets: AssetManager, surface: Surface, source: SurfaceTexture, initial: Tv4kMode) {
+    fun open(
+        assets: AssetManager,
+        surface: Surface,
+        source: SurfaceTexture,
+        initial: Tv4kMode,
+        sourceWidth: Int = 1920,
+        sourceHeight: Int = 1080,
+        pixelAspect: Float = 1f
+    ) {
+        srcWidth = sourceWidth.coerceIn(320, 1920)
+        srcHeight = sourceHeight.coerceIn(240, 1080)
+        val viewport = SrSupport.streamerOutputViewport(srcWidth, srcHeight, pixelAspect)
+        outX = viewport[0]
+        outY = viewport[1]
+        outWidth = viewport[2]
+        outHeight = viewport[3]
         display = eglGetDisplay(EGL_DEFAULT_DISPLAY)
         check(eglInitialize(display, null, 0, null, 0))
         val configs = arrayOfNulls<android.opengl.EGLConfig>(1)
@@ -53,8 +74,8 @@ internal class StreamerWindow : Closeable {
         // Prepare the cheaper programs and both buffer sizes before displaying frame one.
         val vertex = assets.open("sr/streamer.vert").bufferedReader().use { it.readText() }
         val fragment = assets.open("sr/streamer.frag").bufferedReader().use { it.readText() }
-        val full = if (initial != Tv4kMode.FAST) intermediate(3840) else 0
-        val light = intermediate(1920)
+        val full = if (initial != Tv4kMode.FAST) intermediate(outWidth, srcHeight) else 0
+        val light = intermediate(srcWidth, srcHeight)
         var mode = initial
         while (mode.streamerFilter != 0) {
             val id = mode.streamerFilter
@@ -63,8 +84,8 @@ internal class StreamerWindow : Closeable {
             val second = program(vertex, fragment, define + "#define VERTICAL\n", "enlarged")
             val matrix = glGetUniformLocation(first, "st")
             check(matrix >= 0)
-            filters[id] = if (id == 11) Filter(first, second, matrix, light, 1920)
-                else Filter(first, second, matrix, full, 3840)
+            filters[id] = if (id == 11) Filter(first, second, matrix, light, srcWidth)
+                else Filter(first, second, matrix, full, outWidth)
             mode = mode.fallback()
         }
         check(glGetError() == GL_NO_ERROR)
@@ -77,10 +98,10 @@ internal class StreamerWindow : Closeable {
         glTexParameteri(type, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
     }
 
-    private fun intermediate(width: Int): Int {
+    private fun intermediate(width: Int, height: Int): Int {
         glGenTextures(1, value, 0)
         glBindTexture(GL_TEXTURE_2D, value[0])
-        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, 1080)
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height)
         sampling(GL_TEXTURE_2D)
         return value[0]
     }
@@ -103,6 +124,8 @@ internal class StreamerWindow : Closeable {
         check(value[0] != 0) { glGetProgramInfoLog(id) }
         glUseProgram(id)
         glUniform1i(glGetUniformLocation(id, sampler), 0)
+        val stepLoc = glGetUniformLocation(id, "srcStep")
+        if (stepLoc >= 0) glUniform2f(stepLoc, 1.25f / srcWidth.toFloat(), 1.25f / srcHeight.toFloat())
         return id
     }
 
@@ -116,15 +139,19 @@ internal class StreamerWindow : Closeable {
             check(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
         }
         source.getTransformMatrix(transform)
-        glViewport(0, 0, filter.width, 1080)
+        glViewport(0, 0, filter.width, srcHeight)
         glUseProgram(filter.horizontal)
         glUniformMatrix4fv(filter.matrix, 1, false, transform, 0)
         glClear(GL_COLOR_BUFFER_BIT)
         glDrawArrays(GL_TRIANGLES, 0, 3)
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
-        glViewport(0, 0, 3840, 2160)
+        if (outX != 0 || outY != 0) {
+            glViewport(0, 0, 3840, 2160)
+            glClear(GL_COLOR_BUFFER_BIT)
+        }
+        glViewport(outX, outY, outWidth, outHeight)
         glUseProgram(filter.vertical)
-        glClear(GL_COLOR_BUFFER_BIT)
+        if (outX == 0 && outY == 0) glClear(GL_COLOR_BUFFER_BIT)
         glDrawArrays(GL_TRIANGLES, 0, 3)
         check(glGetError() == GL_NO_ERROR)
     }

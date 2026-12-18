@@ -173,10 +173,15 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
      * first press with zero jump, then drives visual progress at display vsync while throttling
      * underlying decoder seeks and committing the exact position on release/confirm.
      */
+    fun syncQuickSeekPosition(positionMs: Long) {
+        controlsRow?.currentPosition = positionMs
+    }
+
     fun prepareProgressSeekKeyEvent(
         event: KeyEvent,
         seekBar: SeekBar?,
-        scrubbing: Boolean
+        scrubbing: Boolean,
+        controlsVisible: Boolean = host?.isControlsOverlayVisible == true
     ): Boolean {
         val direction = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> -1
@@ -184,8 +189,8 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
             else -> 0
         }
         val duration = playerAdapter.duration
-        if (seekBar == null || !seekBar.hasFocus() || direction == 0 || event.isCanceled ||
-            !isSeekEnabled || seekProvider != null || duration <= 0L) {
+        if ((!controlsVisible && !scrubbing) || seekBar == null || !seekBar.hasFocus() ||
+            direction == 0 || event.isCanceled || !isSeekEnabled || seekProvider != null || duration <= 0L) {
             if (direction == 0 && (event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
                     event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
                 resetProgressSeek()
@@ -282,13 +287,10 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
 
         if (!host.isControlsOverlayVisible) {
             when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) host.showControlsOverlay(true)
-                    return super.onKey(view, keyCode, event)
-                }
+                KeyEvent.KEYCODE_DPAD_LEFT,
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) host.showControlsOverlay(true)
-                    return super.onKey(view, keyCode, event)
+                    // Silent ±5s quick-seek is handled by AnimePlayerFragment without waking UI.
+                    return true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER,
                 KeyEvent.KEYCODE_ENTER,

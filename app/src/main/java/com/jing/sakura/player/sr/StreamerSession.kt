@@ -19,9 +19,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class StreamerSession(
     private val context: Context,
     val request: StreamerRequest,
-    private val periodNs: Long
+    private val initialPeriodNs: Long,
+    val sourceWidth: Int = 1920,
+    val sourceHeight: Int = 1080,
+    private val pixelAspect: Float = 1f
 ) {
-    private val texture = SurfaceTexture(false).apply { setDefaultBufferSize(1920, 1080) }
+    private val texture = SurfaceTexture(false).apply { setDefaultBufferSize(sourceWidth, sourceHeight) }
     val input = Surface(texture)
     private val frames = StreamerFrames()
     private val worker = HandlerThread("Anime-4K")
@@ -39,13 +42,17 @@ internal class StreamerSession(
     private var thermal = 0
     private var nextCheck = 0L
     private var unmatched = 0
-    private var cadence = SrCadence()
+    private var cadence = StreamerCadence(initialPeriodNs)
 
     fun start() {
         worker.start()
         val gl = Handler(worker.looper)
         handler = gl
-        gl.post { guarded { window.open(context.assets, request.surface, texture, request.mode) } }
+        gl.post {
+            guarded {
+                window.open(context.assets, request.surface, texture, request.mode, sourceWidth, sourceHeight, pixelAspect)
+            }
+        }
         texture.setOnFrameAvailableListener({ guarded { draw() } }, gl)
     }
 
@@ -65,7 +72,7 @@ internal class StreamerSession(
 
     // Playback thread. Observe decoded presentation order, including frames Media3 discarded.
     fun processed(timeUs: Long) {
-        if (!cadence.accept(timeUs)) fail()
+        cadence.accept(timeUs)
         cadenceReady = cadence.verified
     }
 
@@ -73,7 +80,7 @@ internal class StreamerSession(
 
     fun reset() {
         frames.reset()
-        cadence = SrCadence()
+        cadence = StreamerCadence(initialPeriodNs)
         cadenceReady = false
         progress.reset()
     }
@@ -98,7 +105,7 @@ internal class StreamerSession(
             thermal = power.currentThermalStatus
             nextCheck = now + 1_000
         }
-        val mode = budget.sample(frame.dueNs - System.nanoTime(), periodNs, frames.consumeDrop(), thermal, now)
+        val mode = budget.sample(frame.dueNs - System.nanoTime(), cadence.periodNs, frames.consumeDrop(), thermal, now)
         if (mode == Tv4kMode.OFF || !request.surface.isValid) return fail()
         window.draw(texture, mode)
         if (closing || failed.get() || frames.generation != frame.generation) return

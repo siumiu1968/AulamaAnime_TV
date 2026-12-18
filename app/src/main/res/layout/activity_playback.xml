@@ -86,6 +86,12 @@
         android:layout_marginTop="48dp"
         android:visibility="gone" />
 
+    <com.jing.sakura.player.QuickSeekOverlay
+        android:id="@+id/player_quick_seek"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/player_skip_actions"
         android:layout_width="wrap_content"
