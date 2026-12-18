@@ -190,10 +190,7 @@ internal val InPanel = staticCompositionLocalOf { false }
                 focus = it.isFocused
                 if (focus) {
                     if (destructive) {
-                        settingsTrack.active?.gradient = PillGradient(
-                            lerp(Color.White, coral, 0.36f),
-                            lerp(Color.White, Color(0xffffb89c), 0.24f)
-                        )
+                        settingsTrack.active?.gradient = PillGradient(coral, coral)
                     }
                     onFocus()
                 }

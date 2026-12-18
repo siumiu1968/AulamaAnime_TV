@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.*
@@ -65,6 +66,8 @@ private val SettingFill = Brush.horizontalGradient(listOf(Color(0xff4ad8ff), Col
 private val SettingHeight = 44.dp
 
 internal data class PillGradient(val start: Color, val end: Color)
+
+private val WhitePill = PillGradient(Color.White, Color.White)
 
 private fun softThemePill(accent: Color, accentEnd: Color): PillGradient = PillGradient(
     start = lerp(Color.White, accent, 0.30f),
@@ -194,8 +197,9 @@ internal fun Preferences(
                             val start = remember { if (panel.value == 0f) 190 else 0 }
                             val delay = motion(start)
                             val duration = motion(410)
-                            val initialSection = page ?: selected
-                            val initialGradient = remember(initialSection) { initialSection.focusedPill() }
+                            val initialGradient = remember(page, selected) {
+                                if (page == null) selected.focusedPill() else WhitePill
+                            }
                             val focusTrack = remember { SettingsFocusTrack() }
                             val reduced = motion() == 0
                             val targetBounds = focusTrack.active?.bounds?.takeUnless { it.isEmpty }
@@ -226,7 +230,8 @@ internal fun Preferences(
                                 alpha = p
                                 translationY = (1f - p) * 9.dp.toPx()
                             }
-                            val defaultRowGradient = page?.focusedPill() ?: Section.Account.focusedPill()
+                            // Only the top-level Settings menu uses soft themed pill gradients; sub-pages stay crisp white.
+                            val defaultRowGradient = WhitePill
                             // Measure layout bounds before graphicsLayer so translationY never offsets the focus pill.
                             @Composable fun row(i: Int, gradient: PillGradient = defaultRowGradient) = Modifier
                                 .trackSettingsRow(focusTrack, i, gradient)
@@ -247,25 +252,35 @@ internal fun Preferences(
                                                 val dy = (1f - p) * 9.dp.toPx()
                                                 val topLeft = Offset(r.left, r.top + dy)
                                                 val corner = CornerRadius(r.height / 2f)
-                                                val brush = Brush.horizontalGradient(
-                                                    colors = listOf(pillStart, pillEnd),
-                                                    startX = r.left,
-                                                    endX = r.right
-                                                )
-                                                drawRoundRect(
-                                                    brush = brush,
-                                                    topLeft = topLeft,
-                                                    size = r.size,
-                                                    cornerRadius = corner,
-                                                    alpha = p
-                                                )
-                                                drawRoundRect(
-                                                    color = Color.White.copy(alpha = 0.45f * p),
-                                                    topLeft = topLeft,
-                                                    size = r.size,
-                                                    cornerRadius = corner,
-                                                    style = Stroke(0.75.dp.toPx())
-                                                )
+                                                if (pillStart == pillEnd) {
+                                                    drawRoundRect(
+                                                        color = pillStart,
+                                                        topLeft = topLeft,
+                                                        size = r.size,
+                                                        cornerRadius = corner,
+                                                        alpha = p
+                                                    )
+                                                } else {
+                                                    val brush = Brush.horizontalGradient(
+                                                        colors = listOf(pillStart, pillEnd),
+                                                        startX = r.left,
+                                                        endX = r.right
+                                                    )
+                                                    drawRoundRect(
+                                                        brush = brush,
+                                                        topLeft = topLeft,
+                                                        size = r.size,
+                                                        cornerRadius = corner,
+                                                        alpha = p
+                                                    )
+                                                    drawRoundRect(
+                                                        color = Color.White.copy(alpha = 0.45f * p),
+                                                        topLeft = topLeft,
+                                                        size = r.size,
+                                                        cornerRadius = corner,
+                                                        style = Stroke(0.75.dp.toPx())
+                                                    )
+                                                }
                                             }
                                         }
                                     },
@@ -301,13 +316,22 @@ internal fun Preferences(
                                         Section.Interface -> {
                                             val languages = TvLanguagePreferences.get(LocalContext.current)
                                             val lang = LocalTvLanguage.current
-                                            val label = when (lang) {
-                                                TvLanguage.Cantonese -> "廣東話"
-                                                TvLanguage.Traditional -> "繁體中文"
-                                                TvLanguage.Simplified -> "简体中文"
-                                            }
-                                            Action(words("介面語言", cn = "界面语言") + "    " + label, full) {
-                                                languages.setLanguage(TvLanguage.entries[(lang.ordinal + 1) % TvLanguage.entries.size])
+                                            val options = TvLanguage.entries
+                                            ChoiceSetting(
+                                                label = words("介面語言", cn = "界面语言"),
+                                                options = options,
+                                                selected = lang,
+                                                modifier = full,
+                                                optionLabel = {
+                                                    when (it) {
+                                                        TvLanguage.Cantonese -> "廣東話"
+                                                        TvLanguage.Traditional -> "繁體中文"
+                                                        TvLanguage.Simplified -> "简体中文"
+                                                    }
+                                                }
+                                            ) { next ->
+                                                TvAudio.effect()
+                                                languages.setLanguage(next)
                                             }
                                             SettingSwitch(words("介面音效", cn = "界面音效"), TvOptions.effects, row(2)) {
                                                 TvOptions.effects = it
@@ -487,6 +511,119 @@ private fun SettingSwitch(
             drawRoundRect(lerp(Color(0xffe4445c), Color(0xff0aa56d), p), cornerRadius = CornerRadius(radius))
             drawCircle(Color.White, radius - 2.5.dp.toPx(), Offset(radius + (size.width - size.height) * p, radius))
         }
+    }
+}
+
+@Composable
+private fun <T> ChoiceSetting(
+    label: String,
+    options: List<T>,
+    selected: T,
+    modifier: Modifier,
+    optionLabel: (T) -> String,
+    onSelect: (T) -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    var direction by remember { mutableIntStateOf(1) }
+    var nudgeToken by remember { mutableIntStateOf(0) }
+    var nudgeDir by remember { mutableIntStateOf(0) }
+    val tracked = LocalSettingsFocusTrack.current != null
+    val reduced = motion() == 0
+    val highlight by animateFloatAsState(if (focused) 1f else 0f, tween(motion(150), easing = FastOutSlowInEasing), label = "choice focus")
+    val leftNudge = remember { Animatable(0f) }
+    val rightNudge = remember { Animatable(0f) }
+    LaunchedEffect(nudgeToken) {
+        if (nudgeToken == 0 || reduced) return@LaunchedEffect
+        val target = if (nudgeDir < 0) leftNudge else rightNudge
+        target.snapTo(if (nudgeDir < 0) -1f else 1f)
+        target.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 700f))
+    }
+    val textColor = lerp(Color.White, Ink, highlight)
+    val bg = if (tracked) Color.White.copy(alpha = .09f * (1f - highlight))
+        else lerp(Color.White.copy(.09f), Color.White, highlight)
+    val step by rememberUpdatedState { delta: Int ->
+        if (options.size <= 1) return@rememberUpdatedState
+        val idx = options.indexOf(selected).coerceAtLeast(0)
+        val next = options[(idx + delta + options.size) % options.size]
+        direction = if (delta >= 0) 1 else -1
+        nudgeDir = direction
+        nudgeToken++
+        onSelect(next)
+    }
+    val currentText = optionLabel(selected)
+    val slideMs = motion(200)
+    Row(
+        modifier
+            .height(40.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(CircleShape)
+            .background(bg)
+            .onPreviewKeyEvent { event ->
+                val delta = when (event.key) {
+                    Key.DirectionLeft -> -1
+                    Key.DirectionRight -> 1
+                    else -> return@onPreviewKeyEvent false
+                }
+                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) step(delta)
+                true
+            }
+            .semantics(mergeDescendants = true) { stateDescription = currentText }
+            .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { step(1) }
+            .padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            localizedText(label),
+            Modifier.weight(.44f),
+            color = textColor,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        @Composable fun chevron(icon: ImageVector, delta: Int, nudge: Float, desc: String) {
+            Box(
+                Modifier
+                    .weight(.11f)
+                    .height(40.dp)
+                    .focusProperties { canFocus = false }
+                    .clickable(remember { MutableInteractionSource() }, null, onClickLabel = desc) { step(delta) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    icon,
+                    desc,
+                    Modifier.size(20.dp).graphicsLayer { translationX = nudge * 3.dp.toPx() },
+                    tint = textColor
+                )
+            }
+        }
+        chevron(Icons.Rounded.ChevronLeft, -1, leftNudge.value, words("上一個", cn = "上一个"))
+        Box(Modifier.weight(.34f).fillMaxHeight().clipToBounds(), contentAlignment = Alignment.Center) {
+            AnimatedContent(
+                targetState = currentText,
+                contentAlignment = Alignment.Center,
+                transitionSpec = {
+                    val enter = slideInHorizontally(tween(slideMs, easing = FastOutSlowInEasing)) { (it * 0.55f * direction).roundToInt() } +
+                        fadeIn(tween(slideMs, easing = FastOutSlowInEasing))
+                    val exit = slideOutHorizontally(tween(slideMs, easing = FastOutSlowInEasing)) { (-it * 0.55f * direction).roundToInt() } +
+                        fadeOut(tween((slideMs * 0.7f).roundToInt(), easing = FastOutLinearInEasing))
+                    (enter togetherWith exit).using(SizeTransform(clip = true))
+                },
+                label = "choice value"
+            ) { text ->
+                FitWelcomeType(1.24f) {
+                    Text(
+                        text,
+                        color = textColor,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        chevron(Icons.Rounded.ChevronRight, 1, rightNudge.value, words("下一個", cn = "下一个"))
     }
 }
 
