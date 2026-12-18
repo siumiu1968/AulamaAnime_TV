@@ -459,7 +459,7 @@ internal const val AURORA_PERIOD_MS = 13_800
     }
 }
 
-@Composable internal fun Panel(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun Panel(title: String, close: () -> Unit, width: Dp = 310.dp, content: @Composable ColumnScope.() -> Unit) {
     TvDialog(close) {
         ClearVideoDim()
         Box(Modifier.fillMaxSize().background(Color.Black.copy(.12f)).focusProperties { canFocus = false }.clickable(remember { MutableInteractionSource() }, null, onClick = close))
@@ -468,7 +468,7 @@ internal const val AURORA_PERIOD_MS = 13_800
             false
         }, contentAlignment = Alignment.CenterEnd) {
             Column(Modifier.padding(end = 24.dp, top = 18.dp, bottom = 18.dp)
-                .width(310.dp).cardOpening().floatingPanel().padding(horizontal = 19.dp, vertical = 20.dp)
+                .width(width).cardOpening().floatingPanel().padding(horizontal = 19.dp, vertical = 20.dp)
                 .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Heading(title, 21, Modifier.padding(start = 7.dp))
                 Spacer(Modifier.height(2.dp))

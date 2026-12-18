@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
@@ -531,22 +532,99 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
         }
     }
     if (top && overlaysAllowed && !overlayOpen) notice?.let { n ->
-        val focus = remember { FocusRequester() }
-        val close = { viewModel.dismissNotice(n); notice = null }
-        val scroll = rememberScrollState()
-        val scope = rememberCoroutineScope()
-        val step = with(LocalDensity.current) { 120.dp.toPx() }
-        val key: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = { e ->
-            val sign = when(e.key) { Key.DirectionDown -> 1; Key.DirectionUp -> -1; else -> 0 }
-            if (sign != 0 && e.type == KeyEventType.KeyDown) scope.launch { scroll.scrollTo((scroll.value+sign*step).toInt()) }
-            sign != 0
-        }
-        Panel(words("公告"),close) {
-            Caption(n.title,lines = 3,size = 21,color = Color.White)
-            Caption(n.body,Modifier.heightIn(max=245.dp).verticalScroll(scroll), lines = Int.MAX_VALUE,size=16)
-            Spacer(Modifier.height(14.dp))
-            Action(words("知道了","知道喇"),Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent(key), onClick = close)
-            TakeFocus(focus)
+        key(n.id) {
+            val focus = remember { FocusRequester() }
+            val close = {
+                viewModel.dismissNotice(n)
+                notice = viewModel.nextPendingNotice()
+            }
+            val scroll = rememberScrollState()
+            val scope = rememberCoroutineScope()
+            val step = with(LocalDensity.current) { 112.dp.toPx() }
+            val scrollMs = motion(140)
+            val key: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = { e ->
+                val sign = when (e.key) {
+                    Key.DirectionDown, Key.PageDown -> 1
+                    Key.DirectionUp, Key.PageUp -> -1
+                    else -> 0
+                }
+                if (sign != 0 && e.type == KeyEventType.KeyDown && scroll.maxValue > 0) {
+                    val target = (scroll.value + sign * step).toInt().coerceIn(0, scroll.maxValue)
+                    scope.launch { scroll.animateScrollTo(target, tween(scrollMs)) }
+                }
+                sign != 0
+            }
+            Panel(words("公告"), close, width = 368.dp) {
+                Caption(n.title, lines = 3, size = 21, color = Color.White)
+                val scrollable = scroll.maxValue > 0
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 216.dp)
+                        .drawWithContent {
+                            drawContent()
+                            if (scroll.maxValue > 0) {
+                                val fade = 26.dp.toPx()
+                                if (scroll.canScrollBackward) {
+                                    drawRect(
+                                        Brush.verticalGradient(listOf(Color(0xe60e101a), Color.Transparent), 0f, fade),
+                                        size = Size(size.width, fade)
+                                    )
+                                }
+                                if (scroll.canScrollForward) {
+                                    drawRect(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Transparent, Color(0xe60e101a)),
+                                            size.height - fade,
+                                            size.height
+                                        ),
+                                        topLeft = Offset(0f, size.height - fade),
+                                        size = Size(size.width, fade)
+                                    )
+                                }
+                                val barW = 3.dp.toPx()
+                                val barX = size.width - barW
+                                val trackH = size.height
+                                val thumbH = (trackH * (trackH / (trackH + scroll.maxValue))).coerceIn(28.dp.toPx(), trackH)
+                                val frac = scroll.value.toFloat() / scroll.maxValue.toFloat()
+                                val thumbY = (trackH - thumbH) * frac
+                                drawRoundRect(
+                                    Color.White.copy(.14f),
+                                    topLeft = Offset(barX, 0f),
+                                    size = Size(barW, trackH),
+                                    cornerRadius = CornerRadius(barW / 2f)
+                                )
+                                drawRoundRect(
+                                    Color.White.copy(.62f),
+                                    topLeft = Offset(barX, thumbY),
+                                    size = Size(barW, thumbH),
+                                    cornerRadius = CornerRadius(barW / 2f)
+                                )
+                            }
+                        }
+                ) {
+                    Caption(
+                        n.body,
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(scroll)
+                            .padding(end = if (scrollable) 12.dp else 0.dp),
+                        lines = Int.MAX_VALUE,
+                        size = 16
+                    )
+                }
+                if (scrollable) {
+                    Caption(
+                        if (scroll.canScrollForward) words("按上下鍵捲動閱讀全文", "撳上下鍵捲動睇晒全文", "按上下键滚动阅读全文")
+                        else words("已捲動至底部", "已經拉到最底", "已滚动至底部"),
+                        size = 13,
+                        color = Fog.copy(.82f)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Action(words("知道了", "知道喇"), Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent(key), onClick = close)
+                TakeFocus(focus)
+            }
         }
     }
     if (settings && overlaysAllowed) {

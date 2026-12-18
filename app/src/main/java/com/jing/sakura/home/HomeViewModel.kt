@@ -522,9 +522,10 @@ class HomeViewModel(
                 catch (_: Exception) { emptyList() }
             nextNoticeCheck = clock + 300_000L
         }
-        return pending.firstOrNull {
-            (it.until == 0L || it.until > System.currentTimeMillis()) && !_sp.getBoolean("notice." + it.id,false)
-        }
+        return nextPendingNotice()
+    }
+    internal fun nextPendingNotice(): TvNotice? = pending.firstOrNull {
+        (it.until == 0L || it.until > System.currentTimeMillis()) && !_sp.getBoolean("notice." + it.id,false)
     }
     internal fun dismissNotice(n: TvNotice) { _sp.edit().putBoolean("notice." + n.id,true).apply() }
 
