@@ -80,10 +80,7 @@ internal class SettingsFocusSlot(
     var rowIndex by mutableIntStateOf(initialRowIndex)
 }
 
-internal class SettingsFocusTrack(
-    val idleAccent: Color? = null,
-    val idleAccentEnd: Color? = null
-) {
+internal class SettingsFocusTrack {
     var active by mutableStateOf<SettingsFocusSlot?>(null)
 
     fun focus(slot: SettingsFocusSlot, focused: Boolean) {
@@ -199,9 +196,7 @@ internal fun Preferences(
                             val duration = motion(410)
                             val initialSection = page ?: selected
                             val initialGradient = remember(initialSection) { initialSection.focusedPill() }
-                            val focusTrack = remember(page) {
-                                SettingsFocusTrack(page?.accent, page?.accentEnd)
-                            }
+                            val focusTrack = remember { SettingsFocusTrack() }
                             val reduced = motion() == 0
                             val targetBounds = focusTrack.active?.bounds?.takeUnless { it.isEmpty }
                             val targetGradient = focusTrack.active?.gradient ?: initialGradient
@@ -411,32 +406,25 @@ private fun SettingsTransition(
     val star = section == Section.Star
     val text = lerp(if (star) Gold else Color.White, Ink, highlight)
     val icon = if (star) text else lerp(section.accent, lerp(Ink, section.accent, .48f), highlight)
-    val idleAlpha = 1f - highlight
     val focusedPill = remember(section) { section.focusedPill() }
-    val bgBrush = when {
-        tracked && star -> Brush.horizontalGradient(listOf(
-            Color(0x99583808).copy(alpha = 0.58f * idleAlpha),
-            Color(0x55362104).copy(alpha = 0.34f * idleAlpha)
-        ))
-        tracked -> Brush.horizontalGradient(listOf(
-            section.accent.copy(alpha = 0.12f * idleAlpha),
-            section.accentEnd.copy(alpha = 0.04f * idleAlpha)
-        ))
-        star -> Brush.horizontalGradient(listOf(
-            lerp(Color(0x8c583808), focusedPill.start, highlight),
-            lerp(Color(0x55362104), focusedPill.end, highlight)
-        ))
-        else -> Brush.horizontalGradient(listOf(
-            lerp(section.accent.copy(alpha = 0.12f), focusedPill.start, highlight),
-            lerp(section.accentEnd.copy(alpha = 0.04f), focusedPill.end, highlight)
-        ))
+    val bgModifier = when {
+        tracked && star -> Modifier.background(Color(0x80482e07).copy(alpha = 0.5f * (1f - highlight)))
+        tracked -> Modifier
+        star -> Modifier.background(Brush.horizontalGradient(listOf(
+            lerp(Color(0x80482e07), focusedPill.start, highlight),
+            lerp(Color(0x80482e07), focusedPill.end, highlight)
+        )))
+        else -> Modifier.background(Brush.horizontalGradient(listOf(
+            focusedPill.start.copy(alpha = highlight),
+            focusedPill.end.copy(alpha = highlight)
+        )))
     }
     Row(modifier.height(SettingHeight).onGloballyPositioned {
         val center = it.boundsInRoot().center
         val root = it.findRootCoordinates().size
         if (root.width > 0 && root.height > 0) origin = TransformOrigin(center.x / root.width, center.y / root.height)
     }.onFocusChanged { focused = it.isFocused }
-        .clip(CircleShape).background(bgBrush)
+        .clip(CircleShape).then(bgModifier)
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { enter(origin) }
         .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -475,23 +463,14 @@ private fun SettingSwitch(
     icon: ImageVector? = null, description: String? = null, change: (Boolean) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val settingsTrack = LocalSettingsFocusTrack.current
-    val tracked = settingsTrack != null
+    val tracked = LocalSettingsFocusTrack.current != null
     val highlight by animateFloatAsState(if (focused) 1f else 0f, tween(motion(150), easing = FastOutSlowInEasing), label = "switch focus")
     val slide = animateFloatAsState(if (checked) 1f else 0f, tween(motion(155)), label = "switch")
     val textColor = lerp(Color.White, Ink, highlight)
-    val idleAlpha = 1f - highlight
-    val idleStart = settingsTrack?.idleAccent?.let { lerp(Color.White, it, 0.35f).copy(alpha = 0.13f * idleAlpha) }
-        ?: Color.White.copy(alpha = .09f * idleAlpha)
-    val idleEnd = settingsTrack?.idleAccentEnd?.let { lerp(Color.White, it, 0.25f).copy(alpha = 0.06f * idleAlpha) }
-        ?: Color.White.copy(alpha = .05f * idleAlpha)
-    val bgModifier = if (tracked) {
-        Modifier.background(Brush.horizontalGradient(listOf(idleStart, idleEnd)))
-    } else {
-        Modifier.background(lerp(Color.White.copy(.09f), Color.White, highlight))
-    }
+    val bg = if (tracked) Color.White.copy(alpha = .09f * (1f - highlight))
+        else lerp(Color.White.copy(.09f), Color.White, highlight)
     Row(modifier.height(40.dp).onFocusChanged { focused = it.isFocused }
-        .clip(CircleShape).then(bgModifier)
+        .clip(CircleShape).background(bg)
         .toggleable(value = checked, interactionSource = remember { MutableInteractionSource() },
             indication = null, role = Role.Switch, onValueChange = change)
         .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,

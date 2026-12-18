@@ -204,23 +204,10 @@ internal val InPanel = staticCompositionLocalOf { false }
             if (focus) onFocus()
         }
     }
-    val bgModifier = if (settingsTrack != null) {
-        val idleAlpha = 1f - progress
-        val accent = settingsTrack.idleAccent
-        val accentEnd = settingsTrack.idleAccentEnd
-        if (!compact && !destructive && idleColor == null && accent != null && accentEnd != null) {
-            Modifier.background(
-                Brush.horizontalGradient(listOf(
-                    lerp(Color.White, accent, 0.35f).copy(alpha = 0.13f * idleAlpha),
-                    lerp(Color.White, accentEnd, 0.25f).copy(alpha = 0.06f * idleAlpha)
-                )),
-                shape
-            )
-        } else {
-            Modifier.background(idle.copy(alpha = idle.alpha * idleAlpha), shape)
-        }
+    val bgColor = if (settingsTrack != null) {
+        idle.copy(alpha = idle.alpha * (1f - progress))
     } else {
-        Modifier.background(lerp(idle, if (destructive) coral else Color.White, progress), shape)
+        lerp(idle, if (destructive) coral else Color.White, progress)
     }
     Row(trackedModifier
         .graphicsLayer {
@@ -229,7 +216,7 @@ internal val InPanel = staticCompositionLocalOf { false }
             scaleX = if (scaleOnFocus) 1f + .035f * progress else 1f
             scaleY = scaleX
         }
-        .then(bgModifier)
+        .background(bgColor, shape)
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { origin?.activate(button.bounds); onClick() }
         .height(if (compact && !large) 34.dp else 40.dp)
         .padding(horizontal = if (large) 15.dp else if (compact) 12.dp else 17.dp),
