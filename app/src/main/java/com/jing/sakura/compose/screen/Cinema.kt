@@ -158,12 +158,18 @@ internal val InPanel = staticCompositionLocalOf { false }
 ) {
     var focus by remember { mutableStateOf(false) }
     val track = if (compact) LocalPillTrack.current else null
+    val settingsTrack = if (track == null) LocalSettingsFocusTrack.current else null
     val large = track?.large == true
     val progress by animateFloatAsState(if (focus && track == null) 1f else 0f,
-        tween(motion(140), easing = LinearOutSlowInEasing), label = "focus")
+        tween(motion(145), easing = FastOutSlowInEasing), label = "focus")
     val shape = RoundedCornerShape(50)
     val coral = Color(0xffff8585)
-    val fg = when {
+    val idleFg = when {
+        destructive -> coral
+        selected -> selectedColor
+        else -> Color.White
+    }
+    val fg = if (settingsTrack != null) lerp(idleFg, Ink, progress) else when {
         progress > .46f -> Ink
         destructive -> coral
         selected -> selectedColor
@@ -175,20 +181,34 @@ internal val InPanel = staticCompositionLocalOf { false }
         InPanel.current -> Color.White.copy(.09f)
         else -> Color(0xe62c2c32)
     }
-    val scaleOnFocus = track == null && (!compact || !InPanel.current)
+    val scaleOnFocus = track == null && settingsTrack == null && (!compact || !InPanel.current)
     val origin = LocalCardOrigin.current
     val button = remember { CardOrigin() }
-    Row(modifier.onGloballyPositioned { button.bounds = it.boundsInWindow() }.trackPill(track) {
-        focus = it
-        if (focus) onFocus()
+    val trackedModifier = if (settingsTrack != null) {
+        modifier.onGloballyPositioned { button.bounds = it.boundsInWindow() }
+            .trackSettingsPill(if (destructive) coral else Color.White) {
+                focus = it
+                if (focus) onFocus()
+            }
+    } else {
+        modifier.onGloballyPositioned { button.bounds = it.boundsInWindow() }.trackPill(track) {
+            focus = it
+            if (focus) onFocus()
+        }
     }
+    val bgColor = if (settingsTrack != null) {
+        idle.copy(alpha = idle.alpha * (1f - progress))
+    } else {
+        lerp(idle, if (destructive) coral else Color.White, progress)
+    }
+    Row(trackedModifier
         .graphicsLayer {
             // Fade the whole pill in its scaled layer so the ends stay inside the fade bounds.
             alpha = opacity
             scaleX = if (scaleOnFocus) 1f + .035f * progress else 1f
             scaleY = scaleX
         }
-        .background(lerp(idle, if (destructive) coral else Color.White, progress), shape)
+        .background(bgColor, shape)
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { origin?.activate(button.bounds); onClick() }
         .height(if (compact && !large) 34.dp else 40.dp)
         .padding(horizontal = if (large) 15.dp else if (compact) 12.dp else 17.dp),

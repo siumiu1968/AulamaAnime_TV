@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.*
@@ -31,8 +32,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -60,6 +63,34 @@ import kotlin.math.roundToInt
 private val PanelInset = 18.dp
 private val SettingFill = Brush.horizontalGradient(listOf(Color(0xff4ad8ff), Color(0xffa799ff), Color(0xffff8bbb)))
 private val SettingHeight = 44.dp
+
+internal class SettingsFocusSlot(initialColor: Color = Color.White) {
+    var bounds by mutableStateOf(Rect.Zero)
+    var color by mutableStateOf(initialColor)
+}
+
+internal class SettingsFocusTrack {
+    var active by mutableStateOf<SettingsFocusSlot?>(null)
+
+    fun focus(slot: SettingsFocusSlot, focused: Boolean) {
+        if (focused) active = slot else if (active === slot) active = null
+    }
+}
+
+internal val LocalSettingsFocusTrack = staticCompositionLocalOf<SettingsFocusTrack?> { null }
+
+@Composable
+internal fun Modifier.trackSettingsPill(color: Color = Color.White, changed: (Boolean) -> Unit): Modifier {
+    val track = LocalSettingsFocusTrack.current ?: return onFocusChanged { changed(it.isFocused) }
+    val slot = remember(track) { SettingsFocusSlot(color) }
+    SideEffect { slot.color = color }
+    DisposableEffect(slot) { onDispose { track.focus(slot, false) } }
+    return onGloballyPositioned { slot.bounds = Rect(it.positionInParent(), it.size.toSize()) }
+        .onFocusChanged {
+            track.focus(slot, it.isFocused)
+            changed(it.isFocused)
+        }
+}
 
 private enum class Section(val icon: ImageVector, val accent: Color) {
     Account(Icons.Rounded.Person, Color(0xff68aeff)),
@@ -132,14 +163,36 @@ internal fun Preferences(
                 FitWelcomeType(1.24f) {
                     Column(Modifier.padding(top = 14.dp, end = end, bottom = 16.dp).width(width)
                         .fromAvatar(panel).animateContentSize(tween(motion(190)))
-                        .padding(PanelInset).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        .padding(PanelInset).verticalScroll(rememberScrollState())) {
                         key(page) {
                             val first = remember { FocusRequester() }
                             val appear = remember { Animatable(0f) }
                             val start = remember { if (panel.value == 0f) 190 else 0 }
                             val delay = motion(start)
                             val duration = motion(410)
+                            val focusTrack = remember { SettingsFocusTrack() }
+                            val reduced = motion() == 0
+                            val targetBounds = focusTrack.active?.bounds?.takeUnless { it.isEmpty }
+                            val targetColor = focusTrack.active?.color ?: Color.White
+                            val pillColor by animateColorAsState(
+                                targetColor,
+                                if (reduced) snap() else tween(motion(180), easing = FastOutSlowInEasing),
+                                label = "settings pill color"
+                            )
+                            val pillRect = remember { Animatable(Rect.Zero, Rect.VectorConverter) }
+                            var hasPlaced by remember { mutableStateOf(false) }
+                            LaunchedEffect(targetBounds, reduced) {
+                                if (targetBounds == null) return@LaunchedEffect
+                                if (!hasPlaced || reduced) {
+                                    pillRect.snapTo(targetBounds)
+                                    hasPlaced = true
+                                } else {
+                                    pillRect.animateTo(
+                                        targetBounds,
+                                        spring(dampingRatio = 0.84f, stiffness = 480f)
+                                    )
+                                }
+                            }
                             LaunchedEffect(Unit) {
                                 appear.animateTo(1f, tween(duration, delay, easing = LinearEasing))
                             }
@@ -150,92 +203,117 @@ internal fun Preferences(
                                 translationY = (1 - p) * 9.dp.toPx()
                             }
                             val heading = row(0).padding(start = 11.dp, bottom = 6.dp)
-                            Heading(page?.label() ?: words("設定", cn = "设置"), 23, heading)
                             val full = row(1).focusRequester(first)
-                            CompositionLocalProvider(InPanel provides true) {
-                                when (page) {
-                                    null -> Section.entries.filterNot { it == Section.Star && TvOptions.hideStarEntry }
-                                        .forEachIndexed { index, section ->
-                                            GroupButton(section, account, row(index + 1)
-                                                .then(if (selected == section) Modifier.focusRequester(first) else Modifier)) {
-                                                TvAudio.effect()
-                                                selected = section
-                                                if (section == Section.Star || section == Section.Apps || section == Section.Feedback) {
-                                                    pivot = it
-                                                    feature = section
-                                                } else page = section
+                            CompositionLocalProvider(
+                                InPanel provides true,
+                                LocalSettingsFocusTrack provides focusTrack
+                            ) {
+                                Column(
+                                    Modifier.fillMaxWidth().drawBehind {
+                                        if (hasPlaced && focusTrack.active != null) {
+                                            val r = pillRect.value
+                                            if (!r.isEmpty) {
+                                                val p = if (appear.value >= 1f) 1f else LinearOutSlowInEasing.transform(
+                                                    ((appear.value - .084f) / .48f).coerceIn(0f, 1f)
+                                                )
+                                                val dy = (1f - p) * 9.dp.toPx()
+                                                drawRoundRect(
+                                                    color = pillColor,
+                                                    topLeft = Offset(r.left, r.top + dy),
+                                                    size = r.size,
+                                                    cornerRadius = CornerRadius(r.height / 2f),
+                                                    alpha = p
+                                                )
                                             }
                                         }
-                                    Section.Account -> {
-                                        var confirm by remember { mutableStateOf(false) }
-                                        Caption(account?.name ?: words("訪客模式"), row(0).padding(start = 11.dp, bottom = 6.dp))
-                                        Action(if (account == null) words("登入 Aulama ID", cn = "登录 Aulama ID")
-                                            else if (confirm) words("確認登出", cn = "确认退出登录") else words("登出", cn = "退出登录"),
-                                            full, if (account == null) Icons.Rounded.Login else Icons.Rounded.Logout) {
-                                            if (account == null) {
-                                                TvAudio.effect(R.raw.tv_login)
-                                                close()
-                                                login()
-                                            } else if (!confirm) confirm = true else { close(); logout() }
+                                    },
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Heading(page?.label() ?: words("設定", cn = "设置"), 23, heading)
+                                    when (page) {
+                                        null -> Section.entries.filterNot { it == Section.Star && TvOptions.hideStarEntry }
+                                            .forEachIndexed { index, section ->
+                                                GroupButton(section, account, row(index + 1)
+                                                    .then(if (selected == section) Modifier.focusRequester(first) else Modifier)) {
+                                                    TvAudio.effect()
+                                                    selected = section
+                                                    if (section == Section.Star || section == Section.Apps || section == Section.Feedback) {
+                                                        pivot = it
+                                                        feature = section
+                                                    } else page = section
+                                                }
+                                            }
+                                        Section.Account -> {
+                                            var confirm by remember { mutableStateOf(false) }
+                                            Caption(account?.name ?: words("訪客模式"), row(0).padding(start = 11.dp, bottom = 6.dp))
+                                            Action(if (account == null) words("登入 Aulama ID", cn = "登录 Aulama ID")
+                                                else if (confirm) words("確認登出", cn = "确认退出登录") else words("登出", cn = "退出登录"),
+                                                full, if (account == null) Icons.Rounded.Login else Icons.Rounded.Logout) {
+                                                if (account == null) {
+                                                    TvAudio.effect(R.raw.tv_login)
+                                                    close()
+                                                    login()
+                                                } else if (!confirm) confirm = true else { close(); logout() }
+                                            }
                                         }
+                                        Section.Interface -> {
+                                            val languages = TvLanguagePreferences.get(LocalContext.current)
+                                            val lang = LocalTvLanguage.current
+                                            val label = when (lang) {
+                                                TvLanguage.Cantonese -> "廣東話"
+                                                TvLanguage.Traditional -> "繁體中文"
+                                                TvLanguage.Simplified -> "简体中文"
+                                            }
+                                            Action(words("介面語言", cn = "界面语言") + "    " + label, full) {
+                                                languages.setLanguage(TvLanguage.entries[(lang.ordinal + 1) % TvLanguage.entries.size])
+                                            }
+                                            SettingSwitch(words("介面音效", cn = "界面音效"), TvOptions.effects, row(2)) {
+                                                TvOptions.effects = it
+                                                if (it) TvAudio.effect()
+                                            }
+                                            SettingSwitch(words("精簡動畫"), TvOptions.simpleMotion, row(3)) {
+                                                TvOptions.simpleMotion = it
+                                            }
+                                        }
+                                        Section.Playback -> {
+                                            val preview = TvPreviewPreferences.get(LocalContext.current)
+                                            val enabled by preview.previewEnabled.collectAsState()
+                                            val autoEnter by preview.autoEnterPlayer.collectAsState()
+                                            SettingSwitch(words("自動播放預覽"), enabled, full, change = preview::setPreviewEnabled)
+                                            if (enabled) {
+                                                TimingSetting(words("封面停留時間"), PreviewTimer.Focus, preview, row(2))
+                                                SettingSwitch(words("預覽靜音"), TvOptions.muted, row(3),
+                                                    icon = if (TvOptions.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                                    description = if (TvOptions.muted) words("已靜音", "已靜音", "已静音")
+                                                        else words("有聲音", "有聲", "有声音")) { TvOptions.muted = it }
+                                                SettingSwitch(words("自動進入播放器", cn = "自动进入播放器"), autoEnter, row(4),
+                                                    change = preview::setAutoEnterPlayer)
+                                                if (autoEnter) TimingSetting(words("預覽播放時間"), PreviewTimer.AutoEnter, preview, row(5))
+                                            }
+                                            if (source != null) Action(words("片源") + "    " + source, row(6)) { nextSource(); close() }
+                                        }
+                                        Section.Comments -> CommentChoices(first, row = ::row)
+                                        Section.System -> {
+                                            val updates = TvUpdateChannelPreferences.get(LocalContext.current)
+                                            val channel by updates.channel.collectAsState()
+                                            NumberSetting(words("閒置休眠", cn = "闲置休眠"), full, 5..60, { TvOptions.idleMinutes },
+                                                suffix = words(" 分鐘", cn = " 分钟"), presets = listOf(5, 10, 20, 30)) { TvOptions.idleMinutes = it }
+                                            Action(words("重新載入", "重新載入", "重新加载"), row(2)) { refresh(); close() }
+                                            Action(words("完全關閉", cn = "完全关闭"), row(3)) { close(); exit() }
+                                            Action(words("更新頻道") + "    " + if (channel == TvUpdateChannel.Stable)
+                                                words("正式版") else words("搶先版"), row(4)) { updates.setChannel(channel.toggled()) }
+                                            Action((if (checking) words("正在檢查…") else words("檢查更新")) +
+                                                "    " + BuildConfig.VERSION_NAME, row(5)) { if (!checking) check() }
+                                        }
+                                        Section.Star, Section.Apps, Section.Feedback -> Unit
                                     }
-                                    Section.Interface -> {
-                                        val languages = TvLanguagePreferences.get(LocalContext.current)
-                                        val lang = LocalTvLanguage.current
-                                        val label = when (lang) {
-                                            TvLanguage.Cantonese -> "廣東話"
-                                            TvLanguage.Traditional -> "繁體中文"
-                                            TvLanguage.Simplified -> "简体中文"
-                                        }
-                                        Action(words("介面語言", cn = "界面语言") + "    " + label, full) {
-                                            languages.setLanguage(TvLanguage.entries[(lang.ordinal + 1) % TvLanguage.entries.size])
-                                        }
-                                        SettingSwitch(words("介面音效", cn = "界面音效"), TvOptions.effects, row(2)) {
-                                            TvOptions.effects = it
-                                            if (it) TvAudio.effect()
-                                        }
-                                        SettingSwitch(words("精簡動畫"), TvOptions.simpleMotion, row(3)) {
-                                            TvOptions.simpleMotion = it
-                                        }
-                                    }
-                                    Section.Playback -> {
-                                        val preview = TvPreviewPreferences.get(LocalContext.current)
-                                        val enabled by preview.previewEnabled.collectAsState()
-                                        val autoEnter by preview.autoEnterPlayer.collectAsState()
-                                        SettingSwitch(words("自動播放預覽"), enabled, full, change = preview::setPreviewEnabled)
-                                        if (enabled) {
-                                            TimingSetting(words("封面停留時間"), PreviewTimer.Focus, preview, row(2))
-                                            SettingSwitch(words("預覽靜音"), TvOptions.muted, row(3),
-                                                icon = if (TvOptions.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                                description = if (TvOptions.muted) words("已靜音", "已靜音", "已静音")
-                                                    else words("有聲音", "有聲", "有声音")) { TvOptions.muted = it }
-                                            SettingSwitch(words("自動進入播放器", cn = "自动进入播放器"), autoEnter, row(4),
-                                                change = preview::setAutoEnterPlayer)
-                                            if (autoEnter) TimingSetting(words("預覽播放時間"), PreviewTimer.AutoEnter, preview, row(5))
-                                        }
-                                        if (source != null) Action(words("片源") + "    " + source, row(6)) { nextSource(); close() }
-                                    }
-                                    Section.Comments -> CommentChoices(first, row = ::row)
-                                    Section.System -> {
-                                        val updates = TvUpdateChannelPreferences.get(LocalContext.current)
-                                        val channel by updates.channel.collectAsState()
-                                        NumberSetting(words("閒置休眠", cn = "闲置休眠"), full, 5..60, { TvOptions.idleMinutes },
-                                            suffix = words(" 分鐘", cn = " 分钟"), presets = listOf(5, 10, 20, 30)) { TvOptions.idleMinutes = it }
-                                        Action(words("重新載入", "重新載入", "重新加载"), row(2)) { refresh(); close() }
-                                        Action(words("完全關閉", cn = "完全关闭"), row(3)) { close(); exit() }
-                                        Action(words("更新頻道") + "    " + if (channel == TvUpdateChannel.Stable)
-                                            words("正式版") else words("搶先版"), row(4)) { updates.setChannel(channel.toggled()) }
-                                        Action((if (checking) words("正在檢查…") else words("檢查更新")) +
-                                            "    " + BuildConfig.VERSION_NAME, row(5)) { if (!checking) check() }
-                                    }
-                                    Section.Star, Section.Apps, Section.Feedback -> Unit
+                                    if (page != null) Action(words("返回設定", cn = "返回设置"), row(when (page) {
+                                        Section.Playback -> 7
+                                        Section.System -> 6
+                                        else -> 5
+                                    }).height(SettingHeight), Icons.AutoMirrored.Rounded.ArrowBack,
+                                        compact = true, onClick = back)
                                 }
-                                if (page != null) Action(words("返回設定", cn = "返回设置"), row(when (page) {
-                                    Section.Playback -> 7
-                                    Section.System -> 6
-                                    else -> 5
-                                }).height(SettingHeight), Icons.AutoMirrored.Rounded.ArrowBack,
-                                    compact = true, onClick = back)
                             }
                             TakeFocus(first)
                         }
@@ -281,16 +359,23 @@ private fun SettingsTransition(
 @Composable private fun GroupButton(section: Section, account: AulamaAccount?, modifier: Modifier, enter: (TransformOrigin) -> Unit) {
     var origin by remember { mutableStateOf(TransformOrigin.Center) }
     var focused by remember { mutableStateOf(false) }
-    val highlight by animateFloatAsState(if (focused) 1f else 0f, tween(motion(125)), label = "setting focus")
+    val tracked = LocalSettingsFocusTrack.current != null
+    val highlight by animateFloatAsState(if (focused) 1f else 0f, tween(motion(150), easing = FastOutSlowInEasing), label = "setting focus")
     val star = section == Section.Star
     val text = lerp(if (star) Gold else Color.White, Ink, highlight)
     val icon = if (star) text else lerp(section.accent, lerp(Ink, section.accent, .41f), highlight)
-    val bg = if (star) lerp(Color(0x80482e07), Gold, highlight) else Color.White.copy(alpha = highlight)
+    val bg = when {
+        tracked && star -> Color(0x80482e07).copy(alpha = 0.5f * (1f - highlight))
+        tracked -> Color.Transparent
+        star -> lerp(Color(0x80482e07), Gold, highlight)
+        else -> Color.White.copy(alpha = highlight)
+    }
     Row(modifier.height(SettingHeight).onGloballyPositioned {
         val center = it.boundsInRoot().center
         val root = it.findRootCoordinates().size
         if (root.width > 0 && root.height > 0) origin = TransformOrigin(center.x / root.width, center.y / root.height)
-    }.clip(CircleShape).background(bg).onFocusChanged { focused = it.isFocused }
+    }.trackSettingsPill(if (star) Gold else Color.White) { focused = it }
+        .clip(CircleShape).background(bg)
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { enter(origin) }
         .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -329,19 +414,23 @@ private fun SettingSwitch(
     icon: ImageVector? = null, description: String? = null, change: (Boolean) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val tracked = LocalSettingsFocusTrack.current != null
+    val highlight by animateFloatAsState(if (focused) 1f else 0f, tween(motion(150), easing = FastOutSlowInEasing), label = "switch focus")
     val slide = animateFloatAsState(if (checked) 1f else 0f, tween(motion(155)), label = "switch")
-    Row(modifier.height(40.dp).clip(CircleShape)
-        .background(if (focused) Color.White else Color.White.copy(.09f))
-        .onFocusChanged { focused = it.isFocused }
+    val textColor = lerp(Color.White, Ink, highlight)
+    val bg = if (tracked) Color.White.copy(alpha = .09f * (1f - highlight))
+        else lerp(Color.White.copy(.09f), Color.White, highlight)
+    Row(modifier.height(40.dp).trackSettingsPill { focused = it }
+        .clip(CircleShape).background(bg)
         .toggleable(value = checked, interactionSource = remember { MutableInteractionSource() },
             indication = null, role = Role.Switch, onValueChange = change)
         .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Text(localizedText(label), Modifier.weight(1f, fill = false), color = if (focused) Ink else Color.White,
+            Text(localizedText(label), Modifier.weight(1f, fill = false), color = textColor,
                 fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (icon != null) Icon(icon, description, Modifier.size(19.dp), tint = if (focused) Ink else Color.White)
+            if (icon != null) Icon(icon, description, Modifier.size(19.dp), tint = textColor)
         }
         Canvas(Modifier.size(36.dp, 20.dp)) {
             val p = slide.value
@@ -368,8 +457,10 @@ private fun NumberSetting(
 ) {
     var focused by remember { mutableStateOf(false) }
     var held by remember { mutableIntStateOf(0) }
+    val tracked = LocalSettingsFocusTrack.current != null
+    val highlight by animateFloatAsState(if (focused) 1f else 0f, tween(motion(150), easing = FastOutSlowInEasing), label = "number focus")
     val active = LocalPlayerPanelActive.current
-    val text = if (focused) Ink else Color.White
+    val text = lerp(Color.White, Ink, highlight)
     val display = "$value$suffix"
     val steps = (values.last - values.first) / values.step
     val position = (value - values.first) / values.step + 1
@@ -395,11 +486,10 @@ private fun NumberSetting(
         val interval = (2600L / steps).coerceIn(35L, 155L)
         while (held == direction && focused && step(direction)) delay(interval)
     }
-    Row(modifier.height(40.dp).pillFill(SettingFill, focused) { fill.value }
-        .onFocusChanged {
-            focused = it.isFocused
+    Row(modifier.height(40.dp).trackSettingsPill {
+            focused = it
             if (!focused) held = 0
-        }
+        }.pillFill(SettingFill, focused, focusProgress = highlight, drawFocusedBase = !tracked) { fill.value }
         .onPreviewKeyEvent {
             val direction = when (it.key) {
                 Key.DirectionLeft -> -1
