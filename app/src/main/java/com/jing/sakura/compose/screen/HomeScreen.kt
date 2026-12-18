@@ -274,10 +274,13 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     val searchButton = remember { CardOrigin() }
     val overlayOpen = settings || searching
     var restoreSearchFocus by remember { mutableStateOf(false) }
+    val searchToolLit = searching || restoreSearchFocus
     LaunchedEffect(searching, restoreSearchFocus) {
         if (!searching && restoreSearchFocus) {
-            restoreSearchFocus = false
             runCatching { searchButtonFocus.requestFocus() }
+            withFrameNanos { }
+            withFrameNanos { }
+            restoreSearchFocus = false
         }
     }
     var selected by remember(viewModel.currentSourceId) { mutableStateOf<AnimeData?>(null) }
@@ -515,6 +518,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             },
                 searchOrigin = searchButton,
                 searchFocus = searchButtonFocus,
+                searchActive = searchToolLit,
+                searchHidden = searching,
                 onSearch = { searching = true },
                 onSettings = { settings = true })
         }
@@ -640,18 +645,21 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
 
 @Composable internal fun HomeTools(
     account: AulamaAccount?, modifier: Modifier = Modifier, searchOrigin: CardOrigin? = null,
-    searchFocus: FocusRequester? = null, onSearch: () -> Unit, onSettings: () -> Unit
+    searchFocus: FocusRequester? = null, searchActive: Boolean = false, searchHidden: Boolean = false,
+    onSearch: () -> Unit, onSettings: () -> Unit
 ) {
     HomeTool(
         words("搜尋"),
         modifier
             .then(if (searchFocus != null) Modifier.focusRequester(searchFocus) else Modifier)
             .onGloballyPositioned { searchOrigin?.bounds = it.boundsInWindow() },
-        onSearch
+        forceFocused = searchActive,
+        hidden = searchHidden,
+        onClick = onSearch
     ) { tint ->
         Icon(Icons.Rounded.Search, null, Modifier.size(25.dp), tint = tint)
     }
-    HomeTool(words("設定"), modifier, onSettings) { tint ->
+    HomeTool(words("設定"), modifier, onClick = onSettings) { tint ->
         if (account == null) {
             Icon(Icons.Rounded.Person, null, Modifier.size(25.dp), tint = tint)
         } else {
@@ -661,13 +669,19 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
 }
 
 @Composable private fun HomeTool(
-    label: String, modifier: Modifier, onClick: () -> Unit, content: @Composable (Color) -> Unit
+    label: String, modifier: Modifier, forceFocused: Boolean = false, hidden: Boolean = false,
+    onClick: () -> Unit, content: @Composable (Color) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val amount by animateFloatAsState(if (focused) 1f else 0f, tween(motion(130)), label = "tool focus")
+    val lit = focused || forceFocused
+    val amount by animateFloatAsState(if (lit) 1f else 0f, tween(motion(130)), label = "tool focus")
     Box(modifier.size(HomeToolSize)
         .onFocusChanged { focused = it.isFocused }
-        .graphicsLayer { scaleX = 1f + .08f * amount; scaleY = scaleX }
+        .graphicsLayer {
+            alpha = if (hidden) 0f else 1f
+            scaleX = 1f + .08f * amount
+            scaleY = scaleX
+        }
         .clip(CircleShape)
         .background(lerp(Color.Black.copy(.32f), Color.White, amount))
         .border(1.dp, Ink.copy(.5f * amount), CircleShape)

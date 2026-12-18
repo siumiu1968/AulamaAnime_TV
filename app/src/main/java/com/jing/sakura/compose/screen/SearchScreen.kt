@@ -240,14 +240,27 @@ internal fun SearchOverlay(
             .focusProperties { exit = { FocusRequester.Cancel } }
             .drawWithCache {
                 val rim = Stroke(1.25.dp.toPx())
+                val toolBorderWidth = 1.08.dp.toPx()
+                val toolBorder = Stroke(toolBorderWidth)
                 onDrawWithContent {
                     val t = shell.value.coerceIn(0f, 1f)
                     if (t < 0.999f) drawRect(Color.Black.copy(alpha = 0.45f * t))
                     drawContent()
                     if (t < 0.999f) {
+                        val (bounds, radius) = searchMorphBounds(size, localOrigin, this, t)
+                        val toolAlpha = (1f - t / 0.16f).coerceIn(0f, 1f)
+                        if (toolAlpha > 0.004f) {
+                            val half = toolBorderWidth / 2f
+                            drawRoundRect(
+                                color = Ink.copy(alpha = 0.5f * toolAlpha),
+                                topLeft = Offset(bounds.left + half, bounds.top + half),
+                                size = Size(bounds.width - toolBorderWidth, bounds.height - toolBorderWidth),
+                                cornerRadius = CornerRadius((radius - half).coerceAtLeast(0f)),
+                                style = toolBorder
+                            )
+                        }
                         val rimAlpha = (sin(t * PI).toFloat() * 0.26f).coerceIn(0f, 0.26f)
                         if (rimAlpha > 0.004f) {
-                            val (bounds, radius) = searchMorphBounds(size, localOrigin, this, t)
                             drawRoundRect(
                                 color = Color.White.copy(alpha = rimAlpha),
                                 topLeft = bounds.topLeft,
@@ -269,7 +282,7 @@ internal fun SearchOverlay(
                     if (clip) shape = SearchMorphShape(t, localOrigin)
                 }
                 .drawWithCache {
-                    val baseIconSize = 25.dp.toPx()
+                    val baseIconSize = (25.dp * 1.08f).toPx()
                     val iconFilter = ColorFilter.tint(Ink)
                     onDrawWithContent {
                         val t = shell.value.coerceIn(0f, 1f)
