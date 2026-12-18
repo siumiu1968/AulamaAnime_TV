@@ -14,6 +14,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.container.NalUnitUtil
 import com.jing.sakura.BuildConfig
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @UnstableApi
 internal object SrSupport {
@@ -89,6 +90,70 @@ internal object SrSupport {
                 false
             }
         }
+    }
+
+    /** Eligibility for Mac 4K HDR assist: supports both H.264 and H.265 SDR streams (720p–1080p, 12–120fps). */
+    fun macVideo(format: Format): Boolean {
+        val mime = format.sampleMimeType
+        if ((mime != MimeTypes.VIDEO_H264 && mime != MimeTypes.VIDEO_H265) || !clear(format) ||
+            format.width !in 640..1920 || format.height !in 360..1080 || format.rotationDegrees != 0 ||
+            format.pixelWidthHeightRatio != 1f || ColorInfo.isTransferHdr(format.colorInfo)
+        ) return false
+        val rate = format.frameRate
+        if (rate != Format.NO_VALUE.toFloat() && (!rate.isFinite() || rate < 12f || rate > 120f)) return false
+        format.colorInfo?.let {
+            if (it.colorSpace == C.COLOR_SPACE_BT2020 ||
+                (it.colorTransfer != Format.NO_VALUE && it.colorTransfer != C.COLOR_TRANSFER_SDR)) return false
+            if (mime == MimeTypes.VIDEO_H264 &&
+                ((it.lumaBitdepth != Format.NO_VALUE && it.lumaBitdepth != 8) ||
+                    (it.chromaBitdepth != Format.NO_VALUE && it.chromaBitdepth != 8))) return false
+        }
+        return hasAnnexBParameterSets(format.initializationData, mime == MimeTypes.VIDEO_H265)
+    }
+
+    fun macRateToken(frameRate: Float): Int {
+        if (frameRate == Format.NO_VALUE.toFloat() || !frameRate.isFinite() || frameRate <= 0f) return 1001
+        if (abs(frameRate - 24f) < 0.005f) return 1000
+        if (abs(frameRate - 24000f / 1001f) < 0.005f) return 1001
+        return (frameRate * 1000f).roundToInt().coerceIn(12000, 120000)
+    }
+
+    private fun hasAnnexBParameterSets(initData: List<ByteArray>, hevc: Boolean): Boolean {
+        if (initData.isEmpty()) return false
+        var hasVps = false
+        var hasSps = false
+        var hasPps = false
+        for (buf in initData) {
+            var i = 0
+            while (i + 3 < buf.size) {
+                if (buf[i].toInt() == 0 && buf[i + 1].toInt() == 0) {
+                    val sc = when {
+                        buf[i + 2].toInt() == 1 -> 3
+                        i + 4 < buf.size && buf[i + 2].toInt() == 0 && buf[i + 3].toInt() == 1 -> 4
+                        else -> 0
+                    }
+                    if (sc > 0 && i + sc < buf.size) {
+                        val b0 = buf[i + sc].toInt() and 0xFF
+                        if (hevc) {
+                            when ((b0 shr 1) and 0x3F) {
+                                32 -> hasVps = true
+                                33 -> hasSps = true
+                                34 -> hasPps = true
+                            }
+                        } else {
+                            when (b0 and 0x1F) {
+                                7 -> hasSps = true
+                                8 -> hasPps = true
+                            }
+                        }
+                        i += sc
+                        continue
+                    }
+                }
+                i++
+            }
+        }
+        return if (hevc) hasVps && hasSps && hasPps else hasSps && hasPps
     }
 
     // Some decoders attach an all-zero HDR metadata block even to SDR. Require a

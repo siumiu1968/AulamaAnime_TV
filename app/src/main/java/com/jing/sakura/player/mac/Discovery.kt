@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.util.Log
 import androidx.annotation.RequiresApi
 import java.io.IOException
 import java.net.Inet4Address
@@ -26,21 +27,31 @@ internal suspend fun discoverMac(context: Context, bound: String?): MacEndpoint 
         override fun onDiscoveryStarted(type: String) = Unit
         override fun onDiscoveryStopped(type: String) = Unit
         override fun onStopDiscoveryFailed(type: String, code: Int) = Unit
-        override fun onStartDiscoveryFailed(type: String, code: Int) { found.completeExceptionally(IOException()) }
+        override fun onStartDiscoveryFailed(type: String, code: Int) {
+            Log.w("Mac4K", "NSD discovery failed code=$code")
+            found.completeExceptionally(IOException())
+        }
         override fun onServiceLost(info: NsdServiceInfo) = Unit
         @Suppress("DEPRECATION")
         override fun onServiceFound(info: NsdServiceInfo) {
+            Log.d("Mac4K", "NSD found service=${info.serviceName}")
             if (!info.serviceName.matches(Regex("AniLuma4K-[0-9a-f]{48}")) || found.isCompleted) return
             if (bound != null && info.serviceName != "AniLuma4K-$bound") return
             manager.resolveService(info, object : NsdManager.ResolveListener {
-                override fun onResolveFailed(service: NsdServiceInfo, code: Int) = Unit
+                override fun onResolveFailed(service: NsdServiceInfo, code: Int) {
+                    Log.w("Mac4K", "NSD resolve failed service=${service.serviceName} code=$code")
+                }
                 override fun onServiceResolved(service: NsdServiceInfo) {
                     if (service.serviceName != info.serviceName || service.port !in 1024..65535) return
                     val ip = service.hostAddresses.firstOrNull { addr ->
                         addr is Inet4Address && addr.isSiteLocalAddress && routes.any {
                             !it.hasGateway() && it.destination.prefixLength > 0 && it.matches(addr)
                         }
-                    } ?: return
+                    } ?: run {
+                        Log.w("Mac4K", "NSD resolved ${service.hostAddresses} port=${service.port} but no on-link IPv4 matched")
+                        return
+                    }
+                    Log.i("Mac4K", "NSD resolved ${service.serviceName} -> ${ip.hostAddress}:${service.port}")
                     found.complete(MacEndpoint(network.socketFactory, InetSocketAddress(ip,service.port),
                         info.serviceName.substringAfter('-')))
                 }

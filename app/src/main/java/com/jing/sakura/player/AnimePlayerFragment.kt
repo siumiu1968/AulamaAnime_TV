@@ -458,6 +458,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         overlay = requireActivity().findViewById<DanmakuView>(R.id.player_danmaku).apply {
             bind(roundedFont)
             position = { player?.currentPosition ?: 0L }
+            playbackSpeed = { player?.playbackParameters?.speed ?: 1f }
         }
         requireActivity().findViewById<ComposeView>(R.id.player_menu).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -779,7 +780,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val episode = macEpisode ?: return
         val display = requireActivity().windowManager.defaultDisplay
         if (!pairing.eligible(local, display)) {
-            requireContext().showShortToast(playerText("需要 HDR10 顯示器同支援嘅 1080p SDR 影片"))
+            requireContext().showShortToast(playerText("需要 HDR10 顯示器同支援嘅 SDR 影片"))
             return
         }
         cancelModeChange()
@@ -1305,7 +1306,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         super.setPlaybackSeekUiClient(object : PlaybackSeekUi.Client() {
             override fun isSeekEnabled() = client.isSeekEnabled
             override fun getPlaybackSeekDataProvider() = client.playbackSeekDataProvider
-            override fun onSeekPositionChanged(pos: Long) = client.onSeekPositionChanged(pos)
+            override fun onSeekPositionChanged(pos: Long) {
+                if (glue?.isSuppressingNativeSeekUpdate == true) return
+                client.onSeekPositionChanged(pos)
+            }
 
             override fun onSeekStarted() {
                 scrubbing = true
@@ -1314,7 +1318,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
 
             override fun onSeekFinished(cancelled: Boolean) {
-                glue?.resetProgressSeek()
+                glue?.finishSmoothProgressSeek(cancelled)
                 scrubbing = false
                 client.onSeekFinished(cancelled)
                 scheduleControlsAutoHide()
@@ -1369,7 +1373,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             return handleSkipActionKey(event, continueFocused)
         }
 
-        if (glue?.prepareProgressSeekKeyEvent(event, bar?.hasFocus() == true) == true) return true
+        if (glue?.prepareProgressSeekKeyEvent(event, bar as? androidx.leanback.widget.SeekBar, scrubbing) == true) return true
 
         if (isCenterKey(event.keyCode)) {
             // Defer the focused action until release, so a hold never clicks it as well.

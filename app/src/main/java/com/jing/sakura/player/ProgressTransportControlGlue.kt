@@ -2,6 +2,7 @@ package com.jing.sakura.player
 
 import android.app.Activity
 import android.content.Context
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import androidx.core.content.ContextCompat
@@ -9,6 +10,7 @@ import androidx.leanback.media.PlaybackTransportControlGlue
 import androidx.leanback.media.PlayerAdapter
 import androidx.leanback.widget.PlaybackRowPresenter
 import androidx.leanback.widget.PlaybackTransportRowPresenter
+import androidx.leanback.widget.SeekBar
 import androidx.leanback.widget.Action
 import androidx.leanback.widget.ArrayObjectAdapter
 import androidx.leanback.widget.PlaybackControlsRow.FastForwardAction
@@ -17,6 +19,8 @@ import androidx.leanback.widget.PlaybackControlsRow.RewindAction
 import androidx.leanback.widget.PlaybackControlsRow.SkipNextAction
 import androidx.leanback.widget.PlaybackControlsRow.SkipPreviousAction
 import com.jing.sakura.R
+import com.jing.sakura.TvOptions
+import kotlin.math.roundToInt
 
 /** Official Leanback transport controls with only episode-specific extensions. */
 internal class ProgressTransportControlGlue<T : PlayerAdapter>(
@@ -84,9 +88,26 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         secondaryActionsAdapter.add(fast4kAction)
     }
 
-    private val heldSeek = PlaybackHeldSeekController()
-    private var heldStepMs: Long? = null
+    private val smoothScrubber = PlaybackSmoothScrubber()
     private var transportPresenter: PlaybackTransportRowPresenter? = null
+    private var attachedSeekBar: SeekBar? = null
+    private var smoothFrameScheduled = false
+    var isSuppressingNativeSeekUpdate: Boolean = false
+        private set
+
+    private val smoothFrameTick = object : Runnable {
+        override fun run() {
+            smoothFrameScheduled = false
+            val bar = attachedSeekBar ?: return
+            val duration = playerAdapter.duration
+            if (duration <= 0L || !bar.isAttachedToWindow) {
+                resetProgressSeek()
+                return
+            }
+            val output = smoothScrubber.onFrame(SystemClock.uptimeMillis()) ?: return
+            applySmoothScrubOutput(bar, duration, output)
+        }
+    }
 
     override fun onCreateRowPresenter(): PlaybackRowPresenter = super.onCreateRowPresenter().also {
         transportPresenter = it as? PlaybackTransportRowPresenter
@@ -96,45 +117,129 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     private fun updateSeekIncrement() {
         val duration = playerAdapter.duration
         transportPresenter?.defaultSeekIncrement = PlaybackSeekPolicy.fraction(
-            duration, heldStepMs ?: PlaybackSeekPolicy.incrementMs(duration))
+            duration, PlaybackSeekPolicy.incrementMs(duration)
+        )
     }
 
     fun resetProgressSeek() {
-        heldSeek.reset()
-        clearHeldStep()
-    }
-
-    private fun clearHeldStep() {
-        if (heldStepMs == null) return
-        heldStepMs = null
+        stopSmoothFrameLoop()
+        smoothScrubber.reset()
         updateSeekIncrement()
     }
 
-    /** Consume only throttled repeats. Accepted keys travel to the native SeekBar exactly once. */
-    fun prepareProgressSeekKeyEvent(event: KeyEvent, progressFocused: Boolean): Boolean {
+    fun finishSmoothProgressSeek(cancelled: Boolean) {
+        stopSmoothFrameLoop()
+        val finalSeek = smoothScrubber.finishAndConsumeFinalSeek(cancelled)
+        updateSeekIncrement()
+        if (finalSeek != null) {
+            playerAdapter.seekTo(finalSeek)
+            controlsRow?.currentPosition = finalSeek
+        }
+    }
+
+    private fun stopSmoothFrameLoop() {
+        attachedSeekBar?.removeCallbacks(smoothFrameTick)
+        smoothFrameScheduled = false
+    }
+
+    private fun scheduleSmoothFrameLoop(bar: SeekBar) {
+        attachedSeekBar = bar
+        if (smoothFrameScheduled) return
+        smoothFrameScheduled = true
+        bar.postOnAnimation(smoothFrameTick)
+    }
+
+    private fun applySmoothScrubOutput(
+        bar: SeekBar,
+        duration: Long,
+        output: PlaybackSmoothScrubber.FrameOutput
+    ) {
+        val max = bar.max.takeIf { it > 0 } ?: Int.MAX_VALUE
+        val progress = ((output.visualPositionMs.toDouble() / duration.toDouble()) * max)
+            .roundToInt()
+            .coerceIn(0, max)
+        bar.progress = progress
+        controlsRow?.currentPosition = output.visualPositionMs
+        output.commitSeekMs?.let { playerAdapter.seekTo(it) }
+        if (output.keepAnimating) {
+            scheduleSmoothFrameLoop(bar)
+        } else {
+            stopSmoothFrameLoop()
+        }
+    }
+
+    /**
+     * Smooth 60fps D-pad scrubbing on Leanback's SeekBar. Enters Leanback's native seek mode on the
+     * first press with zero jump, then drives visual progress at display vsync while throttling
+     * underlying decoder seeks and committing the exact position on release/confirm.
+     */
+    fun prepareProgressSeekKeyEvent(
+        event: KeyEvent,
+        seekBar: SeekBar?,
+        scrubbing: Boolean
+    ): Boolean {
         val direction = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> -1
             KeyEvent.KEYCODE_DPAD_RIGHT -> 1
             else -> 0
         }
-        if (!progressFocused || direction == 0 || event.isCanceled || !isSeekEnabled ||
-            seekProvider != null || playerAdapter.duration <= 0L) {
-            resetProgressSeek()
+        val duration = playerAdapter.duration
+        if (seekBar == null || !seekBar.hasFocus() || direction == 0 || event.isCanceled ||
+            !isSeekEnabled || seekProvider != null || duration <= 0L) {
+            if (direction == 0 && (event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                    event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
+                resetProgressSeek()
+            } else if (seekBar?.hasFocus() != true) {
+                resetProgressSeek()
+            }
             return false
         }
+        attachedSeekBar = seekBar
+        val nowMs = SystemClock.uptimeMillis()
         if (event.action == KeyEvent.ACTION_UP) {
-            heldSeek.onKeyUp(direction, event.deviceId, event.eventTime)
-            clearHeldStep()
-            return false
+            val output = smoothScrubber.onKeyUp(direction, event.deviceId, event.eventTime, nowMs)
+            if (output != null) applySmoothScrubOutput(seekBar, duration, output)
+            return true
         }
         if (event.action != KeyEvent.ACTION_DOWN) return false
-        heldStepMs = heldSeek.onKeyDown(direction, event.downTime, event.eventTime,
-            event.repeatCount, playerAdapter.duration, event.deviceId) ?: return true
-        updateSeekIncrement()
-        return false
+
+        if (!scrubbing) {
+            // Enter Leanback's native seek mode (hiding rows & saving cancel position) without
+            // jumping the SeekBar or issuing a premature seek.
+            val presenter = transportPresenter
+            presenter?.defaultSeekIncrement = 0f
+            isSuppressingNativeSeekUpdate = true
+            try {
+                seekBar.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, event.keyCode))
+            } finally {
+                isSuppressingNativeSeekUpdate = false
+                updateSeekIncrement()
+            }
+        }
+
+        val currentPos = if (smoothScrubber.isActive) {
+            smoothScrubber.currentVisualPositionMs
+        } else {
+            (controlsRow?.currentPosition?.takeIf { it >= 0L } ?: playerAdapter.currentPosition)
+                .coerceIn(0L, duration)
+        }
+        val output = smoothScrubber.onKeyDown(
+            direction = direction,
+            downTimeMs = event.downTime,
+            eventTimeMs = event.eventTime,
+            repeatCount = event.repeatCount,
+            currentPositionMs = currentPos,
+            durationMs = duration,
+            nowMs = nowMs,
+            deviceId = event.deviceId,
+            simpleMotion = TvOptions.simpleMotion
+        )
+        applySmoothScrubOutput(seekBar, duration, output)
+        return true
     }
 
     override fun onUpdateProgress() {
+        if (smoothScrubber.isActive) return
         updateSeekIncrement()
         super.onUpdateProgress()
         updateProgress()

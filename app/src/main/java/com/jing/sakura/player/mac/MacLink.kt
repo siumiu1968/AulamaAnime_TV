@@ -2,6 +2,7 @@ package com.jing.sakura.player.mac
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.Log
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.Signature
@@ -199,12 +200,15 @@ internal class MacLink(
                             out.flush()
                             if (p.data.isEmpty()) break
                         }
-                    } catch (_: Exception) { fail() }
+                    } catch (e: Exception) {
+                        if (!closed) Log.w("Mac4K", "Writer failed: ${e.javaClass.simpleName}: ${e.message}")
+                        fail()
+                    }
                 }, "AniLuma AVC").apply { start() }
                 val size = input.readInt()
-                if (size !in 24..65536) throw IOException()
+                if (size !in 24..65536) throw IOException("Bad HEVC header size=$size")
                 val header = input.block(size)
-                if (!header.startCode() || (header[4].toInt() shr 1 and 63) != 32) throw IOException()
+                if (!header.startCode() || (header[4].toInt() shr 1 and 63) != 32) throw IOException("Invalid HEVC VPS header")
                 setup = header
                 var first = true
                 while (!closed) {
@@ -212,19 +216,22 @@ internal class MacLink(
                     val key = input.readInt()
                     val length = input.readInt()
                     if (length == 0) {
-                        if (!ended || outstanding.isNotEmpty()) throw IOException()
+                        if (!ended || outstanding.isNotEmpty()) throw IOException("Premature EOS outstanding=${outstanding.size}")
                         received.put(Picture(0,false,ByteArray(0)))
                         break
                     }
-                    if (length !in 6..2097152 || key !in 0..1 || first && key == 0 ||
-                        outstanding.pollFirst() != pts) throw IOException()
+                    if (length !in 6..4194304 || key !in 0..1 || first && key == 0 ||
+                        outstanding.pollFirst() != pts) throw IOException("Bad frame pts=$pts key=$key len=$length first=$first")
                     val bytes = input.block(length)
-                    if (!bytes.startCode()) throw IOException()
+                    if (!bytes.startCode()) throw IOException("Frame missing start code")
                     received.put(Picture(pts,key == 1,bytes))
                     first = false
                 }
             }
-        } catch (_: Exception) { fail() }
+        } catch (e: Exception) {
+            if (!closed) Log.w("Mac4K", "Reader failed: ${e.javaClass.simpleName}: ${e.message}")
+            fail()
+        }
     }, "AniLuma HEVC")
 
     init { reader.start() }
@@ -237,7 +244,7 @@ internal class MacLink(
         check(room())
         if (picture.data.isEmpty()) ended = true
         else {
-            if (picture.data.size > 2097152 || submitted == 0 && !picture.sync ||
+            if (picture.data.size > 4194304 || submitted == 0 && !picture.sync ||
                 !outstanding.add(picture.pts)) throw IOException()
             submitted++
         }
@@ -250,7 +257,7 @@ internal class MacLink(
         if (failed) throw IOException("Mac connection closed")
         if (received.isNotEmpty() || !ended && outstanding.size < 32) waitingSince = 0
         else if (waitingSince == 0L) waitingSince = nowMs
-        else if (nowMs - waitingSince > 7500) throw IOException("Mac video timeout")
+        else if (nowMs - waitingSince > 10000) throw IOException("Mac video timeout")
     }
     private fun fail() {
         if (!closed) failed = true

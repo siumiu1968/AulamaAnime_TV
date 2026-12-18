@@ -2,6 +2,7 @@ package com.jing.sakura.player.mac
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import android.view.Display
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
@@ -57,7 +58,7 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
             player.isPlayingAd || player.currentMediaItem?.localConfiguration?.drmConfiguration != null ||
             !display.mode.supportedHdrTypes.contains(Display.HdrCapabilities.HDR_TYPE_HDR10)) return false
         val format = player.videoFormat ?: return false
-        return SrSupport.video(format) && player.audioFormat?.let { SrSupport.clear(it) } != false
+        return SrSupport.macVideo(format) && player.audioFormat?.let { SrSupport.clear(it) } != false
     }
 
     @RequiresApi(34)
@@ -75,7 +76,9 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
             val currentJob = coroutineContext.job
             var failure = "搵唔到 Mac，請檢查網絡同協作設定"
             try {
+                Log.i("Mac4K", "Discovering Mac (automatic=$automatic, bound=${fingerprint?.take(8)})")
                 val endpoint = discoverMac(context,fingerprint)
+                Log.i("Mac4K", "Found Mac ${endpoint.pin.take(8)}..., starting TLS pairing")
                 failure = "未能連接 Mac，請確認兩邊用緊同一個 Aulama ID"
                 val ticket = withContext(Dispatchers.IO) {
                     endpoint.pair({
@@ -94,9 +97,13 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
                 if (fingerprint == null) {
                     store(context).edit().putString(slot(session.account.email),endpoint.pin).apply()
                 }
+                Log.i("Mac4K", "Paired with Mac ${endpoint.pin.take(8)}...")
                 result(ticket,null)
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { result(null,failure) }
+            catch (e: Exception) {
+                Log.w("Mac4K", "Mac connect failed ($failure): ${e.javaClass.simpleName}: ${e.message}")
+                result(null,failure)
+            }
             finally {
                 if (currentJob === job) {
                     socket = null

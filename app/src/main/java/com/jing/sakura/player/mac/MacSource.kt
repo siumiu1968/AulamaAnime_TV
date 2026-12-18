@@ -1,6 +1,7 @@
 package com.jing.sakura.player.mac
 
 import android.os.SystemClock
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.ColorInfo
 import androidx.media3.common.Format
@@ -111,13 +112,15 @@ internal class MacStream(val upstream: SampleStream, private val ticket: MacTick
                 when (upstream.readData(holder, input, flags)) {
                     C.RESULT_FORMAT_READ -> {
                         val format = holder.format ?: throw IOException()
-                        if (!SrSupport.video(format) || holder.drmSession != null) throw IOException()
+                        if (!SrSupport.macVideo(format) || holder.drmSession != null) throw IOException("Unsupported Mac video format: ${format.sampleMimeType} ${format.width}x${format.height}")
                         if (client != null && source?.initializationDataEquals(format) != true) throw IOException()
                         source = format
                         if (client == null) {
                             val config = format.initializationData.fold(ByteArray(0)) { all, bytes -> all + bytes }
                             if (config.size !in 1..65536) throw IOException()
-                            client = MacLink(ticket, config, if (kotlin.math.abs(format.frameRate - 24f) < .002f) 1000 else 1001)
+                            val rateToken = SrSupport.macRateToken(format.frameRate)
+                            Log.i("Mac4K", "Opening MacLink: ${format.sampleMimeType} ${format.width}x${format.height} fps=${format.frameRate} token=$rateToken cfg=${config.size}B")
+                            client = MacLink(ticket, config, rateToken)
                         }
                     }
                     C.RESULT_BUFFER_READ -> {
@@ -126,7 +129,7 @@ internal class MacStream(val upstream: SampleStream, private val ticket: MacTick
                         if (input.isEndOfStream) link.submit(Picture(0,false,ByteArray(0)))
                         else {
                             val data = input.data ?: throw IOException()
-                            if (data.position() !in 1..2097152) throw IOException()
+                            if (data.position() !in 1..4194304) throw IOException()
                             val bytes = ByteArray(data.position())
                             data.flip()
                             data.get(bytes)
@@ -160,15 +163,16 @@ internal class MacStream(val upstream: SampleStream, private val ticket: MacTick
         if (output == null || readFlags and SampleStream.FLAG_REQUIRE_FORMAT != 0) {
             // Same mastering display and content light levels as the PQ encoder's SEI.
             val hdr = ByteBuffer.allocate(25).order(ByteOrder.LITTLE_ENDIAN).put(0)
-            for (field in intArrayOf(35400,14600,8500,39850,6550,2300,15635,16450,400,50,315,0))
+            for (field in intArrayOf(35400,14600,8500,39850,6550,2300,15635,16450,400,50,395,0))
                 hdr.putShort(field.toShort())
             val color = ColorInfo.Builder().setHdrStaticInfo(hdr.array()).setColorSpace(C.COLOR_SPACE_BT2020)
                 .setColorTransfer(C.COLOR_TRANSFER_ST2084).setColorRange(C.COLOR_RANGE_LIMITED)
                 .setLumaBitdepth(10).setChromaBitdepth(10).build()
             val format = checkNotNull(source).buildUpon().setSampleMimeType(MimeTypes.VIDEO_H265)
                 .setCodecs("hvc1.2.4.L153.B0").setWidth(3840).setHeight(2160)
-                .setColorInfo(color).setInitializationData(listOf(config)).setMaxInputSize(2097152)
-                .setAverageBitrate(40000000).setPeakBitrate(51200000).build()
+                .setColorInfo(color).setInitializationData(listOf(config)).setMaxInputSize(4194304)
+                .setAverageBitrate(55000000).setPeakBitrate(75000000).build()
+            Log.i("Mac4K", "Received 4K HDR10 HEVC setup (${config.size}B) -> 3840x2160 Main10 BT2020 ST2084")
             output = format
             formatHolder.format = format
             formatHolder.drmSession = null
