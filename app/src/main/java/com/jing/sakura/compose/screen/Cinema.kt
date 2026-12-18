@@ -186,9 +186,12 @@ internal val InPanel = staticCompositionLocalOf { false }
     val button = remember { CardOrigin() }
     val trackedModifier = if (settingsTrack != null) {
         modifier.onGloballyPositioned { button.bounds = it.boundsInWindow() }
-            .trackSettingsPill(if (destructive) coral else Color.White) {
-                focus = it
-                if (focus) onFocus()
+            .onFocusChanged {
+                focus = it.isFocused
+                if (focus) {
+                    if (destructive) settingsTrack.active?.color = coral
+                    onFocus()
+                }
             }
     } else {
         modifier.onGloballyPositioned { button.bounds = it.boundsInWindow() }.trackPill(track) {

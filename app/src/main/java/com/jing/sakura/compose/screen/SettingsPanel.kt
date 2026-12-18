@@ -64,9 +64,10 @@ private val PanelInset = 18.dp
 private val SettingFill = Brush.horizontalGradient(listOf(Color(0xff4ad8ff), Color(0xffa799ff), Color(0xffff8bbb)))
 private val SettingHeight = 44.dp
 
-internal class SettingsFocusSlot(initialColor: Color = Color.White) {
+internal class SettingsFocusSlot(initialColor: Color = Color.White, initialRowIndex: Int = 0) {
     var bounds by mutableStateOf(Rect.Zero)
     var color by mutableStateOf(initialColor)
+    var rowIndex by mutableIntStateOf(initialRowIndex)
 }
 
 internal class SettingsFocusTrack {
@@ -79,17 +80,24 @@ internal class SettingsFocusTrack {
 
 internal val LocalSettingsFocusTrack = staticCompositionLocalOf<SettingsFocusTrack?> { null }
 
+private fun rowAppearProgress(appear: Float, rowIndex: Int): Float =
+    if (appear >= 1f) 1f
+    else LinearOutSlowInEasing.transform(((appear - .084f * rowIndex) / .48f).coerceIn(0f, 1f))
+
 @Composable
-internal fun Modifier.trackSettingsPill(color: Color = Color.White, changed: (Boolean) -> Unit): Modifier {
-    val track = LocalSettingsFocusTrack.current ?: return onFocusChanged { changed(it.isFocused) }
-    val slot = remember(track) { SettingsFocusSlot(color) }
-    SideEffect { slot.color = color }
+private fun Modifier.trackSettingsRow(
+    track: SettingsFocusTrack,
+    rowIndex: Int,
+    color: Color = Color.White
+): Modifier {
+    val slot = remember(track, rowIndex) { SettingsFocusSlot(color, rowIndex) }
+    SideEffect {
+        slot.color = color
+        slot.rowIndex = rowIndex
+    }
     DisposableEffect(slot) { onDispose { track.focus(slot, false) } }
     return onGloballyPositioned { slot.bounds = Rect(it.positionInParent(), it.size.toSize()) }
-        .onFocusChanged {
-            track.focus(slot, it.isFocused)
-            changed(it.isFocused)
-        }
+        .onFocusChanged { track.focus(slot, it.isFocused) }
 }
 
 private enum class Section(val icon: ImageVector, val accent: Color) {
@@ -196,26 +204,29 @@ internal fun Preferences(
                             LaunchedEffect(Unit) {
                                 appear.animateTo(1f, tween(duration, delay, easing = LinearEasing))
                             }
-                            fun row(i: Int) = Modifier.fillMaxWidth().graphicsLayer {
-                                val p = LinearOutSlowInEasing.transform(((appear.value - .084f * i) / .48f).coerceIn(0f, 1f))
+                            fun appearRow(i: Int) = Modifier.fillMaxWidth().graphicsLayer {
+                                val p = rowAppearProgress(appear.value, i)
                                 compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                 alpha = p
-                                translationY = (1 - p) * 9.dp.toPx()
+                                translationY = (1f - p) * 9.dp.toPx()
                             }
-                            val heading = row(0).padding(start = 11.dp, bottom = 6.dp)
-                            val full = row(1).focusRequester(first)
+                            // Measure layout bounds before graphicsLayer so translationY never offsets the focus pill.
+                            @Composable fun row(i: Int, color: Color = Color.White) = Modifier
+                                .trackSettingsRow(focusTrack, i, color)
+                                .then(appearRow(i))
+                            val heading = appearRow(0).padding(start = 11.dp, bottom = 6.dp)
+                            val full = if (page != null) row(1).focusRequester(first) else Modifier
                             CompositionLocalProvider(
                                 InPanel provides true,
                                 LocalSettingsFocusTrack provides focusTrack
                             ) {
                                 Column(
                                     Modifier.fillMaxWidth().drawBehind {
-                                        if (hasPlaced && focusTrack.active != null) {
+                                        val active = focusTrack.active
+                                        if (hasPlaced && active != null) {
                                             val r = pillRect.value
                                             if (!r.isEmpty) {
-                                                val p = if (appear.value >= 1f) 1f else LinearOutSlowInEasing.transform(
-                                                    ((appear.value - .084f) / .48f).coerceIn(0f, 1f)
-                                                )
+                                                val p = rowAppearProgress(appear.value, active.rowIndex)
                                                 val dy = (1f - p) * 9.dp.toPx()
                                                 drawRoundRect(
                                                     color = pillColor,
@@ -233,7 +244,7 @@ internal fun Preferences(
                                     when (page) {
                                         null -> Section.entries.filterNot { it == Section.Star && TvOptions.hideStarEntry }
                                             .forEachIndexed { index, section ->
-                                                GroupButton(section, account, row(index + 1)
+                                                GroupButton(section, account, row(index + 1, if (section == Section.Star) Gold else Color.White)
                                                     .then(if (selected == section) Modifier.focusRequester(first) else Modifier)) {
                                                     TvAudio.effect()
                                                     selected = section
@@ -245,7 +256,7 @@ internal fun Preferences(
                                             }
                                         Section.Account -> {
                                             var confirm by remember { mutableStateOf(false) }
-                                            Caption(account?.name ?: words("訪客模式"), row(0).padding(start = 11.dp, bottom = 6.dp))
+                                            Caption(account?.name ?: words("訪客模式"), appearRow(0).padding(start = 11.dp, bottom = 6.dp))
                                             Action(if (account == null) words("登入 Aulama ID", cn = "登录 Aulama ID")
                                                 else if (confirm) words("確認登出", cn = "确认退出登录") else words("登出", cn = "退出登录"),
                                                 full, if (account == null) Icons.Rounded.Login else Icons.Rounded.Logout) {
@@ -292,7 +303,7 @@ internal fun Preferences(
                                             }
                                             if (source != null) Action(words("片源") + "    " + source, row(6)) { nextSource(); close() }
                                         }
-                                        Section.Comments -> CommentChoices(first, row = ::row)
+                                        Section.Comments -> CommentChoices(first, row = { row(it) })
                                         Section.System -> {
                                             val updates = TvUpdateChannelPreferences.get(LocalContext.current)
                                             val channel by updates.channel.collectAsState()
@@ -374,7 +385,7 @@ private fun SettingsTransition(
         val center = it.boundsInRoot().center
         val root = it.findRootCoordinates().size
         if (root.width > 0 && root.height > 0) origin = TransformOrigin(center.x / root.width, center.y / root.height)
-    }.trackSettingsPill(if (star) Gold else Color.White) { focused = it }
+    }.onFocusChanged { focused = it.isFocused }
         .clip(CircleShape).background(bg)
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { enter(origin) }
         .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
@@ -420,7 +431,7 @@ private fun SettingSwitch(
     val textColor = lerp(Color.White, Ink, highlight)
     val bg = if (tracked) Color.White.copy(alpha = .09f * (1f - highlight))
         else lerp(Color.White.copy(.09f), Color.White, highlight)
-    Row(modifier.height(40.dp).trackSettingsPill { focused = it }
+    Row(modifier.height(40.dp).onFocusChanged { focused = it.isFocused }
         .clip(CircleShape).background(bg)
         .toggleable(value = checked, interactionSource = remember { MutableInteractionSource() },
             indication = null, role = Role.Switch, onValueChange = change)
@@ -486,8 +497,8 @@ private fun NumberSetting(
         val interval = (2600L / steps).coerceIn(35L, 155L)
         while (held == direction && focused && step(direction)) delay(interval)
     }
-    Row(modifier.height(40.dp).trackSettingsPill {
-            focused = it
+    Row(modifier.height(40.dp).onFocusChanged {
+            focused = it.isFocused
             if (!focused) held = 0
         }.pillFill(SettingFill, focused, focusProgress = highlight, drawFocusedBase = !tracked) { fill.value }
         .onPreviewKeyEvent {
@@ -536,7 +547,7 @@ private fun NumberSetting(
 }
 
 @Composable internal fun CommentChoices(
-    first: FocusRequester, changed: () -> Unit = {}, row: (Int) -> Modifier = { Modifier.fillMaxWidth() }
+    first: FocusRequester, changed: () -> Unit = {}, row: @Composable (Int) -> Modifier = { Modifier.fillMaxWidth() }
 ) {
     SettingSwitch(words("顯示彈幕", cn = "显示弹幕"), TvOptions.comments, row(1).focusRequester(first)) {
         TvOptions.comments = it; changed()
