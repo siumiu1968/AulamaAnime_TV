@@ -28,16 +28,22 @@ import com.jing.sakura.auth.GuestModeStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private val QrBitmapCache = object : android.util.LruCache<String, ImageBitmap>(8) {}
+
 @Composable internal fun CodeImage(value: String, size: Int) {
-    val bitmap by produceState<ImageBitmap?>(null, value) {
-        this.value = withContext(Dispatchers.Default) {
+    val cached = remember(value) { QrBitmapCache.get(value) }
+    val bitmap by produceState<ImageBitmap?>(cached, value) {
+        if (this.value != null) return@produceState
+        val encoded = withContext(Dispatchers.Default) {
             runCatching {
-                val bits = QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, 480, 480)
+                val bits = QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, 256, 256)
                 val w = bits.width
                 val pixels = IntArray(w * w) { if (bits[it % w, it / w]) android.graphics.Color.BLACK else -1 }
                 Bitmap.createBitmap(pixels, w, w, Bitmap.Config.ARGB_8888).asImageBitmap()
             }.getOrNull()
         }
+        if (encoded != null) QrBitmapCache.put(value, encoded)
+        this.value = encoded
     }
     Box(Modifier.size(size.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)) {
         bitmap?.let { Image(it, "QR Code", Modifier.fillMaxSize(), filterQuality = FilterQuality.None) }

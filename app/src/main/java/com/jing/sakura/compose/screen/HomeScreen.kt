@@ -267,14 +267,25 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     val root = remember { FocusRequester() }
     val rail = remember { FocusRequester() }
     val heroButton = remember { FocusRequester() }
+    val searchButtonFocus = remember { FocusRequester() }
     var settings by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    val searchButton = remember { CardOrigin() }
+    val overlayOpen = settings || searching
+    var restoreSearchFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(searching, restoreSearchFocus) {
+        if (!searching && restoreSearchFocus) {
+            restoreSearchFocus = false
+            runCatching { searchButtonFocus.requestFocus() }
+        }
+    }
     var selected by remember(viewModel.currentSourceId) { mutableStateOf<AnimeData?>(null) }
     var browsing by remember { mutableStateOf(false) }
     var hero by remember(viewModel.currentSourceId) { mutableStateOf<HomeHero?>(null) }
     val top = interactive()
     var notice by remember { mutableStateOf<TvNotice?>(null) }
-    LaunchedEffect(top, settings, overlaysAllowed) {
-        if (!top || settings || !overlaysAllowed) return@LaunchedEffect
+    LaunchedEffect(top, overlayOpen, overlaysAllowed) {
+        if (!top || overlayOpen || !overlaysAllowed) return@LaunchedEffect
         delay(1500)
         while (true) {
             notice = viewModel.nextNotice()
@@ -293,7 +304,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
         if (byUser && next != position) sound(delta)
         featuredIndex = next
     }
-    val rotateOn = top && !settings && notice == null && overlaysAllowed && selected == null && featured.size > 1 && motion() > 0
+    val rotateOn = top && !overlayOpen && notice == null && overlaysAllowed && selected == null && featured.size > 1 && motion() > 0
     LaunchedEffect(position, rotateOn, featured.size, manual) {
         if (rotateOn) {
             if (manual) delay(HERO_MANUAL_RESUME_DELAY_MS)
@@ -326,9 +337,9 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
         viewModel.loadHeroDescription(target.item)
     }
     val previews by TvPreviewPreferences.get(context).previewEnabled.collectAsState()
-    val canPreview = previews && top && !settings && overlaysAllowed && notice == null && selected != null
+    val canPreview = previews && top && !overlayOpen && overlaysAllowed && notice == null && selected != null
     val armed = PreviewRequest(selected?.takeIf { canPreview }, { viewModel.prepareHeroPreview(it) }, viewModel::cancelHeroPreview)
-    BackHandler(browsing && !settings) { selected = null; root.requestFocus() }
+    BackHandler(browsing && !overlayOpen) { selected = null; root.requestFocus() }
     val density = LocalDensity.current
     var titleTop by remember { mutableFloatStateOf(-1f) }
     fun detail(anime: AnimeData) = DetailActivity.startActivity(
@@ -337,7 +348,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     )
     var heroFocused by remember { mutableStateOf(false) }
     var input by remember { mutableIntStateOf(0) }
-    val visit = if (top && drawHome && !opening && overlaysAllowed && !settings && notice == null && item != null) {
+    val visit = if (top && drawHome && !opening && overlaysAllowed && !overlayOpen && notice == null && item != null) {
         rememberHomeVisit(heroFocused && expanded, input)
     } else null
     // Lay out the shelves behind the opening, but leave the shared GPU free
@@ -497,20 +508,29 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             }
             Spacer(Modifier.weight(1f))
             val toolsOpacity by animateFloatAsState(if (settings) 0f else 1f, tween(motion(155)), label = "avatar")
-            val searchButton = remember { CardOrigin() }
-            val animateSearch = motion() > 0
             HomeTools(account, navigation.graphicsLayer {
                 compositingStrategy = CompositingStrategy.ModulateAlpha
                 alpha = toolsOpacity
             },
                 searchOrigin = searchButton,
-                onSearch = { SearchActivity.startActivity(context, viewModel.currentSourceId,
-                    searchButton.bounds.takeIf { animateSearch }) },
+                searchFocus = searchButtonFocus,
+                onSearch = { searching = true },
                 onSettings = { settings = true })
         }
         if (item != null && !opening) TakeFocus(heroButton)
+        if (searching && overlaysAllowed) {
+            SearchOverlay(
+                sourceId = viewModel.currentSourceId,
+                accountKey = account?.email.orEmpty(),
+                origin = searchButton.bounds,
+                onClose = {
+                    restoreSearchFocus = true
+                    searching = false
+                }
+            )
+        }
     }
-    if (top && overlaysAllowed && !settings) notice?.let { n ->
+    if (top && overlaysAllowed && !overlayOpen) notice?.let { n ->
         val focus = remember { FocusRequester() }
         val close = { viewModel.dismissNotice(n); notice = null }
         val scroll = rememberScrollState()
@@ -541,9 +561,16 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
 }
 
 @Composable internal fun HomeTools(
-    account: AulamaAccount?, modifier: Modifier = Modifier, searchOrigin: CardOrigin? = null, onSearch: () -> Unit, onSettings: () -> Unit
+    account: AulamaAccount?, modifier: Modifier = Modifier, searchOrigin: CardOrigin? = null,
+    searchFocus: FocusRequester? = null, onSearch: () -> Unit, onSettings: () -> Unit
 ) {
-    HomeTool(words("搜尋"), modifier.onGloballyPositioned { searchOrigin?.bounds = it.boundsInWindow() }, onSearch) { tint ->
+    HomeTool(
+        words("搜尋"),
+        modifier
+            .then(if (searchFocus != null) Modifier.focusRequester(searchFocus) else Modifier)
+            .onGloballyPositioned { searchOrigin?.bounds = it.boundsInWindow() },
+        onSearch
+    ) { tint ->
         Icon(Icons.Rounded.Search, null, Modifier.size(25.dp), tint = tint)
     }
     HomeTool(words("設定"), modifier, onSettings) { tint ->
