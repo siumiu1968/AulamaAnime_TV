@@ -49,9 +49,14 @@ import androidx.media3.effect.Presentation
 import androidx.media3.ui.leanback.LeanbackPlayerAdapter
 import com.jing.sakura.R
 import com.jing.sakura.player.sr.SrSupport
-import com.jing.sakura.player.mac.switchMacSource
+import com.jing.sakura.player.mac.Mac4kLevel
+import com.jing.sakura.player.mac.MacAssistConfig
 import com.jing.sakura.player.mac.MacControl
+import com.jing.sakura.player.mac.MacHdrLevel
 import com.jing.sakura.player.mac.MacPairing
+import com.jing.sakura.player.mac.MacPairingStore
+import com.jing.sakura.player.mac.MacTicket
+import com.jing.sakura.player.mac.switchMacSource
 import com.jing.sakura.player.sr.StreamerPlayback
 import com.jing.sakura.player.sr.streamerFilter
 import com.jing.sakura.SakuraApplication
@@ -113,7 +118,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var current4kMode by androidx.compose.runtime.mutableStateOf(Tv4kMode.OFF)
     private var pending4kMode by androidx.compose.runtime.mutableStateOf<Tv4kMode?>(null)
     private val pairing by lazy { MacPairing(get()) }
+    private var macTicket: MacTicket? = null
+    private var macConnected by androidx.compose.runtime.mutableStateOf(false)
     private var macActive by androidx.compose.runtime.mutableStateOf(false)
+    private var macConfig by androidx.compose.runtime.mutableStateOf(MacAssistConfig.DEFAULT)
+    private var macConfigJob: kotlinx.coroutines.Job? = null
     private var macEpisode: EpisodeUrlAndHistory? = null
     private var macSearch: kotlinx.coroutines.Job? = null
     private var macSuppressed = false
@@ -283,7 +292,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
             progressBarManager.hide()
             if (macActive && player?.videoFormat?.width == 3840)
-                glue?.update4kAction(current4kMode,mac = true)
+                glue?.update4kAction(current4kMode, mac = true, macConfig = macConfig)
             if (player?.srRoute()?.running == true) {
                 srCheck?.cancel()
                 srCheck = null
@@ -652,6 +661,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         clearMac()
         macEpisode = payload
         macSuppressed = false
+        macConfig = MacPairingStore.loadConfig(requireContext())
         watchMac(localPlayer,payload)
         viewModel.changePlayingEpisode(payload.episode)
         menu = null
@@ -755,9 +765,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
         macSearch = viewLifecycleOwner.lifecycleScope.launch {
             kotlinx.coroutines.delay(500)
             while (isActive && player === local && macEpisode === episode) {
-                if (!macSuppressed && !macActive && !pairing.busy && local.isPlaying &&
+                if (!macSuppressed && !macConnected && !pairing.busy && local.isPlaying &&
                     menu == null && !current4kMode.isEnabled && pending4kMode == null &&
-                    pairing.eligible(local,requireActivity().windowManager.defaultDisplay)) {
+                    pairing.eligible(local, requireActivity().windowManager.defaultDisplay, requireHdr = false)) {
                     connectMac(automatic = true)
                     kotlinx.coroutines.delay(15000)
                 } else kotlinx.coroutines.delay(1500)
@@ -769,29 +779,76 @@ class AnimePlayerFragment : VideoSupportFragment() {
         pairing.cancel()
         macGuard?.cancel()
         macGuard = null
-        if (macActive) glue?.update4kAction(current4kMode)
+        macConfigJob?.cancel()
+        macConfigJob = null
+        val wasConnected = macConnected || macActive
+        macTicket = null
+        macConnected = false
         macActive = false
+        if (wasConnected) glue?.update4kAction(current4kMode)
     }
 
+    @Suppress("DEPRECATION")
     private fun macControl(): MacControl? {
         if (Build.VERSION.SDK_INT < 34 || !supports4kOutput()) return null
-        if (macActive) return MacControl("停止 Mac 4K HDR", { if (macActive) { macSuppressed = true; restoreLocal() } }, active = true)
+        if (macConnected) {
+            val hdrSupported = pairing.supportsHdr10(requireActivity().windowManager.defaultDisplay)
+            return MacControl(
+                label = "已連接 MacBook",
+                activate = {},
+                active = true,
+                config = if (hdrSupported) macConfig else macConfig.copy(hdr = MacHdrLevel.OFF),
+                hdrSupported = hdrSupported,
+                onConfigChange = ::requestMacConfig,
+            )
+        }
         if (pairing.busy) return MacControl("取消連線", { macSuppressed = true; pairing.cancel() }, code = pairing.code)
-        return MacControl("Mac 4K HDR", { connectMac(automatic = false) },
-            forget = if (pairing.bound(requireContext()) == null) null else ({
-                macSuppressed = true
-                pairing.forget(requireContext())
-            }))
+        return MacControl("連接 MacBook", { connectMac(automatic = false) })
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestMacConfig(requested: MacAssistConfig) {
+        if (Build.VERSION.SDK_INT < 34 || !macConnected) return
+        val display = requireActivity().windowManager.defaultDisplay
+        val hdrSupported = pairing.supportsHdr10(display)
+        val next = if (hdrSupported) requested else requested.copy(hdr = MacHdrLevel.OFF)
+        if (next == macConfig) return
+        macConfig = next
+        MacPairingStore.saveConfig(requireContext(), next)
+        macConfigJob?.cancel()
+        macConfigJob = viewLifecycleOwner.lifecycleScope.launch {
+            kotlinx.coroutines.delay(300)
+            val local = player ?: return@launch
+            val episode = macEpisode ?: return@launch
+            val ticket = macTicket ?: return@launch
+            if (!macConnected) return@launch
+            if (!next.isEnabled) {
+                if (macActive) {
+                    macActive = false
+                    glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = next)
+                    local.switchMacSource(episodeSource(episode), null)
+                }
+                return@launch
+            }
+            if (!pairing.eligible(local, display, requireHdr = next.hdr.isEnabled)) {
+                requireContext().showShortToast(playerText("目前片源暫不支援呢項 MacBook 畫質設定"))
+                return@launch
+            }
+            if (current4kMode.isEnabled) apply4kMode(Tv4kMode.OFF, announce = false)
+            macActive = true
+            glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = next)
+            local.switchMacSource(episodeSource(episode), ticket, next)
+        }
     }
 
     @Suppress("DEPRECATION")
     private fun connectMac(automatic: Boolean) {
-        if (Build.VERSION.SDK_INT < 34 || macActive || pairing.busy) return
+        if (Build.VERSION.SDK_INT < 34 || macConnected || pairing.busy) return
         val local = player ?: return
         val episode = macEpisode ?: return
         val display = requireActivity().windowManager.defaultDisplay
-        if (!pairing.eligible(local, display)) {
-            requireContext().showShortToast(playerText("需要 HDR10 顯示器同支援嘅 SDR 影片"))
+        if (!pairing.eligible(local, display, requireHdr = false)) {
+            if (!automatic) requireContext().showShortToast(playerText("需要支援嘅影片同 4K 顯示器先可以用 MacBook 算力"))
             return
         }
         cancelModeChange()
@@ -800,32 +857,48 @@ class AnimePlayerFragment : VideoSupportFragment() {
             if (automatic) {
                 if (macSuppressed || !local.isPlaying || menu != null || current4kMode.isEnabled) return@connect
             } else if (menu != "quality") return@connect
-            if (ticket == null || !pairing.eligible(local, display)) {
+            if (ticket == null || !pairing.eligible(local, display, requireHdr = false)) {
                 if (!automatic) requireContext().showShortToast(playerText(failure ?: "片源已改變"))
                 return@connect
             }
-            if (current4kMode.isEnabled) apply4kMode(Tv4kMode.OFF, announce = false)
             val owner = pairing.current() ?: return@connect
+            val hdrSupported = pairing.supportsHdr10(display)
+            var targetConfig = MacPairingStore.loadConfig(requireContext())
+            if (!hdrSupported) targetConfig = targetConfig.copy(hdr = MacHdrLevel.OFF)
+            if (!automatic && !targetConfig.isEnabled) {
+                targetConfig = MacAssistConfig.DEFAULT
+                MacPairingStore.saveConfig(requireContext(), targetConfig)
+            }
+            macConfig = targetConfig
+            macTicket = ticket
+            macConnected = true
             macSuppressed = false
-            macActive = true
-            if (macSearch == null) watchMac(local,episode)
-            local.switchMacSource(episodeSource(episode),ticket)
+            if (macSearch == null) watchMac(local, episode)
+            if (targetConfig.isEnabled) {
+                if (current4kMode.isEnabled) apply4kMode(Tv4kMode.OFF, announce = false)
+                macActive = true
+                glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = targetConfig)
+                local.switchMacSource(episodeSource(episode), ticket, targetConfig)
+            } else {
+                macActive = false
+                glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = targetConfig)
+            }
             macGuard = viewLifecycleOwner.lifecycleScope.launch {
                 launch {
-                    while (isActive) {
+                    while (isActive && macConnected && player === local) {
                         kotlinx.coroutines.delay(45000)
                         if (!ticket.renew()) {
-                            if (isActive && macActive && player === local) restoreLocal(failed = true)
+                            if (isActive && macConnected && player === local) restoreLocal(failed = macActive)
                             break
                         }
                     }
                 }
                 var stalled = 0
-                while (isActive && macActive && player === local) {
+                while (isActive && macConnected && player === local) {
                     kotlinx.coroutines.delay(1000)
-                    stalled = if (local.playbackState == Player.STATE_BUFFERING) stalled + 1 else 0
+                    stalled = if (macActive && local.playbackState == Player.STATE_BUFFERING) stalled + 1 else 0
                     if (pairing.current() != owner || stalled >= 12) {
-                        restoreLocal(failed = true)
+                        restoreLocal(failed = macActive)
                         break
                     }
                 }
@@ -836,11 +909,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun restoreLocal(failed: Boolean = false) {
         val local = player ?: return
         val episode = macEpisode ?: return
+        val wasActive = macActive
         clearMac()
         if (failed) {
-            requireContext().showShortToast(playerText("Mac 協作中斷，已切回原片"))
+            requireContext().showShortToast(playerText("MacBook 協作中斷，已切回原片"))
         }
-        local.switchMacSource(episodeSource(episode),null)
+        if (wasActive) {
+            local.switchMacSource(episodeSource(episode), null)
+        }
     }
 
     private fun buildPlayer(): ExoPlayer {

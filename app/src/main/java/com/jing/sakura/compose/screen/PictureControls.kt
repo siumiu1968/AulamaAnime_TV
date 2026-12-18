@@ -13,11 +13,13 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.CornerRadius
@@ -37,13 +39,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jing.sakura.player.Tv4kMode
+import com.jing.sakura.player.mac.Mac4kLevel
+import com.jing.sakura.player.mac.MacHdrLevel
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val Thumb = Color(0xfff6f8fb)
 private val LabelFocus = Color(0xffa1dfff)
+private val HdrLabelFocus = Color(0xffffd28a)
+private val MacConnectedDot = Color(0xff5ce0b5)
 private val Glide = CubicBezierEasing(.22f, 1f, .36f, 1f)
 private val Badge = Brush.linearGradient(listOf(Color(0xff7fe1ff), Color(0xff8fa6ff), Color(0xffb48cff)))
+private val HdrBadgeBrush = Brush.linearGradient(listOf(Color(0xffffe29a), Color(0xffffaa5c), Color(0xffff7282)))
 private val Hues = intArrayOf(0, 30, 60, 120, 180, 240, 280)
 
 // The Streamer scales in Fast, Balanced and Quality only. Its old saver entry
@@ -59,9 +66,11 @@ internal fun PictureControls(
     mac: com.jing.sakura.player.mac.MacControl? = null,
     onChange: (Tv4kMode) -> Unit
 ) {
-    PlayerPanel(close, showControls, width = 280.dp,
+    val dualSlider = mac != null && mac.active && mac.code == null && mac.onConfigChange != null
+    PlayerPanel(close, showControls, width = if (dualSlider) 308.dp else 280.dp,
         surface = Modifier.background(Color(0xb80e0e10), RoundedCornerShape(28.dp))) { finish ->
         val focus = remember { FocusRequester() }
+        val hdrFocus = remember { FocusRequester() }
         val levels = if (includeSaver) Tv4kMode.entries else UpscaleLevels
         val display = when (mode) {
             Tv4kMode.OFF -> words("關閉", cn = "关闭")
@@ -70,15 +79,91 @@ internal fun PictureControls(
             Tv4kMode.BALANCED -> words("平衡")
             Tv4kMode.QUALITY -> words("畫質", cn = "画质")
         }
-        if (mac != null && (mac.active || mac.code != null)) {
+        if (mac != null && mac.code != null) {
             val active = LocalPlayerPanelActive.current
             Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                mac.code?.let { digits ->
-                    Text(words("在 Mac 輸入配對碼", "喺 Mac 輸入配對碼", "在 Mac 输入配对码"),
-                        color = Thumb, fontSize = 15.sp)
-                    Text(digits, Modifier.padding(vertical = 10.dp), color = Color.White,
-                        fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+                Text(words("在 Mac 帳戶選單輸入配對碼", "喺 Mac 帳戶選單輸入配對碼", "在 Mac 账户菜单输入配对码"),
+                    color = Thumb, fontSize = 14.5.sp)
+                Text(mac.code, Modifier.padding(vertical = 10.dp), color = Color.White,
+                    fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+                Action(words(mac.label), Modifier.fillMaxWidth().focusRequester(focus)) {
+                    if (active()) mac.activate()
                 }
+            }
+            TakeFocus(focus)
+            return@PlayerPanel
+        }
+        if (dualSlider) {
+            val config = mac!!.config
+            val onConfigChange = mac.onConfigChange!!
+            val upscaleDisplay = when (config.upscale) {
+                Mac4kLevel.OFF -> words("關閉", cn = "关闭")
+                Mac4kLevel.FAST -> words("快速")
+                Mac4kLevel.BALANCED -> words("平衡")
+                Mac4kLevel.QUALITY -> words("畫質", cn = "画质")
+            }
+            val hdrDisplay = if (!mac.hdrSupported) {
+                words("不支援", cn = "不支持")
+            } else {
+                when (config.hdr) {
+                    MacHdrLevel.OFF -> words("關閉", cn = "关闭")
+                    MacHdrLevel.LOW -> words("低")
+                    MacHdrLevel.MEDIUM -> words("中")
+                    MacHdrLevel.HIGH -> words("高")
+                }
+            }
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(MacConnectedDot))
+                    Text(
+                        words("已連接 MacBook", cn = "已连接 MacBook"),
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                FitWelcomeType(1.2f) {
+                    PictureRow(
+                        display = upscaleDisplay,
+                        value = config.upscale.code,
+                        max = Mac4kLevel.entries.lastIndex,
+                        focus = focus,
+                        dismiss = { finish {} },
+                        change = { onConfigChange(config.copy(upscale = Mac4kLevel.fromCode(it))) },
+                        semanticLabel = "4K",
+                        highlightRow = true,
+                        hdrStyle = false,
+                    )
+                    PictureRow(
+                        display = hdrDisplay,
+                        value = if (mac.hdrSupported) config.hdr.code else 0,
+                        max = MacHdrLevel.entries.lastIndex,
+                        focus = hdrFocus,
+                        dismiss = { finish {} },
+                        change = {
+                            if (mac.hdrSupported) {
+                                onConfigChange(config.copy(hdr = MacHdrLevel.fromCode(it)))
+                            }
+                        },
+                        semanticLabel = "HDR",
+                        highlightRow = true,
+                        hdrStyle = true,
+                        enabled = mac.hdrSupported,
+                    )
+                }
+            }
+            TakeFocus(focus)
+            return@PlayerPanel
+        }
+        if (mac != null && mac.active) {
+            val active = LocalPlayerPanelActive.current
+            Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Action(words(mac.label), Modifier.fillMaxWidth().focusRequester(focus)) {
                     if (active()) mac.activate()
                 }
@@ -109,7 +194,11 @@ internal fun PictureControls(
 @Composable
 private fun PictureRow(
     display: String, value: Int, max: Int, focus: FocusRequester,
-    dismiss: () -> Unit, change: (Int) -> Unit
+    dismiss: () -> Unit, change: (Int) -> Unit,
+    semanticLabel: String = "4K",
+    highlightRow: Boolean = false,
+    hdrStyle: Boolean = false,
+    enabled: Boolean = true,
 ) {
     // Several key events may arrive before Compose has drawn the previous step.
     var index by remember(value) { mutableIntStateOf(value) }
@@ -118,6 +207,7 @@ private fun PictureRow(
     val active = LocalPlayerPanelActive.current
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val set by rememberUpdatedState { target: Float ->
+        if (!enabled) return@rememberUpdatedState false
         val next = if (target.isFinite()) target.coerceIn(0f, max.toFloat()).roundToInt() else index
         if (!active() || next == index) false else {
             index = next
@@ -133,7 +223,14 @@ private fun PictureRow(
         delay(260)
         while (held == direction && focused && active() && move(direction)) delay(150)
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(52.dp)
+    val rowBg = if (highlightRow && focused) Color.White.copy(alpha = 0.08f) else Color.Transparent
+    val activeLabelColor = if (hdrStyle) HdrLabelFocus else LabelFocus
+    Row(Modifier.fillMaxWidth()
+        .padding(horizontal = if (highlightRow) 8.dp else 16.dp, vertical = 2.dp)
+        .clip(RoundedCornerShape(14.dp))
+        .background(rowBg)
+        .padding(horizontal = if (highlightRow) 10.dp else 0.dp, vertical = 2.dp)
+        .height(50.dp)
         .focusRequester(focus)
         .onFocusChanged {
             focused = it.isFocused
@@ -163,7 +260,7 @@ private fun PictureRow(
             }
         }
         .semantics(mergeDescendants = true) {
-            contentDescription = "4K"
+            contentDescription = semanticLabel
             stateDescription = display
             progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), 0f..max.toFloat(), max - 1)
             setProgress { set(it) }
@@ -171,8 +268,8 @@ private fun PictureRow(
         .focusable()
         .pointerInput(focus) { detectTapGestures { focus.requestFocus() } },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PictureBadge()
-        PictureTrack(value.toFloat() / max, max, focused, Modifier.weight(1f).fillMaxHeight()
+        if (hdrStyle) HdrBadge(wide = highlightRow) else PictureBadge(wide = highlightRow)
+        PictureTrack(value.toFloat() / max, max, focused && enabled, hdrStyle, Modifier.weight(1f).fillMaxHeight()
             .pointerInput(focus) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -185,28 +282,78 @@ private fun PictureRow(
                     drag(down.id) { it.consume(); dragTo(it.position.x) }
                 }
             })
-        Text(display, Modifier.width(54.dp), color = if (focused) LabelFocus else Thumb,
+        Text(display, Modifier.width(54.dp),
+            color = when {
+                !enabled -> Thumb.copy(alpha = 0.45f)
+                focused -> activeLabelColor
+                else -> Thumb
+            },
             fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold,
             letterSpacing = 0.sp, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
-private fun PictureBadge() {
+private fun PictureBadge(wide: Boolean = false) {
     val mark = remember { Path().apply {
         moveTo(12.4f, 15.2f); lineTo(12.4f, 4.8f); lineTo(6.4f, 12.1f); lineTo(14.1f, 12.1f)
         moveTo(17.4f, 4.8f); lineTo(17.4f, 15.2f)
         moveTo(24f, 4.8f); lineTo(17.7f, 10.3f); lineTo(24.3f, 15.2f)
     } }
-    Canvas(Modifier.size(30.dp, 20.dp).background(Badge, RoundedCornerShape(5.dp))) {
-        scale(size.width / 30f, size.height / 20f, Offset.Zero) {
-            drawPath(mark, Ink, style = Stroke(2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    Box(
+        Modifier.size(if (wide) 36.dp else 30.dp, 20.dp).background(Badge, RoundedCornerShape(5.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.size(30.dp, 20.dp)) {
+            scale(size.width / 30f, size.height / 20f, Offset.Zero) {
+                drawPath(mark, Ink, style = Stroke(2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HdrBadge(wide: Boolean = true) {
+    val mark = remember { Path().apply {
+        // H
+        moveTo(5.6f, 5.2f); lineTo(5.6f, 14.8f)
+        moveTo(11.4f, 5.2f); lineTo(11.4f, 14.8f)
+        moveTo(5.6f, 10.0f); lineTo(11.4f, 10.0f)
+        // D
+        moveTo(15.0f, 5.2f); lineTo(15.0f, 14.8f)
+        moveTo(15.0f, 5.2f); lineTo(17.8f, 5.2f)
+        cubicTo(20.7f, 5.2f, 21.4f, 7.2f, 21.4f, 10.0f)
+        cubicTo(21.4f, 12.8f, 20.7f, 14.8f, 17.8f, 14.8f)
+        lineTo(15.0f, 14.8f)
+        // R
+        moveTo(24.8f, 14.8f); lineTo(24.8f, 5.2f); lineTo(28.0f, 5.2f)
+        cubicTo(29.8f, 5.2f, 30.5f, 6.2f, 30.5f, 7.7f)
+        cubicTo(30.5f, 9.2f, 29.8f, 10.2f, 28.0f, 10.2f)
+        lineTo(24.8f, 10.2f)
+        moveTo(27.8f, 10.2f); lineTo(30.7f, 14.8f)
+    } }
+    Box(
+        Modifier.size(if (wide) 36.dp else 30.dp, 20.dp).background(HdrBadgeBrush, RoundedCornerShape(5.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.size(36.dp, 20.dp)) {
+            scale(size.width / 36f, size.height / 20f, Offset.Zero) {
+                drawPath(mark, Ink, style = Stroke(2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
         }
     }
 }
 
 // Match playerPreferenceSlider.js, including its non-uniform red-to-violet hue scale.
-private fun levelBrush(fraction: Float, end: Float): Brush {
+private fun levelBrush(fraction: Float, end: Float, hdrStyle: Boolean = false): Brush {
+    if (hdrStyle) {
+        val warm = Color.hsl(44f - 28f * fraction, .92f, .64f)
+        fun mix(weight: Float, base: Float) = Color(
+            warm.red * weight + base * (1f - weight), warm.green * weight + base * (1f - weight),
+            warm.blue * weight + base * (1f - weight)
+        )
+        return Brush.horizontalGradient(0f to mix(.45f, 1f), .58f to warm, 1f to mix(.74f, 0f), endX = end)
+    }
     val p = fraction * Hues.lastIndex
     val i = p.toInt().coerceAtMost(Hues.lastIndex - 1)
     val color = Color.hsl(Hues[i] + (Hues[i + 1] - Hues[i]) * (p - i), .85f, .65f)
@@ -218,7 +365,7 @@ private fun levelBrush(fraction: Float, end: Float): Brush {
 }
 
 @Composable
-private fun PictureTrack(fraction: Float, steps: Int, focused: Boolean, modifier: Modifier) {
+private fun PictureTrack(fraction: Float, steps: Int, focused: Boolean, hdrStyle: Boolean, modifier: Modifier) {
     val duration = motion(140)
     val position = animateFloatAsState(fraction, tween(duration, easing = Glide),
         visibilityThreshold = .001f, label = "Picture level")
@@ -243,7 +390,7 @@ private fun PictureTrack(fraction: Float, steps: Int, focused: Boolean, modifier
         val y = size.height / 2f
         val top = y - track
         val x = knob + position.value * length
-        val fill = levelBrush(position.value, x + track)
+        val fill = levelBrush(position.value, x + track, hdrStyle = hdrStyle)
         val shadow = Brush.radialGradient(
             0f to Color.Black.copy(.35f), .58f to Color.Black.copy(.25f), 1f to Color.Transparent,
             center = Offset.Zero, radius = knob + u * 7f

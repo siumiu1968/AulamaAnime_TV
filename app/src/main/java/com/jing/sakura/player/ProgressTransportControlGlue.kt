@@ -324,11 +324,25 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         }
     }
 
-    fun update4kAction(mode: Tv4kMode, mac: Boolean = false) {
-        fast4kAction.label1 = if (mac) "Mac 4K HDR" else appContext.getString(mode.labelRes)
+    fun update4kAction(
+        mode: Tv4kMode,
+        mac: Boolean = false,
+        macConfig: com.jing.sakura.player.mac.MacAssistConfig? = null,
+    ) {
+        val activeMac = mac && (macConfig == null || macConfig.isEnabled)
+        fast4kAction.label1 = when {
+            mac && macConfig != null -> when {
+                macConfig.upscale.isEnabled && macConfig.hdr.isEnabled -> "Mac 4K HDR"
+                macConfig.upscale.isEnabled -> "Mac 4K"
+                macConfig.hdr.isEnabled -> "Mac HDR"
+                else -> "MacBook"
+            }
+            mac -> "Mac 4K HDR"
+            else -> appContext.getString(mode.labelRes)
+        }
         fast4kAction.icon = ContextCompat.getDrawable(
             appContext,
-            if (mac || mode.isEnabled) R.drawable.ic_player_4k_on else R.drawable.ic_player_4k_off
+            if (activeMac || mode.isEnabled) R.drawable.ic_player_4k_on else R.drawable.ic_player_4k_off
         )
         secondaryActionsAdapter?.let { adapter ->
             val index = adapter.indexOf(fast4kAction)

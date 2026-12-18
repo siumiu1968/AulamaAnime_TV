@@ -15,10 +15,73 @@ import com.jing.sakura.player.sr.SrSupport
 import java.net.Socket
 import kotlinx.coroutines.*
 
-internal data class MacControl(val label: String, val activate: () -> Unit, val active: Boolean = false,
-                               val code: String? = null, val forget: (() -> Unit)? = null)
+internal enum class Mac4kLevel(val code: Int) {
+    OFF(0),
+    FAST(1),
+    BALANCED(2),
+    QUALITY(3);
+
+    val isEnabled: Boolean get() = this != OFF
+
+    companion object {
+        fun fromCode(code: Int): Mac4kLevel = entries.firstOrNull { it.code == code } ?: QUALITY
+    }
+}
+
+internal enum class MacHdrLevel(val code: Int) {
+    OFF(0),
+    LOW(1),
+    MEDIUM(2),
+    HIGH(3);
+
+    val isEnabled: Boolean get() = this != OFF
+
+    companion object {
+        fun fromCode(code: Int): MacHdrLevel = entries.firstOrNull { it.code == code } ?: OFF
+    }
+}
+
+internal data class MacAssistConfig(
+    val upscale: Mac4kLevel = Mac4kLevel.QUALITY,
+    val hdr: MacHdrLevel = MacHdrLevel.OFF,
+) {
+    val isEnabled: Boolean get() = upscale.isEnabled || hdr.isEnabled
+
+    /**
+     * Wire header word matching macOS `TVFullHdrEngine.swift`:
+     * - bit 28 (0x1000_0000): explicit mode flag
+     * - bits 24..27: hdrCode (0..3)
+     * - bits 20..23: upscaleCode (0..3)
+     * - bits 0..19: rateToken (1000, 1001, or 12000..120000)
+     */
+    fun packHeaderWord(rateToken: Int): Int {
+        val rate = rateToken and 0x000F_FFFF
+        return EXPLICIT_MODE_BIT or
+            ((hdr.code and 0x0F) shl 24) or
+            ((upscale.code and 0x0F) shl 20) or
+            rate
+    }
+
+    companion object {
+        const val EXPLICIT_MODE_BIT = 1 shl 28
+        val DEFAULT = MacAssistConfig(upscale = Mac4kLevel.QUALITY, hdr = MacHdrLevel.OFF)
+    }
+}
+
+internal data class MacControl(
+    val label: String,
+    val activate: () -> Unit,
+    val active: Boolean = false,
+    val code: String? = null,
+    val forget: (() -> Unit)? = null,
+    val config: MacAssistConfig = MacAssistConfig.DEFAULT,
+    val hdrSupported: Boolean = true,
+    val onConfigChange: ((MacAssistConfig) -> Unit)? = null,
+)
 
 internal object MacPairingStore {
+    private const val KEY_MAC_4K_LEVEL = "mac_assist_4k_level"
+    private const val KEY_MAC_HDR_LEVEL = "mac_assist_hdr_level"
     private val pinPattern = Regex("[0-9a-f]{48}")
     fun store(context: Context) = context.getSharedPreferences("aniluma", Context.MODE_PRIVATE)
     fun slot(email: String) = java.security.MessageDigest.getInstance("SHA-256")
@@ -28,6 +91,19 @@ internal object MacPairingStore {
     fun isBound(context: Context, email: String): Boolean = bound(context, email) != null
     fun forget(context: Context, email: String) {
         if (email.isNotBlank()) store(context).edit().remove(slot(email)).apply()
+    }
+    fun loadConfig(context: Context): MacAssistConfig {
+        val prefs = store(context)
+        return MacAssistConfig(
+            upscale = Mac4kLevel.fromCode(prefs.getInt(KEY_MAC_4K_LEVEL, Mac4kLevel.QUALITY.code)),
+            hdr = MacHdrLevel.fromCode(prefs.getInt(KEY_MAC_HDR_LEVEL, MacHdrLevel.OFF.code)),
+        )
+    }
+    fun saveConfig(context: Context, config: MacAssistConfig) {
+        store(context).edit()
+            .putInt(KEY_MAC_4K_LEVEL, config.upscale.code)
+            .putInt(KEY_MAC_HDR_LEVEL, config.hdr.code)
+            .apply()
     }
 }
 
@@ -64,10 +140,14 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
         auth.session.value?.account?.email?.let { MacPairingStore.forget(context, it) }
     }
 
-    fun eligible(player: ExoPlayer, display: Display): Boolean {
+    fun supportsHdr10(display: Display): Boolean =
+        Build.VERSION.SDK_INT >= 34 &&
+            display.mode.supportedHdrTypes.contains(Display.HdrCapabilities.HDR_TYPE_HDR10)
+
+    fun eligible(player: ExoPlayer, display: Display, requireHdr: Boolean = false): Boolean {
         if (Build.VERSION.SDK_INT < 34 || player.playbackParameters.speed != 1f ||
-            player.isPlayingAd || player.currentMediaItem?.localConfiguration?.drmConfiguration != null ||
-            !display.mode.supportedHdrTypes.contains(Display.HdrCapabilities.HDR_TYPE_HDR10)) return false
+            player.isPlayingAd || player.currentMediaItem?.localConfiguration?.drmConfiguration != null) return false
+        if (requireHdr && !supportsHdr10(display)) return false
         val format = player.videoFormat ?: return false
         return SrSupport.macVideo(format) && player.audioFormat?.let { SrSupport.clear(it) } != false
     }

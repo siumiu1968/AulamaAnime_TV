@@ -22,10 +22,14 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 @UnstableApi
-internal fun ExoPlayer.switchMacSource(original: MediaSource, ticket: MacTicket?) {
+internal fun ExoPlayer.switchMacSource(
+    original: MediaSource,
+    ticket: MacTicket?,
+    config: MacAssistConfig = MacAssistConfig.DEFAULT,
+) {
     val position = currentPosition.coerceAtLeast(0)
     val resume = playWhenReady
-    setMediaSource(if (ticket != null) MacSource(original,ticket) else original,position)
+    setMediaSource(if (ticket != null) MacSource(original, ticket, config) else original, position)
     prepare()
     playWhenReady = resume
 }
@@ -33,16 +37,24 @@ internal fun ExoPlayer.switchMacSource(original: MediaSource, ticket: MacTicket?
 /** Reuse the episode's original loader, authorization, audio, text and timeline.
  * Media3 still owns rendering and sync. Only the selected clear AVC stream changes. */
 @UnstableApi
-internal class MacSource(source: MediaSource, private val ticket: MacTicket) : WrappingMediaSource(source) {
+internal class MacSource(
+    source: MediaSource,
+    private val ticket: MacTicket,
+    private val config: MacAssistConfig = MacAssistConfig.DEFAULT,
+) : WrappingMediaSource(source) {
     override fun createPeriod(id: MediaSource.MediaPeriodId, allocator: Allocator, startPositionUs: Long) =
-        Period(super.createPeriod(id, allocator, startPositionUs),ticket)
+        Period(super.createPeriod(id, allocator, startPositionUs), ticket, config)
     override fun releasePeriod(mediaPeriod: MediaPeriod) {
         val period = mediaPeriod as Period
         period.close()
         super.releasePeriod(period.child)
     }
 
-    class Period(val child: MediaPeriod, private val ticket: MacTicket) : MediaPeriod by child {
+    class Period(
+        val child: MediaPeriod,
+        private val ticket: MacTicket,
+        private val config: MacAssistConfig,
+    ) : MediaPeriod by child {
         private var video: MacStream? = null
         override fun prepare(callback: MediaPeriod.Callback, positionUs: Long) {
             child.prepare(object : MediaPeriod.Callback {
@@ -64,7 +76,7 @@ internal class MacSource(source: MediaSource, private val ticket: MacTicket) : W
                 val sample = target[i] ?: continue
                 if (selections[i]?.trackGroup?.type != C.TRACK_TYPE_VIDEO) continue
                 video = if (old?.upstream === sample) old.also { if (streamResetFlags[i]) it.reset() }
-                        else MacStream(sample,ticket)
+                        else MacStream(sample, ticket, config)
                 target[i] = video
             }
             if (old !== video) old?.reset()
@@ -83,7 +95,11 @@ internal class MacSource(source: MediaSource, private val ticket: MacTicket) : W
 }
 
 @UnstableApi
-internal class MacStream(val upstream: SampleStream, private val ticket: MacTicket) : SampleStream {
+internal class MacStream(
+    val upstream: SampleStream,
+    private val ticket: MacTicket,
+    private val assistConfig: MacAssistConfig = MacAssistConfig.DEFAULT,
+) : SampleStream {
     private val holder = FormatHolder()
     private val input = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
     private var client: MacLink? = null
@@ -119,8 +135,14 @@ internal class MacStream(val upstream: SampleStream, private val ticket: MacTick
                             val config = format.initializationData.fold(ByteArray(0)) { all, bytes -> all + bytes }
                             if (config.size !in 1..65536) throw IOException()
                             val rateToken = SrSupport.macRateToken(format.frameRate)
-                            Log.i("Mac4K", "Opening MacLink: ${format.sampleMimeType} ${format.width}x${format.height} fps=${format.frameRate} token=$rateToken cfg=${config.size}B")
-                            client = MacLink(ticket, config, rateToken)
+                            val headerWord = assistConfig.packHeaderWord(rateToken)
+                            Log.i(
+                                "Mac4K",
+                                "Opening MacLink: ${format.sampleMimeType} ${format.width}x${format.height} " +
+                                    "fps=${format.frameRate} 4k=${assistConfig.upscale} hdr=${assistConfig.hdr} " +
+                                    "word=0x${headerWord.toUInt().toString(16)} cfg=${config.size}B"
+                            )
+                            client = MacLink(ticket, config, headerWord)
                         }
                     }
                     C.RESULT_BUFFER_READ -> {
@@ -161,18 +183,35 @@ internal class MacStream(val upstream: SampleStream, private val ticket: MacTick
         val link = client ?: return C.RESULT_NOTHING_READ
         val config = link.setup ?: return C.RESULT_NOTHING_READ
         if (output == null || readFlags and SampleStream.FLAG_REQUIRE_FORMAT != 0) {
-            // Same mastering display and content light levels as the PQ encoder's SEI.
-            val hdr = ByteBuffer.allocate(25).order(ByteOrder.LITTLE_ENDIAN).put(0)
-            for (field in intArrayOf(35400,14600,8500,39850,6550,2300,15635,16450,400,50,395,0))
-                hdr.putShort(field.toShort())
-            val color = ColorInfo.Builder().setHdrStaticInfo(hdr.array()).setColorSpace(C.COLOR_SPACE_BT2020)
-                .setColorTransfer(C.COLOR_TRANSFER_ST2084).setColorRange(C.COLOR_RANGE_LIMITED)
-                .setLumaBitdepth(10).setChromaBitdepth(10).build()
+            val color = if (assistConfig.hdr.isEnabled) {
+                // Same mastering display and content light levels as the PQ encoder's SEI.
+                val hdr = ByteBuffer.allocate(25).order(ByteOrder.LITTLE_ENDIAN).put(0)
+                for (field in intArrayOf(35400, 14600, 8500, 39850, 6550, 2300, 15635, 16450, 400, 50, 395, 0))
+                    hdr.putShort(field.toShort())
+                ColorInfo.Builder()
+                    .setHdrStaticInfo(hdr.array())
+                    .setColorSpace(C.COLOR_SPACE_BT2020)
+                    .setColorTransfer(C.COLOR_TRANSFER_ST2084)
+                    .setColorRange(C.COLOR_RANGE_LIMITED)
+                    .setLumaBitdepth(10)
+                    .setChromaBitdepth(10)
+                    .build()
+            } else {
+                // 10-bit BT.709 SDR keeps the TV in its SDR picture mode with zero color shift.
+                ColorInfo.Builder()
+                    .setColorSpace(C.COLOR_SPACE_BT709)
+                    .setColorTransfer(C.COLOR_TRANSFER_SDR)
+                    .setColorRange(C.COLOR_RANGE_LIMITED)
+                    .setLumaBitdepth(10)
+                    .setChromaBitdepth(10)
+                    .build()
+            }
             val format = checkNotNull(source).buildUpon().setSampleMimeType(MimeTypes.VIDEO_H265)
                 .setCodecs("hvc1.2.4.L153.B0").setWidth(3840).setHeight(2160)
                 .setColorInfo(color).setInitializationData(listOf(config)).setMaxInputSize(4194304)
                 .setAverageBitrate(55000000).setPeakBitrate(75000000).build()
-            Log.i("Mac4K", "Received 4K HDR10 HEVC setup (${config.size}B) -> 3840x2160 Main10 BT2020 ST2084")
+            val modeDesc = if (assistConfig.hdr.isEnabled) "BT2020 ST2084 HDR10" else "BT709 10-bit SDR"
+            Log.i("Mac4K", "Received 4K HEVC setup (${config.size}B) -> 3840x2160 Main10 $modeDesc")
             output = format
             formatHolder.format = format
             formatHolder.drmSession = null

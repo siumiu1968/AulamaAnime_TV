@@ -1,0 +1,59 @@
+package com.jing.sakura.player.mac
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MacAssistConfigTest {
+
+    @Test
+    fun defaultIs4kQualitySdr() {
+        val cfg = MacAssistConfig.DEFAULT
+        assertEquals(Mac4kLevel.QUALITY, cfg.upscale)
+        assertEquals(MacHdrLevel.OFF, cfg.hdr)
+        assertTrue(cfg.isEnabled)
+    }
+
+    @Test
+    fun bothOffDisablesMacStream() {
+        val off = MacAssistConfig(Mac4kLevel.OFF, MacHdrLevel.OFF)
+        assertFalse(off.isEnabled)
+        assertTrue(MacAssistConfig(Mac4kLevel.FAST, MacHdrLevel.OFF).isEnabled)
+        assertTrue(MacAssistConfig(Mac4kLevel.OFF, MacHdrLevel.LOW).isEnabled)
+    }
+
+    @Test
+    fun packHeaderWordMatchesMacWireProtocol() {
+        // Explicit bit (28) + hdr=0 (bits 24..27) + upscale=3 (bits 20..23) + rate=1001 (0x3E9)
+        val sdrHeavy = MacAssistConfig(Mac4kLevel.QUALITY, MacHdrLevel.OFF).packHeaderWord(1001)
+        assertEquals(0x1030_03E9, sdrHeavy)
+
+        // Explicit bit (28) + hdr=3 (bits 24..27) + upscale=3 (bits 20..23) + rate=1001 (0x3E9)
+        val hdrHeavy = MacAssistConfig(Mac4kLevel.QUALITY, MacHdrLevel.HIGH).packHeaderWord(1001)
+        assertEquals(0x1330_03E9, hdrHeavy)
+
+        // Explicit bit (28) + hdr=2 (MEDIUM) + upscale=1 (FAST) + rate=24000 (0x5DC0)
+        val mixed = MacAssistConfig(Mac4kLevel.FAST, MacHdrLevel.MEDIUM).packHeaderWord(24000)
+        assertEquals(0x1210_5DC0, mixed)
+
+        // Explicit bit (28) + hdr=1 (LOW) + upscale=0 (OFF) + rate=60000 (0xEA60)
+        val hdrOnly = MacAssistConfig(Mac4kLevel.OFF, MacHdrLevel.LOW).packHeaderWord(60000)
+        assertEquals(0x1100_EA60, hdrOnly)
+    }
+
+    @Test
+    fun roundTripCodesFallbackSafely() {
+        assertEquals(Mac4kLevel.OFF, Mac4kLevel.fromCode(0))
+        assertEquals(Mac4kLevel.FAST, Mac4kLevel.fromCode(1))
+        assertEquals(Mac4kLevel.BALANCED, Mac4kLevel.fromCode(2))
+        assertEquals(Mac4kLevel.QUALITY, Mac4kLevel.fromCode(3))
+        assertEquals(Mac4kLevel.QUALITY, Mac4kLevel.fromCode(99))
+
+        assertEquals(MacHdrLevel.OFF, MacHdrLevel.fromCode(0))
+        assertEquals(MacHdrLevel.LOW, MacHdrLevel.fromCode(1))
+        assertEquals(MacHdrLevel.MEDIUM, MacHdrLevel.fromCode(2))
+        assertEquals(MacHdrLevel.HIGH, MacHdrLevel.fromCode(3))
+        assertEquals(MacHdrLevel.OFF, MacHdrLevel.fromCode(99))
+    }
+}
