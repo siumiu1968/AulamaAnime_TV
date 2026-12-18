@@ -170,6 +170,30 @@ class CycaniSource(
         if (usesAuthenticatedAulamaDetail(animeId)) {
             return fetchAulamaCatalogDetailPage(animeId)
         }
+        val repository = authRepository
+        if (repository != null && (repository.session.value != null || repository.trialActive)) {
+            // Related items and older history entries still carry numeric legacy IDs, while
+            // pc.cycback.org can return 502. Prefer the backend catalog route that maps them.
+            return try {
+                fetchAulamaCatalogDetailPage(animeId)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (backendError: Exception) {
+                try {
+                    fetchWebDetailPage(animeId)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    try {
+                        fetchLegacyDetailPage(animeId)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        throw backendError
+                    }
+                }
+            }
+        }
         return try {
             fetchWebDetailPage(animeId)
         } catch (error: CancellationException) {

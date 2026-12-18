@@ -61,6 +61,16 @@ internal class StreamerRenderer(
         val format = source
         if (format == null || screen !== request.surface || !request.surface.isValid ||
             !supported(format, codecOutputMediaFormat) || !SrSupport.resourcesAvailable(application)) {
+            Log.i("AniLuma4K", "renderer gate rejected: format=${format != null} " +
+                "sameSurface=${screen === request.surface} valid=${request.surface.isValid} " +
+                "hw=${codecInfo?.hardwareAccelerated} secure=${codecInfo?.secure} " +
+                "videoOk=${format != null && SrSupport.video(format)} " +
+                "color709=${format != null && SrSupport.confirmed709(format, codecOutputMediaFormat)} " +
+                "inColor=${format?.colorInfo} outColor=${codecOutputMediaFormat?.getString("mime")}/" +
+                "${runCatching { codecOutputMediaFormat?.getInteger(MediaFormat.KEY_COLOR_STANDARD) }.getOrNull()}/" +
+                "${runCatching { codecOutputMediaFormat?.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }.getOrNull()}/" +
+                "${runCatching { codecOutputMediaFormat?.getInteger(MediaFormat.KEY_COLOR_RANGE) }.getOrNull()} " +
+                "res=${SrSupport.resourcesAvailable(application)}")
             request.report(Tv4kMode.OFF)
             return
         }

@@ -198,6 +198,16 @@ class CycaniCatalogPlaybackTest {
         assertEquals(listOf("anime", "api", "detail-revision", "cw:3958"), revRequest.requestUrl?.pathSegments)
     }
 
+    @Test
+    fun numericRelatedIdUsesBackendCatalogBeforeDeadLegacyEndpoint() = runBlocking {
+        enqueue(currentDetail("cw:3124"))
+        val detail = source.fetchDetailPage("3552")
+        assertEquals("3552", detail.animeId)
+        assertEquals("cyc線路", detail.playLists.first().name)
+        assertEquals(1, server.requestCount)
+        assertEquals(listOf("anime", "api", "detail", "3552"), takeRequest().requestUrl?.pathSegments)
+    }
+
     private fun assertCatalogAndSectionRequests(animeId: String, sectionId: String) {
         assertEquals(2, server.requestCount)
         val detailRequest = takeRequest()

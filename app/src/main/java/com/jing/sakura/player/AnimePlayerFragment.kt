@@ -1070,6 +1070,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
         if (!uhd || holder == null || video == null || !SrSupport.video(video) ||
             local.audioFormat?.let { !SrSupport.clear(it) } == true ||
             local.playbackParameters.speed != 1f || local.isTunnelingEnabled || !SrSupport.resourcesAvailable(requireContext())) {
+            Log.i("AniLuma4K", "streamer gate rejected: uhd=$uhd holder=${holder != null} " +
+                "video=${video?.sampleMimeType} ${video?.width}x${video?.height}@${video?.frameRate} " +
+                "color=${video?.colorInfo} init=${video?.initializationData?.size} " +
+                "videoOk=${video != null && SrSupport.video(video)} " +
+                "audioClear=${local.audioFormat?.let { SrSupport.clear(it) }} " +
+                "speed=${local.playbackParameters.speed} tunnel=${local.isTunnelingEnabled} " +
+                "res=${SrSupport.resourcesAvailable(requireContext())}")
             select(Tv4kMode.OFF)
             if (announce) toast(getString(if (uhd) R.string.player_sr_unavailable
                 else R.string.player_fast_4k_requires_4k_output))
