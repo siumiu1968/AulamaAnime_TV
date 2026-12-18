@@ -72,4 +72,20 @@ class PreviewEpisodeTest {
         val edge = previewEpisode(detail, null, local.copy(videoDuration = local.lastPlayTime + 10000L))!!
         assertEquals(local.lastPlayTime, edge.startPositionMs)
     }
+
+    @Test fun previewCandidatesMatchSameEpisodeAcrossFallbackLinesAndSkipMismatches() {
+        val multi = AnimeDetailPageData("1", "show", "", "", playLists = listOf(
+            AnimePlayList("cyc線路", listOf("特別篇", "第01集", "第02集", "第03集").mapIndexed { i, t -> AnimePlayListEpisode(t, "c$i") }),
+            AnimePlayList("gg線路", listOf("01", "02").mapIndexed { i, t -> AnimePlayListEpisode(t, "g$i") }),
+            AnimePlayList("xf線路", listOf("第02集", "第03集").mapIndexed { i, t -> AnimePlayListEpisode(t, "x$i") })
+        ))
+        // Episode 01: cyc(index 1) -> gg(index 0 via number 1); xf has only 02/03 so skipped.
+        val ep1 = previewCandidates(multi, PreviewEpisodeSelection(0, multi.playLists[0].episodeList, 1, 5000L))
+        assertEquals(listOf("c1", "g0"), ep1.map { it.episode.episodeId })
+        assertTrue(ep1.all { it.startPositionMs == 5000L })
+
+        // Episode 02: cyc(index 2) -> gg(index 1) -> xf(index 0).
+        val ep2 = previewCandidates(multi, PreviewEpisodeSelection(0, multi.playLists[0].episodeList, 2, 0L))
+        assertEquals(listOf("c2", "g1", "x0"), ep2.map { it.episode.episodeId })
+    }
 }

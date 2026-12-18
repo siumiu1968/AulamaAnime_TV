@@ -6,6 +6,7 @@ import com.jing.sakura.data.Resource
 import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.repo.WebPageRepository
+import kotlinx.coroutines.CancellationException
 
 data class HeroPreviewSpec(
     val key: String,
@@ -13,7 +14,9 @@ data class HeroPreviewSpec(
     val headers: Map<String, String>,
     val startPositionMs: Long,
     val posterUrl: String,
-    val navigateToPlayerArg: NavigateToPlayerArg
+    val navigateToPlayerArg: NavigateToPlayerArg,
+    val fallbackUrls: List<String> = emptyList(),
+    val fallbackResolver: (suspend () -> HeroPreviewSpec?)? = null
 )
 
 data class HeroPreviewHistory(
@@ -45,35 +48,95 @@ internal suspend fun WebPageRepository.previewSpec(
     detail: AnimeDetailPageData,
     selection: PreviewEpisodeSelection,
     requestKey: String,
-    generation: Long
+    generation: Long,
+    sourceId: String = anime.sourceId
 ): HeroPreviewSpec {
-    val response = fetchVideoUrl(
-        episodeId = selection.episode.episodeId,
-        sourceId = anime.sourceId,
-        animeId = anime.id
+    val candidates = previewCandidates(detail, selection)
+    return resolvePreviewCandidate(
+        candidates = candidates,
+        startIndex = 0,
+        anime = anime,
+        detail = detail,
+        requestKey = requestKey,
+        generation = generation,
+        sourceId = sourceId
     )
-    val video = when (response) {
-        is Resource.Success -> response.data
-        is Resource.Error -> error(response.message)
-        is Resource.Loading -> error("預覽影片尚未準備好")
+}
+
+private suspend fun WebPageRepository.resolvePreviewCandidate(
+    candidates: List<PreviewEpisodeSelection>,
+    startIndex: Int,
+    anime: AnimeData,
+    detail: AnimeDetailPageData,
+    requestKey: String,
+    generation: Long,
+    sourceId: String
+): HeroPreviewSpec {
+    var lastError: String? = null
+    for (index in startIndex until candidates.size) {
+        val candidate = candidates[index]
+        val video = try {
+            when (val response = fetchVideoUrl(
+                episodeId = candidate.episode.episodeId,
+                sourceId = sourceId,
+                animeId = anime.id
+            )) {
+                is Resource.Success -> response.data
+                is Resource.Error -> {
+                    lastError = response.message
+                    null
+                }
+                is Resource.Loading -> {
+                    lastError = "預覽影片尚未準備好"
+                    null
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            lastError = error.message ?: "預覽影片載入失敗"
+            null
+        } ?: continue
+        val playerArg = NavigateToPlayerArg(
+            animeName = detail.animeName.ifBlank { anime.title },
+            animeId = anime.id,
+            coverUrl = preferredPosterUrl(detail.imageUrl, anime.imageUrl),
+            playIndex = candidate.playIndex,
+            playlist = candidate.playlist,
+            sourceId = sourceId,
+            resumePositionMs = candidate.startPositionMs,
+            playlists = detail.playLists,
+            playlistIndex = candidate.playlistIndex
+        )
+        val nextResolver: (suspend () -> HeroPreviewSpec?)? = if (index + 1 < candidates.size) {
+            {
+                try {
+                    resolvePreviewCandidate(
+                        candidates = candidates,
+                        startIndex = index + 1,
+                        anime = anime,
+                        detail = detail,
+                        requestKey = requestKey,
+                        generation = generation,
+                        sourceId = sourceId
+                    )
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        } else null
+        return HeroPreviewSpec(
+            key = "$requestKey:${candidate.episode.episodeId}:$generation",
+            url = video.url,
+            headers = video.headers,
+            startPositionMs = candidate.startPositionMs,
+            posterUrl = playerArg.coverUrl,
+            navigateToPlayerArg = playerArg,
+            fallbackUrls = video.fallbackUrls,
+            fallbackResolver = nextResolver
+        )
     }
-    val playerArg = NavigateToPlayerArg(
-        animeName = detail.animeName.ifBlank { anime.title },
-        animeId = anime.id,
-        coverUrl = preferredPosterUrl(detail.imageUrl, anime.imageUrl),
-        playIndex = selection.playIndex,
-        playlist = selection.playlist,
-        sourceId = anime.sourceId,
-        resumePositionMs = selection.startPositionMs,
-        playlists = detail.playLists,
-        playlistIndex = selection.playlistIndex
-    )
-    return HeroPreviewSpec(
-        key = "$requestKey:${selection.episode.episodeId}:$generation",
-        url = video.url,
-        headers = video.headers,
-        startPositionMs = selection.startPositionMs,
-        posterUrl = playerArg.coverUrl,
-        navigateToPlayerArg = playerArg
-    )
+    error(lastError ?: "預覽影片載入失敗")
 }

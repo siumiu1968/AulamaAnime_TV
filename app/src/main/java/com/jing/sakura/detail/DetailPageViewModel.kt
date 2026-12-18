@@ -15,6 +15,8 @@ import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.data.Resource
 import com.jing.sakura.home.HeroPreviewSpec
 import com.jing.sakura.home.HeroPreviewState
+import com.jing.sakura.home.previewEpisode
+import com.jing.sakura.home.previewSpec
 import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.player.resolveEpisode
@@ -343,44 +345,15 @@ class DetailPageViewModel constructor(
         generation: Long
     ): HeroPreviewSpec = withContext(Dispatchers.IO) {
         val detail = repository.fetchDetailPage(anime.id, relatedSourceId)
-        val playlist = detail.playLists
-            .getOrNull(detail.defaultPlayListIndex)
-            ?.takeIf { it.episodeList.isNotEmpty() }
-            ?: detail.playLists.firstOrNull {
-                it.defaultPlayList && it.episodeList.isNotEmpty()
-            }
-            ?: detail.playLists.firstOrNull { it.episodeList.isNotEmpty() }
+        val selection = previewEpisode(detail, null, null)
             ?: throw RelatedPreviewPreparationException("未有可播放集數")
-        val playlistIndex = detail.playLists.indexOf(playlist)
-        val episode = playlist.episodeList.first()
-        val response = repository.fetchVideoUrl(
-            episodeId = episode.episodeId,
-            sourceId = relatedSourceId,
-            animeId = anime.id
-        )
-        val video = when (response) {
-            is Resource.Success -> response.data
-            is Resource.Error -> throw RelatedPreviewPreparationException(response.message)
-            is Resource.Loading -> throw RelatedPreviewPreparationException("預覽影片尚未準備好")
+        try {
+            repository.previewSpec(anime, detail, selection, requestKey, generation, sourceId = relatedSourceId)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            throw RelatedPreviewPreparationException(error.message ?: "預覽影片尚未準備好")
         }
-        val playerArg = NavigateToPlayerArg(
-            animeName = detail.animeName.ifBlank { anime.title },
-            animeId = anime.id,
-            coverUrl = preferredPosterUrl(detail.imageUrl, anime.imageUrl),
-            playIndex = 0,
-            playlist = playlist.episodeList,
-            sourceId = relatedSourceId,
-            playlists = detail.playLists,
-            playlistIndex = playlistIndex
-        )
-        HeroPreviewSpec(
-            key = "$requestKey:${episode.episodeId}:$generation",
-            url = video.url,
-            headers = video.headers,
-            startPositionMs = 0L,
-            posterUrl = playerArg.coverUrl,
-            navigateToPlayerArg = playerArg
-        )
     }
 
     fun fetchHistory() {

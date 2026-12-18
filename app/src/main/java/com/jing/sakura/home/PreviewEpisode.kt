@@ -64,3 +64,44 @@ internal fun previewEpisode(
     }
     return current.episodeIndex.takeIf { it in lines[default].episodeList.indices }?.let { selected(default, it) }
 }
+
+/**
+ * Returns the primary selection followed by matching episodes from alternative playlists
+ * (by exact label, then episode number, then index) so previews can switch lines if the
+ * primary line fails without jumping to a different episode.
+ */
+internal fun previewCandidates(
+    detail: AnimeDetailPageData,
+    primary: PreviewEpisodeSelection
+): List<PreviewEpisodeSelection> {
+    val lines = detail.playLists
+    if (lines.size <= 1) return listOf(primary)
+    val result = ArrayList<PreviewEpisodeSelection>(lines.size)
+    result.add(primary)
+    val targetLabel = primary.episode.episode.trim()
+    val targetNumber = if (targetLabel.isNotBlank()) favoriteEpisodeNumber(targetLabel) else 0
+    for (i in lines.indices) {
+        if (i == primary.playlistIndex) continue
+        val episodes = lines[i].episodeList
+        if (episodes.isEmpty()) continue
+        val indexFallback = primary.playIndex.takeIf { idx ->
+            if (idx !in episodes.indices) return@takeIf false
+            if (targetNumber <= 0) return@takeIf true
+            val candidateNum = favoriteEpisodeNumber(episodes[idx].episode)
+            candidateNum <= 0 || candidateNum == targetNumber
+        }
+        val matchIndex = when {
+            targetLabel.isNotBlank() -> episodes.indexOfFirst { it.episode.trim() == targetLabel }
+                .takeIf { it >= 0 }
+                ?: targetNumber.takeIf { it > 0 }?.let { num ->
+                    episodes.indexOfFirst { favoriteEpisodeNumber(it.episode) == num }.takeIf { it >= 0 }
+                }
+                ?: indexFallback
+            else -> indexFallback
+        }
+        if (matchIndex != null) {
+            result.add(PreviewEpisodeSelection(i, episodes, matchIndex, primary.startPositionMs))
+        }
+    }
+    return result
+}
