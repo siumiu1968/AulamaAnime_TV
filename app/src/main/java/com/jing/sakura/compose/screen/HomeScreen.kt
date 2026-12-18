@@ -124,16 +124,17 @@ private fun ShelfPosition(
     val slideMs = 150
     val staggerMs = 24
     val totalMs = slideMs + (visible - 1) * staggerMs
-    val sweep = if (home && motion() > 0) {
-        val progress = animateFloatAsState(if (shown) 1f else 0f,
-            tween(totalMs, easing = LinearEasing), label = "home shelf marks")
-        val hidden by remember(progress) { derivedStateOf { progress.value == 0f } }
-        if (hidden) return
-        progress
-    } else {
-        if (!shown) return
-        null
+    val animate = home && motion() > 0
+    val progress = animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = if (animate) tween(totalMs, easing = LinearEasing) else snap(),
+        label = "home shelf marks"
+    )
+    val visibleNow by remember(progress, animate, shown) {
+        derivedStateOf { if (animate) progress.value > 0f else shown }
     }
+    if (!visibleNow) return
+    val sweep = if (animate) progress else null
     val current by remember(state, stride, count) {
         derivedStateOf {
             (state.firstVisibleItemIndex + if (state.firstVisibleItemScrollOffset * 2 >= stride) 1 else 0)
@@ -308,7 +309,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
         if (byUser && next != position) sound(delta)
         featuredIndex = next
     }
-    val rotateOn = top && !overlayOpen && notice == null && overlaysAllowed && selected == null && featured.size > 1 && motion() > 0
+    val motionEnabled = motion() > 0
+    val rotateOn = top && !overlayOpen && notice == null && overlaysAllowed && selected == null && featured.size > 1 && motionEnabled
     LaunchedEffect(position, rotateOn, featured.size, manual) {
         if (rotateOn) {
             if (manual) delay(HERO_MANUAL_RESUME_DELAY_MS)
@@ -389,8 +391,10 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             if (visit != null) Box(Modifier.zIndex(if (posing) 1f else 0f)) { HomeTraveller(visit) }
             val current = if (visit?.compact == true) displayed.copy(compact = true) else displayed
             // Bind hidden artwork at its final colour and position before the logo docks.
-            val slide = if (drawHome) motion(if (TvOptions.constrained) 180 else 280) else 0
-            val exit = if (drawHome) motion(165) else 0
+            val slideDuration = motion(if (TvOptions.constrained) 180 else 280)
+            val exitDuration = motion(165)
+            val slide = if (drawHome) slideDuration else 0
+            val exit = if (drawHome) exitDuration else 0
             Column(Modifier.zIndex(if (posing) 2f else 0f).padding(start = Margin, top = 75.dp).width(516.dp)
                 .graphicsLayer {
                     translationX = (visit?.copyShift ?: 0f).dp.toPx()

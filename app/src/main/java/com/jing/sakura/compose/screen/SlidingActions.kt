@@ -1,7 +1,9 @@
 package com.jing.sakura.compose.screen
 
 import androidx.compose.animation.core.animateRectAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import com.jing.sakura.TvAudio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -30,7 +32,10 @@ internal class PillTrack(val large: Boolean) {
     var active by mutableStateOf<PillSlot?>(null)
 
     fun focus(slot: PillSlot, focused: Boolean) {
-        if (focused) active = slot else if (active === slot) active = null
+        if (focused) {
+            if (active != null && active !== slot) TvAudio.tick()
+            active = slot
+        } else if (active === slot) active = null
     }
 }
 
@@ -56,8 +61,13 @@ internal fun SlidingActions(large: Boolean = false, branded: Boolean = false, co
     val track = remember(large) { PillTrack(large) }
     val slot = track.active
     val target = slot?.bounds?.takeUnless { it.isEmpty }
-    val rect = if (target == null) null else if (motion() == 0) rememberUpdatedState(target)
-        else animateRectAsState(target, spring(dampingRatio = 1f, stiffness = if (branded) 1350f else 850f), label = "focus pill")
+    val reduced = motion() == 0
+    val animatedRect = animateRectAsState(
+        targetValue = target ?: Rect.Zero,
+        animationSpec = if (reduced) snap() else spring(dampingRatio = 1f, stiffness = if (branded) 1350f else 850f),
+        label = "focus pill"
+    )
+    val rect = if (target == null) null else animatedRect
     val indicator = if (rect == null) Modifier else if (branded) Modifier.drawBehind {
         val r = rect.value
         // The label is already animating its own width. A second spring would trail the text.

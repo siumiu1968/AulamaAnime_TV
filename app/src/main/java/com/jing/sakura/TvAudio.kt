@@ -12,12 +12,50 @@ import android.os.Looper
 import android.os.SystemClock
 import com.jing.sakura.player.PlaybackActivity
 import java.io.DataInputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+/** Synthesize a crisp, gentle 18 ms UI focus tick WAV (16-bit mono 44.1 kHz). */
+internal fun buildUiTickWavBytes(): ByteArray {
+    val sampleRate = 44100
+    val samples = (sampleRate * 0.018).roundToInt() // 18 ms
+    val pcmBytes = samples * 2
+    val out = ByteBuffer.allocate(44 + pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
+    out.put("RIFF".toByteArray(Charsets.US_ASCII))
+    out.putInt(36 + pcmBytes)
+    out.put("WAVE".toByteArray(Charsets.US_ASCII))
+    out.put("fmt ".toByteArray(Charsets.US_ASCII))
+    out.putInt(16) // PCM chunk size
+    out.putShort(1) // PCM format
+    out.putShort(1) // mono
+    out.putInt(sampleRate)
+    out.putInt(sampleRate * 2) // byte rate
+    out.putShort(2) // block align
+    out.putShort(16) // bits per sample
+    out.put("data".toByteArray(Charsets.US_ASCII))
+    out.putInt(pcmBytes)
+    for (i in 0 until samples) {
+        val t = i.toDouble() / sampleRate
+        val attack = (t / 0.0014).coerceIn(0.0, 1.0)
+        val decay = exp(-t * 260.0)
+        val tone = 0.72 * sin(2.0 * PI * 1180.0 * t) + 0.28 * sin(2.0 * PI * 2420.0 * t)
+        val v = (attack * decay * tone * 26000.0).roundToInt().coerceIn(-32767, 32767)
+        out.putShort(v.toShort())
+    }
+    return out.array()
+}
+
 /** The shared navigation player only contains short, one-shot cues. */
 internal object TvAudio {
+    private const val TICK_KEY = -1
     private val handler = Handler(Looper.getMainLooper())
     private var pool: SoundPool? = null
     private val samples = mutableMapOf<Int, Int>()
@@ -28,10 +66,19 @@ internal object TvAudio {
     private var visible = false
     private var lastCue = 0
     private var lastEffect = -1000L
+    private var lastTick = -1000L
     private val release = Runnable { releaseEffects() }
+
+    private fun currentUiActivity(): Activity? =
+        TvSession.foreground.value?.takeIf { TvSession.awake.value && it !is PlaybackActivity }
+
+    private fun syncRootSoundPreference(activity: Activity? = TvSession.foreground.value) {
+        runCatching { activity?.window?.decorView?.isSoundEffectsEnabled = TvOptions.effects }
+    }
 
     fun foreground(activity: Activity?) {
         handler.removeCallbacks(release)
+        syncRootSoundPreference(activity)
         visible = activity != null && activity !is PlaybackActivity
         if (!visible) {
             pool?.autoPause()
@@ -47,15 +94,48 @@ internal object TvAudio {
     }
 
     fun refresh() {
-        if (!TvOptions.effects) releaseEffects()
-        else if (visible && pool == null) loadEffects()
+        syncRootSoundPreference()
+        if (!TvOptions.effects) {
+            releaseEffects()
+            return
+        }
+        if (!visible && currentUiActivity() != null) visible = true
+        if (visible && pool == null) loadEffects()
     }
 
     fun playOpening() = effect(R.raw.tv_arrival)
 
+    fun tick() {
+        if (!TvOptions.effects) return
+        if (!visible) {
+            if (currentUiActivity() == null) return
+            visible = true
+        }
+        if (pool == null) {
+            loadEffects()
+            return
+        }
+        val sample = samples[TICK_KEY] ?: return
+        if (sample !in ready) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastTick < 55L) return
+        lastTick = now
+        runCatching { pool?.play(sample, .38f, .38f, 0, 0, 1f) }
+    }
+
     fun effect(res: Int = R.raw.tv_turn) {
-        if (!visible || !TvOptions.effects) return
-        val sample = samples[res] ?: return
+        if (!TvOptions.effects) return
+        if (!visible) {
+            if (currentUiActivity() == null) return
+            visible = true
+        }
+        if (pool == null) {
+            loadEffects()
+        }
+        val sample = samples[res] ?: run {
+            pending = res
+            return
+        }
         if (sample !in ready) {
             pending = res
             return
@@ -70,40 +150,62 @@ internal object TvAudio {
             arrivalStream = 0
         }
         val gain = when (res) {
-            R.raw.tv_arrival -> .38f
-            R.raw.tv_turn -> .14f
-            R.raw.tv_login -> .22f
-            R.raw.tv_favorite -> .20f
-            else -> .24f
+            R.raw.tv_arrival -> .65f
+            R.raw.tv_turn -> .50f
+            R.raw.tv_login -> .56f
+            R.raw.tv_favorite -> .54f
+            else -> .54f
         }
         val stream = runCatching { pool?.play(sample, gain, gain, 1, 0, 1f) }.getOrNull()
         if (res == R.raw.tv_arrival) arrivalStream = stream ?: 0
     }
 
+    private fun ensureTickFile(context: Context): File? = runCatching {
+        val file = File(context.cacheDir, "tv_ui_tick_v1.wav")
+        if (!file.exists() || file.length() < 128L) {
+            file.writeBytes(buildUiTickWavBytes())
+        }
+        file
+    }.getOrNull()
+
     private fun loadEffects() {
         runCatching {
-            val sound = SoundPool.Builder().setMaxStreams(2).setAudioAttributes(
-                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            // Use USAGE_MEDIA so TV HDMI and Bluetooth A2DP route UI audio at consistent
+            // audible volume instead of Android TV's attenuated STREAM_SYSTEM fast track.
+            val sound = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
             ).build()
             pool = sound
             sound.setOnLoadCompleteListener { source, sample, status ->
-                if (source === pool && status == 0) {
-                    ready.add(sample)
-                    pending?.let { if (samples[it] == sample) effect(it) }
+                handler.post {
+                    if (source === pool && status == 0) {
+                        ready.add(sample)
+                        val queued = pending
+                        if (queued != null && samples[queued] == sample) {
+                            effect(queued)
+                        }
+                    }
                 }
             }
             for (res in listOf(R.raw.tv_arrival, R.raw.tv_turn, R.raw.tv_language, R.raw.tv_star, R.raw.tv_login, R.raw.tv_favorite)) {
                 val sample = sound.load(SakuraApplication.context, res, 1)
                 if (sample != 0) samples[res] = sample
             }
+            ensureTickFile(SakuraApplication.context)?.let { tickFile ->
+                val sample = sound.load(tickFile.absolutePath, 1)
+                if (sample != 0) samples[TICK_KEY] = sample
+            }
         }.onFailure { releaseEffects() }
     }
 
     private fun releaseEffects() {
-        pool?.release()
+        if (arrivalStream != 0) {
+            runCatching { pool?.stop(arrivalStream) }
+            arrivalStream = 0
+        }
+        runCatching { pool?.release() }
         pool = null
-        arrivalStream = 0
         pending = null
         ready.clear()
         samples.clear()

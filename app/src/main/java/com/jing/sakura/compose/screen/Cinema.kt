@@ -83,8 +83,10 @@ internal const val LoadingLogoWidth = 246
         TvLanguage.Traditional -> standard
     }
 
-@Composable internal fun motion(time: Int = 170) =
-    if (TvOptions.simpleMotion || rememberReducedMotion()) 0 else time
+@Composable internal fun motion(time: Int = 170): Int {
+    val systemReduced = rememberReducedMotion()
+    return if (TvOptions.simpleMotion || systemReduced) 0 else time
+}
 
 @Composable internal fun interactive(): Boolean {
     val awake by TvSession.awake.collectAsState()
@@ -116,7 +118,9 @@ private val PageAurora = Brush.horizontalGradient(
 }
 
 @Composable internal fun Heading(value: String, size: Int = 26, modifier: Modifier = Modifier, scroll: Boolean = false, color: Color = Color.White, velocity: Dp = 24.dp) {
-    val animate = scroll && motion() > 0 && interactive()
+    val motionMs = motion()
+    val isInteractive = interactive()
+    val animate = scroll && motionMs > 0 && isInteractive
     val style = LocalTextStyle.current.copy(fontSize = size.sp, fontWeight = FontWeight.Black, lineHeight = (size * 1.25).sp)
     if (animate) AutoMarqueeText(localizedText(value), modifier, color, style, velocity = velocity)
     else Text(localizedText(value), modifier, color = color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -388,7 +392,9 @@ internal fun ArtworkTitle(
     val ink = remember(accent, measured, large, size) { artworkBrush(accent, measured.toFloat() * size / large) }
     // Android applies the title shader to the inherited drop shadow as well.
     val titleStyle = style.copy(brush = ink, shadow = Shadow.None, fontSize = size.sp, lineHeight = (size * 1.25).sp)
-    if (moving && motion() > 0 && interactive()) {
+    val motionMs = motion()
+    val isInteractive = interactive()
+    if (moving && motionMs > 0 && isInteractive) {
         AutoMarqueeText(text, modifier.fillMaxWidth(), Color.Unspecified, titleStyle, velocity = velocity)
     } else Text(text, modifier.fillMaxWidth(), style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
@@ -427,7 +433,9 @@ internal fun ArtworkTitle(
 internal const val AURORA_PERIOD_MS = 13_800
 
 @Composable internal fun Aurora(initialMillis: Int = 0) {
-    val moving = interactive() && motion() > 0
+    val isInteractive = interactive()
+    val motionMs = motion()
+    val moving = isInteractive && motionMs > 0
     val phase = remember { Animatable(0f) }
     LaunchedEffect(moving) {
         if (moving) {

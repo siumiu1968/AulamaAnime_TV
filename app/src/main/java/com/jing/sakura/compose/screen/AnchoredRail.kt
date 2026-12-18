@@ -1,6 +1,5 @@
 package com.jing.sakura.compose.screen
 
-import android.view.SoundEffectConstants
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusable
@@ -16,7 +15,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
+import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -39,12 +38,9 @@ internal val RailPosterHeight = 212.dp
 
 @Composable
 internal fun rememberPosterSound(): (Int) -> Unit {
-    val view = LocalView.current
-    return remember(view) {
-        { direction ->
-            if (TvOptions.effects) view.playSoundEffect(
-                if (direction > 0) SoundEffectConstants.NAVIGATION_RIGHT else SoundEffectConstants.NAVIGATION_LEFT
-            )
+    return remember {
+        { _ ->
+            if (TvOptions.effects) TvAudio.tick()
         }
     }
 }

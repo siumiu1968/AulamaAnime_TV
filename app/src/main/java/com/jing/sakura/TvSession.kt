@@ -17,6 +17,7 @@ object TvSession {
     private var sleeping = false
     private var screenOff = false
     private var playing = false
+    private var lastHost: Activity? = null
     private val idle = Runnable { sleeping = true; refresh() }
     private val expiry = Runnable { checkTrial() }
     var onChange: (Boolean) -> Unit = {}
@@ -91,7 +92,10 @@ object TvSession {
         val activity = foreground.value
         val active = activity != null && !screenOff && !sleeping
         if (active && !playing) handler.postDelayed(idle, TvOptions.idleMinutes * 60_000L)
-        if (awake.value == active) return
+        val host = if (active) activity else null
+        val hostChanged = host !== lastHost
+        if (awake.value == active && !hostChanged) return
+        lastHost = host
         awake.value = active
         onChange(active)
     }

@@ -88,7 +88,10 @@ internal class SettingsFocusTrack {
     var active by mutableStateOf<SettingsFocusSlot?>(null)
 
     fun focus(slot: SettingsFocusSlot, focused: Boolean) {
-        if (focused) active = slot else if (active === slot) active = null
+        if (focused) {
+            if (active != null && active !== slot) TvAudio.tick()
+            active = slot
+        } else if (active === slot) active = null
     }
 }
 
@@ -220,7 +223,8 @@ internal fun Preferences(
                             val reduced = motion() == 0
                             val targetBounds = focusTrack.active?.bounds?.takeUnless { it.isEmpty }
                             val targetGradient = focusTrack.active?.gradient ?: initialGradient
-                            val pillColorSpec = if (reduced) snap<Color>() else tween(motion(200), easing = FastOutSlowInEasing)
+                            val pillColorMs = motion(200)
+                            val pillColorSpec = if (reduced) snap<Color>() else tween(pillColorMs, easing = FastOutSlowInEasing)
                             val pillStart by animateColorAsState(targetGradient.start, pillColorSpec, label = "settings pill start")
                             val pillEnd by animateColorAsState(targetGradient.end, pillColorSpec, label = "settings pill end")
                             val pillRect = remember { Animatable(Rect.Zero, Rect.VectorConverter) }
@@ -338,7 +342,7 @@ internal fun Preferences(
                                                 TvAudio.effect()
                                                 languages.setLanguage(next)
                                             }
-                                            SettingSwitch(words("介面音效", cn = "界面音效"), TvOptions.effects, row(2)) {
+                                            SettingSwitch(words("介面音效", cn = "界面音效"), TvOptions.effects, row(2), playSound = false) {
                                                 TvOptions.effects = it
                                                 if (it) TvAudio.effect()
                                             }
@@ -612,7 +616,9 @@ private fun Modifier.fromAvatar(open: Animatable<Float, AnimationVector1D>) = dr
 @Composable
 private fun SettingSwitch(
     label: String, checked: Boolean, modifier: Modifier,
-    icon: ImageVector? = null, description: String? = null, change: (Boolean) -> Unit
+    icon: ImageVector? = null, description: String? = null,
+    playSound: Boolean = true,
+    change: (Boolean) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     val tracked = LocalSettingsFocusTrack.current != null
@@ -624,7 +630,10 @@ private fun SettingSwitch(
     Row(modifier.height(40.dp).onFocusChanged { focused = it.isFocused }
         .clip(CircleShape).background(bg)
         .toggleable(value = checked, interactionSource = remember { MutableInteractionSource() },
-            indication = null, role = Role.Switch, onValueChange = change)
+            indication = null, role = Role.Switch, onValueChange = { next ->
+                if (playSound) TvAudio.effect()
+                change(next)
+            })
         .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
@@ -783,6 +792,7 @@ private fun NumberSetting(
     fun set(target: Int): Boolean {
         val next = target.coerceIn(values.first, values.last)
         if (!active() || next == read()) return false
+        TvAudio.tick()
         change(next)
         return true
     }

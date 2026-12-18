@@ -74,11 +74,11 @@ internal fun rememberPosterEntrance(
     count: Int, visible: Boolean = true, columns: Int = count.coerceAtLeast(1), previousSlots: List<Int> = emptyList()
 ): PosterEntrance? {
     var shown by rememberSaveable { mutableStateOf(false) }
-    if (shown || motion() == 0) return null
+    val reduced = motion() == 0
     val entrance = remember { PosterEntrance(count, columns, previousSlots) }
-    if (entrance.finished) return null
-    LaunchedEffect(entrance, visible) {
-        if (visible) {
+    val active = !shown && !reduced && !entrance.finished
+    LaunchedEffect(entrance, visible, active) {
+        if (active && visible) {
             try {
                 entrance.play()
             } finally {
@@ -86,7 +86,7 @@ internal fun rememberPosterEntrance(
             }
         }
     }
-    return entrance
+    return if (active) entrance else null
 }
 
 internal fun Modifier.enterPoster(entrance: PosterEntrance?, index: Int, stride: Dp = 0.dp): Modifier =

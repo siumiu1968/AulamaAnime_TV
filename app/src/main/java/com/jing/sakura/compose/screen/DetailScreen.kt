@@ -448,7 +448,9 @@ internal fun DetailHeading(title: String, meta: String, description: String, acc
         meta.split('·', '、', '，', '|').map { it.substringAfter('：').trim() }
             .filter { it.isNotBlank() }.distinct()
     }
-    val flowing = lines > 4 && motion() > 0 && interactive()
+    val motionMs = motion()
+    val isInteractive = interactive()
+    val flowing = lines > 4 && motionMs > 0 && isInteractive
     val reading = expansion?.reading == true
     var compactTop by remember { mutableIntStateOf(0) }
     var compactText by remember { mutableIntStateOf(0) }
