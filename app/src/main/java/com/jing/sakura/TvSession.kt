@@ -42,6 +42,7 @@ object TvSession {
         screenOff = (activity.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == false
         // A launcher intent following wake can arrive before the first remote key.
         if (activity is MainActivity && !screenOff) sleeping = false
+        if (activity !is MainActivity) MainActivity.markOpeningHandled()
         checkTrial()
         refresh()
     }

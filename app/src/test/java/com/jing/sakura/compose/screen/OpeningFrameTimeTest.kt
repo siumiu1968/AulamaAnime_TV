@@ -29,6 +29,19 @@ class OpeningFrameTimeTest {
         assertEquals(2430f, time, .01f)
     }
 
+    @Test fun centerHoldSitsBetweenFinishedWordmarkAndDockStart() {
+        assertTrue(OPENING_CENTER_HOLD_MS in WordmarkTrace.DURATION until DOCK_START)
+    }
+
+    @Test fun openingPlaysOncePerProcessUntilExplicitRestart() {
+        com.jing.sakura.home.MainActivity.resetOpeningForRestart()
+        assertTrue(com.jing.sakura.home.MainActivity.shouldShowOpening())
+        com.jing.sakura.home.MainActivity.markOpeningHandled()
+        assertTrue(!com.jing.sakura.home.MainActivity.shouldShowOpening())
+        com.jing.sakura.home.MainActivity.resetOpeningForRestart()
+        assertTrue(com.jing.sakura.home.MainActivity.shouldShowOpening())
+    }
+
     @Test fun sustainedLowFrameRateCannotBuildAnUnboundedDelay() {
         var time = 0f
         repeat(40) { frame ->

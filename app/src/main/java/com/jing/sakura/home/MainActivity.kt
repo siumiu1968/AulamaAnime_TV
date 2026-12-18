@@ -63,7 +63,6 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
     private var deferredUpdate: TvUpdate? = null
     private var automaticUpdateCheck: Job? = null
 
-    private var entry by mutableStateOf(0)
     private var leaving = false
     private var leftApp = false
     private var restarting = false
@@ -84,7 +83,6 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
         if (leftApp) {
             leftApp = false
             TvSession.interact()
-            entry++
         }
     }
 
@@ -113,16 +111,17 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 enabled = unobstructed && (audience != null || signingIn),
                 active = active
             )
-            var played by rememberSaveable { mutableStateOf(-1) }
-            var finished by rememberSaveable { mutableStateOf(-1) }
-            // Home stays mounted on a quick Home-key round trip. Its readiness
-            // belongs to that screen, not to the new playback of the opening.
+            var openingDone by remember { mutableStateOf(!shouldShowOpening()) }
+            var openingAudioPlayed by remember { mutableStateOf(openingDone) }
             var homeReady by remember(enteredApp) { mutableStateOf(false) }
-            val opening = finished != entry && audience == null && unobstructed
-            LaunchedEffect(active, entry) {
-                if (active && played != entry) {
-                    played = entry
-                    if (audience != null || !unobstructed) finished = entry
+            val opening = !openingDone && audience == null && unobstructed
+            LaunchedEffect(active, openingDone, audience, unobstructed) {
+                if (active && !openingAudioPlayed) {
+                    openingAudioPlayed = true
+                    if (audience != null || !unobstructed) {
+                        openingDone = true
+                        markOpeningHandled()
+                    }
                     if (unobstructed) TvAudio.playOpening()
                 }
             }
@@ -156,6 +155,11 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             val welcomeSlide = if (prepareWelcome) rememberWelcomeSlide(
                 welcomeAnime, active, visible = audience == null && !opening && authState is AuthUiState.Welcome
             ) else null
+            // Keep the task alive in the background when pressing Back on the root screen.
+            BackHandler(!opening && audience == null && regionBlock == null &&
+                guestPrompt == null && availableUpdate.value == null) {
+                moveTaskToBack(true)
+            }
             // Explicit Back can revisit Star during this setup, without resetting its one-time notice.
             BackHandler(canReturnToStar && audience == null && authState is AuthUiState.Welcome &&
                 unobstructed && availableUpdate.value == null) {
@@ -214,9 +218,9 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                         }
                     }
                 }
-                if (opening) androidx.compose.runtime.key(entry) {
+                if (opening) {
                     val destinationReady = if (enteredApp) {
-                        homeRevealReady(active, drawDestination, homeReady, coldStart = entry == 0)
+                        homeRevealReady(active, drawDestination, homeReady, coldStart = true)
                     } else signingIn
                     ReturnOpening(
                         active = active,
@@ -225,7 +229,10 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                             showDestination = true
                             if (draw) drawDestination = true
                         }
-                    ) { finished = entry }
+                    ) {
+                        openingDone = true
+                        markOpeningHandled()
+                    }
                 }
                 when {
                     regionBlock != null -> {
@@ -319,6 +326,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
     private fun restartFromSettings(home: HomeViewModel) {
         if (restarting || isFinishing || isDestroyed) return
         restarting = true
+        resetOpeningForRestart()
         home.prepareForRestart()
         // A new task re-runs account bootstrap, catalogue loading, update checks
         // and the normal logo + sound sequence, without restoring the old screen.
@@ -365,7 +373,20 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
         }
     }
 
-    private companion object {
-        const val STARTUP_BACKGROUND_NETWORK_DELAY_MS = 1_500L
+    companion object {
+        private const val STARTUP_BACKGROUND_NETWORK_DELAY_MS = 1_500L
+
+        @Volatile
+        private var openingHandledInProcess = false
+
+        internal fun shouldShowOpening(): Boolean = !openingHandledInProcess
+
+        internal fun markOpeningHandled() {
+            openingHandledInProcess = true
+        }
+
+        internal fun resetOpeningForRestart() {
+            openingHandledInProcess = false
+        }
     }
 }
