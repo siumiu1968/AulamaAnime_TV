@@ -86,7 +86,8 @@ private enum class Section(val icon: ImageVector, val accent: Color) {
 @Composable
 internal fun Preferences(
     account: AulamaAccount?, checking: Boolean, check: () -> Unit, close: () -> Unit,
-    login: () -> Unit, logout: () -> Unit, refresh: () -> Unit, source: String?, nextSource: () -> Unit
+    login: () -> Unit, logout: () -> Unit, refresh: () -> Unit,
+    source: String?, nextSource: () -> Unit, exit: () -> Unit = {}
 ) {
     var page by remember { mutableStateOf<Section?>(null) }
     var feature by remember { mutableStateOf<Section?>(null) }
@@ -221,14 +222,19 @@ internal fun Preferences(
                                         NumberSetting(words("閒置休眠", cn = "闲置休眠"), full, 5..60, { TvOptions.idleMinutes },
                                             suffix = words(" 分鐘", cn = " 分钟"), presets = listOf(5, 10, 20, 30)) { TvOptions.idleMinutes = it }
                                         Action(words("重新載入", "重新載入", "重新加载"), row(2)) { refresh(); close() }
+                                        Action(words("完全關閉", cn = "完全关闭"), row(3)) { close(); exit() }
                                         Action(words("更新頻道") + "    " + if (channel == TvUpdateChannel.Stable)
-                                            words("正式版") else words("搶先版"), row(3)) { updates.setChannel(channel.toggled()) }
+                                            words("正式版") else words("搶先版"), row(4)) { updates.setChannel(channel.toggled()) }
                                         Action((if (checking) words("正在檢查…") else words("檢查更新")) +
-                                            "    " + BuildConfig.VERSION_NAME, row(4)) { if (!checking) check() }
+                                            "    " + BuildConfig.VERSION_NAME, row(5)) { if (!checking) check() }
                                     }
                                     Section.Star, Section.Apps, Section.Feedback -> Unit
                                 }
-                                if (page != null) Action(words("返回設定", cn = "返回设置"), row(if (page == Section.Playback) 7 else 5).height(SettingHeight), Icons.AutoMirrored.Rounded.ArrowBack,
+                                if (page != null) Action(words("返回設定", cn = "返回设置"), row(when (page) {
+                                    Section.Playback -> 7
+                                    Section.System -> 6
+                                    else -> 5
+                                }).height(SettingHeight), Icons.AutoMirrored.Rounded.ArrowBack,
                                     compact = true, onClick = back)
                             }
                             TakeFocus(first)

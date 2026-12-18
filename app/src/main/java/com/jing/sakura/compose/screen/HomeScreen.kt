@@ -237,6 +237,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
 @Composable fun HomeScreen(
     viewModel: HomeViewModel, account: AulamaAccount?, isCheckingForUpdate: Boolean,
     onCheckForUpdate: () -> Unit, onLogin: () -> Unit, onLogout: () -> Unit, onReload: () -> Unit,
+    onExit: () -> Unit = {},
     overlaysAllowed: Boolean = true, opening: Boolean = false, drawHome: Boolean = true,
     onReadyChanged: (Boolean) -> Unit = {}
 ) {
@@ -533,6 +534,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
         val index = sources.indexOfFirst { it.sourceId == viewModel.currentSourceId }.coerceAtLeast(0)
         Preferences(account, isCheckingForUpdate, onCheckForUpdate, { settings = false }, onLogin, onLogout,
             refresh = onReload,
+            exit = onExit,
             source = if (sources.size > 1) sources[index].name else null,
             nextSource = { viewModel.changeSource(sources[(index + 1) % sources.size].sourceId) })
     }

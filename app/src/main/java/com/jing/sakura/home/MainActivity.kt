@@ -198,7 +198,8 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                         home != null -> HomeScreen(
                             viewModel = home,
                             account = (authState as? AuthUiState.Authenticated)?.account,
-                            onReload = reload, opening = opening, onReadyChanged = { homeReady = it },
+                            onReload = reload, onExit = ::exitFromSettings,
+                            opening = opening, onReadyChanged = { homeReady = it },
                             drawHome = !opening || drawDestination,
                             overlaysAllowed = !opening && regionBlock == null && availableUpdate.value == null && audience == null && guestPrompt == null,
                             onLogin = authViewModel::startLogin,
@@ -334,6 +335,16 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             Intent.makeRestartActivityTask(componentName),
             ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle()
         )
+    }
+
+    private fun exitFromSettings() {
+        if (isFinishing || isDestroyed) return
+        resetOpeningForRestart()
+        if (::updateManager.isInitialized) updateManager.close()
+        finishAndRemoveTask()
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }, 150L)
     }
 
     private fun checkForUpdateManually() {
