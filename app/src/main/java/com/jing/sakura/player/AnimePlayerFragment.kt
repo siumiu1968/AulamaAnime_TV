@@ -105,6 +105,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private lateinit var bufferControl: PreviewHandoffLoadControl
     private var nextBuffer: NextEpisodeBuffer? = null
     private var openingWarmSource = false
+    private var remainingFallbackUrls: List<String> = emptyList()
     private var nextAttempted = false
     private var previewQualityPromotionPending = false
     private var trackSelector: DefaultTrackSelector? = null
@@ -329,6 +330,21 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 local.seekTo(position)
                 local.prepare()
                 local.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                local.playWhenReady = resume
+                return
+            }
+            val current = macEpisode
+            if (local != null && !macActive && current != null && remainingFallbackUrls.isNotEmpty() &&
+                error.errorCode in 2000..3999
+            ) {
+                val nextUrl = remainingFallbackUrls.first()
+                remainingFallbackUrls = remainingFallbackUrls.drop(1)
+                val updated = current.copy(videoUrl = nextUrl, fallbackUrls = remainingFallbackUrls)
+                macEpisode = updated
+                val position = local.currentPosition.coerceAtLeast(0L)
+                val resume = local.playWhenReady
+                local.setMediaSource(episodeSource(updated), position)
+                local.prepare()
                 local.playWhenReady = resume
                 return
             }
@@ -573,6 +589,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun renderVideoState(resource: Resource<EpisodeUrlAndHistory>) {
         when (resource) {
             is Resource.Loading -> {
+                remainingFallbackUrls = emptyList()
                 clearComments()
                 progressBarManager.show()
                 glue?.showSourceFallbackAction(false)
@@ -580,6 +597,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 showPlayerHeader()
             }
             is Resource.Error -> {
+                remainingFallbackUrls = emptyList()
                 releaseNextBuffer()
                 (activity as? PlaybackActivity)?.clearPreviewSnapshot()
                 progressBarManager.hide()
@@ -590,6 +608,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun loadEpisode(payload: EpisodeUrlAndHistory) {
+        remainingFallbackUrls = payload.fallbackUrls
         glue?.resetProgressSeek()
         val localPlayer = player ?: return
         progressBarManager.show()

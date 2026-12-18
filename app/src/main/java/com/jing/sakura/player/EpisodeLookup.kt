@@ -24,6 +24,7 @@ internal suspend fun WebPageRepository.resolveEpisode(
                 lastPlayPosition = resume?.lastPlayTime ?: 0L,
                 headers = result.data.headers,
                 danmakuTrack = result.data.danmakuTrack,
+                fallbackUrls = result.data.fallbackUrls,
                 episode = episode
             ))
         }

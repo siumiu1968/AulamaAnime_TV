@@ -325,6 +325,7 @@ object TvLibraryParser {
         "cycani",
         "girigiri_cht",
         "girigiri_chs",
+        "xifan",
         "sakura",
         "age"
     )

@@ -16,7 +16,8 @@ internal data class AulamaPlaybackSource(
     val provider: String,
     val url: String,
     val sourceLine: String,
-    val danmakuTrack: String? = null
+    val danmakuTrack: String? = null,
+    val fallbackUrls: List<String> = emptyList()
 )
 
 internal object PlaybackProviderParser {
@@ -48,13 +49,21 @@ internal object PlaybackProviderParser {
             .map(String::trim)
             .firstOrNull(::isSupportedDirectUrl)
             ?: return@runCatching null
+        val fallbackUrls = root.getAsJsonArray("fallbackUrls").orEmpty()
+            .asSequence()
+            .mapNotNull { it.takeIf { el -> el.isJsonPrimitive }?.asString?.trim() }
+            .filter { it != directUrl && isSupportedDirectUrl(it) }
+            .distinct()
+            .take(5)
+            .toList()
         AulamaPlaybackSource(
             provider = provider,
             url = directUrl,
             sourceLine = root.string("sourceLine"),
             danmakuTrack = root.string("danmakuTrack").takeIf {
                 (provider == "age" || provider == "sakura") && it.matches(Regex("[0-9a-f]{24}"))
-            }
+            },
+            fallbackUrls = fallbackUrls
         )
     }.getOrNull()
 
@@ -72,12 +81,6 @@ internal object PlaybackProviderParser {
     private fun com.google.gson.JsonArray?.orEmpty(): List<com.google.gson.JsonElement> =
         this?.toList().orEmpty()
 
-    private val SUPPORTED_PROVIDERS = setOf(
-        "cycani",
-        "girigiri_cht",
-        "girigiri_chs",
-        "sakura",
-        "age"
-    )
-    private val EXTERNAL_PROVIDERS = setOf("girigiri_cht", "girigiri_chs", "sakura", "age")
+    internal val EXTERNAL_PROVIDERS = setOf("girigiri_cht", "girigiri_chs", "xifan", "sakura", "age")
+    private val SUPPORTED_PROVIDERS = setOf("cycani") + EXTERNAL_PROVIDERS
 }

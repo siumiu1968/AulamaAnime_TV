@@ -190,7 +190,7 @@ class CycaniSource(
             ?: throw IllegalStateException("暫時未能載入動畫詳情")
         val mainPlayLists = detail.cycaniPlayLists.mapIndexed { index, line ->
             AnimePlayList(
-                name = if (index == 0) "主線路A" else "主線路A（${localizeText(line.name)}）",
+                name = if (index == 0) "cyc線路" else "cyc線路（${localizeText(line.name)}）",
                 episodeList = line.episodes.map { episode ->
                     AnimePlayListEpisode(
                         episode = localizeText(episode.label),
@@ -319,7 +319,7 @@ class CycaniSource(
         }
         val mainPlayList = detail.playLists.first().let { playList ->
             AnimePlayList(
-                name = "主線路A",
+                name = "cyc線路",
                 episodeList = playList.sections.map { section ->
                     AnimePlayListEpisode(
                         episode = localizeText(section.title),
@@ -592,7 +592,7 @@ class CycaniSource(
                     animeId = payload.externalAnimeId,
                     provider = payload.externalProvider,
                     episodeIndex = payload.externalEpisodeIndex
-                ) ?: throw RuntimeException(trad("此後備線路暫時未能提供本集"))
+                ) ?: throw RuntimeException(trad("此線路暫時未能提供本集"))
                 return Resource.Success(
                     AnimationSource.VideoUrlResult(
                         url = externalSource.url,
@@ -600,7 +600,8 @@ class CycaniSource(
                         headers = CycaniWebPlaybackPolicy.playbackHeaders(
                             externalSource.url,
                             isCycaniWebSource = false
-                        )
+                        ),
+                        fallbackUrls = externalSource.fallbackUrls
                     )
                 )
             }
@@ -1031,7 +1032,7 @@ class CycaniSource(
     internal fun danmakuRoute(episodeId: String): Pair<String, String?> {
         val payload = runCatching { decodeEpisodePayload(episodeId) }.getOrNull()
         val provider = payload?.externalProvider?.takeIf {
-            it in setOf("girigiri_cht", "girigiri_chs", "sakura", "age")
+            it in com.jing.sakura.auth.PlaybackProviderParser.EXTERNAL_PROVIDERS
         } ?: SOURCE_ID
         return provider to payload?.webSectionId?.takeIf { provider == SOURCE_ID && it.matches(Regex("[0-9]{1,16}")) }
     }
@@ -1092,7 +1093,7 @@ class CycaniSource(
             value.startsWith("CYC_", ignoreCase = true) ||
             value.startsWith("CYC-", ignoreCase = true)
         ) {
-            "主線路"
+            "cyc線路"
         } else {
             value
         }

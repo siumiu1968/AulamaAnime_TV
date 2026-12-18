@@ -14,6 +14,7 @@ class DanmakuTest {
         fun route(json: String) = source.danmakuRoute("cycapi:" + json.encodeUtf8().base64())
         assertEquals("cycani" to "52391", route("""{"ws":"52391"}"""))
         assertEquals("girigiri_chs" to null, route("""{"xp":"girigiri_chs","xi":2,"ws":"52391"}"""))
+        assertEquals("xifan" to null, route("""{"xp":"xifan","xi":1}"""))
         assertEquals("sakura" to null, route("""{"xp":"sakura","xi":5}"""))
         assertEquals("cycani" to null, route("""{"ws":"https://example.test","xp":"bad"}"""))
         assertEquals("cycani" to null, source.danmakuRoute("cycapi:!"))

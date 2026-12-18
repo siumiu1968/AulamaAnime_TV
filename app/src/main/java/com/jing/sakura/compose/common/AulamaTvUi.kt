@@ -424,7 +424,7 @@ fun String.toDisplayLineName(): String {
         value.startsWith("CYC_", ignoreCase = true) ||
         value.startsWith("CYC-", ignoreCase = true)
     ) {
-        "主線路"
+        "cyc線路"
     } else {
         value
     }

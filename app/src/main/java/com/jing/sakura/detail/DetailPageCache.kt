@@ -20,7 +20,8 @@ class DetailPageCache(
     data class Entry(
         val detail: AnimeDetailPageData,
         val savedAt: Long,
-        val enrichedAt: Long
+        val enrichedAt: Long,
+        val revision: String? = null
     ) {
         fun needsEnrichment(nowMs: Long): Boolean =
             detail.otherAnimeList.isEmpty() || enrichedAt <= 0 || nowMs < enrichedAt ||
@@ -28,6 +29,9 @@ class DetailPageCache(
 
         fun isBehind(expectedEpisodes: Int): Boolean = expectedEpisodes > 0 &&
             expectedEpisodes > (detail.playLists.getOrNull(detail.defaultPlayListIndex)?.episodeList?.size ?: 0)
+
+        fun isStaleRevision(remoteRevision: String?): Boolean =
+            !remoteRevision.isNullOrBlank() && remoteRevision != revision
 
         fun mergeCore(fresh: AnimeDetailPageData, sourceId: String): AnimeDetailPageData =
             fresh.copy(otherAnimeList = mergeRelatedAnime(detail.otherAnimeList, fresh.otherAnimeList, sourceId))
@@ -56,11 +60,17 @@ class DetailPageCache(
     }
 
     @Synchronized
-    fun put(sourceId: String, detail: AnimeDetailPageData, enrichedAt: Long = 0L, checkedAt: Long = now()) {
+    fun put(
+        sourceId: String,
+        detail: AnimeDetailPageData,
+        enrichedAt: Long = 0L,
+        checkedAt: Long = now(),
+        revision: String? = null
+    ) {
         if (detail.animeId.isBlank() || detail.playLists.isEmpty()) return
         val key = key(DETAIL_KEY, sourceId, detail.animeId)
         val entry = Entry(detail.copy(otherAnimeList = detail.otherAnimeList.take(24),
-            lastPlayEpisodePosition = 0 to 0), checkedAt, enrichedAt)
+            lastPlayEpisodePosition = 0 to 0), checkedAt, enrichedAt, revision)
         remember(key, entry)
         persistentDetail(entry.detail)?.let { write(key, entry.copy(detail = it)) }
     }
@@ -162,7 +172,7 @@ class DetailPageCache(
             .joinToString("") { "%02x".format(it) }
 
     companion object {
-        private const val DETAIL_KEY = "detail-v2"
+        private const val DETAIL_KEY = "detail-v3"
         private const val MAX_ENTRIES = 120
         private const val MAX_MEMORY_ENTRIES = 16
         private const val MAX_FILE_BYTES = 220_000L
@@ -181,5 +191,5 @@ internal fun AnimeDetailPageData.withCardPoster(cardUrl: String): AnimeDetailPag
     } else this
 
 internal fun detailExpectedEpisodeCount(episodeInfo: String): Int =
-    Regex("""^\s*(?:更新至\s*第?|全|第)?\s*(\d{1,4})(?:集|\s|[·・•]|$)""")
+    Regex("""^\s*(?:更新至\s*第?|全|第)?\s*(\d{1,4})(?:集|\s|[·・•|]|$)""")
         .find(episodeInfo)?.groupValues?.get(1)?.toIntOrNull()?.coerceAtLeast(0) ?: 0

@@ -21,7 +21,7 @@ class DetailPageCacheTest {
     private fun cache(root: File = directory) = DetailPageCache(root, { now }, { freeBytes })
     private fun detail(id: String = "cw:3963", episodes: Int = 1) = AnimeDetailPageData(
         animeId = id, animeName = "測試動畫", description = "簡介", imageUrl = "https://images.example/cover.jpg",
-        playLists = listOf(AnimePlayList("主線路A", (1..episodes).map {
+        playLists = listOf(AnimePlayList("cyc線路", (1..episodes).map {
             AnimePlayListEpisode("第${it}集", "section-$it")
         })),
         otherAnimeList = listOf(AnimeData("related:2", "", "相關作品", imageUrl = "cover", sourceId = "cycani", rating = "7.8")),
@@ -78,6 +78,7 @@ class DetailPageCacheTest {
         assertFalse(cache().get("cycani", "cw:3963")!!.isBehind(2))
         assertEquals(12, detailExpectedEpisodeCount("全12集"))
         assertEquals(2, detailExpectedEpisodeCount("更新至第02集"))
+        assertEquals(11, detailExpectedEpisodeCount("11|週三21:05後"))
         val primaryBehind = old.copy(detail = old.detail.copy(
             playLists = old.detail.playLists + detail(episodes = 2).playLists
         ))
@@ -141,13 +142,31 @@ class DetailPageCacheTest {
 
     @Test fun signedMediaUrlsAreNotPersistedButStableSectionsRemainPlayable() {
         val encoded = "cycapi:" + """{"u":"https://media.example/stream?token=private","ws":"52422"}""".encodeUtf8().base64()
-        val reusable = detail().copy(playLists = listOf(AnimePlayList("主線路A", listOf(AnimePlayListEpisode("第1集", encoded)))))
+        val reusable = detail().copy(playLists = listOf(AnimePlayList("cyc線路", listOf(AnimePlayListEpisode("第1集", encoded)))))
         cache().put("cycani", reusable, now)
         val stored = cache().get("cycani", reusable.animeId)!!.detail.playLists.single().episodeList.single().episodeId
         val payload = JsonParser.parseString(stored.removePrefix("cycapi:").decodeBase64()!!.utf8()).asJsonObject
         assertEquals("", payload.get("u").asString)
         assertEquals("52422", payload.get("ws").asString)
         assertFalse(directory.listFiles()!!.single().readText().contains("token=private"))
+    }
+
+    @Test fun revisionTracksStaleCacheAndIgnoresLegacyV2Entries() {
+        cache().put("cycani", detail(), now, now, "rev-1")
+        val restored = cache().get("cycani", "cw:3963")!!
+        assertEquals("rev-1", restored.revision)
+        assertFalse(restored.isStaleRevision("rev-1"))
+        assertFalse(restored.isStaleRevision(null))
+        assertFalse(restored.isStaleRevision(""))
+        assertTrue(restored.isStaleRevision("rev-2"))
+
+        val legacyDigest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("detail-v2\u0000cycani\u0000cw:old".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val legacyFile = File(directory, "$legacyDigest.json")
+        legacyFile.writeText(directory.listFiles()!!.first().readText().replace("cw:3963", "cw:old"))
+        legacyFile.setLastModified(now)
+        assertNull(cache().get("cycani", "cw:old"))
     }
 
     private companion object { const val HOUR = 60L * 60L * 1_000L }

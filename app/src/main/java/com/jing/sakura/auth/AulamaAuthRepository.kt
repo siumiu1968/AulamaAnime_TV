@@ -524,6 +524,20 @@ class AulamaAuthRepository(
         return viewingBody(url)?.let(PlaybackSegmentsParser::parse)
     }
 
+    internal suspend fun fetchDetailRevision(animeId: String): String? {
+        if (animeId.isBlank()) return null
+        val url = API_BASE.toHttpUrl().newBuilder()
+            .addPathSegment("detail-revision")
+            .addPathSegment(animeId)
+            .build()
+        val body = viewingBody(url) ?: return null
+        return runCatching {
+            val root = JsonParser.parseString(body).asJsonObject
+            if (root.get("ok")?.asBoolean != true) return null
+            root.get("revision")?.takeUnless { it.isJsonNull }?.asString?.trim()?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
     internal suspend fun fetchPlaybackProviders(animeId: String): List<AulamaPlaybackProvider>? {
         if (animeId.isBlank()) return null
         val url = API_BASE.toHttpUrl().newBuilder()
@@ -542,7 +556,7 @@ class AulamaAuthRepository(
         val normalizedProvider = provider.trim().lowercase()
         if (
             animeId.isBlank() ||
-            normalizedProvider !in setOf("girigiri_cht", "girigiri_chs", "sakura", "age") ||
+            normalizedProvider !in PlaybackProviderParser.EXTERNAL_PROVIDERS ||
             episodeIndex !in 0..4_999
         ) {
             return null
