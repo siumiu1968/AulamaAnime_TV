@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import kotlin.math.pow
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
@@ -150,6 +151,10 @@ internal fun Preferences(
     var page by remember { mutableStateOf<Section?>(null) }
     var feature by remember { mutableStateOf<Section?>(null) }
     var pivot by remember { mutableStateOf(TransformOrigin.Center) }
+    var accountRect by remember { mutableStateOf<Rect?>(null) }
+    val accountPill = remember(account?.avatarTier, account == null) {
+        if (account != null) accountTierStyle(account.avatarTier).entryFocusedPill() else Section.Account.focusedPill()
+    }
     var selected by remember { mutableStateOf(Section.Account) }
     var closing by remember { mutableStateOf(false) }
     val panel = remember { Animatable(0f) }
@@ -176,7 +181,7 @@ internal fun Preferences(
                 panel.animateTo(1f, tween(openMs))
             }
         }
-        SettingsTransition(feature, pivot, closing, account, back, onLogin = {
+        SettingsTransition(feature, pivot, accountRect, accountPill, closing, account, back, onLogin = {
             close()
             login()
         }, onLogout = {
@@ -302,11 +307,12 @@ internal fun Preferences(
                                         null -> Section.entries.filterNot { it == Section.Star && TvOptions.hideStarEntry }
                                             .forEachIndexed { index, section ->
                                                 GroupButton(section, account, row(index + 1, sectionPill(section))
-                                                    .then(if (selected == section) Modifier.focusRequester(first) else Modifier)) {
+                                                    .then(if (selected == section) Modifier.focusRequester(first) else Modifier)) { origin, bounds ->
                                                     TvAudio.effect()
                                                     selected = section
                                                     if (section == Section.Account || section == Section.Star || section == Section.Apps || section == Section.Feedback) {
-                                                        pivot = it
+                                                        pivot = origin
+                                                        if (section == Section.Account) accountRect = bounds
                                                         feature = section
                                                     } else page = section
                                                 }
@@ -389,14 +395,20 @@ internal fun Preferences(
     }
 }
 
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
 private fun SettingsTransition(
-    feature: Section?, pivot: TransformOrigin, closing: Boolean, account: AulamaAccount?,
+    feature: Section?, pivot: TransformOrigin, accountRect: Rect?, accountPill: PillGradient,
+    closing: Boolean, account: AulamaAccount?,
     back: () -> Unit, onLogin: () -> Unit, onLogout: () -> Unit,
     hideStar: () -> Unit, groups: @Composable () -> Unit
 ) {
     val enterMs = motion(330)
     val exitMs = motion(235)
+    val accountOpenMs = motion(360)
+    val accountCloseMs = motion(320)
+    val cardsInMs = motion(460)
+    val cardsOutMs = motion(130)
     AnimatedContent(targetState = feature, label = "settings page", modifier = Modifier.fillMaxSize()
         .onPreviewKeyEvent {
             if (it.type == KeyEventType.KeyDown) TvSession.interact()
@@ -408,13 +420,45 @@ private fun SettingsTransition(
                 true
             } else false
         }, transitionSpec = {
+            // Account morphs out of / back into its own pill; its progress is driven inside the content.
+            when {
+                // Settings stays put underneath; the opaque morph covers it, so no costly alpha layers.
+                targetState == Section.Account ->
+                    (EnterTransition.None togetherWith fadeOut(tween(1, delayMillis = accountOpenMs + 120)))
+                        .apply { targetContentZIndex = 1f }
+                initialState == Section.Account ->
+                    (EnterTransition.None togetherWith fadeOut(tween(1, delayMillis = cardsOutMs + accountCloseMs + 120)))
+                        .apply { targetContentZIndex = -1f }
+                else -> {
             val expand = scaleIn(tween(enterMs, easing = FastOutSlowInEasing), .55f, pivot)
             val shrink = scaleOut(tween(exitMs), .65f, pivot)
             if (targetState != null) (expand + fadeIn(tween(exitMs))) togetherWith fadeOut(tween(exitMs))
             else fadeIn(tween(exitMs)) togetherWith (shrink + fadeOut(tween(exitMs)))
+                }
+            }
         }) { visible ->
         when (visible) {
-            Section.Account -> FitWelcomeType(1.12f) { AccountScreen(account, onLogin, onLogout, back) }
+            Section.Account -> {
+                val shown = transition.targetState == EnterExitState.Visible
+                val shell = remember { Animatable(0f) }
+                val cards = remember { Animatable(0f) }
+                LaunchedEffect(shown) {
+                    if (shown) {
+                        // Let the first composition settle before the clock starts, so no frames are skipped.
+                        withFrameNanos { }
+                        shell.animateTo(1f, tween(accountOpenMs, easing = AccountExpandEasing))
+                        cards.animateTo(1f, tween(cardsInMs, easing = LinearEasing))
+                    } else {
+                        cards.animateTo(0f, tween(cardsOutMs, easing = FastOutLinearInEasing))
+                        shell.animateTo(0f, tween(accountCloseMs, easing = AccountCollapseEasing))
+                    }
+                }
+                val shellProgress = remember(shell) { { shell.value } }
+                val cardProgress = remember(cards) { { cards.value } }
+                AccountMorph(shellProgress, accountRect, accountPill) {
+                    FitWelcomeType(1.12f) { AccountScreen(account, onLogin, onLogout, back, cardProgress) }
+                }
+            }
             Section.Star -> StarFromSettings(back, hideStar)
             Section.Apps -> FitWelcomeType(1.12f) { AppLinksScreen(back) }
             Section.Feedback -> FitWelcomeType(1.24f) { FeedbackScreen(back) }
@@ -423,8 +467,61 @@ private fun SettingsTransition(
     }
 }
 
-@Composable private fun GroupButton(section: Section, account: AulamaAccount?, modifier: Modifier, enter: (TransformOrigin) -> Unit) {
+private val AccountExpandEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+private val AccountCollapseEasing = CubicBezierEasing(0.3f, 0f, 0.12f, 1f)
+private val AccountPage = Color(0xFF070912)
+
+private fun accountMorphBounds(size: Size, origin: Rect?, t: Float): Pair<Rect, Float> {
+    val start = origin ?: Rect(Offset(size.width * 0.66f, size.height * 0.16f), Size(size.width * 0.3f, size.height * 0.1f))
+    val bounds = lerp(start, Rect(Offset.Zero, size), t)
+    val radius = minOf(bounds.width, bounds.height) / 2f * (1f - t).pow(0.85f)
+    return bounds to radius
+}
+
+/** Grows a plain rounded surface out of the focused Settings pill; page content only draws once it is full screen. */
+@Composable
+private fun AccountMorph(progress: () -> Float, origin: Rect?, pill: PillGradient, content: @Composable () -> Unit) {
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    val local = remember(origin, offset) { origin?.takeUnless { it.isEmpty }?.translate(-offset) }
+    val pillMid = remember(pill) { lerp(pill.start, pill.end, 0.5f) }
+    Box(
+        Modifier.fillMaxSize()
+            .onGloballyPositioned { offset = it.boundsInRoot().topLeft }
+            .drawWithCache {
+                val rim = Stroke(1.dp.toPx())
+                onDrawWithContent {
+                    val t = progress().coerceIn(0f, 1f)
+                    if (t >= 0.999f) {
+                        drawRect(AccountPage)
+                        drawContent()
+                    } else {
+                        drawRect(Color.Black.copy(alpha = 0.45f * t))
+                        val (bounds, radius) = accountMorphBounds(size, local, t)
+                        val dark = (t / 0.42f).coerceIn(0f, 1f)
+                        // Fade in/out at the very ends so it hands over cleanly to the real Settings row.
+                        val fill = (t / 0.08f).coerceIn(0f, 1f)
+                        if (fill > 0.004f) {
+                            val corner = CornerRadius(radius)
+                            drawRoundRect(
+                                color = lerp(pillMid, AccountPage, dark).copy(alpha = fill),
+                                topLeft = bounds.topLeft,
+                                size = bounds.size,
+                                cornerRadius = corner
+                            )
+                            val rimAlpha = (kotlin.math.sin(t * Math.PI).toFloat() * 0.22f).coerceIn(0f, 0.22f) * fill
+                            if (rimAlpha > 0.004f) drawRoundRect(
+                                Color.White.copy(alpha = rimAlpha), bounds.topLeft, bounds.size, corner, style = rim
+                            )
+                        }
+                    }
+                }
+            }
+    ) { content() }
+}
+
+@Composable private fun GroupButton(section: Section, account: AulamaAccount?, modifier: Modifier, enter: (TransformOrigin, Rect) -> Unit) {
     var origin by remember { mutableStateOf(TransformOrigin.Center) }
+    var bounds by remember { mutableStateOf(Rect.Zero) }
     var focused by remember { mutableStateOf(false) }
     val tracked = LocalSettingsFocusTrack.current != null
     val highlight by animateFloatAsState(if (focused) 1f else 0f, tween(motion(150), easing = FastOutSlowInEasing), label = "setting focus")
@@ -447,12 +544,13 @@ private fun SettingsTransition(
         )))
     }
     Row(modifier.height(if (profile) 56.dp else SettingHeight).onGloballyPositioned {
-        val center = it.boundsInRoot().center
+        bounds = it.boundsInRoot()
+        val center = bounds.center
         val root = it.findRootCoordinates().size
         if (root.width > 0 && root.height > 0) origin = TransformOrigin(center.x / root.width, center.y / root.height)
     }.onFocusChanged { focused = it.isFocused }
         .clip(CircleShape).then(bgModifier)
-        .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { enter(origin) }
+        .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { enter(origin, bounds) }
         .padding(start = if (profile) 10.dp else 14.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (profile && account != null && tierStyle != null) {
@@ -494,13 +592,20 @@ private fun Modifier.fromAvatar(open: Animatable<Float, AnimationVector1D>) = dr
     val outerRadius = (PanelInset + SettingHeight / 2).toPx()
     onDrawWithContent {
         val t = open.value
-        val bounds = androidx.compose.ui.geometry.lerp(Rect(origin, avatarRadius.toPx()), Rect(Offset.Zero, size), t)
-        val radius = androidx.compose.ui.util.lerp(avatarRadius.toPx(), outerRadius, t)
-        path.reset()
-        path.addRoundRect(RoundRect(bounds, CornerRadius(radius)))
-        drawPath(path, brush, alpha = (t * 4f).coerceAtMost(1f))
-        drawPath(path, Color.White.copy(.15f * t), style = edge)
-        clipPath(path) { this@onDrawWithContent.drawContent() }
+        if (t >= 0.999f) {
+            val corner = CornerRadius(outerRadius)
+            drawRoundRect(brush, cornerRadius = corner)
+            drawRoundRect(Color.White.copy(.15f), cornerRadius = corner, style = edge)
+            this@onDrawWithContent.drawContent()
+        } else {
+            val bounds = androidx.compose.ui.geometry.lerp(Rect(origin, avatarRadius.toPx()), Rect(Offset.Zero, size), t)
+            val radius = androidx.compose.ui.util.lerp(avatarRadius.toPx(), outerRadius, t)
+            path.reset()
+            path.addRoundRect(RoundRect(bounds, CornerRadius(radius)))
+            drawPath(path, brush, alpha = (t * 4f).coerceAtMost(1f))
+            drawPath(path, Color.White.copy(.15f * t), style = edge)
+            clipPath(path) { this@onDrawWithContent.drawContent() }
+        }
     }
 }
 

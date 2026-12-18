@@ -4,14 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -20,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -145,7 +144,8 @@ internal fun AccountScreen(
     account: AulamaAccount?,
     onLogin: () -> Unit,
     onLogout: () -> Unit,
-    back: () -> Unit
+    back: () -> Unit,
+    reveal: () -> Float = { 1f }
 ) {
     val context = LocalContext.current
     val style = remember(account?.avatarTier) { accountTierStyle(account?.avatarTier) }
@@ -161,12 +161,20 @@ internal fun AccountScreen(
         }
     }
     val first = remember { FocusRequester() }
-    val cardShape = RoundedCornerShape(28.dp)
+    // Staged reveal after the Settings pill has expanded to full screen (reverses on exit).
+    fun stage(start: Float, span: Float = 0.52f, slideDp: Float = 16f) = Modifier.graphicsLayer {
+        val raw = ((reveal() - start) / span).coerceIn(0f, 1f)
+        val p = 1f - (1f - raw) * (1f - raw) * (1f - raw)
+        alpha = p
+        translationY = (1f - p) * slideDp.dp.toPx()
+        val s = 0.975f + 0.025f * p
+        scaleX = s
+        scaleY = s
+    }
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF070912))
             .drawWithCache {
                 val leftGlow = Brush.radialGradient(
                     colors = listOf(style.glowLeft.copy(alpha = if (guest) 0.12f else 0.18f), Color.Transparent),
@@ -179,53 +187,34 @@ internal fun AccountScreen(
                     radius = size.width * 0.40f
                 )
                 onDrawBehind {
-                    drawRect(leftGlow)
-                    drawRect(rightGlow)
+                    val glow = (reveal() / 0.55f).coerceIn(0f, 1f)
+                    if (glow > 0.004f) {
+                        drawRect(leftGlow, alpha = glow)
+                        drawRect(rightGlow, alpha = glow)
+                    }
                 }
             },
         contentAlignment = Alignment.Center
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 68.dp)) {
-            PageTitle(words("帳戶", cn = "账号"), 32)
-            Spacer(Modifier.height(4.dp))
-            Caption("Aulama ID", size = 14, color = Fog.copy(alpha = 0.78f))
+            Column(stage(0f, slideDp = 12f)) {
+                PageTitle(words("帳戶", cn = "账号"), 32)
+                Spacer(Modifier.height(4.dp))
+                Caption("Aulama ID", size = 14, color = Fog.copy(alpha = 0.78f))
+            }
             Spacer(Modifier.height(22.dp))
             Row(
                 Modifier.fillMaxWidth().height(326.dp),
-                horizontalArrangement = Arrangement.spacedBy(24.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left primary tiered membership card
+                // Left: identity, status and actions sit directly on the page (no card surface).
                 Box(
                     Modifier
                         .weight(1f)
+                        .then(stage(0.16f))
                         .fillMaxHeight()
-                        .clip(cardShape)
-                        .background(Brush.verticalGradient(listOf(Color(0xE8161926), Color(0xF20D0F18))))
-                        .drawWithCache {
-                            val lobeA = Brush.radialGradient(
-                                colors = listOf(style.glowLeft.copy(alpha = if (guest) 0.14f else 0.24f), Color.Transparent),
-                                center = Offset(size.width * 0.18f, size.height * 0.08f),
-                                radius = size.width * 0.56f
-                            )
-                            val lobeB = Brush.radialGradient(
-                                colors = listOf(style.glowRight.copy(alpha = if (guest) 0.10f else 0.19f), Color.Transparent),
-                                center = Offset(size.width * 0.78f, size.height * 0.06f),
-                                radius = size.width * 0.52f
-                            )
-                            val topSheen = Brush.verticalGradient(
-                                colors = listOf(Color.White.copy(alpha = 0.06f), Color.Transparent),
-                                endY = size.height * 0.42f
-                            )
-                            onDrawBehind {
-                                drawRect(lobeA)
-                                drawRect(lobeB)
-                                drawRect(topSheen)
-                            }
-                        }
-                        .border(1.dp, style.borderBrush(if (guest) 0.28f else if (account?.avatarTier == null) 0.34f else 0.58f), cardShape)
-                        .padding(horizontal = 30.dp, vertical = 26.dp)
                 ) {
-                    Column(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxHeight().widthIn(max = 470.dp)) {
                         // Identity header
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
@@ -304,8 +293,7 @@ internal fun AccountScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(22.dp))
-                        HorizontalDivider(thickness = 1.dp, color = Color.White.copy(alpha = 0.10f))
+                        Spacer(Modifier.height(10.dp))
 
                         // Real account status rows
                         Column(
@@ -404,15 +392,13 @@ internal fun AccountScreen(
                     }
                 }
 
-                // Right companion QR card
+                Spacer(Modifier.width(40.dp))
+                // Right: QR sits on the page directly.
                 Box(
                     Modifier
-                        .width(264.dp)
-                        .fillMaxHeight()
-                        .clip(cardShape)
-                        .background(Brush.verticalGradient(listOf(Color(0xE0151824), Color(0xEE0C0E16))))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), cardShape)
-                        .padding(horizontal = 24.dp, vertical = 26.dp),
+                        .width(240.dp)
+                        .then(stage(0.32f))
+                        .fillMaxHeight(),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
