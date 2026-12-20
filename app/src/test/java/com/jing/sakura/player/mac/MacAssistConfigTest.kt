@@ -6,6 +6,44 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MacAssistConfigTest {
+    @Test fun separateBufferingIntervalsDoNotAccumulate() {
+        val guard = MacStreamGuard()
+        guard.playback(true, 0)
+        guard.playback(false, 6745)
+        guard.playback(true, 6777)
+        assertFalse(guard.stalled(13000))
+        guard.playback(true, 14000) // another seek while buffering
+        assertFalse(guard.stalled(25999))
+        assertTrue(guard.stalled(26000))
+        guard.playback(false, 26200)
+        assertFalse(guard.stalled(36000))
+    }
+
+    @Test fun renewalFollowsTheLastAcceptedStreamAndRetriesWithinItsLease() {
+        val guard = MacStreamGuard()
+        assertEquals(MacStreamGuard.Lease.WAIT, guard.lease(null, 55000))
+        assertEquals(MacStreamGuard.Lease.RENEW, guard.lease(0, 45000))
+        assertEquals(MacStreamGuard.Lease.RENEW, guard.lease(0, 49000))
+        guard.playback(true, 50000)
+        assertEquals(MacStreamGuard.Lease.WAIT, guard.lease(0, 51000))
+        guard.playback(false, 58000)
+        assertEquals(MacStreamGuard.Lease.WAIT, guard.lease(55000, 99000))
+        assertEquals(MacStreamGuard.Lease.RENEW, guard.lease(55000, 100000))
+        assertEquals(MacStreamGuard.Lease.EXPIRED, guard.lease(55000, 130000))
+    }
+
+    @Test fun warmthIsOptionalAndNeverChangesSdrOrOtherHeaderFields() {
+        val hdr = MacAssistConfig(Mac4kLevel.BALANCED, MacHdrLevel.HIGH)
+        val sdr = MacAssistConfig.DEFAULT
+        assertEquals(0x132003e9, hdr.packHeaderWord(1001))
+        for (setting in MacWarmth.entries) {
+            val packed = hdr.copy(warmth = setting).packHeaderWord(1001)
+            assertEquals(hdr.packHeaderWord(1001), packed and 0x1fff_ffff)
+            assertEquals(setting.code, packed ushr 29)
+            assertEquals(sdr.packHeaderWord(24000), sdr.copy(warmth = setting).packHeaderWord(24000))
+        }
+        assertEquals(MacWarmth.ORIGINAL, MacWarmth.fromCode(3))
+    }
 
     @Test
     fun defaultIs4kQualitySdr() {

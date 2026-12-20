@@ -47,6 +47,7 @@ import com.jing.sakura.player.mac.Mac4kLevel
 import com.jing.sakura.player.mac.MacConnectionIssue
 import com.jing.sakura.player.mac.MacControl
 import com.jing.sakura.player.mac.MacHdrLevel
+import com.jing.sakura.player.mac.MacWarmth
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -248,6 +249,17 @@ private fun AssistedSliders(mac: MacControl.Connected, focus: FocusRequester, di
         remember { FocusRequester() }, dismiss,
         change = { if (mac.hdrSupported) mac.onConfigChange(config.copy(hdr = MacHdrLevel.fromCode(it))) },
         semanticLabel = "HDR", hdrStyle = true, enabled = mac.hdrSupported)
+    if (mac.hdrSupported && config.hdr.isEnabled) {
+        val warmth = when (config.warmth) {
+            MacWarmth.ORIGINAL -> words("原色")
+            MacWarmth.MILD -> words("微暖")
+            MacWarmth.WARM -> words("暖色")
+        }
+        PictureRow(warmth, config.warmth.code, MacWarmth.entries.lastIndex,
+            remember { FocusRequester() }, dismiss,
+            change = { mac.onConfigChange(config.copy(warmth = MacWarmth.fromCode(it))) },
+            semanticLabel = words("色溫", cn = "色温"), hdrStyle = true, warmthControl = true)
+    }
 }
 
 @Composable
@@ -256,6 +268,7 @@ private fun PictureRow(
     dismiss: () -> Unit, change: (Int) -> Unit,
     semanticLabel: String = "4K",
     hdrStyle: Boolean = false,
+    warmthControl: Boolean = false,
     enabled: Boolean = true,
     input: PictureInput = remember { PictureInput() },
     localUpscaling: Boolean = false,
@@ -329,7 +342,10 @@ private fun PictureRow(
         .focusable(enabled)
         .pointerInput(focus, enabled) { if (enabled) detectTapGestures { focus.requestFocus() } },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (hdrStyle) HdrBadge() else PictureBadge()
+        if (warmthControl) {
+            Text(semanticLabel, Modifier.width(36.dp), color = if (focused) HdrLabelFocus else Thumb,
+                fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1)
+        } else if (hdrStyle) HdrBadge() else PictureBadge()
         PictureTrack(value.toFloat() / max, max, focused && enabled, hdrStyle, localUpscaling, Modifier.weight(1f).fillMaxHeight()
             .pointerInput(focus, enabled) {
                 if (!enabled) return@pointerInput

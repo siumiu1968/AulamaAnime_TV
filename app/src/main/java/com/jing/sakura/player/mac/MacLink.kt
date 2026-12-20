@@ -147,6 +147,9 @@ internal class MacEndpoint(
 
 internal class MacTicket(private val endpoint: MacEndpoint, private val key: ByteArray,
                          private val assistKey: suspend (ByteArray) -> ByteArray) {
+    @Volatile var acceptedAtMs: Long? = null
+        private set
+
     suspend fun renew() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         runCatching { open(renew = true) {}.use { true } }.getOrDefault(false)
     }
@@ -161,6 +164,7 @@ internal class MacTicket(private val endpoint: MacEndpoint, private val key: Byt
             kotlinx.coroutines.runBlocking { endpoint.authenticate(peer,if (renew) 5 else 2,assistKey) }
             peer.outputStream.write(key)
             if (peer.inputStream.read() != 1) throw IOException()
+            acceptedAtMs = android.os.SystemClock.elapsedRealtime()
             peer.soTimeout = 0 // Pausing playback must not expire a quiet connection.
             return peer
         } catch (e: Exception) {

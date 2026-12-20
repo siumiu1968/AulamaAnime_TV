@@ -45,14 +45,23 @@ internal enum class MacHdrLevel(val code: Int) {
     }
 }
 
+internal enum class MacWarmth(val code: Int) {
+    ORIGINAL(0), MILD(1), WARM(2);
+    companion object {
+        fun fromCode(code: Int) = entries.firstOrNull { it.code == code } ?: ORIGINAL
+    }
+}
+
 internal data class MacAssistConfig(
     val upscale: Mac4kLevel = Mac4kLevel.QUALITY,
     val hdr: MacHdrLevel = MacHdrLevel.OFF,
+    val warmth: MacWarmth = MacWarmth.ORIGINAL,
 ) {
     val isEnabled: Boolean get() = upscale.isEnabled || hdr.isEnabled
 
     /**
      * Wire header word matching macOS `TVFullHdrEngine.swift`:
+     * - bits 29..30: optional HDR warmth, ignored by earlier explicit-mode engines
      * - bit 28 (0x1000_0000): explicit mode flag
      * - bits 24..27: hdrCode (0..3)
      * - bits 20..23: upscaleCode (0..3)
@@ -61,6 +70,7 @@ internal data class MacAssistConfig(
     fun packHeaderWord(rateToken: Int): Int {
         val rate = rateToken and 0x000F_FFFF
         return EXPLICIT_MODE_BIT or
+            ((if (hdr.isEnabled) warmth.code else 0) shl 29) or
             ((hdr.code and 0x0F) shl 24) or
             ((upscale.code and 0x0F) shl 20) or
             rate
@@ -109,6 +119,7 @@ internal sealed interface MacControl {
 internal object MacPairingStore {
     private const val KEY_MAC_4K_LEVEL = "mac_assist_4k_level"
     private const val KEY_MAC_HDR_LEVEL = "mac_assist_hdr_level"
+    private const val KEY_MAC_WARMTH = "mac_assist_hdr_warmth"
     private val pinPattern = Regex("[0-9a-f]{48}")
     fun store(context: Context) = context.getSharedPreferences("aniluma", Context.MODE_PRIVATE)
     fun slot(email: String) = java.security.MessageDigest.getInstance("SHA-256")
@@ -146,12 +157,14 @@ internal object MacPairingStore {
         return MacAssistConfig(
             upscale = Mac4kLevel.fromCode(prefs.getInt(KEY_MAC_4K_LEVEL, Mac4kLevel.QUALITY.code)),
             hdr = MacHdrLevel.fromCode(prefs.getInt(KEY_MAC_HDR_LEVEL, MacHdrLevel.OFF.code)),
+            warmth = MacWarmth.fromCode(prefs.getInt(KEY_MAC_WARMTH, MacWarmth.ORIGINAL.code)),
         )
     }
     fun saveConfig(context: Context, config: MacAssistConfig) {
         store(context).edit()
             .putInt(KEY_MAC_4K_LEVEL, config.upscale.code)
             .putInt(KEY_MAC_HDR_LEVEL, config.hdr.code)
+            .putInt(KEY_MAC_WARMTH, config.warmth.code)
             .apply()
     }
 }

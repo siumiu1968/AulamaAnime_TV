@@ -58,6 +58,7 @@ import com.jing.sakura.player.mac.MacPairing
 import com.jing.sakura.player.mac.MacPairingStore
 import com.jing.sakura.player.mac.MacSwitch
 import com.jing.sakura.player.mac.MacTicket
+import com.jing.sakura.player.mac.MacStreamGuard
 import com.jing.sakura.player.mac.switchAction
 import com.jing.sakura.player.mac.switchMacSource
 import com.jing.sakura.player.sr.StreamerPlayback
@@ -134,6 +135,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var macSuppressed = false
     private var macDisconnectedByUser = false
     private var macIssue by androidx.compose.runtime.mutableStateOf<MacConnectionIssue?>(null)
+    private val macStream = MacStreamGuard()
     private var macGuard: kotlinx.coroutines.Job? = null
     private var modeChange: kotlinx.coroutines.Job? = null
     private var skipSegmentActions: View? = null
@@ -264,6 +266,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            macStream.playback(macActive && playbackState == Player.STATE_BUFFERING, SystemClock.elapsedRealtime())
             Log.d(TAG, "playbackState=${playbackStateName(playbackState)}")
             when (playbackState) {
                 Player.STATE_BUFFERING -> progressBarManager.show()
@@ -411,6 +414,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             reason: Int
         ) {
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                if (macActive) macStream.playback(player?.playbackState == Player.STATE_BUFFERING, SystemClock.elapsedRealtime())
                 if (com.jing.sakura.BuildConfig.DEBUG) Log.d(TAG,
                     "seek=${newPosition.positionMs - oldPosition.positionMs} duration=${player?.duration}")
                 nearEndAutoAdvanceSuppressed = true
@@ -825,6 +829,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         pairing.cancel()
         macGuard?.cancel()
         macGuard = null
+        macStream.playback(false, SystemClock.elapsedRealtime())
         macConfigJob?.cancel()
         macConfigJob = null
         val wasConnected = macConnected || macActive
@@ -908,6 +913,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             if (current4kMode.isEnabled) apply4kMode(Tv4kMode.OFF, announce = false)
             macActive = true
             glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = next)
+            macStream.playback(true, SystemClock.elapsedRealtime())
             local.switchMacSource(episodeSource(episode), ticket, next)
         }
     }
@@ -956,6 +962,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 if (current4kMode.isEnabled) apply4kMode(Tv4kMode.OFF, announce = false)
                 macActive = true
                 glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = targetConfig)
+                macStream.playback(true, SystemClock.elapsedRealtime())
                 local.switchMacSource(episodeSource(episode), ticket, targetConfig)
             } else {
                 macActive = false
@@ -963,19 +970,33 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
             macGuard = viewLifecycleOwner.lifecycleScope.launch {
                 launch {
-                    while (isActive && macConnected && player === local) {
-                        kotlinx.coroutines.delay(45000)
-                        if (!ticket.renew()) {
-                            if (isActive && macConnected && player === local) restoreLocal(failed = macActive)
-                            break
+                    while (isActive && macTicket === ticket && player === local) {
+                        kotlinx.coroutines.delay(1000)
+                        if (!macActive || pairing.current() != owner) continue
+                        when (macStream.lease(ticket.acceptedAtMs, SystemClock.elapsedRealtime())) {
+                            MacStreamGuard.Lease.WAIT -> continue
+                            MacStreamGuard.Lease.EXPIRED -> {
+                                Log.w("Mac4K", "Renewal deadline reached")
+                                restoreLocal(failed = true)
+                                break
+                            }
+                            MacStreamGuard.Lease.RENEW -> {
+                                val renewed = ticket.renew()
+                                if (!isActive || macTicket !== ticket) break
+                                if (renewed) Log.i("Mac4K", "Stream renewed")
+                                else {
+                                    Log.w("Mac4K", "Renewal interrupted, retry pending")
+                                    kotlinx.coroutines.delay(3000)
+                                }
+                            }
                         }
                     }
                 }
-                var stalled = 0
-                while (isActive && macConnected && player === local) {
+                while (isActive && macTicket === ticket && player === local) {
                     kotlinx.coroutines.delay(1000)
-                    stalled = if (macActive && local.playbackState == Player.STATE_BUFFERING) stalled + 1 else 0
-                    if (pairing.current() != owner || stalled >= 12) {
+                    val changed = pairing.current() != owner
+                    if (changed || macActive && macStream.stalled(SystemClock.elapsedRealtime())) {
+                        Log.w("Mac4K", if (changed) "Session changed" else "Continuous buffering timeout")
                         restoreLocal(failed = macActive)
                         break
                     }
