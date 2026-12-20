@@ -366,7 +366,7 @@ internal fun AccountScreen(
                                         MacPairStatus.CONNECTED -> words("已配對 · 已連線", cn = "已配对 · 已连接")
                                         MacPairStatus.PAIRED -> words("已配對 · 未連線", cn = "已配对 · 未连接")
                                         MacPairStatus.CHECKING -> words("正在確認…", "確認緊…", "正在确认…")
-                                        MacPairStatus.UNVERIFIED -> words("暫時無法確認配對", "暫時確認唔到配對", "暂时无法确认配对")
+                                        MacPairStatus.UNVERIFIED -> words("已配對，但無法連線", cn = "已配对，但无法连接")
                                         MacPairStatus.UNPAIRED -> words("未配對", cn = "未配对")
                                     },
                                     valueColor = when (status) {
