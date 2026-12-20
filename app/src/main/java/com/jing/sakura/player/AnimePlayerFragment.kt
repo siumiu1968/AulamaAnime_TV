@@ -117,6 +117,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var nextBuffer: NextEpisodeBuffer? = null
     private var openingWarmSource = false
     private var remainingFallbackUrls: List<String> = emptyList()
+    private var recovery = PlaybackRecovery()
+    private var sourceRefresh: kotlinx.coroutines.Job? = null
     private var nextAttempted = false
     private var previewQualityPromotionPending = false
     private var trackSelector: DefaultTrackSelector? = null
@@ -282,6 +284,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            recovery.playing(isPlaying, SystemClock.elapsedRealtime())
             overlay?.setPlaying(isPlaying)
             if (isResumed) com.jing.sakura.TvSession.playback(isPlaying)
             val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -333,6 +336,27 @@ class AnimePlayerFragment : VideoSupportFragment() {
             (activity as? PlaybackActivity)?.clearPreviewSnapshot()
             Log.e(TAG, "playerError=${error.errorCodeName}: ${error.message}", error)
             val local = player
+            val episode = macEpisode
+            val cause = PlaybackRecovery.cause(error)
+            if (local != null && episode != null && cause == PlaybackRecovery.Failure.EXPIRED_SOURCE) {
+                if (recovery.take(cause, SystemClock.elapsedRealtime())) {
+                    refreshExpiredSource(local, episode, error.errorCodeName)
+                } else {
+                    val alternate = remainingFallbackUrls.firstOrNull()?.let {
+                        episode.copy(videoUrl = it, fallbackUrls = remainingFallbackUrls.drop(1))
+                    }
+                    resumeSource(local, alternate, error.errorCodeName)
+                }
+                return
+            }
+            if (local != null && episode != null && macActive && macTicket?.hasVideo == true &&
+                cause == PlaybackRecovery.Failure.MAC_TRANSPORT &&
+                recovery.take(cause, SystemClock.elapsedRealtime())) {
+                Log.i("Mac4K", "Reopening interrupted stream at current position")
+                macStream.playback(true, SystemClock.elapsedRealtime())
+                local.switchMacSource(episodeSource(episode), macTicket, appliedMacConfig)
+                return
+            }
             if (local != null && openingWarmSource && !macActive) {
                 // A speculative URL may have expired or failed before the handoff. Resolve once afresh.
                 openingWarmSource = false
@@ -341,7 +365,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 return
             }
             if (local != null && macActive) {
-                if (error.errorCode in 4000..4999) macSuppressed = true
+                if (error.errorCode in 4000..4999 || cause == PlaybackRecovery.Failure.MAC_TRANSPORT) macSuppressed = true
                 restoreLocal(failed = true)
                 return
             }
@@ -654,7 +678,37 @@ class AnimePlayerFragment : VideoSupportFragment() {
         super.onStop()
     }
 
+    private fun refreshExpiredSource(local: ExoPlayer, episode: EpisodeUrlAndHistory, error: String) {
+        Log.i("Mac4K", "Media HTTP 410, requesting fresh playback URL")
+        openingWarmSource = false
+        progressBarManager.show()
+        sourceRefresh?.cancel()
+        sourceRefresh = viewLifecycleOwner.lifecycleScope.launch {
+            val updated = viewModel.refreshExpiredSource(episode)
+            if (!isActive || player !== local || macEpisode !== episode || local.playerError == null) return@launch
+            resumeSource(local, updated, error)
+        }
+    }
+
+    private fun resumeSource(local: ExoPlayer, updated: EpisodeUrlAndHistory?, error: String) {
+        if (updated == null) {
+            clearMac()
+            progressBarManager.hide()
+            viewModel.stopSaveHistory()
+            showPlaybackFailure(error)
+            return
+        }
+        macEpisode = updated
+        remainingFallbackUrls = updated.fallbackUrls
+        watchMac(local, updated)
+        val ticket = macTicket.takeIf { macActive }
+        if (ticket != null) macStream.playback(true, SystemClock.elapsedRealtime())
+        local.switchMacSource(episodeSource(updated), ticket, appliedMacConfig)
+    }
+
     private fun renderVideoState(resource: Resource<EpisodeUrlAndHistory>) {
+        sourceRefresh?.cancel()
+        sourceRefresh = null
         when (resource) {
             is Resource.Loading -> {
                 resetQuickSeekWithoutCommit()
@@ -677,6 +731,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun loadEpisode(payload: EpisodeUrlAndHistory) {
+        recovery = PlaybackRecovery()
         remainingFallbackUrls = payload.fallbackUrls
         glue?.resetProgressSeek()
         val localPlayer = player ?: return
@@ -972,7 +1027,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 launch {
                     while (isActive && macTicket === ticket && player === local) {
                         kotlinx.coroutines.delay(1000)
-                        if (!macActive || pairing.current() != owner) continue
+                        if (!macActive || local.playbackState == Player.STATE_IDLE || pairing.current() != owner) continue
                         when (macStream.lease(ticket.acceptedAtMs, SystemClock.elapsedRealtime())) {
                             MacStreamGuard.Lease.WAIT -> continue
                             MacStreamGuard.Lease.EXPIRED -> {
@@ -1109,6 +1164,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun destroyPlayer() {
+        sourceRefresh?.cancel()
+        sourceRefresh = null
         flushAndHideQuickSeek()
         pendingWakeDirectionKey = null
         releaseNextBuffer()

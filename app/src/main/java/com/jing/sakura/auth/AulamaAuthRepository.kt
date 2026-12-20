@@ -575,7 +575,7 @@ class AulamaAuthRepository(
      * Resolves the playback URL for both signed-in and guest sessions. Video
      * bytes are fetched directly by the TV player from the returned CDN URL.
      */
-    suspend fun fetchCycaniPlaybackUrl(sectionId: String): CycaniPlaybackUrl? {
+    suspend fun fetchCycaniPlaybackUrl(sectionId: String, forceRefresh: Boolean = false): CycaniPlaybackUrl? {
         if (!sectionId.matches(Regex("\\d{1,12}"))) return null
         val session = _session.value
         repeat(CycaniPlaybackUrlRetryPolicy.MAX_ATTEMPTS) { attemptIndex ->
@@ -585,7 +585,7 @@ class AulamaAuthRepository(
                 .addPathSegment(sectionId)
                 .addPathSegment("play-url")
                 .apply {
-                    if (CycaniPlaybackUrlRetryPolicy.shouldForceRefresh(attemptIndex)) {
+                    if (forceRefresh || CycaniPlaybackUrlRetryPolicy.shouldForceRefresh(attemptIndex)) {
                         addQueryParameter("refresh", "1")
                     }
                 }

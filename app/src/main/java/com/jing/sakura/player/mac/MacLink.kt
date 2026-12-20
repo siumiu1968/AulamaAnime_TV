@@ -147,6 +147,7 @@ internal class MacEndpoint(
 
 internal class MacTicket(private val endpoint: MacEndpoint, private val key: ByteArray,
                          private val assistKey: suspend (ByteArray) -> ByteArray) {
+    @Volatile var hasVideo = false
     @Volatile var acceptedAtMs: Long? = null
         private set
 
@@ -173,6 +174,8 @@ internal class MacTicket(private val endpoint: MacEndpoint, private val key: Byt
         }
     }
 }
+
+internal class MacTransportException : IOException("Mac stream interrupted")
 
 internal class Picture(val pts: Long, val sync: Boolean, val data: ByteArray)
 
@@ -240,6 +243,7 @@ internal class MacLink(
                         outstanding.pollFirst() != pts) throw IOException("Bad frame pts=$pts key=$key len=$length first=$first")
                     val bytes = input.block(length)
                     if (!bytes.startCode()) throw IOException("Frame missing start code")
+                    ticket.hasVideo = true
                     received.put(Picture(pts,key == 1,bytes))
                     first = false
                 }
@@ -270,10 +274,10 @@ internal class MacLink(
     // the network and display queues must never change the in-flight count.
     fun next(peek: Boolean) = if (peek) received.peek() else received.poll()?.also { consumed++ }
     fun checkProgress(nowMs: Long) {
-        if (failed) throw IOException("Mac connection closed")
+        if (failed) throw MacTransportException()
         if (received.isNotEmpty() || !ended && outstanding.size < 32) waitingSince = 0
         else if (waitingSince == 0L) waitingSince = nowMs
-        else if (nowMs - waitingSince > 10000) throw IOException("Mac video timeout")
+        else if (nowMs - waitingSince > 10000) throw MacTransportException()
     }
     private fun fail() {
         if (!closed) failed = true

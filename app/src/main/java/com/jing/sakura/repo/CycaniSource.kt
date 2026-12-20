@@ -43,12 +43,14 @@ class CycaniSource(
 ) : AnimationSource, ProgressiveHomePageSource {
 
     private var navCache: List<NavItem>? = null
-    private val webPlaybackResolver by lazy {
+    private val webPlaybackResolver by lazy { playbackResolver(forceRefresh = false) }
+
+    private fun playbackResolver(forceRefresh: Boolean) =
         CycaniWebPlaybackResolver(
             client = okHttpClient,
             authenticatedPlayUrlResolver = { sectionId ->
                 val repository = authRepository
-                repository?.fetchCycaniPlaybackUrl(sectionId)
+                repository?.fetchCycaniPlaybackUrl(sectionId, forceRefresh)
                     ?: if (shouldUseDirectCycaniPlayUrlFallback(repository != null)) {
                         okHttpClient.getHtml(
                             "https://aulama.org/anime/api/cycani/sections/$sectionId/play-url"
@@ -64,7 +66,6 @@ class CycaniSource(
                     ?: ""
             }
         )
-    }
 
     override val sourceId: String
         get() = SOURCE_ID
@@ -608,6 +609,13 @@ class CycaniSource(
     override suspend fun fetchVideoUrl(
         animeId: String,
         episodeId: String
+    ): Resource<AnimationSource.VideoUrlResult> = resolveVideoUrl(episodeId, webPlaybackResolver)
+
+    internal suspend fun refreshVideoUrl(episodeId: String) =
+        resolveVideoUrl(episodeId, playbackResolver(forceRefresh = true))
+
+    private suspend fun resolveVideoUrl(
+        episodeId: String, resolver: CycaniWebPlaybackResolver
     ): Resource<AnimationSource.VideoUrlResult> {
         return try {
             val payload = decodeEpisodePayload(episodeId)
@@ -638,11 +646,11 @@ class CycaniSource(
                 )
             ) {
                 CycaniPlaybackResolutionPath.WEB_SECTION -> payload.copy(
-                    url = webPlaybackResolver.resolveSection(payload.webSectionId),
+                    url = resolver.resolveSection(payload.webSectionId),
                     needParse = false
                 ) to true
                 CycaniPlaybackResolutionPath.WEB_MATCH -> payload.copy(
-                    url = webPlaybackResolver.resolve(requireNotNull(webRequest)),
+                    url = resolver.resolve(requireNotNull(webRequest)),
                     needParse = false
                 ) to true
                 CycaniPlaybackResolutionPath.DIRECT -> payload to false

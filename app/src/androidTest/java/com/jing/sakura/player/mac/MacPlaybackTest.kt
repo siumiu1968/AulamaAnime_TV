@@ -131,7 +131,7 @@ class MacPlaybackTest {
                     if (state == Player.STATE_ENDED) ended.countDown()
                 }
             })
-            player.setMediaSource(MacSource(source,ticket))
+            player.setMediaSource(MacSource(source, ticket, MacAssistConfig(Mac4kLevel.QUALITY, MacHdrLevel.HIGH)))
             player.prepare()
         }
         try {

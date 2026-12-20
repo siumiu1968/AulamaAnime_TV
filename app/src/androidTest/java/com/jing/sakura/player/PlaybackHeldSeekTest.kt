@@ -57,7 +57,7 @@ class PlaybackHeldSeekTest {
 
             fun send(action: Int, key: Int, time: Long, repeat: Int = 0, down: Long = 1_000L) {
                 val event = KeyEvent(down, time, action, key, repeat)
-                if (!glue.prepareProgressSeekKeyEvent(event, progressFocused = true) &&
+                if (!glue.prepareProgressSeekKeyEvent(event, seek, scrubbing = false, controlsVisible = true) &&
                     !glue.onKey(seek, key, event)) seek.dispatchKeyEvent(event)
             }
             send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, 1_000)
@@ -90,7 +90,7 @@ class PlaybackHeldSeekTest {
             assertEquals(100_000L, adapter.positionMs)
             val writes = adapter.seeks.size
             val oldHold = KeyEvent(1_000, 8_000, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, 99)
-            assertFalse(glue.prepareProgressSeekKeyEvent(oldHold, progressFocused = false))
+            assertFalse(glue.prepareProgressSeekKeyEvent(oldHold, null, scrubbing = false, controlsVisible = true))
             assertEquals(writes, adapter.seeks.size)
             assertTrue(seek.hasFocus())
             presenter.onUnbindViewHolder(holder)

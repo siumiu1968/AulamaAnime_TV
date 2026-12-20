@@ -170,7 +170,9 @@ internal class MacStream(
 
     override fun isReady(): Boolean {
         pump()
-        return eos || client?.next(true) != null
+        // readData refuses queued frames after a link failure. Reporting those
+        // frames as ready prevents Media3 from polling maybeThrowError().
+        return error == null && (eos || client?.next(true) != null)
     }
     override fun maybeThrowError() {
         error?.let { throw it }

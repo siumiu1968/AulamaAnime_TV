@@ -128,6 +128,25 @@ class VideoPlayerViewModel(
 
     internal fun clearNext() { ahead = null }
 
+    internal suspend fun refreshExpiredSource(current: EpisodeUrlAndHistory): EpisodeUrlAndHistory? {
+        val line = currentPlaylistIndex
+        val index = playIndex
+        val owner = authRepository.session.value?.accessToken
+        fun stillCurrent() = line == currentPlaylistIndex && index == playIndex &&
+            _playList.getOrNull(index) == current.episode &&
+            authRepository.session.value?.accessToken == owner && authRepository.session.value?.isExpired() != true &&
+            authRepository.session.value.historyKey == historyOwner
+        if (!stillCurrent()) return null
+        val source = repository.requireAnimationSource(anime.sourceId) as? com.jing.sakura.repo.CycaniSource
+            ?: return null
+        val fresh = withContext(Dispatchers.IO) {
+            source.refreshVideoUrl(current.episode.episodeId).getOrNull()
+        } ?: return null
+        if (!stillCurrent()) return null
+        return current.copy(videoUrl = fresh.url, headers = fresh.headers, previewHandoffId = null,
+            fallbackUrls = fresh.fallbackUrls, danmakuTrack = fresh.danmakuTrack)
+    }
+
     @Volatile
     private var seasonFinale: SeasonFinaleContent? = null
     private var seasonFinaleJob: Job? = null

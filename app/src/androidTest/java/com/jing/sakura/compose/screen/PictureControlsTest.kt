@@ -145,10 +145,10 @@ class PictureControlsTest {
         compose.onNodeWithText("重試連線").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle {
             assertEquals(3, attempts)
-            mac = MacControl.Connected(true, MacAssistConfig.DEFAULT, true, {}) {
+            mac = MacControl.Connected(true, MacAssistConfig.DEFAULT, true, {}, disconnect = {
                 disconnects++
                 mac = local(paired = true)
-            }
+            })
         }
         compose.onNodeWithText("電腦輔助運算").assertIsDisplayed()
         quality.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
