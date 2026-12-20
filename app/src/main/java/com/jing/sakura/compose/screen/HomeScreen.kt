@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import coil.compose.AsyncImage
 import com.jing.sakura.R
+import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
 import com.jing.sakura.TvSession
 import com.jing.sakura.compose.common.AulamaAccountAvatar
@@ -192,7 +193,6 @@ private fun ShelfPosition(
             if (reduced) state.scrollToItem(0) else state.animateScrollToItem(0)
         }
     }
-    val posterSound = rememberPosterSound(systemNavigation = home)
     val edges = if (reduced || TvOptions.constrained) Modifier else Modifier.shelfEdges(state, stride)
     CompositionLocalProvider(LocalBringIntoViewSpec provides anchor) {
         LazyColumn(modifier.then(edges).focusRequester(enter).focusGroup(), state = state) {
@@ -227,7 +227,7 @@ private fun ShelfPosition(
                     PosterRail(row.value, RailPosterWidth, RailPosterHeight,
                         Modifier.focusProperties { if (index == 0) this.up = up },
                         unfocused = if (home) .15f else .70f, preview = previewActive, entrance = entrance,
-                        onMove = posterSound, focus = focus, open = open)
+                        focus = focus, open = open)
                 }
             }
         }
@@ -302,12 +302,11 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     val position = featuredIndex.coerceIn(0,featured.lastIndex.coerceAtLeast(0))
     var direction by remember { mutableIntStateOf(1) }
     var manual by remember { mutableStateOf(false) }
-    val sound = rememberPosterSound()
     fun rotate(delta: Int, byUser: Boolean = true) {
         direction = delta
         manual = byUser
         val next = nextHeroIndex(position, delta, featured.size)
-        if (byUser && next != position) sound(delta)
+        if (byUser && next != position) TvAudio.movePoster(delta)
         featuredIndex = next
     }
     val motionEnabled = motion() > 0

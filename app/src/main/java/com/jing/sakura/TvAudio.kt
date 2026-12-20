@@ -10,6 +10,7 @@ import android.media.SoundPool
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import com.jing.sakura.player.PlaybackActivity
 import java.io.DataInputStream
 import java.io.File
@@ -56,6 +57,7 @@ internal fun buildUiTickWavBytes(): ByteArray {
 /** The shared navigation player only contains short, one-shot cues. */
 internal object TvAudio {
     private const val TICK_KEY = -1
+    private const val POSTER_KEY = -2
     private val handler = Handler(Looper.getMainLooper())
     private var pool: SoundPool? = null
     private val samples = mutableMapOf<Int, Int>()
@@ -104,6 +106,29 @@ internal object TvAudio {
     }
 
     fun playOpening() = effect(R.raw.tv_arrival)
+
+    fun movePoster(direction: Int) {
+        if (!TvOptions.effects || direction == 0) return
+        val context = SakuraApplication.context
+        // Both the media pool and the fallback must honour the TV's UI sound switch.
+        val enabled = runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.SOUND_EFFECTS_ENABLED, 1)
+        }.getOrDefault(1)
+        if (enabled == 0) return
+        if (pool == null) refresh()
+        val sample = samples[POSTER_KEY]
+        if (sample != null && sample in ready) {
+            val stream = runCatching { pool?.play(sample, 1f, 1f, 1, 0, 1f) }.getOrNull()
+            if (stream != null && stream != 0) return
+        }
+        // Some vendors don't expose their navigation sample to apps.
+        val fx = if (direction > 0) AudioManager.FX_FOCUS_NAVIGATION_RIGHT
+                 else AudioManager.FX_FOCUS_NAVIGATION_LEFT
+        runCatching {
+            val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            audio.playSoundEffect(fx)
+        }
+    }
 
     fun tick() {
         if (!TvOptions.effects) return
@@ -191,6 +216,15 @@ internal object TvAudio {
             for (res in listOf(R.raw.tv_arrival, R.raw.tv_turn, R.raw.tv_language, R.raw.tv_star, R.raw.tv_login, R.raw.tv_favorite)) {
                 val sample = sound.load(SakuraApplication.context, res, 1)
                 if (sample != 0) samples[res] = sample
+            }
+            // Reuse the TV's own focus sound on the same output as our other UI cues.
+            // The system stream can be heavily attenuated on Bluetooth outputs.
+            for (path in listOf("/product/media/audio/ui/Effect_Tick.ogg", "/system/media/audio/ui/Effect_Tick.ogg")) {
+                val sample = runCatching { if (File(path).canRead()) sound.load(path, 1) else 0 }.getOrDefault(0)
+                if (sample > 0) {
+                    samples[POSTER_KEY] = sample
+                    break
+                }
             }
             ensureTickFile(SakuraApplication.context)?.let { tickFile ->
                 val sample = sound.load(tickFile.absolutePath, 1)
