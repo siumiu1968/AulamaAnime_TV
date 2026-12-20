@@ -532,10 +532,24 @@ class AnimePlayerFragment : VideoSupportFragment() {
                         showControls = restoreControls,
                         switch = { switchSource(it, manual = true) }
                     ) { viewModel.playEpisodeOfIndex(it) }
-                    "quality" -> com.jing.sakura.compose.screen.PictureControls(
-                        pending4kMode ?: current4kMode, close, restoreControls,
-                        includeSaver = !SrSupport.streamer, mac = macControl(), onChange = ::request4kMode
-                    )
+                    "quality" -> {
+                        androidx.compose.runtime.LaunchedEffect(macActive, macConnected, pairing.busy) {
+                            if (Build.VERSION.SDK_INT >= 34 && !macActive && !pairing.busy) {
+                                while (pairing.bound(context) != null) {
+                                    if (pairing.reconcile(context.applicationContext)) {
+                                        if (macConnected) restoreLocal()
+                                        macIssue = MacConnectionIssue.REVOKED
+                                        break
+                                    }
+                                    kotlinx.coroutines.delay(15000)
+                                }
+                            }
+                        }
+                        com.jing.sakura.compose.screen.PictureControls(
+                            pending4kMode ?: current4kMode, close, restoreControls,
+                            includeSaver = !SrSupport.streamer, mac = macControl(), onChange = ::request4kMode
+                        )
+                    }
                     "speed" -> {
                         val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
                         com.jing.sakura.compose.screen.PlayerChoices("播放速度",
@@ -782,6 +796,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         macSearch = viewLifecycleOwner.lifecycleScope.launch {
             kotlinx.coroutines.delay(500)
             while (isActive && player === local && macEpisode === episode) {
+                if (pairing.bound(requireContext()) == null) { macSearch = null; break }
                 if (!macSuppressed && !macConnected && !pairing.busy && local.isPlaying &&
                     menu == null && !current4kMode.isEnabled && pending4kMode == null &&
                     pairing.eligible(local, requireActivity().windowManager.defaultDisplay, requireHdr = false)) {
@@ -841,7 +856,6 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val next = if (hdrSupported) requested else requested.copy(hdr = MacHdrLevel.OFF)
         if (next == macConfig) return
         macConfig = next
-        MacPairingStore.saveConfig(requireContext(), next)
         macConfigJob?.cancel()
         macConfigJob = viewLifecycleOwner.lifecycleScope.launch {
             kotlinx.coroutines.delay(300)
@@ -849,16 +863,18 @@ class AnimePlayerFragment : VideoSupportFragment() {
             val episode = macEpisode ?: return@launch
             val ticket = macTicket ?: return@launch
             if (!macConnected) return@launch
+            if (next.isEnabled && !pairing.eligible(local, display, requireHdr = next.hdr.isEnabled, macActive = macActive)) {
+                macConfig = MacPairingStore.loadConfig(requireContext())
+                requireContext().showShortToast(playerText("目前片源暫不支援呢項 MacBook 畫質設定"))
+                return@launch
+            }
+            MacPairingStore.saveConfig(requireContext(), next)
             if (!next.isEnabled) {
                 if (macActive) {
                     macActive = false
                     glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = next)
                     local.switchMacSource(episodeSource(episode), null)
                 }
-                return@launch
-            }
-            if (!pairing.eligible(local, display, requireHdr = next.hdr.isEnabled)) {
-                requireContext().showShortToast(playerText("目前片源暫不支援呢項 MacBook 畫質設定"))
                 return@launch
             }
             if (current4kMode.isEnabled) apply4kMode(Tv4kMode.OFF, announce = false)
@@ -881,6 +897,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         cancelModeChange()
         pairing.connect(requireContext().applicationContext, viewLifecycleOwner.lifecycleScope, automatic) { ticket, failure ->
             if (player !== local || episode !== macEpisode) return@connect
+            if (failure == MacConnectionIssue.REVOKED) {
+                macIssue = failure
+                return@connect
+            }
             if (automatic) {
                 if (macSuppressed || !local.isPlaying || menu != null || current4kMode.isEnabled) return@connect
             } else if (menu != "quality") return@connect
@@ -1709,7 +1729,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     repeatCount = event.repeatCount,
                     currentPositionMs = localPlayer.currentPosition.coerceAtLeast(0L),
                     durationMs = duration,
-                    nowMs = SystemClock.uptimeMillis()
+                    nowMs = SystemClock.uptimeMillis(),
+                    coalesceFirst = macActive
                 ) ?: return
                 quickSeekOverlay?.showStep(step.direction, step.displayedDeltaSec)
                 view?.removeCallbacks(quickSeekCommitRunnable)

@@ -8,12 +8,15 @@ import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.jing.sakura.auth.AulamaAuthRepository
 import com.jing.sakura.player.sr.SrSupport
 import java.net.Socket
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal enum class Mac4kLevel(val code: Int) {
     OFF(0),
@@ -68,7 +71,7 @@ internal data class MacAssistConfig(
     }
 }
 
-internal enum class MacConnectionIssue { SIGN_IN, NOT_FOUND, ACCOUNT, PAIRING, SOURCE, INTERRUPTED }
+internal enum class MacConnectionIssue { SIGN_IN, NOT_FOUND, ACCOUNT, PAIRING, REVOKED, SOURCE, INTERRUPTED }
 
 internal sealed interface MacControl {
     data class Local(
@@ -101,6 +104,28 @@ internal object MacPairingStore {
     fun forget(context: Context, email: String) {
         if (email.isNotBlank()) store(context).edit().remove(slot(email)).apply()
     }
+    // Session and binding must still be the ones we checked when the reply arrives.
+    @RequiresApi(34)
+    suspend fun reconcile(context: Context, auth: AulamaAuthRepository, email: String): Boolean {
+        val session = auth.session.value?.takeIf { !it.isExpired() && it.account.email == email } ?: return false
+        val saved = bound(context, email) ?: return false
+        val revoked = try {
+            val endpoint = discoverMac(context, saved)
+            withContext(Dispatchers.IO) { endpoint.revoked { auth.assistKey(session, it) } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Sleep, loss of Wi-Fi and an unavailable proof service do not unpair a TV.
+            return false
+        }
+        currentCoroutineContext().ensureActive()
+        if (!revoked || auth.session.value?.accessToken != session.accessToken ||
+            bound(context, email) != saved) return false
+        forget(context, email)
+        Log.i("Mac4K", "Mac confirmed pairing removal")
+        return true
+    }
+
     fun loadConfig(context: Context): MacAssistConfig {
         val prefs = store(context)
         return MacAssistConfig(
@@ -118,6 +143,14 @@ internal object MacPairingStore {
 
 @UnstableApi
 internal class MacPairing(private val auth: AulamaAuthRepository) {
+    private val handshake = Mutex()
+
+    @RequiresApi(34)
+    suspend fun reconcile(context: Context): Boolean = handshake.withLock {
+        val email = auth.session.value?.account?.email ?: return false
+        MacPairingStore.reconcile(context, auth, email)
+    }
+
     private var job: Job? = null
     @Volatile private var socket: Socket? = null
     var code by mutableStateOf<String?>(null)
@@ -153,12 +186,16 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
         Build.VERSION.SDK_INT >= 34 &&
             display.mode.supportedHdrTypes.contains(Display.HdrCapabilities.HDR_TYPE_HDR10)
 
-    fun eligible(player: ExoPlayer, display: Display, requireHdr: Boolean = false): Boolean {
+    fun eligible(player: ExoPlayer, display: Display, requireHdr: Boolean = false, macActive: Boolean = false): Boolean {
         if (Build.VERSION.SDK_INT < 34 || player.playbackParameters.speed != 1f ||
             player.isPlayingAd || player.currentMediaItem?.localConfiguration?.drmConfiguration != null) return false
         if (requireHdr && !supportsHdr10(display)) return false
         val format = player.videoFormat ?: return false
-        return SrSupport.macVideo(format) && player.audioFormat?.let { SrSupport.clear(it) } != false
+        // During a live mode change ExoPlayer reports the Mac's output. MacSource
+        // still validates every upstream format and rejects DRM before sending.
+        val macOutput = macActive && format.sampleMimeType == MimeTypes.VIDEO_H265 &&
+            format.width == 3840 && format.height == 2160 && SrSupport.clear(format)
+        return (macOutput || SrSupport.macVideo(format)) && player.audioFormat?.let { SrSupport.clear(it) } != false
     }
 
     @RequiresApi(34)
@@ -176,32 +213,41 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
             val currentJob = coroutineContext.job
             var failure = MacConnectionIssue.NOT_FOUND
             try {
-                Log.i("Mac4K", "Discovering Mac (automatic=$automatic, bound=${fingerprint?.take(8)})")
+                Log.i("Mac4K", "Discovering Mac (automatic=$automatic)")
                 val endpoint = discoverMac(context,fingerprint)
-                Log.i("Mac4K", "Found Mac ${endpoint.pin.take(8)}..., starting TLS pairing")
+                Log.i("Mac4K", "Found Mac, starting TLS pairing")
                 failure = MacConnectionIssue.ACCOUNT
-                val ticket = withContext(Dispatchers.IO) {
-                    endpoint.pair({
-                        if (!currentJob.isActive) throw CancellationException()
-                        socket = it
-                    }, { value ->
-                        withContext(Dispatchers.Main.immediate) {
-                            ensureActive()
-                            code = value
-                            failure = MacConnectionIssue.PAIRING
-                        }
-                    }, fingerprint) { challenge -> auth.assistKey(session,challenge) }
+                val ticket = handshake.withLock {
+                    if (fingerprint != bound(context)) {
+                        result(null, MacConnectionIssue.REVOKED)
+                        return@launch
+                    }
+                    withContext(Dispatchers.IO) {
+                        endpoint.pair({
+                            if (!currentJob.isActive) throw CancellationException()
+                            socket = it
+                        }, { value ->
+                            withContext(Dispatchers.Main.immediate) {
+                                ensureActive()
+                                code = value
+                                failure = MacConnectionIssue.PAIRING
+                            }
+                        }, fingerprint) { challenge -> auth.assistKey(session,challenge) }
+                    }
                 }
                 ensureActive()
                 check(current() == session.accessToken)
                 if (fingerprint == null) {
                     store(context).edit().putString(slot(session.account.email),endpoint.pin).apply()
                 }
-                Log.i("Mac4K", "Paired with Mac ${endpoint.pin.take(8)}...")
+                Log.i("Mac4K", "Paired with Mac")
                 result(ticket,null)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                Log.w("Mac4K", "Mac connect failed ($failure): ${e.javaClass.simpleName}: ${e.message}")
+                if (fingerprint != null && failure == MacConnectionIssue.ACCOUNT && reconcile(context)) {
+                    failure = MacConnectionIssue.REVOKED
+                }
+                Log.w("Mac4K", "Mac connect failed ($failure): ${e.javaClass.simpleName}")
                 result(null,failure)
             }
             finally {

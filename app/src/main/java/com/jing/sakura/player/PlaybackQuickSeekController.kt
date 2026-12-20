@@ -5,7 +5,8 @@ import kotlin.math.abs
 /**
  * Pure state machine for silent ±5s quick-seeking when the TV player controls overlay is hidden.
  *
- * - Tap 1 commits immediately (zero latency).
+ * - Local playback commits tap 1 immediately. Mac playback coalesces the first tap too,
+ *   because each seek replaces the network and decoder session.
  * - Rapid repeated taps within [BURST_WINDOW_MS] accumulate from the virtual target position
  *   (immune to stale ExoPlayer `currentPosition` while buffering) and coalesce decoder seeks via
  *   [COALESCE_COMMIT_MS] so fast multi-taps produce one crisp seek instead of repeated flushes.
@@ -39,7 +40,8 @@ internal class PlaybackQuickSeekController {
         repeatCount: Int,
         currentPositionMs: Long,
         durationMs: Long,
-        nowMs: Long
+        nowMs: Long,
+        coalesceFirst: Boolean = false
     ): StepResult? {
         if ((direction != -1 && direction != 1) || durationMs <= 0L) return null
 
@@ -93,7 +95,7 @@ internal class PlaybackQuickSeekController {
             )
         }
 
-        val immediate = repeatCount == 0 && !sameDirectionBurst
+        val immediate = !coalesceFirst && repeatCount == 0 && !sameDirectionBurst
         return if (immediate) {
             pendingCommitTargetMs = null
             StepResult(

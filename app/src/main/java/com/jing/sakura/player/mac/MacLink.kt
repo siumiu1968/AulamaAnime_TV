@@ -111,6 +111,14 @@ internal class MacEndpoint(
         return mac to (challenge + identity)
     }
 
+    // Authenticated, read-only status. Only an explicit zero means the saved
+    // pairing was revoked. EOF (including older Mac apps) is inconclusive.
+    suspend fun revoked(assistKey: suspend (ByteArray) -> ByteArray): Boolean =
+        connect {}.use { peer ->
+            authenticate(peer, 6, assistKey)
+            peer.inputStream.read() == 0
+        }
+
     suspend fun pair(register: (Socket) -> Unit, showCode: suspend (String) -> Unit,
                      bound: String?, newCode: () -> Int = { SecureRandom().nextInt(1000000) },
                      assistKey: suspend (ByteArray) -> ByteArray): MacTicket {
@@ -143,7 +151,11 @@ internal class MacTicket(private val endpoint: MacEndpoint, private val key: Byt
         runCatching { open(renew = true) {}.use { true } }.getOrDefault(false)
     }
 
+    // The Mac admits one handshake at a time. Serialize seeks and lease
+    // renewals on the I/O workers, never on the player thread.
+    @Synchronized
     fun open(renew: Boolean = false, register: (Socket) -> Unit): SSLSocket {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val peer = endpoint.connect(register)
         try {
             kotlinx.coroutines.runBlocking { endpoint.authenticate(peer,if (renew) 5 else 2,assistKey) }

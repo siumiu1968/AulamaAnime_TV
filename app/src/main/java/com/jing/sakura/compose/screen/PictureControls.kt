@@ -134,6 +134,7 @@ internal fun PictureControls(
                     when (mac) {
                         is MacControl.Local -> Action(
                             when {
+                                issue == MacConnectionIssue.REVOKED -> words("重新配對", cn = "重新配对")
                                 issue != null -> words("重試連線", "再試一次", "重新连接")
                                 mac.paired -> words("重新連接 Mac", cn = "重新连接 Mac")
                                 else -> words("連接 MacBook", cn = "连接 MacBook")
@@ -213,6 +214,7 @@ private fun ConnectionHint(issue: MacConnectionIssue) {
             "找不到 Mac。请连接同一网络，并开启「电视 4K 协作」。")
         MacConnectionIssue.ACCOUNT -> words("請確認電視與 Mac 已登入相同的 Aulama ID",
             "請確認電視同 Mac 用緊同一個 Aulama ID", "请确认电视和 Mac 已登录同一 Aulama ID")
+        MacConnectionIssue.REVOKED -> words("Mac 已解除配對", "Mac 已經解除配對", "Mac 已解除配对")
         MacConnectionIssue.PAIRING -> words("配對未完成，請重新連線", "未配對成功，請再試一次", "配对未完成，请重新连接")
         MacConnectionIssue.SOURCE -> words("目前無法使用 Mac 協作，請以正常速度播放支援的影片。",
             "暫時用唔到 Mac 協作，請用正常速度播放支援嘅影片。",

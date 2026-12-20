@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.sp
 import com.jing.sakura.R
 import com.jing.sakura.TvAudio
 import com.jing.sakura.auth.AulamaAccount
+import com.jing.sakura.auth.AulamaAuthRepository
+import org.koin.compose.koinInject
 import com.jing.sakura.auth.AvatarTier
 import com.jing.sakura.auth.GuestModeStorage
 import com.jing.sakura.compose.common.AulamaAccountAvatar
@@ -153,6 +155,16 @@ internal fun AccountScreen(
     var confirmLogout by remember { mutableStateOf(false) }
     var macPaired by remember(account?.email) {
         mutableStateOf(account != null && MacPairingStore.isBound(context, account.email))
+    }
+    if (account != null && macPaired && android.os.Build.VERSION.SDK_INT >= 34) {
+        val auth = koinInject<AulamaAuthRepository>()
+        LaunchedEffect(account.email) {
+            while (MacPairingStore.isBound(context, account.email)) {
+                if (MacPairingStore.reconcile(context.applicationContext, auth, account.email)) break
+                kotlinx.coroutines.delay(15000)
+            }
+            macPaired = false
+        }
     }
     val trialDaysLeft = remember(guest) {
         if (!guest) null else {

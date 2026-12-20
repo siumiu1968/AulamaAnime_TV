@@ -23,6 +23,28 @@ class PlaybackQuickSeekControllerTest {
         assertNull(controller.onKeyUp(1))
     }
 
+    @Test fun macTapsAndReversalsCommitOnlyTheFinalTarget() {
+        val controller = PlaybackQuickSeekController()
+        for ((i, direction) in listOf(1, 1, 1, 1, 1, -1).withIndex()) {
+            val step = controller.onKeyDown(direction, 0, 60_000L, duration, 1000L + i * 80L,
+                coalesceFirst = true)!!
+            assertFalse(step.commitImmediately)
+            assertEquals(PlaybackQuickSeekController.COALESCE_COMMIT_MS, step.debounceCommitDelayMs)
+            assertNull(controller.onKeyUp(direction))
+        }
+        assertEquals(80_000L, controller.consumePendingCommit())
+        assertNull(controller.consumePendingCommit())
+    }
+
+    @Test fun singleMacTapShowsTheTargetImmediatelyAndCommitsOnce() {
+        val controller = PlaybackQuickSeekController()
+        val first = controller.onKeyDown(1, 0, 10_000L, duration, 0L, coalesceFirst = true)!!
+        assertEquals(5, first.displayedDeltaSec)
+        assertFalse(first.commitImmediately)
+        assertEquals(15_000L, controller.consumePendingCommit())
+        assertNull(controller.consumePendingCommit())
+    }
+
     @Test fun rapidTapsAccumulateFromVirtualTargetAndCoalesceSeek() {
         val controller = PlaybackQuickSeekController()
         val s1 = controller.onKeyDown(1, 0, currentPositionMs = 100_000L, durationMs = duration, nowMs = 1_000L)!!
