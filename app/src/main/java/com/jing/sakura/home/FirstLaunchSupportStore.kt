@@ -29,7 +29,15 @@ internal class FirstLaunchSupportStore(context: Context) {
         preferences.edit().putBoolean(WELCOME_FINISHED, true).remove(LINKS_PENDING).apply()
     }
 
+    // Independent of the welcome notice so existing installations also see the controls once.
+    val playerGuidePending get() = !preferences.getBoolean(PLAYER_GUIDE_FINISHED, false)
+
+    fun finishPlayerGuide() {
+        preferences.edit().putBoolean(PLAYER_GUIDE_FINISHED, true).apply()
+    }
+
     private companion object {
+        const val PLAYER_GUIDE_FINISHED = "player_guide_v1_finished"
         const val WELCOME_FINISHED = "welcome_v4_finished"
         const val LINKS_PENDING = "welcome_v4_links"
     }

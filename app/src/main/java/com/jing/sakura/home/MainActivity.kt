@@ -37,6 +37,7 @@ import com.jing.sakura.compose.screen.FirstLaunchSetup
 import com.jing.sakura.compose.screen.FitWelcomeType
 import com.jing.sakura.compose.screen.HomeScreen
 import com.jing.sakura.compose.screen.GuestImportDialog
+import com.jing.sakura.compose.screen.PlayerGuide
 import com.jing.sakura.compose.screen.RegionBlockedScreen
 import com.jing.sakura.compose.theme.setAulamaTvContent
 import com.jing.sakura.compose.screen.SetupSoundtrack
@@ -107,6 +108,8 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             val enteredApp = authState is AuthUiState.Guest || authState is AuthUiState.Authenticated
             var canReturnToStar by rememberSaveable(enteredApp) { mutableStateOf(false) }
             val unobstructed = regionBlock == null && downloadState is TvUpdateDownloadState.Idle
+            var guidePending by remember { mutableStateOf(supportStore.playerGuidePending) }
+            val showGuide = guidePending && audience == null && enteredApp && unobstructed && guestPrompt == null
             val signingIn = !enteredApp && authState !is AuthUiState.Checking
             SetupSoundtrack(
                 enabled = unobstructed && (audience != null || signingIn),
@@ -158,7 +161,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 welcomeAnime, active, visible = audience == null && !opening && authState is AuthUiState.Welcome
             ) else null
             // Keep the task alive in the background when pressing Back on the root screen.
-            BackHandler(!opening && audience == null && regionBlock == null &&
+            BackHandler(!opening && !showGuide && audience == null && regionBlock == null &&
                 guestPrompt == null && availableUpdate.value == null) {
                 moveTaskToBack(true)
             }
@@ -170,7 +173,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             }
             val setup = audience
             if (setup != null && unobstructed) {
-                FirstLaunchSetup(setup, enteredApp, supportStore.pendingLinks,
+                FirstLaunchSetup(setup, enteredApp && !guidePending, supportStore.pendingLinks,
                     onShowLinks = supportStore::markLinksPending, onExit = ::finish, onDismiss = {
                     supportStore.markSeen()
                     canReturnToStar = setup == SupportAudience.NewInstall
@@ -197,6 +200,10 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 ) {
                     when {
                         opening && (!showDestination || authState is AuthUiState.Checking) -> Unit
+                        showGuide -> PlayerGuide(active = active && !opening) {
+                            supportStore.finishPlayerGuide()
+                            guidePending = false
+                        }
                         home != null -> HomeScreen(
                             viewModel = home,
                             account = (authState as? AuthUiState.Authenticated)?.account,
@@ -223,7 +230,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                     }
                 }
                 if (opening) {
-                    val destinationReady = if (enteredApp) {
+                    val destinationReady = if (showGuide) active && drawDestination else if (enteredApp) {
                         homeRevealReady(active, drawDestination, homeReady, coldStart = true)
                     } else signingIn
                     ReturnOpening(
@@ -293,7 +300,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                             pause = { authViewModel.pauseImport(refresh) })
                     }
 
-                    !opening && availableUpdate.value != null -> {
+                    !opening && !showGuide && availableUpdate.value != null -> {
                         val update = checkNotNull(availableUpdate.value)
                         LaunchedEffect(update) { updateManager.resumePendingDownload(update) }
                         TvUpdateDialog(

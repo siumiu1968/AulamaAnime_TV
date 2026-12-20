@@ -231,6 +231,8 @@ internal fun PictureNotice(proceed: (Boolean) -> Unit) {
     TakeFocus(focus)
 }
 
+internal val GuideEmphasis = SpanStyle(color = Color(0xffff8585), fontWeight = FontWeight.Bold)
+
 @Composable
 private fun PictureNote(
     icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, tint: Color,
@@ -246,7 +248,7 @@ private fun PictureNote(
             lineBreak = androidx.compose.ui.text.style.LineBreak.Heading
         )
         Text(buildAnnotatedString {
-            withStyle(SpanStyle(color = Color(0xffff8585), fontWeight = FontWeight.Bold)) {
+            withStyle(GuideEmphasis) {
                 append(keyPoint)
             }
             append(body)
@@ -613,4 +615,19 @@ private fun PictureTrack(fraction: Float, steps: Int, focused: Boolean, hdrStyle
             drawCircle(Thumb, knob + focus.value * 1.4f * u, Offset(x, y))
         }
     })
+}
+
+/** Read-only illustration. Do not create focus targets or a live Mac session in the guide. */
+@Composable
+internal fun GuidePictureLevels() {
+    Column(Modifier.width(208.dp).background(Color(0xff161622), RoundedCornerShape(19.dp))
+        .padding(horizontal = 14.dp, vertical = 6.dp)) {
+        for (hdr in listOf(false, true)) {
+            Row(Modifier.height(40.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (hdr) HdrBadge() else PictureBadge()
+                PictureTrack(if (hdr) 2f / 3 else 1f, 3, false, hdr, false, Modifier.weight(1f).fillMaxHeight())
+            }
+        }
+    }
 }

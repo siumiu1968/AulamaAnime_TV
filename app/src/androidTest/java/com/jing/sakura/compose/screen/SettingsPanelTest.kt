@@ -444,6 +444,27 @@ class SettingsPanelTest {
         }
     }
 
+    @Test fun guideLivesInSystemAndReturnsToItsOwnRow() {
+        compose.setContent {
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                Preferences(null, false, {}, {}, {}, {}, {}, null, {})
+            }
+        }
+        val guide = compose.onNodeWithText("播放教學")
+        guide.assertDoesNotExist()
+        compose.onNodeWithText("系統與更新").performTouchInput { click() }
+        guide.performKeyInput { repeat(5) { pressKey(Key.DirectionDown) } }
+        guide.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        val next = compose.onNodeWithText("下一步")
+        next.performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("完成").performKeyInput { pressKey(Key.Back) }
+        next.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNodeWithText("跳過教學").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        guide.assertIsFocused()
+        compose.onNodeWithText("返回設定").performTouchInput { click() }
+        guide.assertDoesNotExist()
+    }
+
     @Test fun changingGroupsAndReopeningStarRestoresFocus() {
         compose.setContent {
             CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Cantonese) {
@@ -467,7 +488,7 @@ class SettingsPanelTest {
         compose.onNodeWithText("背景音樂", substring = true).assertDoesNotExist()
         back.performTouchInput { click() }
         sound.assertIsFocused()
-        for (label in listOf("預覽同播放", "彈幕", "系統同更新", "回報問題", "網頁版同 Android App", "帳戶")) {
+        for (label in listOf("預覽同播放", "彈幕", "系統同更新", "回報問題", "網頁版同其他 App", "帳戶")) {
             val group = compose.onNodeWithText(label)
             group.performTouchInput { click() }
             if (label == "回報問題") {
@@ -475,8 +496,8 @@ class SettingsPanelTest {
                 compose.onNodeWithText("用手機掃碼寫電郵").assertIsDisplayed()
                 back.assertIsFocused()
             }
-            if (label == "網頁版同 Android App") {
-                compose.onNodeWithText("網頁版同手機版，仲有更多功能").assertIsDisplayed()
+            if (label == "網頁版同其他 App") {
+                compose.onNodeWithText("Android 可以下載，macOS 測試緊").assertIsDisplayed()
                 compose.onNodeWithText("網頁版").assertIsDisplayed()
                 compose.onNodeWithText("下載中心").assertIsDisplayed()
             }
@@ -505,7 +526,7 @@ class SettingsPanelTest {
             compose.runOnIdle { visible.value = true }
             star.assertDoesNotExist()
             compose.onNodeWithText("回報問題").assertIsDisplayed()
-            compose.onNodeWithText("網頁版與 Android App").assertIsDisplayed()
+            compose.onNodeWithText("網頁版與其他 App").assertIsDisplayed()
         } finally {
             compose.runOnIdle { TvOptions.hideStarEntry = original }
         }

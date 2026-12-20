@@ -122,6 +122,7 @@ private enum class Section(val icon: ImageVector, val accent: Color, val accentE
     Account(Icons.Rounded.Person, Color(0xff68aeff), Color(0xffa894ff)),
     Interface(Icons.Rounded.Tune, Color(0xffbe8cff), Color(0xff6ad9ff)),
     Playback(Icons.Rounded.PlayCircle, Color(0xffff7497), Color(0xffc49bff)),
+    Guide(Icons.Rounded.OndemandVideo, Color(0xff82dbff), Color(0xffbb9aff)),
     Comments(Icons.Rounded.ChatBubbleOutline, Color(0xff51d9ac), Color(0xff62c8ff)),
     System(Icons.Rounded.SystemUpdateAlt, Color(0xffff995e), Color(0xffff86a8)),
     Feedback(Icons.Rounded.BugReport, Color(0xffff8ea4), Color(0xffffc078)),
@@ -139,9 +140,10 @@ private enum class Section(val icon: ImageVector, val accent: Color, val accentE
         Star -> "GitHub Star"
         Interface -> words("介面與音效", "介面同音效", "界面与音效")
         Playback -> words("預覽與播放", "預覽同播放", "预览与播放")
+        Guide -> words("播放教學", cn = "播放教程")
         Comments -> words("彈幕", cn = "弹幕")
         Feedback -> words("回報問題", cn = "反馈问题")
-        Apps -> words("網頁版與 Android App", "網頁版同 Android App", "网页版和 Android 应用")
+        Apps -> appLinksTitle()
         System -> words("系統與更新", "系統同更新", "系统与更新")
     }
 }
@@ -160,6 +162,7 @@ internal fun Preferences(
         if (account != null) accountTierStyle(account.avatarTier).entryFocusedPill() else Section.Account.focusedPill()
     }
     var selected by remember { mutableStateOf(Section.Account) }
+    var returnToGuide by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     val panel = remember { Animatable(0f) }
     val openMs = motion(380)
@@ -169,7 +172,10 @@ internal fun Preferences(
             TvAudio.effect(if (feature == Section.Star) R.raw.tv_star else R.raw.tv_turn)
             when {
                 feature != null -> feature = null
-                page != null -> page = null
+                page != null -> {
+                    returnToGuide = false
+                    page = null
+                }
                 else -> closing = true
             }
         }
@@ -258,7 +264,9 @@ internal fun Preferences(
                                 .trackSettingsRow(focusTrack, i, gradient)
                                 .then(appearRow(i))
                             val heading = appearRow(0).padding(start = 11.dp, bottom = 6.dp)
-                            val full = if (page != null) row(1).focusRequester(first) else Modifier
+                            val full = if (page != null) row(1).then(
+                                if (returnToGuide) Modifier else Modifier.focusRequester(first)
+                            ) else Modifier
                             CompositionLocalProvider(
                                 InPanel provides true,
                                 LocalSettingsFocusTrack provides focusTrack
@@ -309,7 +317,9 @@ internal fun Preferences(
                                 ) {
                                     Heading(page?.label() ?: words("設定", cn = "设置"), 23, heading)
                                     when (page) {
-                                        null -> Section.entries.filterNot { it == Section.Star && TvOptions.hideStarEntry }
+                                        null -> Section.entries.filterNot {
+                                            it == Section.Guide || (it == Section.Star && TvOptions.hideStarEntry)
+                                        }
                                             .forEachIndexed { index, section ->
                                                 GroupButton(section, account, row(index + 1, sectionPill(section))
                                                     .then(if (selected == section) Modifier.focusRequester(first) else Modifier)) { origin, bounds ->
@@ -391,12 +401,20 @@ internal fun Preferences(
                                                 words("正式版") else words("搶先版"), row(4)) { updates.setChannel(channel.toggled()) }
                                             Action((if (checking) words("正在檢查…") else words("檢查更新")) +
                                                 "    " + BuildConfig.VERSION_NAME, row(5)) { if (!checking) check() }
+                                            GroupButton(Section.Guide, account, row(6).then(
+                                                if (returnToGuide) Modifier.focusRequester(first) else Modifier
+                                            )) { origin, _ ->
+                                                TvAudio.effect()
+                                                pivot = origin
+                                                returnToGuide = true
+                                                feature = Section.Guide
+                                            }
                                         }
-                                        Section.Star, Section.Apps, Section.Feedback -> Unit
+                                        Section.Star, Section.Apps, Section.Guide, Section.Feedback -> Unit
                                     }
                                     if (page != null) Action(words("返回設定", cn = "返回设置"), row(when (page) {
                                         Section.Playback -> if (source != null) 10 else 9
-                                        Section.System -> 6
+                                        Section.System -> 7
                                         else -> 5
                                     }).height(SettingHeight), Icons.AutoMirrored.Rounded.ArrowBack,
                                         compact = true, onClick = back)
@@ -476,6 +494,7 @@ private fun SettingsTransition(
                 }
             }
             Section.Star -> StarFromSettings(back, hideStar)
+            Section.Guide -> PlayerGuide(active = transition.targetState == EnterExitState.Visible, onFinish = back)
             Section.Apps -> FitWelcomeType(1.12f) { AppLinksScreen(back) }
             Section.Feedback -> FitWelcomeType(1.24f) { FeedbackScreen(back) }
             else -> groups()

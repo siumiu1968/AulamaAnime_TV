@@ -25,7 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material3.Icon
@@ -95,7 +95,7 @@ internal fun SetupSoundtrack(enabled: Boolean, active: Boolean) {
 
 @Composable
 internal fun FirstLaunchSetup(
-    audience: SupportAudience, enteredApp: Boolean, pendingLinks: Boolean,
+    audience: SupportAudience, nextIsHome: Boolean, pendingLinks: Boolean,
     onShowLinks: () -> Unit, onExit: () -> Unit, onDismiss: () -> Unit
 ) {
     val languages = TvLanguagePreferences.get(LocalContext.current)
@@ -122,7 +122,7 @@ internal fun FirstLaunchSetup(
                         TvAudio.effect()
                         onDismiss()
                     }
-                }, nextLabel = if (enteredApp) words("進入首頁", "入首頁", "进入首页") else words("繼續"))
+                }, nextLabel = if (nextIsHome) words("進入首頁", "入首頁", "进入首页") else words("繼續"))
             }
         } else {
             // Keep this branch mounted through selection and the pull into the next page.
@@ -275,8 +275,8 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
 private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () -> Float, next: () -> Unit) {
     val focus = remember { FocusRequester() }
     val items = listOf(
-        Triple(Icons.Rounded.AutoAwesome, Color(0xff6cecff), words("全新介面設計", "全新介面設計", "全新界面设计")),
-        Triple(Icons.Rounded.Speed, Color(0xffc8adff), words("動畫更流暢", "動畫更順暢", "动画更流畅")),
+        Triple(Icons.Rounded.LaptopMac, Color(0xff6cecff), words("Mac 4K 協作", cn = "Mac 4K 协作")),
+        Triple(Icons.Rounded.Speed, Color(0xffc8adff), words("長按 OK 鎖定 2×", "撳實 OK 鎖定 2×", "长按 OK 锁定 2×")),
         Triple(Icons.Rounded.ChatBubbleOutline, Color(0xffff9bc8), words("新增彈幕功能", "加入彈幕功能", "新增弹幕功能"))
     )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
