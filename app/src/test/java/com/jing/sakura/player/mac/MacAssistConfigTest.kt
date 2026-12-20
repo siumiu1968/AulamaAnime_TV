@@ -6,6 +6,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MacAssistConfigTest {
+    @Test fun statusRequiresAPositiveLiveReply() {
+        assertEquals(MacPairStatus.UNPAIRED, pairingStatus(0))
+        assertEquals(MacPairStatus.PAIRED, pairingStatus(1))
+        assertEquals(MacPairStatus.CONNECTED, pairingStatus(2))
+        for (reply in listOf(null, -1, 3, 255))
+            assertEquals(MacPairStatus.UNVERIFIED, pairingStatus(reply))
+    }
+
+    @Test fun onlyConfirmedRemovalClearsTheLocalPairing() {
+        assertEquals(MacPairStatus.UNPAIRED, pairingStatus(1, remove = true))
+        for (reply in listOf(null, -1, 0, 2, 255))
+            assertEquals(MacPairStatus.UNVERIFIED, pairingStatus(reply, remove = true))
+    }
+
     @Test fun onlySignedInActivityHandoffsGetTheGracePeriod() {
         assertTrue(standbyGrace(signedIn = true, blocked = false))
         assertFalse(standbyGrace(signedIn = false, blocked = false))

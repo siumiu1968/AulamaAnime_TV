@@ -26,6 +26,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,6 +43,8 @@ import com.jing.sakura.auth.GuestModeStorage
 import com.jing.sakura.compose.common.AulamaAccountAvatar
 import com.jing.sakura.compose.common.localizedText
 import com.jing.sakura.player.mac.MacPairingStore
+import com.jing.sakura.player.mac.MacPairStatus
+import kotlinx.coroutines.delay
 import kotlin.math.ceil
 
 private const val ACCOUNT_MANAGE_URL = "https://aulama.org/account/"
@@ -141,6 +146,8 @@ private fun accountRoleText(account: AulamaAccount): String {
     }
 }
 
+private enum class UnpairStep { CONFIRM, REMOVING, LOCAL_ONLY }
+
 @Composable
 internal fun AccountScreen(
     account: AulamaAccount?,
@@ -153,17 +160,48 @@ internal fun AccountScreen(
     val style = remember(account?.avatarTier) { accountTierStyle(account?.avatarTier) }
     val guest = account == null
     var confirmLogout by remember { mutableStateOf(false) }
-    var macPaired by remember(account?.email) {
-        mutableStateOf(account != null && MacPairingStore.isBound(context, account.email))
+    val first = remember { FocusRequester() }
+    val unpairFocus = remember { FocusRequester() }
+    val email = account?.email.orEmpty()
+    val app = context.applicationContext
+    var pin by remember(email) { mutableStateOf(MacPairingStore.bound(app, email)) }
+    var status by remember(email, pin) {
+        mutableStateOf(if (pin == null) MacPairStatus.UNPAIRED else MacPairStatus.CHECKING)
     }
-    if (account != null && macPaired && android.os.Build.VERSION.SDK_INT >= 34) {
+    var step by remember(email, pin) { mutableStateOf<UnpairStep?>(null) }
+    val saved = pin
+    if (saved != null) {
         val auth = koinInject<AulamaAuthRepository>()
-        LaunchedEffect(account.email) {
-            while (MacPairingStore.isBound(context, account.email)) {
-                if (MacPairingStore.reconcile(context.applicationContext, auth, account.email)) break
-                kotlinx.coroutines.delay(15000)
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val session by auth.session.collectAsState()
+        LaunchedEffect(email, saved, session?.accessToken, lifecycle, step) {
+            if (step == UnpairStep.REMOVING) {
+                val removed = android.os.Build.VERSION.SDK_INT >= 34 &&
+                    MacPairingStore.verify(app, auth, email, saved, remove = true) == MacPairStatus.UNPAIRED
+                if (removed || MacPairingStore.bound(app, email) != saved) {
+                    pin = MacPairingStore.bound(app, email)
+                    first.requestFocus()
+                } else {
+                    status = MacPairStatus.UNVERIFIED
+                    step = UnpairStep.LOCAL_ONLY
+                }
+                return@LaunchedEffect
             }
-            macPaired = false
+            if (step != null) return@LaunchedEffect
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                status = MacPairStatus.CHECKING
+                while (true) {
+                    val checked = if (android.os.Build.VERSION.SDK_INT >= 34)
+                        MacPairingStore.verify(app, auth, email, saved) else MacPairStatus.UNVERIFIED
+                    pin = MacPairingStore.bound(app, email)
+                    if (pin != saved) {
+                        first.requestFocus()
+                        break
+                    }
+                    status = checked
+                    delay(10_000)
+                }
+            }
         }
     }
     val trialDaysLeft = remember(guest) {
@@ -172,7 +210,6 @@ internal fun AccountScreen(
             if (remainingMs <= 0L) 0 else ceil(remainingMs / 86_400_000.0).toInt().coerceAtLeast(1)
         }
     }
-    val first = remember { FocusRequester() }
     // Staged reveal after the Settings pill has expanded to full screen (reverses on exit).
     fun stage(start: Float, span: Float = 0.52f, slideDp: Float = 16f) = Modifier.graphicsLayer {
         val raw = ((reveal() - start) / span).coerceIn(0f, 1f)
@@ -325,8 +362,19 @@ internal fun AccountScreen(
                                 )
                                 AccountInfoRow(
                                     label = "Mac 4K HDR",
-                                    value = if (macPaired) words("已配對", cn = "已配对") else words("未配對", cn = "未配对"),
-                                    valueColor = if (macPaired) Color(0xFF6EC1FF) else Fog.copy(alpha = 0.78f)
+                                    value = when (status) {
+                                        MacPairStatus.CONNECTED -> words("已配對 · 已連線", cn = "已配对 · 已连接")
+                                        MacPairStatus.PAIRED -> words("已配對 · 未連線", cn = "已配对 · 未连接")
+                                        MacPairStatus.CHECKING -> words("正在確認…", "確認緊…", "正在确认…")
+                                        MacPairStatus.UNVERIFIED -> words("暫時無法確認配對", "暫時確認唔到配對", "暂时无法确认配对")
+                                        MacPairStatus.UNPAIRED -> words("未配對", cn = "未配对")
+                                    },
+                                    valueColor = when (status) {
+                                        MacPairStatus.CONNECTED -> Color(0xFF5CE0B5)
+                                        MacPairStatus.PAIRED -> Color(0xFF6EC1FF)
+                                        MacPairStatus.UNVERIFIED -> Color(0xFFFFD18A)
+                                        else -> Fog.copy(alpha = 0.78f)
+                                    }
                                 )
                             } else {
                                 val trialText = when {
@@ -359,15 +407,15 @@ internal fun AccountScreen(
                                         Icons.AutoMirrored.Rounded.ArrowBack,
                                         onClick = back
                                     )
-                                    if (macPaired) {
+                                    if (saved != null) {
                                         Action(
-                                            words("解除 Mac", cn = "解绑 Mac"),
-                                            Modifier.weight(1f),
+                                            words("解除配對", cn = "解除配对"),
+                                            Modifier.weight(1f).focusRequester(unpairFocus),
                                             Icons.Rounded.LinkOff
                                         ) {
                                             TvAudio.effect()
-                                            MacPairingStore.forget(context, account.email)
-                                            macPaired = false
+                                            confirmLogout = false
+                                            step = UnpairStep.CONFIRM
                                         }
                                     }
                                     Action(
@@ -409,6 +457,7 @@ internal fun AccountScreen(
                 Box(
                     Modifier
                         .width(240.dp)
+                        .graphicsLayer { alpha = if (step == null) 1f else 0f }
                         .then(stage(0.32f))
                         .fillMaxHeight(),
                     contentAlignment = Alignment.Center
@@ -430,6 +479,39 @@ internal fun AccountScreen(
         }
     }
     TakeFocus(first)
+    if (saved != null && step != null) {
+        val localOnly = step == UnpairStep.LOCAL_ONLY
+        val removing = step == UnpairStep.REMOVING
+        val cancel = remember { FocusRequester() }
+        val close: () -> Unit = {
+            if (!removing) {
+                step = null
+                unpairFocus.requestFocus()
+            }
+        }
+        Panel(if (localOnly) words("只在電視移除？", "只喺電視移除？", "仅在电视上移除？")
+              else words("解除與 Mac 的配對？", "解除同 Mac 嘅配對？", "解除与 Mac 的配对？"), close, 338.dp) {
+            Caption(if (localOnly) words("Mac 未確認解除。電視將停止自動連線，Mac 可能仍保留配對紀錄。",
+                "未收到 Mac 確認。電視唔會再自動連線，Mac 可能仲有配對紀錄。", "Mac 未确认解除。电视将停止自动连接，Mac 可能仍保留配对记录。")
+                else words("電視將停止自動連線。下次使用 Mac 協作需重新配對。",
+                    "呢部電視唔會再自動連線。下次用 Mac 協作要重新配對。", "这台电视将停止自动连接。下次使用 Mac 协作时需要重新配对。"),
+                Modifier.padding(horizontal = 7.dp, vertical = 4.dp), lines = 3)
+            if (removing) {
+                Caption(words("正在解除配對…", "解除配對中…", "正在解除配对…"), Modifier.padding(7.dp))
+            } else {
+                Action(words("取消"), Modifier.fillMaxWidth().focusRequester(cancel), onClick = close)
+                Action(if (localOnly) words("只在電視移除", "只喺電視移除", "仅在电视上移除")
+                       else words("解除配對", cn = "解除配对"), Modifier.fillMaxWidth(), destructive = true) {
+                    if (localOnly) {
+                        if (MacPairingStore.bound(app, email) == saved) MacPairingStore.forget(app, email)
+                        pin = MacPairingStore.bound(app, email)
+                        first.requestFocus()
+                    } else step = UnpairStep.REMOVING
+                }
+                TakeFocus(cancel, step)
+            }
+        }
+    }
 }
 
 @Composable

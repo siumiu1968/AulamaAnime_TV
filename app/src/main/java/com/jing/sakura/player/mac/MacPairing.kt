@@ -118,6 +118,18 @@ internal sealed interface MacControl {
     ) : MacControl
 }
 
+internal enum class MacPairStatus { UNPAIRED, CHECKING, UNVERIFIED, PAIRED, CONNECTED }
+
+// Unknown replies, EOF and timeouts never revoke a local pairing. An older Mac
+// may understand status checks but have no support for TV-initiated removal.
+internal fun pairingStatus(reply: Int?, remove: Boolean = false): MacPairStatus = when {
+    remove -> if (reply == 1) MacPairStatus.UNPAIRED else MacPairStatus.UNVERIFIED
+    reply == 0 -> MacPairStatus.UNPAIRED
+    reply == 1 -> MacPairStatus.PAIRED
+    reply == 2 -> MacPairStatus.CONNECTED
+    else -> MacPairStatus.UNVERIFIED
+}
+
 internal object MacPairingStore {
     private const val KEY_PREFER_LOCAL = "prefer_local_4k"
     fun prefersLocal(context: Context) = store(context).getBoolean(KEY_PREFER_LOCAL, false)
@@ -140,26 +152,44 @@ internal object MacPairingStore {
             MacStandby.clear()
         }
     }
-    // Session and binding must still be the ones we checked when the reply arrives.
+    private val statusRequests = Mutex()
+
     @RequiresApi(34)
     suspend fun reconcile(context: Context, auth: AulamaAuthRepository, email: String): Boolean {
-        val session = auth.session.value?.takeIf { !it.isExpired() && it.account.email == email } ?: return false
-        val saved = bound(context, email) ?: return false
-        val revoked = try {
-            val endpoint = discoverMac(context, saved)
-            withContext(Dispatchers.IO) { endpoint.revoked { auth.assistKey(session, it) } }
+        val pin = bound(context, email) ?: return false
+        return verify(context, auth, email, pin) == MacPairStatus.UNPAIRED
+    }
+
+    @RequiresApi(34)
+    suspend fun verify(context: Context, auth: AulamaAuthRepository, email: String, pin: String,
+                       remove: Boolean = false): MacPairStatus = statusRequests.withLock {
+        val session = auth.session.value?.takeIf { !it.isExpired() && it.account.email == email }
+            ?: return@withLock MacPairStatus.UNVERIFIED
+        fun current() = auth.session.value?.accessToken == session.accessToken &&
+            bound(context, email) == pin && auth.regionBlock.value == null
+        if (!current()) return@withLock MacPairStatus.UNVERIFIED
+        if (!remove && MacStandby.verifyChannel(context, session.accessToken, pin)) {
+            return@withLock if (current()) MacPairStatus.CONNECTED else MacPairStatus.UNVERIFIED
+        }
+        val result = try {
+            val endpoint = discoverMac(context, pin)
+            if (!current()) return@withLock MacPairStatus.UNVERIFIED
+            val reply = withContext(Dispatchers.IO) {
+                endpoint.pairingReply(remove) { auth.assistKey(session, it) }
+            }
+            pairingStatus(reply, remove)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Sleep, loss of Wi-Fi and an unavailable proof service do not unpair a TV.
-            return false
+            MacPairStatus.UNVERIFIED
         }
         currentCoroutineContext().ensureActive()
-        if (!revoked || auth.session.value?.accessToken != session.accessToken ||
-            bound(context, email) != saved) return false
-        forget(context, email)
-        Log.i("Mac4K", "Mac confirmed pairing removal")
-        return true
+        if (!current()) return@withLock MacPairStatus.UNVERIFIED
+        if (result == MacPairStatus.UNPAIRED) {
+            forget(context, email)
+            Log.i("Mac4K", "Mac confirmed pairing removal")
+        }
+        result
     }
 
     fun loadConfig(context: Context): MacAssistConfig {

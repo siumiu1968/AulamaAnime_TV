@@ -111,12 +111,12 @@ internal class MacEndpoint(
         return mac to (challenge + identity)
     }
 
-    // Authenticated, read-only status. Only an explicit zero means the saved
-    // pairing was revoked. EOF (including older Mac apps) is inconclusive.
-    suspend fun revoked(assistKey: suspend (ByteArray) -> ByteArray): Boolean =
+    // Operation 6 is read-only. Operation 7 revokes only this installation,
+    // after the Mac has verified the account and the TV's signature.
+    suspend fun pairingReply(remove: Boolean, assistKey: suspend (ByteArray) -> ByteArray): Int =
         connect {}.use { peer ->
-            authenticate(peer, 6, assistKey)
-            peer.inputStream.read() == 0
+            authenticate(peer, if (remove) 7 else 6, assistKey)
+            peer.inputStream.read()
         }
 
     suspend fun pair(register: (Socket) -> Unit, showCode: suspend (String) -> Unit,

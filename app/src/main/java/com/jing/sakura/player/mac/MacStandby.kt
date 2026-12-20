@@ -55,6 +55,16 @@ internal object MacStandby {
 
     private fun network(context: Context) = context.getSystemService(ConnectivityManager::class.java).activeNetwork
 
+    // A successful renewal proves this exact TV still owns a live channel,
+    // including with older Macs which reject status probes while streaming.
+    suspend fun verifyChannel(context: Context, owner: String, pin: String): Boolean {
+        val saved = cached ?: return false
+        if (saved.owner != owner || saved.pin != pin || saved.network != network(context) ||
+            !saved.ticket.prepared) return false
+        val renewed = saved.ticket.renew()
+        return renewed && cached === saved && saved.ticket.prepared && saved.network == network(context)
+    }
+
     fun take(context: Context, pairing: MacPairing): MacTicket? {
         val saved = cached ?: return null
         if (saved.owner != pairing.current() || saved.pin != pairing.bound(context) ||
