@@ -110,14 +110,14 @@ class FirstLanguageScreenTest {
         assertEquals(true, done.get())
     }
 
-    @Test fun filmHandoffStartsAtTheFinishedLogoAndPausesBeforeDocking() {
+    @Test fun filmHandoffOnlyRevealsHomeWithoutReplayingTheGlide() {
         var active by mutableStateOf(true)
         var prepared = 0
         var finished = 0
         compose.mainClock.autoAdvance = false
         compose.setContent {
             ComposedOpening(active, ready = true, onPrepare = { prepared++ }, animate = true,
-                initialMillis = WordmarkTrace.DURATION) { finished++ }
+                initialMillis = DOCK_END, auroraMillis = OPENING_HOME_MOVIE_MS) { finished++ }
         }
         compose.mainClock.advanceTimeBy(80)
         compose.runOnIdle {
@@ -129,7 +129,7 @@ class FirstLanguageScreenTest {
             assertEquals(0, finished)
             active = true
         }
-        compose.mainClock.advanceTimeBy(1_100)
+        compose.mainClock.advanceTimeBy(HOME_REVEAL_DURATION + 80L)
         compose.runOnIdle {
             assertEquals(1, prepared)
             assertEquals(1, finished)

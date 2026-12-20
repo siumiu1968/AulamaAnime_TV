@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import com.jing.sakura.compose.screen.OPENING_HOME_MOVIE_MS
 import com.jing.sakura.compose.screen.ReturnOpening
 import com.jing.sakura.compose.screen.homeRevealReady
 import com.jing.sakura.TvSession
@@ -122,6 +123,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                         openingDone = true
                         markOpeningHandled()
                     }
+                    // The cue has a 320 ms silent lead to let cold audio outputs settle.
                     if (unobstructed) TvAudio.playOpening()
                 }
             }
@@ -372,6 +374,8 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
     private fun refreshAvailableUpdate() {
         if (availableUpdate.value != null || automaticUpdateCheck?.isActive == true || isCheckingForUpdate.value) return
         automaticUpdateCheck = lifecycleScope.launch {
+            // Avoid competing with the opening and first cover loads on a cold start.
+            if (shouldShowOpening()) delay(OPENING_HOME_MOVIE_MS.toLong())
             delay(STARTUP_BACKGROUND_NETWORK_DELAY_MS)
             val update = try {
                 updateManager.checkForUpdate()

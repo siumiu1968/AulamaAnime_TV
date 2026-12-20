@@ -68,6 +68,27 @@ internal const val HomeLogoWidth = 128
 internal val HomeToolSize = 44.dp
 internal val HomeShelfHeight = 268.dp
 
+// One clock for the first home reveal. The logo has already arrived and stays put.
+internal enum class HomeLayer(val startMs: Int, val offsetDp: Float) {
+    Navigation(0, -6f), Feature(50, 7f), Title(100, 10f), Metadata(165, 9f),
+    Synopsis(225, 9f), Actions(300, 11f), Shelf(380, 14f);
+
+    fun amount(time: Float): Float = LinearOutSlowInEasing.transform(progress(time, startMs, DURATION))
+
+    companion object { const val DURATION = 340 }
+}
+
+private fun Modifier.enterHome(clock: (() -> Float)?, layer: HomeLayer): Modifier =
+    if (clock == null) this else graphicsLayer {
+        // Text and icons can fade directly. Keep overlapping controls and covers grouped.
+        if (layer != HomeLayer.Actions && layer != HomeLayer.Shelf) {
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+        }
+        val visible = layer.amount(clock())
+        alpha = visible
+        translationY = layer.offsetDp.dp.toPx() * (1f - visible)
+    }
+
 @Composable
 private fun HeroTextContrast(overMascot: Boolean, content: @Composable () -> Unit) {
     val style = LocalTextStyle.current
@@ -354,18 +375,42 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     )
     var heroFocused by remember { mutableStateOf(false) }
     var input by remember { mutableIntStateOf(0) }
-    val visit = if (top && drawHome && !opening && overlaysAllowed && !overlayOpen && notice == null && item != null) {
+    var entering by remember { mutableStateOf(opening && motionEnabled) }
+    val carouselReady = drawHome && !opening && !entering
+    val visit = if (top && carouselReady && overlaysAllowed && !overlayOpen && notice == null && item != null) {
         rememberHomeVisit(heroFocused && expanded, input)
     } else null
-    // Lay out the shelves behind the opening, but leave the shared GPU free
-    // for the pen until the complete wordmark is stationary.
+    val arrival = if (entering) {
+        val elapsed = remember { mutableFloatStateOf(0f) }
+        LaunchedEffect(top, opening, ready, motionEnabled) {
+            if (!top || opening || !ready) return@LaunchedEffect
+            if (motionEnabled) {
+                var last = withFrameNanos { it }
+                while (elapsed.floatValue < HomeLayer.Shelf.startMs + HomeLayer.DURATION) {
+                    withFrameNanos { now ->
+                        // A slow first layout must not swallow two or more layers in one frame.
+                        elapsed.floatValue += ((now - last) / 1_000_000f).coerceIn(0f, 40f)
+                        last = now
+                    }
+                }
+            }
+            entering = false
+        }
+        remember { { elapsed.floatValue } }
+    } else null
+    // Prepare the visible cover first. Neighbours and carousel animations can
+    // wait until the opening no longer covers the screen.
     Box(Modifier.fillMaxSize().onPreviewKeyEvent {
-        if (heroFocused && it.type == KeyEventType.KeyDown) input++
+        if (it.type == KeyEventType.KeyDown) {
+            entering = false
+            if (heroFocused) input++
+        }
         false
     }.pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.changes.any { it.pressed }) entering = false
                 if (heroFocused && event.changes.any { it.pressed || it.position != it.previousPosition }) input++
             }
         }
@@ -374,7 +419,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             mutableStateOf(artworkCopyWidth(960.dp, 532.dp))
         }
         val reveal = if (item != null) CinematicArt(item.imageUrl, Modifier.fillMaxSize(),
-            preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true, nearby = nearby) {
+            preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true,
+            nearby = if (carouselReady) nearby else emptyList()) {
             copyWidth = it
             heroArtReady = true
         } else null
@@ -382,7 +428,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             val active by remember(reveal) { derivedStateOf { reveal.value > .02f } }
             val expansion by animateFloatAsState(if (expanded) 1f else 0f,
                 tween(motion(235),easing=FastOutSlowInEasing), label="feature")
-            val accent = artworkColor(item.imageUrl, animate = drawHome)
+            val accent = artworkColor(item.imageUrl, animate = carouselReady)
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - expansion) * (1f - reveal.value) }.background(
                 Brush.verticalGradient(.44f to Color.Transparent,.59f to Ink.copy(.55f), .79f to Ink)))
             // Keep the greeting outside the carousel so title changes do not restart it.
@@ -393,8 +439,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             // Bind hidden artwork at its final colour and position before the logo docks.
             val slideDuration = motion(if (TvOptions.constrained) 180 else 280)
             val exitDuration = motion(165)
-            val slide = if (drawHome) slideDuration else 0
-            val exit = if (drawHome) exitDuration else 0
+            val slide = if (carouselReady) slideDuration else 0
+            val exit = if (carouselReady) exitDuration else 0
             Column(Modifier.zIndex(if (posing) 2f else 0f).padding(start = Margin, top = 75.dp).width(516.dp)
                 .graphicsLayer {
                     translationX = (visit?.copyShift ?: 0f).dp.toPx()
@@ -424,31 +470,31 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                     val width = if (frame.compact) minOf(span.value, 288.dp) else span.value
                     HeroTextContrast(frame.featured) {
                         Column(Modifier.width(516.dp)) {
-                            Row(Modifier.height(25.dp).graphicsLayer { alpha = expansion }, verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.height(25.dp).enterHome(arrival, HomeLayer.Feature).graphicsLayer { alpha = expansion }, verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(21.dp, 3.dp).background(tint, RoundedCornerShape(50)))
                                 Spacer(Modifier.width(9.dp))
                                 Caption(words("精選推介", cn = "精选推荐"), color = tint, size = 15)
                             }
                             Spacer(Modifier.height(9.dp))
-                            Box(Modifier.width(width).height(44.dp), contentAlignment = Alignment.CenterStart) {
+                            Box(Modifier.width(width).height(44.dp).enterHome(arrival, HomeLayer.Title), contentAlignment = Alignment.CenterStart) {
                                 ArtworkTitle(shown.title, width, tint, Modifier.onGloballyPositioned {
                                     if (frame == current) titleTop = it.boundsInWindow().top / density.density
-                                }, large = if (frame.featured) 35 else 31, moving = !opening && frame == current,
+                                }, large = if (frame.featured) 35 else 31, moving = carouselReady && frame == current,
                                     velocity = if (frame.featured) 30.dp else 24.dp)
                             }
                             Spacer(Modifier.height(10.dp))
-                            Row(Modifier.height(23.dp), horizontalArrangement = Arrangement.spacedBy(17.dp)) {
+                            Row(Modifier.height(23.dp).enterHome(arrival, HomeLayer.Metadata), horizontalArrangement = Arrangement.spacedBy(17.dp)) {
                                 meta.forEachIndexed { i, value -> EpisodeCaption(value, color = if (i == 0) tint else Color.White) }
                                 if (shown.rating.isNotBlank()) Caption("★  " + shown.rating, color = Color(0xfff6cb65))
                             }
                             Spacer(Modifier.height(11.dp))
                             Caption(info.ifBlank { shown.tags }.replace('\n',' '), Modifier.height(68.dp).width(width)
-                                .graphicsLayer { alpha = 1f - reveal.value }, 3, 15)
+                                .enterHome(arrival, HomeLayer.Synopsis).graphicsLayer { alpha = 1f - reveal.value }, 3, 15)
                         }
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Row(Modifier.graphicsLayer {
+                Row(Modifier.enterHome(arrival, HomeLayer.Actions).graphicsLayer {
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                     // The shelf travels 88 dp farther than this row. Let its heading clear
                     // the button before fading it in, also when a key reverses the motion.
@@ -481,9 +527,9 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                 }
             }
             Shelves(rows, Modifier.fillMaxWidth().padding(top = 540.dp - HomeShelfHeight).height(HomeShelfHeight)
-                .graphicsLayer { translationY=expansion*128.dp.toPx() }, rail,heroButton,
+                .enterHome(arrival, HomeLayer.Shelf).graphicsLayer { translationY=expansion*128.dp.toPx() }, rail,heroButton,
                 { selected=it; browsing=true }, active, home = true, showFirst = expanded,
-                ready = drawHome && !opening, open = ::detail)
+                ready = carouselReady, open = ::detail)
         } else if (!opening) {
             // Keep a path to Settings and the support address even if the catalogue is offline.
             ProgressScreen(state is Resource.Error, Modifier.focusRequester(heroButton).focusProperties {
@@ -495,8 +541,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             alpha = 1f - .72f * (reveal?.value ?: 0f)
         }.padding(horizontal = Margin).height(68.dp),
             branded = true, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (opening) Spacer(Modifier.width(HomeLogoWidth.dp)) else Logo(HomeLogoWidth)
-            val navigation = Modifier.focusProperties { down = heroButton }
+            Box(Modifier.graphicsLayer { alpha = if (opening) 0f else 1f }) { Logo(HomeLogoWidth) }
+            val navigation = Modifier.enterHome(arrival, HomeLayer.Navigation).focusProperties { down = heroButton }
             NavDestination(words("首頁"), Icons.Rounded.Home, navigation.focusRequester(root),
                 current = true, onFocus = { browsing = false }) {
                 selected = null
@@ -527,7 +573,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                 onSearch = { searching = true },
                 onSettings = { settings = true })
         }
-        if (item != null && !opening) TakeFocus(heroButton)
+        // Focus the action while it is still covered so the navigation pill never flashes.
+        if (item != null && drawHome) TakeFocus(heroButton)
         if (searching && overlaysAllowed) {
             SearchOverlay(
                 sourceId = viewModel.currentSourceId,

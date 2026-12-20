@@ -300,7 +300,7 @@ private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () ->
 private const val DOCK_DURATION = 680
 // The final video frame and the first frame on the home screen share this pose.
 internal const val DOCK_END = DOCK_START + DOCK_DURATION
-private const val HOME_REVEAL_DURATION = 160
+internal const val HOME_REVEAL_DURATION = 360
 internal const val OPENING_END = DOCK_END + HOME_REVEAL_DURATION
 
 internal fun openingLightAlpha(time: Float) =
@@ -332,9 +332,11 @@ internal fun WelcomeAurora(time: () -> Float = { INTRO_MS.toFloat() }, showStars
 }
 
 @Composable
-private fun IntroArtwork(time: () -> Float, home: Boolean = false) {
+private fun IntroArtwork(time: () -> Float, home: Boolean = false, still: WordmarkTrace? = null) {
     val context = LocalContext.current
-    val trace = remember { WordmarkTrace(BitmapFactory.decodeResource(context.resources, R.drawable.aulama_anime_wordmark)) }
+    val trace = still ?: remember {
+        WordmarkTrace(BitmapFactory.decodeResource(context.resources, R.drawable.aulama_anime_wordmark))
+    }
     Box(Modifier.fillMaxSize().drawBehind {
         trace.drawOpening(drawContext.canvas.nativeCanvas, time(), density, size.width, size.height, home)
     })
@@ -487,7 +489,7 @@ internal fun ReturnOpening(active: Boolean, ready: Boolean, onPrepare: (draw: Bo
 @Composable
 internal fun ComposedOpening(
     active: Boolean, ready: Boolean, onPrepare: () -> Unit, animate: Boolean, initialMillis: Int = 0,
-    auroraMillis: Int = initialMillis, done: () -> Unit
+    auroraMillis: Int = initialMillis, still: WordmarkTrace? = null, done: () -> Unit
 ) {
     val end = if (animate) OPENING_END else 600
     // A slow home request holds the last pose without replaying the move.
@@ -512,6 +514,6 @@ internal fun ComposedOpening(
     }.background(Ink)) {
         Aurora(auroraMillis)
     }
-    if (animate) IntroArtwork(time, home = true)
+    if (animate) IntroArtwork(time, home = true, still = still)
     else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Logo(LoadingLogoWidth) }
 }
