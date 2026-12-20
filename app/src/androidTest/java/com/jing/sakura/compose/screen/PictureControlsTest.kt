@@ -7,7 +7,6 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.espresso.Espresso
-import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
@@ -44,22 +43,24 @@ class PictureControlsTest {
         compose.onNodeWithContentDescription("HDR").assertDoesNotExist()
         quality.assertIsFocused().performKeyInput { repeat(5) { pressKey(Key.DirectionRight) } }
         quality.assertTextContains("畫質")
-        assertEquals(listOf(Tv4kMode.FAST, Tv4kMode.BALANCED, Tv4kMode.QUALITY), updates)
+        assertTrue(updates.isEmpty())
         quality.performKeyInput { repeat(5) { pressKey(Key.DirectionLeft) } }
         quality.assertTextContains("關閉")
-        assertEquals(listOf(Tv4kMode.BALANCED, Tv4kMode.FAST, Tv4kMode.OFF), updates.drop(3))
+        assertTrue(updates.isEmpty())
+        quality.performKeyInput { repeat(3) { pressKey(Key.DirectionRight) } }
         quality.performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle {
             assertEquals(1, closing)
             assertEquals(1, closed)
+            assertEquals(listOf(Tv4kMode.QUALITY), updates)
         }
         quality.assertDoesNotExist()
     }
 
     @Test fun holdRepeatsAndStopsOnRelease() {
         open()
-        // Compose can focus the slider before Android has given the dialog its window focus.
-        Espresso.onView(isRoot()).inRoot(isDialog()).check { view, error ->
+        // The local slider must share the player window and have input focus.
+        Espresso.onView(isRoot()).check { view, error ->
             if (error != null) throw error
             assertTrue(view.hasWindowFocus())
         }
@@ -67,11 +68,31 @@ class PictureControlsTest {
         compose.mainClock.autoAdvance = false
         try {
             quality.performKeyInput { keyDown(Key.DirectionRight) }
-            compose.mainClock.advanceTimeBy(355)
+            compose.mainClock.advanceTimeBy(2_000)
+            quality.assertTextContains("畫質")
+            assertTrue(updates.isEmpty())
             quality.performKeyInput { keyUp(Key.DirectionRight) }
-            assertEquals(Tv4kMode.BALANCED, updates.last())
-            compose.mainClock.advanceTimeBy(700)
-            assertEquals(listOf(Tv4kMode.FAST, Tv4kMode.BALANCED), updates)
+            compose.mainClock.advanceTimeBy(800)
+            assertTrue(updates.isEmpty())
+            compose.mainClock.advanceTimeBy(400)
+            assertEquals(listOf(Tv4kMode.QUALITY), updates)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun deltasSpacedBeyondTheOldDelayStillCommitOnlyTheFinalLevel() {
+        open()
+        compose.mainClock.autoAdvance = false
+        try {
+            repeat(3) {
+                quality.performKeyInput { pressKey(Key.DirectionRight) }
+                compose.mainClock.advanceTimeBy(600)
+                assertTrue(updates.isEmpty())
+            }
+            quality.assertTextContains("畫質")
+            compose.mainClock.advanceTimeBy(600)
+            assertEquals(listOf(Tv4kMode.QUALITY), updates)
         } finally {
             compose.mainClock.autoAdvance = true
         }
@@ -90,7 +111,7 @@ class PictureControlsTest {
         compose.runOnIdle {
             assertEquals(1, closing)
             assertEquals(1, closed)
-            assertEquals(listOf(Tv4kMode.FAST, Tv4kMode.OFF, Tv4kMode.QUALITY), updates)
+            assertEquals(listOf(Tv4kMode.QUALITY), updates)
         }
     }
 
@@ -161,6 +182,8 @@ class PictureControlsTest {
         quality.assertTextContains("省電")
         quality.performKeyInput { pressKey(Key.DirectionRight) }
         quality.assertTextContains("快速")
-        assertEquals(listOf(Tv4kMode.RESOURCE_SAVER, Tv4kMode.FAST), updates)
+        assertTrue(updates.isEmpty())
+        compose.mainClock.advanceTimeBy(1_100)
+        assertEquals(listOf(Tv4kMode.FAST), updates)
     }
 }

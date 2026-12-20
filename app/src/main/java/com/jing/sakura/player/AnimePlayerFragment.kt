@@ -1123,9 +1123,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         cancelModeChange()
         if (alreadySelected(mode)) return
         pending4kMode = mode
-        // Move the thumb immediately. Start only the last filter in a burst of remote events.
         modeChange = viewLifecycleOwner.lifecycleScope.launch {
-            kotlinx.coroutines.delay(300)
             // If returning from Mac 4K or still loading an episode, wait briefly for the local video
             // track format to settle instead of rejecting 4K prematurely while buffering.
             if (mode.isEnabled) {
@@ -1193,6 +1191,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
             val previous = current4kMode
             if (actual == Tv4kMode.OFF) closeStreamer()
             select(actual)
+            // The slider already shows the applied level. A concurrent system toast forces
+            // the animated overlay back through GPU composition during the mode change.
+            if (actual != Tv4kMode.OFF && menu == "quality") return@StreamerPlayback
             when {
                 actual == Tv4kMode.OFF -> toast(getString(R.string.player_sr_fallback))
                 actual == Tv4kMode.QUALITY && previous == Tv4kMode.BALANCED ->

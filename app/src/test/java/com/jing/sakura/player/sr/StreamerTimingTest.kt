@@ -122,6 +122,37 @@ class StreamerTimingTest {
         }
     }
 
+    @Test fun sparseFramesDoNotDemandMoreLeadThanTheRendererCanProvide() {
+        for (periodNs in listOf(83_333_333L, 66_666_667L, 50_000_000L)) with(Playback(periodNs = periodNs)) {
+            repeat(120) { assertEquals(Tv4kMode.QUALITY, tick(48_000_000L)) }
+            repeat(2) { tick(dropped = true) }
+            assertEquals(Tv4kMode.BALANCED, budget.mode)
+            repeat(450) { tick(58_000_000L) }
+            assertEquals(Tv4kMode.QUALITY, budget.mode)
+        }
+    }
+
+    @Test fun healthyBalancedPlaybackCanRetryDespiteIsolatedSchedulingJitter() = with(Playback()) {
+        repeat(30) { tick() }
+        repeat(2) { tick(dropped = true) }
+        repeat(470) { i ->
+            assertEquals(Tv4kMode.BALANCED, tick(if (i % 90 == 0) 40_500_000L else 68_000_000L))
+        }
+        repeat(60) { tick(68_000_000L) }
+        assertEquals(Tv4kMode.QUALITY, budget.mode)
+    }
+
+    @Test fun variableCadenceAndBriefJitterCannotDisableOverloadProtection() = with(Playback()) {
+        repeat(30) { tick() }
+        repeat(2) { tick(dropped = true) }
+        repeat(1200) { i ->
+            val lead = if (i % 2 == 0) 39_000_000L else 68_000_000L
+            assertEquals(Tv4kMode.BALANCED, tick(lead))
+        }
+        repeat(30) { tick(12_000_000L) }
+        assertEquals(Tv4kMode.FAST, budget.mode)
+    }
+
     @Test fun onlyAutomaticBalancedRetriesWithCappedBackoff() {
         for (ns in listOf(period, 41_666_667L)) with(Playback(periodNs = ns)) {
             repeat(30) { tick() }
@@ -148,7 +179,7 @@ class StreamerTimingTest {
         shortRun()
         tick(dropped = true)
         shortRun()
-        tick(lead = period)
+        repeat(2) { tick(lead = period) } // Repeated dips must restart the recovery window.
         shortRun()
         budget.resume()
         expectRecoveryAfter(20)

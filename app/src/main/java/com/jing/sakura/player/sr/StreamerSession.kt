@@ -105,13 +105,18 @@ internal class StreamerSession(
             thermal = power.currentThermalStatus
             nextCheck = now + 1_000
         }
-        val mode = budget.sample(frame.dueNs - System.nanoTime(), cadence.periodNs, frames.consumeDrop(), thermal, now)
+        val leadNs = frame.dueNs - System.nanoTime()
+        val disrupted = frames.consumeDrop()
+        val mode = budget.sample(leadNs, cadence.periodNs, disrupted, thermal, now)
         if (mode == Tv4kMode.OFF || !request.surface.isValid) return fail()
         window.draw(texture, mode)
         if (closing || failed.get() || frames.generation != frame.generation) return
         window.present(frame.dueNs)
         progress.present(frame.stampNs)
         if (mode != announced && cadenceReady && frames.generation == frame.generation) {
+            Log.i(TAG, "Local 4K: requested=${request.mode.name} active=${mode.name} " +
+                "filter=${mode.streamerFilter} periodUs=${cadence.periodNs / 1000} " +
+                "leadUs=${leadNs / 1000} disrupted=$disrupted thermal=$thermal")
             announced = mode
             request.report(mode)
         }

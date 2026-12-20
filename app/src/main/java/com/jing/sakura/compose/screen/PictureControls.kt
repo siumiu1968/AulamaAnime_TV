@@ -57,6 +57,13 @@ private val Hues = intArrayOf(0, 30, 60, 120, 180, 240, 280)
 // used the same decoder output as Off. Keep the 1440p option on other TVs.
 private val UpscaleLevels = Tv4kMode.entries.filterNot { it == Tv4kMode.RESOURCE_SAVER }
 
+private const val LOCAL_SETTLE_MS = 1_000L
+
+private class PictureInput {
+    var held by mutableIntStateOf(0)
+    var dragging by mutableStateOf(false)
+}
+
 @Composable
 internal fun PictureControls(
     mode: Tv4kMode,
@@ -67,12 +74,30 @@ internal fun PictureControls(
     onChange: (Tv4kMode) -> Unit
 ) {
     val dualSlider = mac != null && mac.active && mac.code == null && mac.onConfigChange != null
-    PlayerPanel(close, showControls, width = if (dualSlider) 308.dp else 280.dp,
+    // Only the thumb and label follow intermediate steps. Reconfiguring the decoder
+    // or its output surface while crossing a level would interrupt the video.
+    val input = remember { PictureInput() }
+    var draft by remember(mac?.active, mac?.code) { mutableStateOf<Tv4kMode?>(null) }
+    val applyLevel by rememberUpdatedState(onChange)
+    fun commit() {
+        val target = draft ?: return
+        draft = null
+        applyLevel(target)
+    }
+    val editing = input.held != 0 || input.dragging
+    LaunchedEffect(draft, editing) {
+        if (draft == null || editing) return@LaunchedEffect
+        delay(LOCAL_SETTLE_MS)
+        if (input.held == 0 && !input.dragging) commit()
+    }
+    val shown = draft ?: mode
+    PlayerPanel(close, { commit(); showControls() }, width = if (dualSlider) 308.dp else 280.dp,
+        inPlayerWindow = !includeSaver && mac?.active != true && mac?.code == null,
         surface = Modifier.background(Color(0xb80e0e10), RoundedCornerShape(28.dp))) { finish ->
         val focus = remember { FocusRequester() }
         val hdrFocus = remember { FocusRequester() }
         val levels = if (includeSaver) Tv4kMode.entries else UpscaleLevels
-        val display = when (mode) {
+        val display = when (shown) {
             Tv4kMode.OFF -> words("關閉", cn = "关闭")
             Tv4kMode.RESOURCE_SAVER -> words("省電", cn = "省电")
             Tv4kMode.FAST -> words("快速")
@@ -87,7 +112,7 @@ internal fun PictureControls(
                 Text(mac.code, Modifier.padding(vertical = 10.dp), color = Color.White,
                     fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
                 Action(words(mac.label), Modifier.fillMaxWidth().focusRequester(focus)) {
-                    if (active()) mac.activate()
+                    if (active()) { draft = null; mac.activate() }
                 }
             }
             TakeFocus(focus)
@@ -165,7 +190,7 @@ internal fun PictureControls(
             val active = LocalPlayerPanelActive.current
             Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Action(words(mac.label), Modifier.fillMaxWidth().focusRequester(focus)) {
-                    if (active()) mac.activate()
+                    if (active()) { draft = null; mac.activate() }
                 }
             }
             TakeFocus(focus)
@@ -173,16 +198,17 @@ internal fun PictureControls(
         }
         Column {
             FitWelcomeType(1.2f) {
-                PictureRow(display, levels.indexOf(mode).coerceAtLeast(0), levels.lastIndex,
-                    focus, dismiss = { finish {} }, change = { onChange(levels[it]) })
+                PictureRow(display, levels.indexOf(shown).coerceAtLeast(0), levels.lastIndex,
+                    focus, dismiss = { finish {} }, change = { draft = levels[it] }, input = input,
+                    localUpscaling = !includeSaver)
             }
             if (mac != null) {
                 val active = LocalPlayerPanelActive.current
-                Action(words(mac.label), Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) { if (active()) mac.activate() }
+                Action(words(mac.label), Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) { if (active()) { draft = null; mac.activate() } }
                 mac.forget?.let { forget ->
                     Action(words("解除 Mac 配對",cn = "解除 Mac 配对"),
                         Modifier.fillMaxWidth().padding(start = 14.dp,end = 14.dp,bottom = 14.dp)) {
-                        if (active()) finish { forget() }
+                        if (active()) { draft = null; finish { forget() } }
                     }
                 }
             }
@@ -199,11 +225,13 @@ private fun PictureRow(
     highlightRow: Boolean = false,
     hdrStyle: Boolean = false,
     enabled: Boolean = true,
+    input: PictureInput = remember { PictureInput() },
+    localUpscaling: Boolean = false,
 ) {
     // Several key events may arrive before Compose has drawn the previous step.
     var index by remember(value) { mutableIntStateOf(value) }
     var focused by remember { mutableStateOf(false) }
-    var held by remember { mutableIntStateOf(0) }
+    var held by input::held
     val active = LocalPlayerPanelActive.current
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val set by rememberUpdatedState { target: Float ->
@@ -269,7 +297,7 @@ private fun PictureRow(
         .pointerInput(focus) { detectTapGestures { focus.requestFocus() } },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (hdrStyle) HdrBadge(wide = highlightRow) else PictureBadge(wide = highlightRow)
-        PictureTrack(value.toFloat() / max, max, focused && enabled, hdrStyle, Modifier.weight(1f).fillMaxHeight()
+        PictureTrack(value.toFloat() / max, max, focused && enabled, hdrStyle, localUpscaling, Modifier.weight(1f).fillMaxHeight()
             .pointerInput(focus) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -278,8 +306,13 @@ private fun PictureRow(
                     held = 0
                     val radius = size.height * 13f / 56f
                     fun dragTo(x: Float) = set((x - radius) / (size.width - radius * 2f) * max)
-                    dragTo(down.position.x)
-                    drag(down.id) { it.consume(); dragTo(it.position.x) }
+                    input.dragging = true
+                    try {
+                        dragTo(down.position.x)
+                        drag(down.id) { it.consume(); dragTo(it.position.x) }
+                    } finally {
+                        input.dragging = false
+                    }
                 }
             })
         Text(display, Modifier.width(54.dp),
@@ -365,18 +398,23 @@ private fun levelBrush(fraction: Float, end: Float, hdrStyle: Boolean = false): 
 }
 
 @Composable
-private fun PictureTrack(fraction: Float, steps: Int, focused: Boolean, hdrStyle: Boolean, modifier: Modifier) {
+private fun PictureTrack(fraction: Float, steps: Int, focused: Boolean, hdrStyle: Boolean, localUpscaling: Boolean, modifier: Modifier) {
     val duration = motion(140)
     val position = animateFloatAsState(fraction, tween(duration, easing = Glide),
         visibilityThreshold = .001f, label = "Picture level")
     val focus = animateFloatAsState(if (focused) 1f else 0f, tween(duration), label = "Picture knob")
     val phase = remember { mutableFloatStateOf(0f) }
     val moving = duration > 0 && fraction > 0f && LocalWindowInfo.current.isWindowFocused && LocalPlayerPanelActive.current()
-    LaunchedEffect(moving) {
+    LaunchedEffect(moving, if (localUpscaling) fraction else null) {
         if (!moving) return@LaunchedEffect
-        // Integrate the rate instead of restarting the loop whenever the user changes level.
-        var last = withInfiniteAnimationFrameNanos { it }
-        while (true) withInfiniteAnimationFrameNanos { now ->
+        // Keep the phase across steps. On the TV, settle the decoration before the
+        // new filter starts so a stationary slider doesn't redraw the video overlay.
+        val start = withInfiniteAnimationFrameNanos { it }
+        var last = start
+        while (true) {
+            val now = withInfiniteAnimationFrameNanos { it }
+            if (localUpscaling && now - start >= 750_000_000L) break
+            if (localUpscaling && now - last < 30_000_000L) continue
             val elapsed = (now - last).coerceAtMost(80_000_000L) / 1_200_000_000f
             phase.floatValue = (phase.floatValue + elapsed * (1f + 2f * position.value)) % 1f
             last = now

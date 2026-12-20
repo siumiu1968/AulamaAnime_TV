@@ -1,11 +1,13 @@
 @file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 package com.jing.sakura.compose.screen
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -126,7 +128,7 @@ internal fun PlayerChoices(
 
 private typealias FinishPanel = (() -> Unit) -> Unit
 
-// The dialog keeps its focus during the return animation, but held keys must stop immediately.
+// The panel keeps its focus during the return animation, but held keys must stop immediately.
 internal val LocalPlayerPanelActive = staticCompositionLocalOf<() -> Boolean> { { true } }
 
 @Composable
@@ -135,11 +137,12 @@ internal fun PlayerPanel(
     showControls: () -> Unit,
     popPage: (() -> Unit)? = null,
     previewComments: Boolean = false,
+    inPlayerWindow: Boolean = false,
     width: Dp = 250.dp,
     surface: Modifier = Modifier.floatingPanel(outline = false),
     content: @Composable (FinishPanel) -> Unit
 ) {
-    // Keep the dialog alive until the return flight ends. A second press must not
+    // Keep the panel alive until the return flight ends. A second press must not
     // run a second selection or pass through to the playback controls underneath.
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     val active = remember { { pending == null } }
@@ -150,9 +153,10 @@ internal fun PlayerPanel(
         }
     }
     val back = { if (pending == null) { if (popPage != null) popPage() else finish {} } }
-    TvDialog(back) {
-        ClearVideoDim()
-        Box(Modifier.fillMaxSize().onPreviewKeyEvent {
+    val panel: @Composable () -> Unit = {
+        val host = if (inPlayerWindow) Modifier.focusProperties { exit = { FocusRequester.Cancel } }.focusGroup()
+            else Modifier
+        Box(host.fillMaxSize().onPreviewKeyEvent {
             if (it.type == KeyEventType.KeyDown) TvSession.interact()
             pending != null
         }, contentAlignment = Alignment.CenterEnd) {
@@ -169,6 +173,17 @@ internal fun PlayerPanel(
             }
             if (pending != null) Box(Modifier.fillMaxSize().focusProperties { canFocus = false }
                 .clickable(remember { MutableInteractionSource() }, null) {})
+        }
+    }
+    if (inPlayerWindow) {
+        // A second fullscreen translucent surface forces GPU composition of both UI layers
+        // on every particle update. Share the existing overlay above the video instead.
+        BackHandler(onBack = back)
+        panel()
+    } else {
+        TvDialog(back) {
+            ClearVideoDim()
+            panel()
         }
     }
 }
