@@ -59,6 +59,8 @@ internal data class MacAssistConfig(
 ) {
     val isEnabled: Boolean get() = upscale.isEnabled || hdr.isEnabled
 
+    fun forDisplay(hdr10: Boolean) = if (hdr10) this else copy(hdr = MacHdrLevel.OFF)
+
     /**
      * Wire header word matching macOS `TVFullHdrEngine.swift`:
      * - bits 29..30: optional HDR warmth, ignored by earlier explicit-mode engines

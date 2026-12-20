@@ -6,6 +6,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MacAssistConfigTest {
+    @Test fun onlySignedInActivityHandoffsGetTheGracePeriod() {
+        assertTrue(standbyGrace(signedIn = true, blocked = false))
+        assertFalse(standbyGrace(signedIn = false, blocked = false))
+        assertFalse(standbyGrace(signedIn = true, blocked = true))
+    }
+
+    @Test fun firstFramePreservesSavedQualityAndWarmthAndRespectsHdrSupport() {
+        val saved = MacAssistConfig(Mac4kLevel.QUALITY, MacHdrLevel.HIGH, MacWarmth.MILD)
+        assertEquals(saved, MacRoute(saved.forDisplay(true)).onReset())
+        assertEquals(saved.copy(hdr = MacHdrLevel.OFF), MacRoute(saved.forDisplay(false)).onReset())
+        val hdrOnly = saved.copy(upscale = Mac4kLevel.OFF)
+        assertTrue(hdrOnly.forDisplay(true).isEnabled)
+        assertFalse(hdrOnly.forDisplay(false).isEnabled)
+        assertFalse(MacAssistConfig(Mac4kLevel.OFF).forDisplay(true).isEnabled)
+    }
+
     @Test fun onlyFinalRequestedModeIsAppliedOnReset() {
         val original = MacAssistConfig(Mac4kLevel.OFF)
         val route = MacRoute(original)

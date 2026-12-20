@@ -73,11 +73,12 @@ internal class MacSource(
             target.indices.forEach { i -> if (target[i] === old) target[i] = old?.upstream }
             val result = child.selectTracks(selections, mayRetainStreamFlags, target, streamResetFlags,positionUs)
             video = null
+            val protectedTracks = selections.filterNotNull().any { !SrSupport.clear(it.selectedFormat) }
             for (i in target.indices) {
                 val sample = target[i] ?: continue
                 if (selections[i]?.trackGroup?.type != C.TRACK_TYPE_VIDEO) continue
-                video = if (old?.upstream === sample) old.also { if (streamResetFlags[i]) it.reset() }
-                        else MacStream(sample, ticket, route)
+                video = if (old?.upstream === sample && old.protectedTracks == protectedTracks) old.also { if (streamResetFlags[i]) it.reset() }
+                        else MacStream(sample, ticket, route, protectedTracks)
                 target[i] = video
             }
             if (old !== video) old?.reset()
@@ -105,10 +106,13 @@ internal class MacRoute(initial: MacAssistConfig) {
 }
 
 @UnstableApi
+internal class UnsupportedMacTrack : IOException("Source cannot use Mac assistance")
+
 internal class MacStream(
     val upstream: SampleStream,
     private val ticket: MacTicket,
     private val route: MacRoute,
+    val protectedTracks: Boolean = false,
 ) : SampleStream {
     private var assistConfig = route.onReset()
     private var requireFormat = true
@@ -123,6 +127,7 @@ internal class MacStream(
     fun reset() {
         client?.close()
         client = null
+        source = null
         assistConfig = route.onReset()
         requireFormat = true
         output = null
@@ -138,14 +143,20 @@ internal class MacStream(
                 if (client?.room() == false) break
                 input.clear()
                 holder.clear()
-                val flags = if (client == null) SampleStream.FLAG_REQUIRE_FORMAT else 0
+                val flags = if (source == null) SampleStream.FLAG_REQUIRE_FORMAT else 0
                 when (upstream.readData(holder, input, flags)) {
                     C.RESULT_FORMAT_READ -> {
                         val format = holder.format ?: throw IOException()
-                        if (!SrSupport.macVideo(format) || holder.drmSession != null) throw IOException("Unsupported Mac video format: ${format.sampleMimeType} ${format.width}x${format.height}")
+                        if (protectedTracks || !SrSupport.macVideo(format) || holder.drmSession != null) throw UnsupportedMacTrack()
                         if (client != null && source?.initializationDataEquals(format) != true) throw IOException()
                         source = format
+                    }
+                    C.RESULT_BUFFER_READ -> {
+                        if (input.isEncrypted) throw UnsupportedMacTrack()
+                        // A cancelled seek may deliver only a format. Keep the prepared
+                        // channel for the first seek that actually produces samples.
                         if (client == null) {
+                            val format = source ?: throw IOException()
                             val config = format.initializationData.fold(ByteArray(0)) { all, bytes -> all + bytes }
                             if (config.size !in 1..65536) throw IOException()
                             val rateToken = SrSupport.macRateToken(format.frameRate)
@@ -159,9 +170,6 @@ internal class MacStream(
                             ticket.lastFrameMs = SystemClock.elapsedRealtime()
                             client = MacLink(ticket, config, headerWord)
                         }
-                    }
-                    C.RESULT_BUFFER_READ -> {
-                        if (input.isEncrypted) throw IOException()
                         val link = client ?: throw IOException()
                         if (input.isEndOfStream) link.submit(Picture(0,false,ByteArray(0)))
                         else {

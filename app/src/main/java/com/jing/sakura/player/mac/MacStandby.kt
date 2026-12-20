@@ -10,40 +10,98 @@ import androidx.media3.common.util.UnstableApi
 import com.jing.sakura.TvSession
 import com.jing.sakura.auth.AulamaAuthRepository
 import com.jing.sakura.player.PlaybackActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** The Mac closes its control socket after granting a ticket. Keep the authenticated
- * session in memory, without sending video or running the encoder while browsing. */
+internal fun standbyGrace(signedIn: Boolean, blocked: Boolean) = signedIn && !blocked
+
+/** App-owned while browsing, exclusively player-owned after take(). All ownership
+ * changes run on Main. Never hand off a socket across accounts, networks or Macs. */
 @UnstableApi
 internal object MacStandby {
-    private class Session(val owner: String, val pin: String, val network: Network,
-                          val ticket: MacTicket, val ready: Long)
+    private class Session(val owner: String, val pin: String, val network: Network, val ticket: MacTicket)
     private var cached: Session? = null
     private var preparing: MacPairing? = null
+    private var warming: Job? = null
+    private var returning: Session? = null
+    private var inPlayer: MacTicket? = null
+
+    fun acquired(ticket: MacTicket) {
+        inPlayer = ticket
+    }
+
+    fun released(ticket: MacTicket) {
+        if (inPlayer === ticket) inPlayer = null
+        ticket.discardChannel()
+    }
 
     fun clear() {
         preparing?.cancel()
         preparing = null
+        warming?.cancel()
+        warming = null
+        cached?.ticket?.discardChannel()
         cached = null
+        returning = null
     }
 
     private fun network(context: Context) = context.getSystemService(ConnectivityManager::class.java).activeNetwork
 
     fun take(context: Context, pairing: MacPairing): MacTicket? {
         val saved = cached ?: return null
-        cached = null
         if (saved.owner != pairing.current() || saved.pin != pairing.bound(context) ||
-            saved.network != network(context) || SystemClock.elapsedRealtime() - saved.ready > 90_000L) return null
-        Log.i("Mac4K", "Using prepared Mac session")
+            saved.network != network(context) || MacPairingStore.prefersLocal(context)) {
+            clear()
+            return null
+        }
+        cached = null
+        // A very late first frame should perform a fresh authenticated open.
+        if (saved.ticket.prepared && SystemClock.elapsedRealtime() - (saved.ticket.acceptedAtMs ?: 0L) >= 75_000L)
+            saved.ticket.discardChannel()
+        Log.i("Mac4K", "Using prepared Mac session, channel=${saved.ticket.prepared}")
         return saved.ticket
     }
 
-    val busy get() = preparing?.busy == true
+    // After playback the old media channel has ended, but the authenticated
+    // ticket is still valid. Opening a fresh channel verifies both logins again.
+    fun recycle(context: Context, pairing: MacPairing, owner: String, ticket: MacTicket) {
+        if (owner != pairing.current() || pairing.bound(context) != ticket.pin ||
+            MacPairingStore.prefersLocal(context) || cached != null || busy) return
+        ticket.route = null
+        returning = Session(owner, ticket.pin, network(context) ?: return, ticket)
+    }
+
+    val expectsChannel get() = busy || cached?.ticket?.prepared == true || returning != null
+    val busy get() = preparing != null || warming?.isActive == true
+
+    private fun warm(context: Context, pairing: MacPairing, scope: CoroutineScope, session: Session) {
+        val ticket = session.ticket
+        warming = scope.launch {
+            try {
+                if (MacPairingStore.loadConfig(context).isEnabled && !ticket.prepared)
+                    withContext(Dispatchers.IO) { ticket.prepareChannel() }
+                if (isActive && session.owner == pairing.current() && session.pin == pairing.bound(context) &&
+                    session.network == network(context) && !MacPairingStore.prefersLocal(context)) {
+                    cached = session
+                    Log.i("Mac4K", "Mac session ready before playback, channel=${ticket.prepared}")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("Mac4K", "Standby unavailable: ${e.javaClass.simpleName}")
+            } finally {
+                if (cached !== session) ticket.discardChannel()
+            }
+        }
+    }
 
     fun start(context: Context, auth: AulamaAuthRepository, scope: CoroutineScope) {
         if (Build.VERSION.SDK_INT < 34) return
@@ -53,34 +111,63 @@ internal object MacStandby {
                 else user.accessToken to (activity is PlaybackActivity)
             }.collectLatest { state ->
                 if (state == null) {
-                    delay(1200) // onPause -> onResume between TV activities
+                    // TvSession.pause() clears *both* foreground and awake. Do not
+                    // discard a channel between the detail and playback activities.
+                    // On resume, foreground is published before awake. Either
+                    // ordering can transiently signal inactivity.
+                    if (standbyGrace(auth.session.value?.isExpired() == false, auth.regionBlock.value != null))
+                        delay(2_500)
+                    if (cached != null) Log.i("Mac4K", "Closing standby after inactivity")
                     clear()
                     return@collectLatest
                 }
                 val (owner, playing) = state
-                if (cached?.owner?.let { it != owner } == true || preparing?.current()?.let { it != owner } == true) clear()
-                if (playing) return@collectLatest
                 val pairing = MacPairing(auth)
                 while (isActive && pairing.current() == owner) {
+                    // Detail can resume before PlaybackActivity.onStop releases
+                    // its renderer. A second pairing would race that live channel.
+                    if (!playing && inPlayer != null) {
+                        delay(100)
+                        continue
+                    }
                     val pin = pairing.bound(context)
                     val net = network(context)
-                    val ready = cached
-                    if (pin == null || net == null) clear()
-                    else if (!busy && (ready == null || ready.pin != pin || ready.network != net ||
-                            SystemClock.elapsedRealtime() - ready.ready >= 60_000L)) {
-                        cached = null
-                        preparing = pairing
-                        pairing.connect(context, scope, automatic = true) { ticket, _ ->
-                            if (preparing !== pairing) return@connect
-                            preparing = null
-                            if (ticket != null && owner == pairing.current() && pairing.bound(context) == pin &&
-                                network(context) == net && auth.regionBlock.value == null) {
-                                cached = Session(owner, pin, net, ticket, SystemClock.elapsedRealtime())
-                                Log.i("Mac4K", "Mac session ready before playback")
+                    val existing = cached ?: returning
+                    if (pin == null || net == null || MacPairingStore.prefersLocal(context)) {
+                        clear()
+                    } else {
+                        if (existing != null && (existing.pin != pin || existing.owner != owner || existing.network != net)) {
+                            Log.i("Mac4K", "Standby context changed")
+                            clear()
+                        }
+                        val ready = cached?.ticket
+                        if (ready?.prepared == true) {
+                            val age = SystemClock.elapsedRealtime() - (ready.acceptedAtMs ?: 0L)
+                            if (age >= 45_000L) {
+                                val renewed = ready.renew()
+                                if (cached?.ticket === ready) {
+                                    if (renewed) Log.i("Mac4K", "Standby channel renewed") else clear()
+                                }
+                            }
+                        } else if (!playing && !busy && ready == null) {
+                            val resume = returning
+                            returning = null
+                            if (resume != null) {
+                                Log.i("Mac4K", "Preparing next channel with existing Mac session")
+                                warm(context, pairing, scope, resume)
+                            } else {
+                                preparing = pairing
+                                pairing.connect(context, scope, automatic = true) { ticket, _ ->
+                                    if (preparing !== pairing) return@connect
+                                    preparing = null
+                                    if (ticket != null && owner == pairing.current() && pairing.bound(context) == pin &&
+                                        network(context) == net && auth.regionBlock.value == null)
+                                        warm(context, pairing, scope, Session(owner, pin, net, ticket))
+                                }
                             }
                         }
                     }
-                    delay(15_000)
+                    delay(if (cached != null || busy) 3_000 else 10_000)
                 }
             }
         }

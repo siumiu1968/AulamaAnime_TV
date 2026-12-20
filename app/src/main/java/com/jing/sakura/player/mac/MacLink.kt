@@ -147,6 +147,24 @@ internal class MacEndpoint(
 
 internal class MacTicket(private val endpoint: MacEndpoint, private val key: ByteArray,
                          private val assistKey: suspend (ByteArray) -> ByteArray) {
+    val pin get() = endpoint.pin
+    private data class Standby(val raw: Socket, val peer: SSLSocket)
+    private val idle = java.util.concurrent.atomic.AtomicReference<Standby?>()
+    val prepared get() = idle.get() != null
+
+    // Authenticate the real video channel while the user browses. Only MacLink
+    // sends the format header and samples, after the source has been validated.
+    fun prepareChannel() {
+        var raw: Socket? = null
+        val peer = open { raw = it }
+        val standby = Standby(checkNotNull(raw), peer)
+        if (!idle.compareAndSet(null, standby)) standby.raw.close()
+    }
+
+    fun discardChannel() {
+        idle.getAndSet(null)?.let { runCatching { it.raw.close() } }
+    }
+
     var route: MacRoute? = null
     @Volatile var lastFrameMs = 0L
     @Volatile var hasVideo = false
@@ -162,6 +180,16 @@ internal class MacTicket(private val endpoint: MacEndpoint, private val key: Byt
     @Synchronized
     fun open(renew: Boolean = false, register: (Socket) -> Unit): SSLSocket {
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        if (!renew) idle.getAndSet(null)?.let { standby ->
+            try {
+                register(standby.raw)
+                Log.i("Mac4K", "Using authenticated standby channel")
+                return standby.peer
+            } catch (e: Exception) {
+                standby.raw.close()
+                throw e
+            }
+        }
         val peer = endpoint.connect(register)
         try {
             kotlinx.coroutines.runBlocking { endpoint.authenticate(peer,if (renew) 5 else 2,assistKey) }
