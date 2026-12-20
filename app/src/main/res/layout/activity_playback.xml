@@ -80,10 +80,10 @@
 
     <com.jing.sakura.player.SpeedBoostOverlay
         android:id="@+id/player_speed_boost"
-        android:layout_width="124dp"
-        android:layout_height="42dp"
-        android:layout_gravity="center_horizontal|top"
-        android:layout_marginTop="48dp"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:accessibilityLiveRegion="polite"
+        android:focusable="false"
         android:visibility="gone" />
 
     <com.jing.sakura.player.QuickSeekOverlay

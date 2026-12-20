@@ -227,8 +227,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
             val now = SystemClock.uptimeMillis()
             applyCenterKeyAction(centerKeyController.onReleaseTimeout(now))
             applyCenterKeyAction(centerKeyController.onLongPressTimeout(now))
-            if (centerKeyController.isBoosting) {
-                speedBoostIndicator?.updateCharge(centerKeyController.charge(now), centerKeyController.isLocked)
+            if (centerKeyController.isBoosting && !centerKeyController.isLocked) {
+                player?.let { updateBoostProgress(it, now) }
             }
             if (centerKeyController.isActive && !centerKeyController.isLocked) view?.postOnAnimation(this)
         }
@@ -1670,15 +1670,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 if (!wasPlayingBeforeBoost) localPlayer.play()
                 localPlayer.setPlaybackSpeed(TEMPORARY_BOOST_SPEED)
                 hidePlayerChromeForBoost()
-                showSpeedBoostIndicator()
+                speedBoostIndicator?.showBoost(playbackProgress)
+                updateBoostProgress(localPlayer, SystemClock.uptimeMillis())
             }
             CenterKeyAction.LOCK_BOOST -> {
-                speedBoostIndicator?.updateCharge(1f, true)
+                speedBoostIndicator?.lockBoost()
             }
             CenterKeyAction.STOP_BOOST -> {
                 localPlayer.setPlaybackSpeed(speedBeforeBoost.coerceAtLeast(0.1f))
                 if (!wasPlayingBeforeBoost) localPlayer.pause()
-                hideSpeedBoostIndicator()
+                speedBoostIndicator?.hideBoost()
                 view?.removeCallbacks(centerLongPressRunnable)
             }
         }
@@ -1756,12 +1757,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
         bar.post(request)
     }
 
-    private fun showSpeedBoostIndicator() {
-        speedBoostIndicator?.showBoost()
-    }
-
-    private fun hideSpeedBoostIndicator() {
-        speedBoostIndicator?.hideBoost()
+    private fun updateBoostProgress(current: ExoPlayer, now: Long) {
+        speedBoostIndicator?.updateCharge(
+            centerKeyController.charge(now), current.currentPosition,
+            current.contentDuration.takeIf { it > 0L } ?: current.duration
+        )
     }
 
     private fun hidePlayerChromeForBoost() {

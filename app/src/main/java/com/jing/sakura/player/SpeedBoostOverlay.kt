@@ -6,8 +6,9 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RectF
+import android.graphics.Rect
 import android.graphics.Shader
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
 import androidx.core.content.res.ResourcesCompat
@@ -16,119 +17,178 @@ import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvLanguagePreferences
 
-/** Draw from the remote's hold clock, so a late frame cannot finish charging early. */
+/** The playhead follows the video. Only the fill inside it follows the remote's hold clock. */
 class SpeedBoostOverlay @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
-    private val density = resources.displayMetrics.density
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE610111B.toInt() }
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val dp = resources.displayMetrics.density
+    private val cap = resources.getDimensionPixelSize(R.dimen.lb_playback_transport_progressbar_bar_height) / 2
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        textSize = 19f * resources.displayMetrics.scaledDensity
+        color = Color.WHITE
+        textSize = 14f * resources.displayMetrics.scaledDensity.coerceIn(dp, 1.25f * dp)
         typeface = ResourcesCompat.getFont(context, R.font.resource_han_rounded_hk_heavy)
     }
-    private val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        strokeWidth = 2f * density
-        strokeCap = Paint.Cap.ROUND
+    private val baseline = -(label.ascent() + label.descent()) / 2f
+    private val textWidth = label.measureText("2×")
+    private val pillWidth = textWidth + 40f * dp
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = LinearGradient(0f, 0f, pillWidth, 0f, 0xffe90042.toInt(), 0xffff367b.toInt(), Shader.TileMode.CLAMP)
     }
-    private val bounds = RectF()
-    private val filled = RectF()
-    private val clip = Path()
-    private val arrows = Path()
+    private val arrows = Path().apply {
+        for (x in floatArrayOf(0f, 7f * dp)) {
+            moveTo(x, -5f * dp)
+            lineTo(x + 6.5f * dp, 0f)
+            lineTo(x, 5f * dp)
+            close()
+        }
+    }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88787a85.toInt() }
+    private val played = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var seekBounds: Rect? = null
+    private var position = -1f
     private var charge = 0f
-    private var locked = false
+    private var lockedAt = 0L
+    private var reducedMotion = false
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        bounds.set(0f, 0f, w.toFloat(), h.toFloat())
-        fill.shader = LinearGradient(0f, 0f, bounds.right, 0f,
-            intArrayOf(0xff88e6ff.toInt(), 0xffc5afff.toInt(), 0xffff93c9.toInt()),
-            null, Shader.TileMode.CLAMP)
-        arrows.rewind()
-        val y = h / 2f
-        for (offset in floatArrayOf(-24f, -15f)) {
-            val x = w / 2f + offset * density
-            arrows.moveTo(x, y - 6f * density)
-            arrows.lineTo(x + 8f * density, y)
-            arrows.lineTo(x, y + 6f * density)
-            arrows.close()
-        }
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val radius = height / 2f
-        canvas.drawRoundRect(bounds, radius, radius, track)
-        drawLabel(canvas, Color.WHITE)
-        if (charge <= 0f) return
-        filled.set(0f, 0f, width * charge, bounds.bottom)
-        clip.rewind()
-        clip.addRoundRect(bounds, radius, radius, Path.Direction.CW)
-        val save = canvas.save()
-        canvas.clipPath(clip)
-        canvas.drawRoundRect(filled, radius, radius, fill)
-        // Keep the part of the label over the light fill dark, even mid-transition.
-        clip.rewind()
-        clip.addRoundRect(filled, radius, radius, Path.Direction.CW)
-        canvas.clipPath(clip)
-        drawLabel(canvas, 0xFF141322.toInt())
-        canvas.restoreToCount(save)
-    }
-
-    private fun drawLabel(canvas: Canvas, tint: Int) {
-        val x = width / 2f
-        val y = height / 2f
-        label.color = tint
-        canvas.drawText("2×", x + 12f * density, y - (label.ascent() + label.descent()) / 2f, label)
-        icon.color = tint
-        icon.style = Paint.Style.FILL
-        if (!locked) {
-            canvas.drawPath(arrows, icon)
-        } else {
-            val cx = x - 16f * density
-            canvas.drawRoundRect(cx - 7f * density, y - 2f * density, cx + 7f * density,
-                y + 8f * density, 2.5f * density, 2.5f * density, icon)
-            icon.style = Paint.Style.STROKE
-            canvas.drawArc(cx - 4.5f * density, y - 9f * density, cx + 4.5f * density,
-                y + 4f * density, 180f, 180f, false, icon)
-        }
-    }
-
-    private fun describe() {
-        contentDescription = when (TvLanguagePreferences.get(context).language.value) {
-            TvLanguage.Cantonese -> if (locked) "2 倍速已鎖定，撳返回解除" else "2 倍速，撳住 3 秒鎖定"
-            TvLanguage.Traditional -> if (locked) "2 倍速已鎖定，按返回解除" else "2 倍速，長按 3 秒鎖定"
-            TvLanguage.Simplified -> if (locked) "2 倍速已锁定，按返回解除" else "2 倍速，长按 3 秒锁定"
-        }
-    }
-
-    fun updateCharge(value: Float, isLocked: Boolean) {
-        charge = value.coerceIn(0f, 1f)
-        if (isLocked && !locked) {
-            locked = true
-            describe()
-            animate().cancel()
-            animate().alpha(.86f).translationY(-8f * density)
-                .setDuration(if (TvOptions.simpleMotion) 0L else 180L).start()
-        }
+    fun showBoost(seekBar: View?) {
+        animate().cancel()
+        val root = parent as? View
+        seekBounds = if (root != null && seekBar != null) {
+            PlayerProgressStyler.restingTransportBounds(seekBar, root)?.takeIf {
+                it.centerY() in root.height / 2 until root.height && it.width() > pillWidth
+            }
+        } else null
+        played.shader = null
+        reducedMotion = TvOptions.simpleMotion
+        lockedAt = 0L
+        position = -1f
+        charge = 0f
+        alpha = 1f
+        visibility = VISIBLE
+        describe()
         invalidate()
     }
 
-    fun showBoost() {
-        animate().cancel()
-        charge = 0f
-        locked = false
+    fun updateCharge(value: Float, positionMs: Long, durationMs: Long) {
+        charge = value.coerceIn(0f, 1f)
+        position = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else -1f
+        invalidate()
+    }
+
+    fun lockBoost() {
+        charge = 1f
+        lockedAt = SystemClock.uptimeMillis()
         describe()
-        visibility = VISIBLE
-        alpha = 0f
-        translationY = if (TvOptions.simpleMotion) 0f else -6f * density
-        animate().alpha(1f).translationY(0f).setDuration(if (TvOptions.simpleMotion) 0L else 130L).start()
         invalidate()
     }
 
     fun hideBoost() {
         animate().cancel()
-        animate().alpha(0f).setDuration(if (TvOptions.simpleMotion) 0L else 100L)
-            .withEndAction { visibility = GONE }.start()
+        if (reducedMotion) visibility = GONE else {
+            animate().alpha(0f).setDuration(100L).withEndAction { visibility = GONE }.start()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (lockedAt == 0L) {
+            drawTimeline(canvas, 1f)
+            return
+        }
+        // A brief closed lock at the playhead, then a static, unobtrusive corner mark.
+        val elapsed = SystemClock.uptimeMillis() - lockedAt
+        val fade = if (reducedMotion) 1f else ((elapsed - 200L) / 160f).coerceIn(0f, 1f)
+        if (fade < 1f) {
+            drawTimeline(canvas, 1f - fade)
+            postInvalidateOnAnimation()
+        }
+        if (fade > 0f) drawCorner(canvas, fade)
+    }
+
+    private fun drawTimeline(canvas: Canvas, opacity: Float) {
+        val bar = seekBounds
+        val start = if (bar != null) bar.left + cap.toFloat() else 47f * dp
+        val end = if (bar != null) bar.right - cap.toFloat() else width - 47f * dp
+        val y = bar?.exactCenterY() ?: (height - 64f * dp)
+        val x = if (position < 0f) width / 2f else start + (end - start) * position
+        val saved = if (opacity < 1f) canvas.saveLayerAlpha(
+            0f, y - 16f * dp, width.toFloat(), y + 16f * dp, (255 * opacity).toInt()
+        ) else canvas.save()
+        canvas.translate(0f, y)
+        if (position >= 0f) {
+            if (played.shader == null) {
+                played.shader = LinearGradient(start, 0f, end, 0f, PlayerProgressStyleSpec.gradientColors,
+                    null, Shader.TileMode.CLAMP)
+            }
+            val r = 2f * dp
+            canvas.drawRoundRect(start, -r, end, r, r, r, track)
+            canvas.drawRoundRect(start, -r, x, r, r, r, played)
+        }
+        val t = if (reducedMotion) 1f else (charge / .08f).coerceAtMost(1f)
+        val open = 1f - (1f - t) * (1f - t)
+        val radius = (7f + 7f * open) * dp
+        val w = 14f * dp + (pillWidth - 14f * dp) * open
+        // Grow inwards near either edge instead of clipping the label at episode boundaries.
+        val left = (x - w / 2f).coerceIn(start - 7f * dp, maxOf(start - 7f * dp, end + 7f * dp - w))
+        canvas.translate(left, 0f)
+        ink.color = 0xff49172b.toInt()
+        canvas.drawRoundRect(0f, -radius, w, radius, radius, radius, ink)
+        // Reveal a full-size rounded shape. A narrow roundRect would protrude past the left cap.
+        if (open < 1f) {
+            fill.alpha = ((1f - open) * 255).toInt()
+            canvas.drawRoundRect(0f, -radius, w, radius, radius, radius, fill)
+            fill.alpha = 255
+        }
+        val clip = canvas.save()
+        canvas.clipRect(0f, -radius, w * charge, radius)
+        canvas.drawRoundRect(0f, -radius, w, radius, radius, radius, fill)
+        canvas.restoreToCount(clip)
+        if (open > .75f) {
+            canvas.translate(w / 2f, 0f)
+            canvas.scale(open, open)
+            ink.color = Color.WHITE
+            ink.alpha = ((open - .75f) * 4f * 255).toInt()
+            label.alpha = ink.alpha
+            val textX = -textWidth / 2f - 9f * dp
+            canvas.drawText("2×", textX, baseline, label)
+            canvas.translate(textX + textWidth + 4f * dp, 0f)
+            if (lockedAt == 0L) canvas.drawPath(arrows, ink) else drawLock(canvas)
+        }
+        canvas.restoreToCount(saved)
+    }
+
+    private fun drawCorner(canvas: Canvas, opacity: Float) {
+        val saved = canvas.save()
+        canvas.translate(width - 48f * dp, 32f * dp)
+        canvas.scale(.9f, .9f)
+        val w = textWidth + 18f * dp
+        ink.color = Color.BLACK
+        ink.alpha = (64 * opacity).toInt()
+        canvas.drawRoundRect(-w - 8f * dp, -11f * dp, 8f * dp, 11f * dp, 11f * dp, 11f * dp, ink)
+        ink.color = Color.WHITE
+        ink.alpha = (148 * opacity).toInt()
+        label.alpha = ink.alpha
+        canvas.drawText("2×", -textWidth, baseline, label)
+        canvas.translate(-w, 0f)
+        drawLock(canvas)
+        canvas.restoreToCount(saved)
+    }
+
+    private fun drawLock(canvas: Canvas) {
+        ink.style = Paint.Style.STROKE
+        ink.strokeWidth = 2f * dp
+        canvas.drawArc(3.5f * dp, -6f * dp, 10.5f * dp, 3f * dp, 180f, 180f, false, ink)
+        ink.style = Paint.Style.FILL
+        canvas.drawRoundRect(dp, -2f * dp, 13f * dp, 6f * dp, 2f * dp, 2f * dp, ink)
+    }
+
+    private fun describe() {
+        val locked = lockedAt != 0L
+        contentDescription = when (TvLanguagePreferences.get(context).language.value) {
+            TvLanguage.Cantonese -> if (locked) "2 倍速已鎖定，撳返回解除" else "2 倍速，撳住 3 秒鎖定"
+            TvLanguage.Traditional -> if (locked) "2 倍速已鎖定，按返回解除" else "2 倍速，長按 3 秒鎖定"
+            TvLanguage.Simplified -> if (locked) "2 倍速已锁定，按返回解除" else "2 倍速，长按 3 秒锁定"
+        }
     }
 }
