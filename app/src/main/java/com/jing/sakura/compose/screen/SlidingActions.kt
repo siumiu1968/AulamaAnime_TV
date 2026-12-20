@@ -62,12 +62,12 @@ internal fun SlidingActions(large: Boolean = false, branded: Boolean = false, co
     val slot = track.active
     val target = slot?.bounds?.takeUnless { it.isEmpty }
     val reduced = motion() == 0
-    val animatedRect = animateRectAsState(
-        targetValue = target ?: Rect.Zero,
+    // Start at the focused button on entry. Only slide between buttons in this strip.
+    val rect = if (target == null) null else animateRectAsState(
+        targetValue = target,
         animationSpec = if (reduced) snap() else spring(dampingRatio = 1f, stiffness = if (branded) 1350f else 850f),
         label = "focus pill"
     )
-    val rect = if (target == null) null else animatedRect
     val indicator = if (rect == null) Modifier else if (branded) Modifier.drawBehind {
         val r = rect.value
         // The label is already animating its own width. A second spring would trail the text.
