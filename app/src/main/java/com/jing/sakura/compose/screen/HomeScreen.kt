@@ -192,6 +192,7 @@ private fun ShelfPosition(
             if (reduced) state.scrollToItem(0) else state.animateScrollToItem(0)
         }
     }
+    val posterSound = rememberPosterSound(systemNavigation = home)
     val edges = if (reduced || TvOptions.constrained) Modifier else Modifier.shelfEdges(state, stride)
     CompositionLocalProvider(LocalBringIntoViewSpec provides anchor) {
         LazyColumn(modifier.then(edges).focusRequester(enter).focusGroup(), state = state) {
@@ -226,7 +227,7 @@ private fun ShelfPosition(
                     PosterRail(row.value, RailPosterWidth, RailPosterHeight,
                         Modifier.focusProperties { if (index == 0) this.up = up },
                         unfocused = if (home) .15f else .70f, preview = previewActive, entrance = entrance,
-                        focus = focus, open = open)
+                        onMove = posterSound, focus = focus, open = open)
                 }
             }
         }

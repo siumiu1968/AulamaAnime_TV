@@ -59,6 +59,7 @@ class QuickSeekOverlay @JvmOverloads constructor(
 
     private var direction = 0 // -1 left, +1 right
     private var labelText = ""
+    private var labelFit = 1f
     private var active = false
     private var enterStartedAt = 0L
     private var pulseStartedAt = 0L
@@ -106,6 +107,8 @@ class QuickSeekOverlay @JvmOverloads constructor(
         val switchingOrFresh = !active || direction != dir || exitStartedAt != 0L
         direction = dir
         labelText = PlaybackQuickSeekController.formatDelta(displayedDeltaSec)
+        // Leave room for the tap animation, including long accumulated jumps.
+        labelFit = (circleRadius * 1.45f / labelPaint.measureText(labelText)).coerceAtMost(1f)
         active = true
         exitStartedAt = 0L
         pulseStartedAt = now
@@ -146,7 +149,8 @@ class QuickSeekOverlay @JvmOverloads constructor(
         val masterAlpha = (enterP * (1f - exitP)).coerceIn(0f, 1f)
         if (masterAlpha <= 0.004f) return
 
-        val baseCx = if (direction < 0) width * 0.22f else width * 0.78f
+        val inset = width * EDGE_FRACTION
+        val baseCx = if (direction < 0) inset else width - inset
         val cy = height * 0.50f
         val slideX = if (simple) 0f else direction * slideOffset * (1f - enterP)
         val cx = baseCx - slideX
@@ -166,6 +170,7 @@ class QuickSeekOverlay @JvmOverloads constructor(
 
         val saved = canvas.save()
         canvas.translate(cx, cy)
+        canvas.scale(BADGE_SCALE, BADGE_SCALE)
 
         // Subtle outward ripple on every tap (especially crisp on rapid multi-taps).
         if (!simple && exitStartedAt == 0L) {
@@ -223,7 +228,7 @@ class QuickSeekOverlay @JvmOverloads constructor(
         }
         val textY = 17f * density - (labelPaint.ascent() + labelPaint.descent()) / 2f
         val textSaved = canvas.save()
-        canvas.scale(textPop, textPop, 0f, 17f * density)
+        canvas.scale(textPop * labelFit, textPop * labelFit, 0f, 17f * density)
         labelPaint.alpha = (masterAlpha * 255f).toInt().coerceIn(0, 255)
         canvas.drawText(labelText, 0f, textY, labelPaint)
         canvas.restoreToCount(textSaved)
@@ -245,6 +250,8 @@ class QuickSeekOverlay @JvmOverloads constructor(
     private fun easeInQuad(t: Float): Float = t * t
 
     private companion object {
+        const val EDGE_FRACTION = 0.15f
+        const val BADGE_SCALE = 0.80f
         const val ENTER_MS = 150L
         const val EXIT_MS = 220L
         const val RIPPLE_MS = 340L
