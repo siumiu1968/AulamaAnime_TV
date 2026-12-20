@@ -34,8 +34,9 @@ class SpeedBoostOverlay @JvmOverloads constructor(
     private val textWidth = label.measureText("2×")
     private val pillWidth = textWidth + 40f * dp
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = LinearGradient(0f, 0f, pillWidth, 0f, 0xffe90042.toInt(), 0xffff367b.toInt(), Shader.TileMode.CLAMP)
+        shader = LinearGradient(0f, 0f, pillWidth, 0f, PlayerProgressStyleSpec.gradientColors, null, Shader.TileMode.CLAMP)
     }
+    private val chargeMask = Path()
     private val arrows = Path().apply {
         for (x in floatArrayOf(0f, 7f * dp)) {
             moveTo(x, -5f * dp)
@@ -132,7 +133,7 @@ class SpeedBoostOverlay @JvmOverloads constructor(
         // Grow inwards near either edge instead of clipping the label at episode boundaries.
         val left = (x - w / 2f).coerceIn(start - 7f * dp, maxOf(start - 7f * dp, end + 7f * dp - w))
         canvas.translate(left, 0f)
-        ink.color = 0xff49172b.toInt()
+        ink.color = 0xff191925.toInt()
         canvas.drawRoundRect(0f, -radius, w, radius, radius, radius, ink)
         // Reveal a full-size rounded shape. A narrow roundRect would protrude past the left cap.
         if (open < 1f) {
@@ -140,35 +141,48 @@ class SpeedBoostOverlay @JvmOverloads constructor(
             canvas.drawRoundRect(0f, -radius, w, radius, radius, radius, fill)
             fill.alpha = 255
         }
-        val clip = canvas.save()
-        canvas.clipRect(0f, -radius, w * charge, radius)
-        canvas.drawRoundRect(0f, -radius, w, radius, radius, radius, fill)
-        canvas.restoreToCount(clip)
-        if (open > .75f) {
-            canvas.translate(w / 2f, 0f)
-            canvas.scale(open, open)
-            ink.color = Color.WHITE
-            ink.alpha = ((open - .75f) * 4f * 255).toInt()
-            label.alpha = ink.alpha
-            val textX = -textWidth / 2f - 9f * dp
-            canvas.drawText("2×", textX, baseline, label)
-            canvas.translate(textX + textWidth + 4f * dp, 0f)
-            if (lockedAt == 0L) canvas.drawPath(arrows, ink) else drawLock(canvas)
+        if (open > .75f) drawPillLabel(canvas, w, open, Color.WHITE)
+        // Move a full-radius cap through the pill. The outer shape clips the left edge
+        // even when the charge is narrower than a single radius.
+        if (charge < 1f) {
+            chargeMask.rewind()
+            chargeMask.addRoundRect(-2f * radius, -radius, w * charge, radius,
+                radius, radius, Path.Direction.CW)
+            canvas.clipPath(chargeMask)
         }
+        canvas.drawRoundRect(0f, -radius, w, radius, radius, radius, fill)
+        if (open > .75f) drawPillLabel(canvas, w, open, 0xff0c0b19.toInt())
+        canvas.restoreToCount(saved)
+    }
+
+    private fun drawPillLabel(canvas: Canvas, width: Float, open: Float, color: Int) {
+        val saved = canvas.save()
+        canvas.translate(width / 2f, 0f)
+        canvas.scale(open, open)
+        ink.color = color
+        ink.alpha = ((open - .75f) * 4f * 255).toInt()
+        label.color = ink.color
+        val textX = -textWidth / 2f - 9f * dp
+        canvas.drawText("2×", textX, baseline, label)
+        canvas.translate(textX + textWidth + 4f * dp, 0f)
+        if (lockedAt == 0L) canvas.drawPath(arrows, ink) else drawLock(canvas)
         canvas.restoreToCount(saved)
     }
 
     private fun drawCorner(canvas: Canvas, opacity: Float) {
         val saved = canvas.save()
-        canvas.translate(width - 48f * dp, 32f * dp)
+        // Anchor the outer edge, so scaling the contents preserves equal top and right insets.
+        val inset = 24f * dp
+        canvas.translate(width - inset, inset)
         canvas.scale(.9f, .9f)
+        canvas.translate(-8f * dp, 11f * dp)
         val w = textWidth + 18f * dp
         ink.color = Color.BLACK
         ink.alpha = (64 * opacity).toInt()
         canvas.drawRoundRect(-w - 8f * dp, -11f * dp, 8f * dp, 11f * dp, 11f * dp, 11f * dp, ink)
         ink.color = Color.WHITE
         ink.alpha = (148 * opacity).toInt()
-        label.alpha = ink.alpha
+        label.color = ink.color
         canvas.drawText("2×", -textWidth, baseline, label)
         canvas.translate(-w, 0f)
         drawLock(canvas)

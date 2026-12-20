@@ -94,6 +94,22 @@ class PlaybackSmoothScrubberTest {
         assertFalse(scrubber.isHolding)
     }
 
+    @Test fun fastCecRemoteDoesNotCoastThroughTheWholeReleaseGraceOnAMovie() {
+        val scrubber = PlaybackSmoothScrubber()
+        for (t in 0L..4_000L step 16L) {
+            if (t % 80L == 0L) {
+                scrubber.onKeyDown(1, t, t, 0, 0L, 120 * 60_000L, t)
+                scrubber.onKeyUp(1, 0, t + 5L, t + 5L)
+            }
+            scrubber.onFrame(t)
+        }
+        val end = scrubber.currentVisualPositionMs
+        for (t in 4_016L..4_240L step 16L) scrubber.onFrame(t)
+        val target = scrubber.onFrame(4_272L)!!.commitSeekMs!!
+        assertEquals(57_600L, target - end) // 80 ms at the 2-hour movie cap
+        assertNull(scrubber.onFrame(4_288L))
+    }
+
     @Test fun physicalHoldTransitionsSeamlesslyWithoutWaitingForOsKeyRepeat() {
         val scrubber = PlaybackSmoothScrubber()
         scrubber.onKeyDown(1, 1_000L, 1_000L, 0, 100_000L, duration, nowMs = 1_000L)
@@ -113,6 +129,34 @@ class PlaybackSmoothScrubberTest {
         assertFalse(scrubber.isHolding)
         assertEquals(prev, up.visualPositionMs)
         assertEquals(prev, up.commitSeekMs)
+    }
+
+    @Test fun episodeAndMovieHoldsReachEitherEdgeBeforeWatchdogAndCommitItOnlyOnce() {
+        for (minutes in listOf(24, 120, 180)) for (direction in listOf(-1, 1)) {
+            val duration = minutes * 60_000L
+            val edge = if (direction == 1) duration else 0L
+            val scrubber = PlaybackSmoothScrubber()
+            val tap = scrubber.onKeyDown(direction, 0, 0, 0, duration - edge, duration, 0, simpleMotion = true)
+            assertTrue(tap.keepAnimating)
+            val commits = mutableListOf<Long>()
+            for (t in 16L..11_920L step 16L) {
+                scrubber.onFrame(t)?.commitSeekMs?.let { commits.add(it) }
+            }
+            assertEquals(listOf(edge), commits)
+            assertNull(scrubber.onKeyUp(direction, 0, 11_930, 11_930)?.commitSeekMs)
+            assertNull(scrubber.finishAndConsumeFinalSeek(cancelled = false))
+        }
+    }
+
+    @Test fun reversingAfterFastMovieScrubRestartsWithOneSmallStep() {
+        val scrubber = PlaybackSmoothScrubber()
+        val movie = 120 * 60_000L
+        scrubber.onKeyDown(1, 0, 0, 0, 0L, movie, 0)
+        for (t in 16L..3_200L step 16L) scrubber.onFrame(t)
+        val position = scrubber.onKeyUp(1, 0, 3_201, 3_201)!!.visualPositionMs
+        val back = scrubber.onKeyDown(-1, 3_202, 3_202, 0, position, movie, 3_202)
+        assertEquals(position - 10_000L, back.commitSeekMs)
+        assertFalse(scrubber.isHolding)
     }
 
     @Test fun danmakuSmoothClockInterpolatesBetweenCoarsePlayerTicksAndSnapsOnSeek() {

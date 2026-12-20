@@ -66,11 +66,15 @@ internal class TvRenderers(context: Context) : DefaultRenderersFactory(context) 
             return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
         // Leave the clock, passthrough and audio thread with Media3. The original 250 ms
         // PCM minimum was too small for sustained UHD playback on the two TV boxes.
+        // Limit queued 1x audio without cutting the UHD floor. Keep speed changes
+        // in Media3 so PCM can be joined at the actual rate boundary.
+        val buffers = DefaultAudioTrackBufferSizeProvider.Builder().setMinPcmBufferDurationUs(500_000)
+        if (SrSupport.streamer) buffers.setMaxPcmBufferDurationUs(500_000)
         return DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
-            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-            .setAudioTrackBufferSizeProvider(DefaultAudioTrackBufferSizeProvider.Builder()
-                .setMinPcmBufferDurationUs(500_000).build())
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams && !SrSupport.streamer)
+            .apply { if (SrSupport.streamer) setAudioProcessorChain(SpeedTransitionChain()) }
+            .setAudioTrackBufferSizeProvider(buffers.build())
             .build()
     }
 

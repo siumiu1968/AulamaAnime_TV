@@ -25,9 +25,11 @@ internal object PlaybackSeekPolicy {
         val base = incrementMs(durationMs).toDouble()
         val minRate = base * 3.5
         if (durationMs <= 0L) return minRate
-        val maxRate = (durationMs.toDouble() / 10.5).coerceIn(minRate, 180_000.0)
-        val t = (heldMs.coerceAtLeast(0L).toDouble() / 4_000.0).coerceIn(0.0, 1.0)
-        val eased = t * t * (1.5 - 0.5 * t)
+        // At full speed cross an episode in 8 s or a feature in 10 s.
+        // Keep the first part of a hold precise, then flatten smoothly at the cap.
+        val maxRate = minOf(durationMs / 8.0, maxOf(180_000.0, durationMs / 10.0)).coerceAtLeast(minRate)
+        val t = (heldMs / 2_500.0).coerceIn(0.0, 1.0)
+        val eased = t * t * (3.0 - 2.0 * t)
         return minRate + (maxRate - minRate) * eased
     }
 

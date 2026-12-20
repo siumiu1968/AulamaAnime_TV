@@ -427,8 +427,11 @@ internal fun ArtworkTitle(
 
 @Composable internal fun artworkColor(url: String, animate: Boolean = true): Color {
     val base = com.jing.sakura.compose.common.rememberArtworkAccent(url, interactive(), animate)
-    return if (base.luminance() < .29f) androidx.compose.ui.graphics.lerp(base,Color.White,.30f) else base
+    return readableArtworkAccent(base)
 }
+
+internal fun readableArtworkAccent(base: Color) =
+    if (base.luminance() < .29f) androidx.compose.ui.graphics.lerp(base, Color.White, .30f) else base
 
 internal const val AURORA_PERIOD_MS = 13_800
 

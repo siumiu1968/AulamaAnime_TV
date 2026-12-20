@@ -29,6 +29,7 @@ internal class PlaybackSmoothScrubber {
     private var physicalHold = false
     private var downReceivedAtMs = 0L
     private var pulses = 0
+    private var pulseIntervalMs = 0L
     private var holding = false
     private var holdStartedAtMs = 0L
     private var lastKeyEventAtMs = 0L
@@ -74,6 +75,7 @@ internal class PlaybackSmoothScrubber {
         val sameKey = direction == this.direction && deviceId == device && eventTimeMs >= lastKeyEventAtMs
         val isNativeRepeat = sameKey && repeatCount > 0 && downTimeMs == nativeDownTime
         val isCecPulse = sameKey && !nativeRepeat && eventTimeMs - lastKeyEventAtMs <= CEC_PULSE_GAP_MS
+        if (isCecPulse) pulseIntervalMs = eventTimeMs - lastKeyEventAtMs
         lastKeyEventAtMs = eventTimeMs
         lastKeyReceivedAtMs = nowMs
 
@@ -184,11 +186,17 @@ internal class PlaybackSmoothScrubber {
             }
             val heldMs = (nowMs - holdStartedAtMs).coerceAtLeast(0L)
             val velocity = PlaybackSeekPolicy.heldVelocityMsPerSec(durationMs, heldMs)
-            visualPosMs = (visualPosMs + direction * velocity * (dtMs / 1000.0))
+            // A CEC bridge emits DOWN/UP pairs. Stop moving after one expected interval
+            // even while waiting out the release grace, especially on long movies.
+            val movingMs = if (nativeRepeat || physicalHold) dtMs else {
+                val age = nowMs - lastKeyReceivedAtMs
+                (pulseIntervalMs - age + dtMs).coerceIn(0L, dtMs)
+            }
+            visualPosMs = (visualPosMs + direction * velocity * (movingMs / 1000.0))
                 .coerceIn(0.0, durationMs.toDouble())
             val pos = visualPosMs.roundToLong()
-            pendingFinalCommit = true
             val hitEdge = (direction > 0 && pos >= durationMs) || (direction < 0 && pos <= 0L)
+            pendingFinalCommit = pos != lastCommittedSeekMs
             val finalCommit = if (hitEdge) flushCommitIfNeeded(pos, nowMs) else null
             return FrameOutput(pos, finalCommit, keepAnimating = true)
         }
@@ -243,6 +251,7 @@ internal class PlaybackSmoothScrubber {
         physicalHold = false
         downReceivedAtMs = 0L
         pulses = 0
+        pulseIntervalMs = 0L
         holding = false
         holdStartedAtMs = 0L
         lastKeyEventAtMs = 0L
@@ -270,7 +279,7 @@ internal class PlaybackSmoothScrubber {
         if (simpleMotion || abs(target - visualPosMs) < 1.0) {
             tapAnimating = false
             visualPosMs = target
-            return FrameOutput(targetLong, commitSeekMs = targetLong, keepAnimating = false)
+            return FrameOutput(targetLong, commitSeekMs = targetLong, keepAnimating = keyPhysicallyDown && target != base)
         }
         tapStartMs = visualPosMs
         tapTargetMs = target

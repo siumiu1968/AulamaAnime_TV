@@ -63,6 +63,8 @@ import com.jing.sakura.player.sr.streamerFilter
 import com.jing.sakura.SakuraApplication
 import com.jing.sakura.auth.favoriteEpisodeNumber
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.compose.common.initialArtworkAccent
+import com.jing.sakura.compose.common.loadArtworkAccent
 import com.jing.sakura.compose.common.ChineseText
 import com.jing.sakura.compose.common.TvLanguagePreferences
 import com.jing.sakura.compose.theme.setAulamaTvContent
@@ -150,7 +152,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var skipFocusWasAutomatic = false
     private var focusBindAttempts = 0
     private var playerHeader: View? = null
-    private var playerHeaderTitle: TextView? = null
+    private var playerHeaderTitle: PlayerTitleView? = null
     private var playerHeaderEpisode: TextView? = null
     private var overlay: DanmakuView? = null
     private var episodeCommentsEmpty by androidx.compose.runtime.mutableStateOf(false)
@@ -407,10 +409,15 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 if (com.jing.sakura.BuildConfig.DEBUG) Log.d(TAG,
                     "seek=${newPosition.positionMs - oldPosition.positionMs} duration=${player?.duration}")
                 nearEndAutoAdvanceSuppressed = true
-                skipUiState.onSeek(newPosition.positionMs)
-                skipPromptKeyController.reset()
-                activePlaybackSkip = null
-                hideSkipUi()
+                // Repeated seeks within one segment must not replay the entrance animation.
+                if (skipUiState.sameAction(activeSkipAt(newPosition.positionMs))) {
+                    cancelAutoNextForRemoteInteraction()
+                } else {
+                    skipUiState.onSeek(newPosition.positionMs)
+                    skipPromptKeyController.reset()
+                    activePlaybackSkip = null
+                    hideSkipUi()
+                }
                 renderSkipSegment(newPosition.positionMs.coerceAtLeast(0L))
             }
         }
@@ -441,7 +448,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             text = playerText(getString(R.string.player_continue_outro))
             setOnClickListener {
                 if (activePlaybackSkip?.advancesEpisode != true) return@setOnClickListener
-                skipUiState.onContinuePlayback()
+                skipUiState.onContinuePlayback(viewModel.playbackSegments.value?.outroStartMs)
                 nearEndAutoAdvanceSuppressed = true
                 finishSkipAction()
                 player?.play()
@@ -468,6 +475,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
         playerHeaderTitle?.setShadowLayer(3.3f * density, 0f, 1.5f * density, Color.BLACK)
         playerHeaderEpisode?.setShadowLayer(2.4f * density, 0f, 1.1f * density, Color.BLACK)
         playerHeaderTitle?.apply {
+            val cover = viewModel.anime.coverUrl
+            setArtworkAccent(initialArtworkAccent(cover))
+            viewLifecycleOwner.lifecycleScope.launch {
+                loadArtworkAccent(context, cover)?.let { setArtworkAccent(it) }
+            }
             if (!TvOptions.simpleMotion) {
                 setSingleLine()
                 ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
@@ -1508,18 +1520,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
         if (handleTransientSkipPromptKey(event)) return true
 
-        // Waking player UI via Up/Down defaults focus directly to the progress bar so Left/Right
-        // immediately engages the smooth scrubber.
         if (!controlsVisible && !scrubbing && !primaryFocused && !continueFocused && isUpDown) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 pendingWakeDirectionKey = event.keyCode
-                cancelAutoNextForRemoteInteraction()
-                refreshTransientSkipAutoHideForRemoteInteraction()
-                flushAndHideQuickSeek()
-                glue?.host?.showControlsOverlay(true)
-                showPlayerHeader()
-                scheduleControlsAutoHide()
-                focusPlaybackProgress()
+                wakePlayerControls()
             }
             return true
         }
@@ -1577,7 +1581,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 keyId = event.keyCode,
                 keyKind = keyKind,
                 promptState = skipUiState.promptState(),
-                playerControlsVisible = areTransportControlsVisible(),
+                playerControlsVisible = areTransportControlsVisible() &&
+                    !(event.keyCode == KeyEvent.KEYCODE_DPAD_UP && playbackProgress?.hasFocus() == true),
                 repeatCount = event.repeatCount
             )
             KeyEvent.ACTION_UP -> skipPromptKeyController.onKeyUp(event.keyCode)
@@ -1587,17 +1592,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             PlaybackSkipPromptKeyAction.PASS_THROUGH -> false
             PlaybackSkipPromptKeyAction.CONSUME -> true
             PlaybackSkipPromptKeyAction.REVEAL_PROMPT -> {
-                wakeTransientSkipForRemoteInteraction()
-                true
-            }
-            PlaybackSkipPromptKeyAction.SHOW_PLAYER_CONTROLS -> {
-                skipUiState.onPlayerControlsShown()
-                flushAndHideQuickSeek()
-                glue?.host?.showControlsOverlay(true)
-                showPlayerHeader()
-                scheduleControlsAutoHide()
-                scheduleTransientSkipAutoHide()
-                focusPlaybackProgress()
+                wakePlayerControls()
                 true
             }
             PlaybackSkipPromptKeyAction.ACTIVATE_SKIP -> {
@@ -1650,6 +1645,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         when (action) {
             CenterKeyAction.NONE -> Unit
             CenterKeyAction.SHORT_PRESS -> {
+                if (!areTransportControlsVisible() && skipUiState.promptState() == PlaybackSkipPromptState.HIDDEN) {
+                    wakePlayerControls()
+                    return
+                }
                 flushAndHideQuickSeek()
                 scheduleControlsAutoHide()
                 val chip = pendingCenterAction
@@ -1750,7 +1749,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         if (playbackProgress == null) bindPlaybackFocusTargets()
         val bar = playbackProgress ?: return
         val request = Runnable {
-            if (!areTransportControlsVisible() || menu != null || seasonFinaleVisible || scrubbing) return@Runnable
+            if (!areTransportControlsVisible() || menu != null || seasonFinaleVisible || scrubbing ||
+                skipSegmentActions?.hasFocus() == true) return@Runnable
             if (bar.isAttachedToWindow && bar.isFocusable) bar.requestFocus()
         }
         if (bar.isAttachedToWindow && bar.isFocusable) bar.requestFocus()
@@ -1963,19 +1963,23 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
     }
 
-    private fun wakeTransientSkipForRemoteInteraction() {
-        if (!skipUiState.revealTransientAction()) return
-        renderSkipSegment(player?.currentPosition?.coerceAtLeast(0L) ?: 0L)
-        scheduleTransientSkipAutoHide()
+    private fun wakePlayerControls() {
+        cancelAutoNextForRemoteInteraction()
+        flushAndHideQuickSeek()
+        glue?.host?.showControlsOverlay(true)
+        showPlayerHeader()
+        scheduleControlsAutoHide()
+        val position = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        if (skipUiState.promptState() != PlaybackSkipPromptState.INACTIVE &&
+            activeSkipAt(position)?.advancesEpisode == false) {
+            renderSkipSegment(position, wake = true)
+        } else {
+            focusPlaybackProgress()
+        }
     }
 
     private fun refreshTransientSkipAutoHideForRemoteInteraction() {
-        when (skipUiState.promptState()) {
-            PlaybackSkipPromptState.VISIBLE,
-            PlaybackSkipPromptState.REVEALED -> scheduleTransientSkipAutoHide()
-            PlaybackSkipPromptState.INACTIVE,
-            PlaybackSkipPromptState.HIDDEN -> Unit
-        }
+        if (skipUiState.promptState() == PlaybackSkipPromptState.VISIBLE) scheduleTransientSkipAutoHide()
     }
 
     private fun scheduleTransientSkipAutoHide() {
@@ -2044,7 +2048,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
         super.onDestroyView()
     }
 
-    private fun renderSkipSegment(positionMs: Long) {
+    private fun activeSkipAt(positionMs: Long) = PlaybackSkipPolicy.activeSkip(
+        viewModel.playbackSegments.value, positionMs, viewModel.hasNextEpisode(),
+        player?.contentDuration?.coerceAtLeast(0L) ?: 0L
+    )
+
+    private fun renderSkipSegment(positionMs: Long, wake: Boolean = false) {
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
             scrubbing || handledEndedEpisodeIndex >= 0 || seasonFinaleVisible) return
         val button = skipSegmentButton ?: return
@@ -2075,20 +2084,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
             advanceToNextEpisode()
             return
         }
-        val active = PlaybackSkipPolicy.activeSkip(
-            viewModel.playbackSegments.value,
-            positionMs,
-            viewModel.hasNextEpisode(),
-            durationMs
-        )
+        val active = activeSkipAt(positionMs)
         if (active == null) {
             scheduleSkipUiExit()
             return
         }
         cancelScheduledSkipUiExit()
-        val decision = skipUiState.update(active)
+        val appearing = !areSkipActionsShown()
+        val decision = skipUiState.update(active, wake, appearing)
         activePlaybackSkip = decision.active
-        if (menu != null || centerKeyController.isBoosting) {
+        if (menu != null || centerKeyController.isActive) {
             // Keep tracking the segment without stealing focus or counting down.
             skipUiState.onRemoteInteraction()
             return
@@ -2108,15 +2113,15 @@ class AnimePlayerFragment : VideoSupportFragment() {
             setSkipActionsFocusable(false)
         }
         val actions = skipSegmentActions ?: return
-        if (!areSkipActionsShown()) revealSkipActions(actions, button)
-        if (decision.shouldRequestInitialFocus && !centerKeyController.isActive) {
-            lastTransportFocus = requireActivity().currentFocus
+        if (appearing) revealSkipActions(actions, button)
+        if (decision.shouldRequestInitialFocus) {
+            lastTransportFocus = if (wake) playbackProgress else requireActivity().currentFocus
             skipFocusWasAutomatic = true
             setSkipActionsFocusable(true)
             // The first frame of a new prompt may precede layout or a Leanback focus reset.
             button.requestFocus()
             button.postOnAnimation {
-                if (!scrubbing && skipFocusWasAutomatic && activePlaybackSkip == active && areSkipActionsShown() &&
+                if (!scrubbing && skipFocusWasAutomatic && skipUiState.sameAction(active) && areSkipActionsShown() &&
                     menu == null && !actions.hasFocus() && button.isAttachedToWindow) {
                     setSkipActionsFocusable(true)
                     if (!button.requestFocus()) {
@@ -2129,7 +2134,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         if (decision.shouldStartCountdown) {
             button.cancelCountdown()
             button.startCountdown(PlaybackSkipUiStateMachine.AUTO_NEXT_COUNTDOWN_MS) {
-                if (activePlaybackSkip == active) advanceToNextEpisode()
+                if (skipUiState.sameAction(active)) advanceToNextEpisode()
             }
             if (player?.isPlaying != true) button.pauseCountdown()
         }
@@ -2240,12 +2245,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun scheduleSkipUiExit() {
-        if (!areSkipActionsShown()) {
-            if (activePlaybackSkip == null) { skipUiState.update(null); return }
-            skipExitGrace.clear()
+        if (activePlaybackSkip == null && !areSkipActionsShown()) {
             skipUiState.update(null)
-            skipPromptKeyController.reset()
-            activePlaybackSkip = null
             return
         }
         val root = view ?: return

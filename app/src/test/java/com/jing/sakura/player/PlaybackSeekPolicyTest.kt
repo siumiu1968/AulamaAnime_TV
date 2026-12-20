@@ -31,4 +31,15 @@ class PlaybackSeekPolicyTest {
         assertEquals(60_000L, PlaybackSeekPolicy.heldIncrementMs(90 * 60_000L, 60_000L))
         assertEquals(5_000L, PlaybackSeekPolicy.heldIncrementMs(0, 60_000L))
     }
+    @Test fun continuousSpeedLevelsOffAfterTwoAndAHalfSecondsAndScalesWithRuntime() {
+        for ((minutes, peak) in listOf(24 to 180_000.0, 120 to 720_000.0, 180 to 1_080_000.0)) {
+            val duration = minutes * 60_000L
+            val speeds = (0L..2_500L step 50L).map { PlaybackSeekPolicy.heldVelocityMsPerSec(duration, it) }
+            assertTrue(speeds.zipWithNext().all { (a, b) -> a < b })
+            assertEquals(peak, speeds.last(), 0.01)
+            assertEquals(peak, PlaybackSeekPolicy.heldVelocityMsPerSec(duration, 30_000L), 0.01)
+            assertEquals((speeds.first() + peak) / 2, speeds[25], 0.01)
+        }
+        assertEquals(17_500.0, PlaybackSeekPolicy.heldVelocityMsPerSec(0, 3_000), 0.01)
+    }
 }

@@ -40,6 +40,15 @@ class SpeedBoostOverlayTest {
                 assertTrue(Color.alpha(frame.getPixel(186, 860)) > 0)
                 assertTrue(Color.alpha(frame.getPixel(1734, 860)) > 0)
             }
+            // The fill curves back near the bottom, even halfway through the pill.
+            frame.eraseColor(Color.TRANSPARENT)
+            boost.updateCharge(.5f, 50, 100)
+            boost.draw(canvas)
+            val dp = boost.resources.displayMetrics.density
+            val x = 960 - (5 * dp).toInt()
+            val inner = frame.getPixel(x, 860 + (8.5f * dp).toInt())
+            val outer = frame.getPixel(x, 860 + (12.8f * dp).toInt())
+            assertTrue(Color.blue(inner) > Color.blue(outer) + 100)
             boost.lockBoost()
         }
         SystemClock.sleep(420)
@@ -48,9 +57,19 @@ class SpeedBoostOverlayTest {
             boost.draw(canvas)
             assertEquals(Color.TRANSPARENT, frame.getPixel(960, 860))
             assertEquals(Color.TRANSPARENT, frame.getPixel(1760, 860))
-            assertTrue((0 until 160 step 2).any { y ->
-                (1600 until frame.width step 2).any { x -> Color.alpha(frame.getPixel(x, y)) in 1..254 }
-            })
+            val inset = 24f * boost.resources.displayMetrics.density
+            var top = frame.height
+            var right = -1
+            for (y in 0 until frame.height / 3) {
+                for (x in frame.width * 2 / 3 until frame.width) {
+                    if (Color.alpha(frame.getPixel(x, y)) in 1..254) {
+                        top = minOf(top, y)
+                        right = maxOf(right, x)
+                    }
+                }
+            }
+            assertEquals(inset, top.toFloat(), 1f)
+            assertEquals(inset, (frame.width - 1 - right).toFloat(), 1f)
         }
     }
 }

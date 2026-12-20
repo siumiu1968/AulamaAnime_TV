@@ -11,8 +11,7 @@ internal data class PlaybackSkipUiDecision(
 internal enum class PlaybackSkipPromptState {
     INACTIVE,
     VISIBLE,
-    HIDDEN,
-    REVEALED
+    HIDDEN
 }
 
 internal enum class PlaybackSkipPromptKeyKind {
@@ -24,11 +23,10 @@ internal enum class PlaybackSkipPromptKeyAction {
     PASS_THROUGH,
     CONSUME,
     REVEAL_PROMPT,
-    SHOW_PLAYER_CONTROLS,
     ACTIVATE_SKIP
 }
 
-/** Routes the staged prompt wake-up without depending on Android key classes. */
+/** Routes prompt wake-up and confirmation without depending on Android key classes. */
 internal class PlaybackSkipPromptKeyController {
     private var capturedKeyId: Int? = null
     private var capturedKeyUpAction = PlaybackSkipPromptKeyAction.CONSUME
@@ -46,25 +44,13 @@ internal class PlaybackSkipPromptKeyController {
             return PlaybackSkipPromptKeyAction.PASS_THROUGH
         }
         return when {
-            promptState == PlaybackSkipPromptState.HIDDEN -> {
-                capture(
-                    keyId,
-                    if (keyKind == PlaybackSkipPromptKeyKind.CONFIRM) {
-                        PlaybackSkipPromptKeyAction.ACTIVATE_SKIP
-                    } else {
-                        PlaybackSkipPromptKeyAction.CONSUME
-                    }
-                )
+            // A hidden action needs a fresh confirmation. Leave OK with the normal
+            // short/long-press controller so a hold can still start 2x playback.
+            promptState == PlaybackSkipPromptState.HIDDEN && keyKind == PlaybackSkipPromptKeyKind.DIRECTION -> {
+                capture(keyId, PlaybackSkipPromptKeyAction.CONSUME)
                 PlaybackSkipPromptKeyAction.REVEAL_PROMPT
             }
-            promptState == PlaybackSkipPromptState.REVEALED &&
-                keyKind == PlaybackSkipPromptKeyKind.DIRECTION -> {
-                capture(keyId, PlaybackSkipPromptKeyAction.CONSUME)
-                PlaybackSkipPromptKeyAction.SHOW_PLAYER_CONTROLS
-            }
-            (promptState == PlaybackSkipPromptState.VISIBLE ||
-                promptState == PlaybackSkipPromptState.REVEALED) &&
-                keyKind == PlaybackSkipPromptKeyKind.CONFIRM -> {
+            promptState == PlaybackSkipPromptState.VISIBLE && keyKind == PlaybackSkipPromptKeyKind.CONFIRM -> {
                 capture(keyId, PlaybackSkipPromptKeyAction.ACTIVATE_SKIP)
                 PlaybackSkipPromptKeyAction.CONSUME
             }
@@ -96,64 +82,59 @@ internal class PlaybackSkipUiStateMachine {
     private var current: ActivePlaybackSkip? = null
     private var countdownCancelled = false
     private var dismissedType: ActivePlaybackSkip.Type? = null
+    private var continuedOutroStartMs: Long? = null
     private var skipTargetMs: Long? = null
     private var nextEntryComesFromSeek = false
     private var currentEnteredThroughSeek = false
-    private var transientActionHidden = false
-    private var transientActionRevealed = false
+    // A late position tick or refreshed end timestamp is not a new intro/outro.
+    private var timedOutType: ActivePlaybackSkip.Type? = null
 
-    fun update(next: ActivePlaybackSkip?): PlaybackSkipUiDecision {
+    fun sameAction(next: ActivePlaybackSkip?): Boolean =
+        next != null && current?.type == next.type && current?.advancesEpisode == next.advancesEpisode
+
+    fun update(
+        next: ActivePlaybackSkip?,
+        wake: Boolean = false,
+        appearing: Boolean = false
+    ): PlaybackSkipUiDecision {
         if (next == null || next.type == dismissedType) {
             resetSegment()
             nextEntryComesFromSeek = false
             return PlaybackSkipUiDecision(null, false, false, false, false)
         }
 
-        val changed = current != next
+        val changed = !sameAction(next)
+        current = next
         if (changed) {
-            current = next
             currentEnteredThroughSeek = nextEntryComesFromSeek
             nextEntryComesFromSeek = false
             countdownCancelled = currentEnteredThroughSeek
-            transientActionHidden = false
-            transientActionRevealed = false
         }
-        val visible = next.advancesEpisode || !transientActionHidden
+        val reveal = wake && !next.advancesEpisode
+        if (reveal) timedOutType = null
+        val visible = next.advancesEpisode || next.type != timedOutType
+        // A menu, a hold or a seek can delay the first visible frame past segment entry.
+        val showTransient = !next.advancesEpisode && visible && (appearing || changed || reveal)
         return PlaybackSkipUiDecision(
             active = next,
             isVisible = visible,
             shouldStartCountdown = changed && visible && next.advancesEpisode && !countdownCancelled
                 && !currentEnteredThroughSeek,
-            shouldRequestInitialFocus = changed && visible && !currentEnteredThroughSeek,
-            shouldScheduleAutoHide = changed && visible && !next.advancesEpisode
+            shouldRequestInitialFocus = showTransient || (changed && visible && !currentEnteredThroughSeek),
+            shouldScheduleAutoHide = showTransient
         )
     }
 
     fun onTransientActionTimeout(): Boolean {
-        if (current == null || current?.advancesEpisode == true || transientActionHidden) return false
-        transientActionHidden = true
-        transientActionRevealed = false
-        return true
-    }
-
-    fun revealTransientAction(): Boolean {
-        if (current == null || current?.advancesEpisode == true || !transientActionHidden) return false
-        transientActionHidden = false
-        transientActionRevealed = true
+        if (promptState() != PlaybackSkipPromptState.VISIBLE) return false
+        timedOutType = current?.type
         return true
     }
 
     fun promptState(): PlaybackSkipPromptState = when {
-        current == null || current?.advancesEpisode == true -> {
-            PlaybackSkipPromptState.INACTIVE
-        }
-        transientActionHidden -> PlaybackSkipPromptState.HIDDEN
-        transientActionRevealed -> PlaybackSkipPromptState.REVEALED
+        current == null || current?.advancesEpisode == true -> PlaybackSkipPromptState.INACTIVE
+        current?.type == timedOutType -> PlaybackSkipPromptState.HIDDEN
         else -> PlaybackSkipPromptState.VISIBLE
-    }
-
-    fun onPlayerControlsShown() {
-        transientActionRevealed = false
     }
 
     fun onRemoteInteraction(): Boolean {
@@ -162,8 +143,10 @@ internal class PlaybackSkipUiStateMachine {
         return true
     }
 
-    fun onContinuePlayback() {
-        if (current?.advancesEpisode == true) onActionTaken()
+    fun onContinuePlayback(outroStartMs: Long?) {
+        if (current?.advancesEpisode != true) return
+        continuedOutroStartMs = outroStartMs ?: 0L
+        onActionTaken()
     }
 
     // Progress and segment metadata can still refer to the old position after a click.
@@ -177,6 +160,12 @@ internal class PlaybackSkipUiStateMachine {
     }
 
     fun onSeek(positionMs: Long? = null) {
+        // Continuing is final for this pass. A seek *inside* the credits is not a re-entry.
+        continuedOutroStartMs?.let { start ->
+            if (positionMs == null || positionMs >= start) return
+            continuedOutroStartMs = null
+        }
+        timedOutType = null
         if (positionMs == null || positionMs != skipTargetMs) dismissedType = null
         skipTargetMs = null
         resetSegment()
@@ -184,6 +173,8 @@ internal class PlaybackSkipUiStateMachine {
     }
 
     fun reset() {
+        continuedOutroStartMs = null
+        timedOutType = null
         dismissedType = null
         skipTargetMs = null
         resetSegment()
@@ -194,8 +185,6 @@ internal class PlaybackSkipUiStateMachine {
         current = null
         countdownCancelled = false
         currentEnteredThroughSeek = false
-        transientActionHidden = false
-        transientActionRevealed = false
     }
 
     companion object {
