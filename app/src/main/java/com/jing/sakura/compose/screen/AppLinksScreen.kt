@@ -63,7 +63,7 @@ internal fun AppLinksScreen(back: () -> Unit, nextLabel: String? = null) {
                 AppLink(words("網頁版", cn = "网页版"), "aulama.org/anime", WEB_URL)
                 AppLink(
                     words("下載中心", cn = "下载中心"),
-                    words("Android 可下載，macOS 測試中", "Android 可以下載，macOS 測試緊", "Android 可下载，macOS 测试中"),
+                    words("下載 macOS 和 Android App", "下載 macOS 同 Android App", "下载 macOS 和 Android App"),
                     WEB_URL + "downloads/"
                 )
             }

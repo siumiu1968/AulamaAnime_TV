@@ -497,7 +497,7 @@ class SettingsPanelTest {
                 back.assertIsFocused()
             }
             if (label == "網頁版同其他 App") {
-                compose.onNodeWithText("Android 可以下載，macOS 測試緊").assertIsDisplayed()
+                compose.onNodeWithText("下載 macOS 同 Android App").assertIsDisplayed()
                 compose.onNodeWithText("網頁版").assertIsDisplayed()
                 compose.onNodeWithText("下載中心").assertIsDisplayed()
             }
