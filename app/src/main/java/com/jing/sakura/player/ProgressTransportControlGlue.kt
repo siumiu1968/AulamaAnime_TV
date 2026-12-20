@@ -55,7 +55,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         ACTION_FAST_4K,
         context.getString(Tv4kMode.OFF.labelRes),
         null,
-        ContextCompat.getDrawable(context, R.drawable.ic_player_4k_off)
+        ContextCompat.getDrawable(context, R.drawable.ic_player_display)
     )
     private val commentsAction = Action(
         17L, "彈幕", null, ContextCompat.getDrawable(context, R.drawable.ic_danmaku)
@@ -329,20 +329,13 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         mac: Boolean = false,
         macConfig: com.jing.sakura.player.mac.MacAssistConfig? = null,
     ) {
-        val activeMac = mac && (macConfig == null || macConfig.isEnabled)
-        fast4kAction.label1 = when {
-            mac && macConfig != null -> when {
-                macConfig.upscale.isEnabled && macConfig.hdr.isEnabled -> "Mac 4K HDR"
-                macConfig.upscale.isEnabled -> "Mac 4K"
-                macConfig.hdr.isEnabled -> "Mac HDR"
-                else -> "MacBook"
-            }
-            mac -> "Mac 4K HDR"
-            else -> appContext.getString(mode.labelRes)
-        }
+        val label = if (mac && macConfig != null) QualityPill.mac(macConfig).caption
+            else appContext.getString(mode.labelRes)
+        if (fast4kAction.label1 == label) return
+        fast4kAction.label1 = label
         fast4kAction.icon = ContextCompat.getDrawable(
             appContext,
-            if (activeMac || mode.isEnabled) R.drawable.ic_player_4k_on else R.drawable.ic_player_4k_off
+            if (mac) R.drawable.ic_player_laptop else R.drawable.ic_player_display
         )
         secondaryActionsAdapter?.let { adapter ->
             val index = adapter.indexOf(fast4kAction)

@@ -56,7 +56,9 @@ import com.jing.sakura.player.mac.MacControl
 import com.jing.sakura.player.mac.MacHdrLevel
 import com.jing.sakura.player.mac.MacPairing
 import com.jing.sakura.player.mac.MacPairingStore
+import com.jing.sakura.player.mac.MacSwitch
 import com.jing.sakura.player.mac.MacTicket
+import com.jing.sakura.player.mac.switchAction
 import com.jing.sakura.player.mac.switchMacSource
 import com.jing.sakura.player.sr.StreamerPlayback
 import com.jing.sakura.player.sr.streamerFilter
@@ -125,6 +127,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var macConnected by androidx.compose.runtime.mutableStateOf(false)
     private var macActive by androidx.compose.runtime.mutableStateOf(false)
     private var macConfig by androidx.compose.runtime.mutableStateOf(MacAssistConfig.DEFAULT)
+    private var appliedMacConfig = MacAssistConfig.DEFAULT
     private var macConfigJob: kotlinx.coroutines.Job? = null
     private var macEpisode: EpisodeUrlAndHistory? = null
     private var macSearch: kotlinx.coroutines.Job? = null
@@ -159,6 +162,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var commentJob: kotlinx.coroutines.Job? = null
     private var menu by androidx.compose.runtime.mutableStateOf<String?>(null)
     private var menuTrigger: View? = null
+    private var qualityBack: (() -> Unit)? = null
+    private var pendingQualityBack = false
     private var speedBoostIndicator: SpeedBoostOverlay? = null
     private var quickSeekOverlay: QuickSeekOverlay? = null
     private val quickSeekController = PlaybackQuickSeekController()
@@ -297,7 +302,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
             progressBarManager.hide()
             if (macActive && player?.videoFormat?.width == 3840)
-                glue?.update4kAction(current4kMode, mac = true, macConfig = macConfig)
+                glue?.update4kAction(current4kMode, mac = true, macConfig = appliedMacConfig)
             if (player?.srRoute()?.running == true) {
                 srCheck?.cancel()
                 srCheck = null
@@ -496,9 +501,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
             setAulamaTvContent {
                 val restoreControls: () -> Unit = { glue?.host?.showControlsOverlay(true) }
                 val close = {
+                    val quality = menu == "quality"
                     pairing.cancel()
                     macIssue = null
                     menu = null
+                    if (quality) restoreControls()
                     val target = menuTrigger
                     menuTrigger = null
                     target?.postOnAnimation {
@@ -547,7 +554,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
                         }
                         com.jing.sakura.compose.screen.PictureControls(
                             pending4kMode ?: current4kMode, close, restoreControls,
-                            includeSaver = !SrSupport.streamer, mac = macControl(), onChange = ::request4kMode
+                            includeSaver = !SrSupport.streamer, mac = macControl(), onChange = ::request4kMode,
+                            registerBack = { back ->
+                                qualityBack = back
+                                if (back != null && pendingQualityBack) {
+                                    pendingQualityBack = false
+                                    back()
+                                }
+                            }
                         )
                     }
                     "speed" -> {
@@ -827,6 +841,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             val hdrSupported = pairing.supportsHdr10(requireActivity().windowManager.defaultDisplay)
             return MacControl.Connected(
                 processing = macActive,
+                unsupported = macIssue == MacConnectionIssue.SOURCE,
                 config = if (hdrSupported) macConfig else macConfig.copy(hdr = MacHdrLevel.OFF),
                 hdrSupported = hdrSupported,
                 onConfigChange = ::requestMacConfig,
@@ -855,19 +870,32 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val hdrSupported = pairing.supportsHdr10(display)
         val next = if (hdrSupported) requested else requested.copy(hdr = MacHdrLevel.OFF)
         if (next == macConfig) return
+        macIssue = null
         macConfig = next
         macConfigJob?.cancel()
+        if (next == appliedMacConfig) return
+        val local = player ?: return
+        val episode = macEpisode ?: return
+        val ticket = macTicket ?: return
         macConfigJob = viewLifecycleOwner.lifecycleScope.launch {
             kotlinx.coroutines.delay(300)
-            val local = player ?: return@launch
-            val episode = macEpisode ?: return@launch
-            val ticket = macTicket ?: return@launch
-            if (!macConnected) return@launch
-            if (next.isEnabled && !pairing.eligible(local, display, requireHdr = next.hdr.isEnabled, macActive = macActive)) {
-                macConfig = MacPairingStore.loadConfig(requireContext())
-                requireContext().showShortToast(playerText("目前片源暫不支援呢項 MacBook 畫質設定"))
-                return@launch
+            // A source swap clears videoFormat while the Mac opens the next stream.
+            // Only the latest slider value survives, even if the user closes the panel.
+            val deadline = SystemClock.uptimeMillis() + 12_000L
+            while (true) {
+                if (!macConnected || player !== local || macEpisode !== episode || macTicket !== ticket) return@launch
+                val action = next.switchAction(local.playbackState, local.videoFormat != null) {
+                    pairing.eligible(local, display, requireHdr = next.hdr.isEnabled, macActive = macActive)
+                }
+                if (action == MacSwitch.APPLY) break
+                if (action != MacSwitch.WAIT || SystemClock.uptimeMillis() >= deadline) {
+                    macConfig = appliedMacConfig
+                    if (action == MacSwitch.UNSUPPORTED) macIssue = MacConnectionIssue.SOURCE
+                    return@launch
+                }
+                kotlinx.coroutines.delay(100)
             }
+            appliedMacConfig = next
             MacPairingStore.saveConfig(requireContext(), next)
             if (!next.isEnabled) {
                 if (macActive) {
@@ -917,6 +945,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 MacPairingStore.saveConfig(requireContext(), targetConfig)
             }
             macConfig = targetConfig
+            appliedMacConfig = targetConfig
             macTicket = ticket
             macConnected = true
             macIssue = null
@@ -1093,7 +1122,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
         drops.reset()
     }
 
+    override fun showControlsOverlay(runAnimation: Boolean) {
+        // Leanback also asks to show the transport when buffering or regaining focus.
+        if (menu != "quality") super.showControlsOverlay(runAnimation)
+    }
+
     private fun openMenu(name: String) {
+        if (menu != null) return
+        pendingQualityBack = false
         flushAndHideQuickSeek()
         glue?.resetProgressSeek()
         applyCenterKeyAction(centerKeyController.cancel())
@@ -1482,6 +1518,25 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     fun handlePlaybackKeyEvent(event: KeyEvent): Boolean {
+        if (menu == "quality") {
+            // The Streamer draws the panel in the player window. Never let Leanback
+            // turn an unhandled panel key into a seek, a wake-up or an activity exit.
+            if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                    val back = qualityBack
+                    if (back != null) back() else pendingQualityBack = true
+                }
+                return true
+            }
+            if (event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_CENTER ||
+                isCenterKey(event.keyCode) || event.keyCode == KeyEvent.KEYCODE_MENU ||
+                event.keyCode == KeyEvent.KEYCODE_TAB || event.keyCode == KeyEvent.KEYCODE_SPACE) {
+                val panel = activity?.findViewById<ComposeView>(R.id.player_menu)
+                if (panel != null && panel.hasFocus()) panel.dispatchKeyEvent(event)
+                return true
+            }
+            return false
+        }
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             centerKeyController.onBackKey(event.action == KeyEvent.ACTION_DOWN, event.repeatCount)?.let {
                 applyCenterKeyAction(it)
@@ -1852,7 +1907,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun showPlayerHeader() {
-        if (scrubbing) return
+        if (scrubbing || menu == "quality") return
         val header = playerHeader ?: return
         header.removeCallbacks(hideHeaderRunnable)
         header.let { chrome ->

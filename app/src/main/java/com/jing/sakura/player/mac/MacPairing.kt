@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.jing.sakura.auth.AulamaAuthRepository
@@ -71,6 +72,19 @@ internal data class MacAssistConfig(
     }
 }
 
+internal enum class MacSwitch { WAIT, APPLY, CANCEL, UNSUPPORTED }
+
+/** ExoPlayer removes the track formats while replacing a source or seeking. */
+internal inline fun MacAssistConfig.switchAction(state: Int, hasVideo: Boolean, eligible: () -> Boolean): MacSwitch =
+    when {
+        !isEnabled -> MacSwitch.APPLY
+        state == Player.STATE_BUFFERING -> MacSwitch.WAIT
+        state != Player.STATE_READY -> MacSwitch.CANCEL
+        !hasVideo -> MacSwitch.WAIT
+        eligible() -> MacSwitch.APPLY
+        else -> MacSwitch.UNSUPPORTED
+    }
+
 internal enum class MacConnectionIssue { SIGN_IN, NOT_FOUND, ACCOUNT, PAIRING, REVOKED, SOURCE, INTERRUPTED }
 
 internal sealed interface MacControl {
@@ -88,6 +102,7 @@ internal sealed interface MacControl {
         val hdrSupported: Boolean,
         val onConfigChange: (MacAssistConfig) -> Unit,
         val disconnect: () -> Unit,
+        val unsupported: Boolean = false,
     ) : MacControl
 }
 

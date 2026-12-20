@@ -138,6 +138,7 @@ internal fun PlayerPanel(
     popPage: (() -> Unit)? = null,
     previewComments: Boolean = false,
     inPlayerWindow: Boolean = false,
+    registerBack: (((() -> Unit)?) -> Unit)? = null,
     width: Dp = 250.dp,
     surface: Modifier = Modifier.floatingPanel(outline = false),
     content: @Composable (FinishPanel) -> Unit
@@ -153,6 +154,11 @@ internal fun PlayerPanel(
         }
     }
     val back = { if (pending == null) { if (popPage != null) popPage() else finish {} } }
+    val currentBack by rememberUpdatedState(back)
+    DisposableEffect(Unit) {
+        registerBack?.invoke { currentBack() }
+        onDispose { registerBack?.invoke(null) }
+    }
     val panel: @Composable () -> Unit = {
         val host = if (inPlayerWindow) Modifier.focusProperties { exit = { FocusRequester.Cancel } }.focusGroup()
             else Modifier

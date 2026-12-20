@@ -20,9 +20,16 @@ import com.jing.sakura.compose.common.TvLanguagePreferences
 class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, attrs) {
     private val language = TvLanguagePreferences.get(context).language.value
     private val shape = GradientDrawable().apply { cornerRadius = 32f * resources.displayMetrics.density }
+    private val activeShape by lazy {
+        GradientDrawable().apply {
+            cornerRadius = 32f * resources.displayMetrics.density
+            orientation = GradientDrawable.Orientation.LEFT_RIGHT
+        }
+    }
     private var caption: TextView? = null
     private var image: ImageView? = null
     private var transport = false
+    private var quality: QualityPill? = null
 
     override fun onFinishInflate() {
         super.onFinishInflate()
@@ -52,6 +59,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             }
             image?.let { it.layoutParams = it.layoutParams.apply { width = (23f*density).toInt(); height = width } }
         }
+        sizeQualityPill()
         paintState()
     }
 
@@ -70,15 +78,47 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
 
     override fun setContentDescription(description: CharSequence?) {
         val full = description?.toString().orEmpty()
-        val short = when {
+        quality = QualityPill.fromDescription(full)
+        val short = quality?.caption ?: when {
             full.startsWith("播放速度") -> full.substringAfterLast(" ")
-            full.startsWith("畫質") || full.startsWith("4K") -> "畫質"
             full == "選擇集數" -> "集數"
             full == "切換線路" -> "線路"
             else -> full
         }
         caption?.text = ChineseText.convert(short, language)
+        sizeQualityPill()
+        if (quality != null) paintState()
         super.setContentDescription(ChineseText.convert(full, language))
+    }
+
+    private fun sizeQualityPill() {
+        val kind = quality ?: return
+        val row = parent as? ViewGroup ?: return
+        val index = row.indexOfChild(this)
+        if (index < 1 || transport) return
+        val label = caption ?: return
+        val density = resources.displayMetrics.density
+        val mac = kind.assisted || kind == QualityPill.MAC_IDLE
+        // Keep the same width during HDR changes. Leanback spaces button centres,
+        // so a wider child needs half its extra width on each neighbouring gap.
+        val longest = if (mac) QualityPill.MAC_BOTH.caption else "畫質"
+        val wanted = kotlin.math.ceil(label.paint.measureText(longest) + 46f * density).toInt()
+        val previous = row.getChildAt(index - 1)
+        val extra = ((wanted - previous.layoutParams.width) / 2).coerceAtLeast(0) +
+            if (mac) (5f * density).toInt() else 0
+        fun setGap(child: android.view.View, gap: Int) {
+            val params = child.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+            if (params.marginEnd != gap) {
+                params.marginEnd = gap
+                child.requestLayout()
+            }
+        }
+        if (layoutParams.width != wanted) {
+            layoutParams.width = wanted
+            requestLayout()
+        }
+        setGap(previous, extra)
+        setGap(this, if (index + 1 < row.childCount) extra else 0)
     }
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, rect: Rect?) {
@@ -94,6 +134,22 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
     private fun paintState() {
         val focused = isFocused
         val ink = 0xff11121a.toInt()
+        val accent = when (quality) {
+            QualityPill.LOCAL, QualityPill.SAVER -> intArrayOf(0xff80ddff.toInt(), 0xffb89aff.toInt())
+            QualityPill.MAC_4K -> intArrayOf(0xff67efbc.toInt(), 0xff78d9ff.toInt())
+            QualityPill.MAC_HDR, QualityPill.MAC_BOTH -> intArrayOf(0xffffdd86.toInt(), 0xffff9292.toInt())
+            else -> null
+        }
+        if (accent != null) {
+            activeShape.colors = accent
+            activeShape.setStroke(if (focused) (2f * resources.displayMetrics.density).toInt() else 0, Color.WHITE)
+            background = activeShape
+            image?.setColorFilter(ink)
+            caption?.setTextColor(ink)
+            caption?.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            return
+        }
+        background = shape
         // Keep the circular controls legible even over a white video frame.
         shape.setColor(when {
             focused -> Color.WHITE

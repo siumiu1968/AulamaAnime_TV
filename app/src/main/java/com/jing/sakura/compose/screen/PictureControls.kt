@@ -77,6 +77,7 @@ internal fun PictureControls(
     showControls: () -> Unit,
     includeSaver: Boolean,
     mac: MacControl? = null,
+    registerBack: (((() -> Unit)?) -> Unit)? = null,
     onChange: (Tv4kMode) -> Unit
 ) {
     val connecting = mac as? MacControl.Connecting
@@ -98,8 +99,8 @@ internal fun PictureControls(
         if (input.held == 0 && !input.dragging) commit()
     }
     PlayerPanel(
-        close, { commit(); showControls() }, popPage = connecting?.cancel,
-        width = 308.dp, inPlayerWindow = !includeSaver,
+        close, { commit(); connecting?.cancel?.invoke(); showControls() },
+        width = 308.dp, inPlayerWindow = !includeSaver, registerBack = registerBack,
         surface = Modifier.background(Color(0xe614141c), RoundedCornerShape(28.dp))
     ) { finish ->
         val focus = remember { FocusRequester() }
@@ -114,6 +115,7 @@ internal fun PictureControls(
                 } else {
                     if (connected != null) {
                         AssistedSliders(connected, focus) { finish {} }
+                        if (connected.unsupported) ConnectionHint(MacConnectionIssue.SOURCE)
                     } else {
                         val levels = if (includeSaver) Tv4kMode.entries else UpscaleLevels
                         val shown = draft ?: mode
