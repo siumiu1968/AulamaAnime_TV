@@ -1,6 +1,7 @@
 package com.jing.sakura
 
 import android.app.Activity
+import com.jing.sakura.player.PlaybackLinePreference
 import android.content.*
 import android.os.*
 import androidx.fragment.app.FragmentActivity
@@ -139,6 +140,23 @@ object TvOptions {
     var simpleMotion: Boolean
         get() = simpleMotionState.value
         set(v) { simpleMotionState.value = v; prefs.edit().putBoolean("motion", v).apply() }
+    var hidePictureNotice: Boolean
+        get() = prefs.getBoolean("hide_picture_notice", false)
+        set(value) { prefs.edit().putBoolean("hide_picture_notice", value).apply() }
+    private val lineState by lazy {
+        androidx.compose.runtime.mutableStateOf(PlaybackLinePreference.fromKey(prefs.getString("playback_line", null)))
+    }
+    internal var playbackLine: PlaybackLinePreference
+        get() = lineState.value
+        set(v) { lineState.value = v; prefs.edit().putString("playback_line", v.key).apply() }
+    private val introState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("intro_prompt", true)) }
+    var introPrompt: Boolean
+        get() = introState.value
+        set(v) { introState.value = v; prefs.edit().putBoolean("intro_prompt", v).apply() }
+    private val outroState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("outro_prompt", true)) }
+    var outroPrompt: Boolean
+        get() = outroState.value
+        set(v) { outroState.value = v; prefs.edit().putBoolean("outro_prompt", v).apply() }
     private val mutedState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("muted", false)) }
     var muted: Boolean
         get() = mutedState.value

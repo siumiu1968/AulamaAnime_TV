@@ -140,6 +140,7 @@ class SakuraApplication : Application(), ImageLoaderFactory {
         }
         startupScope.launch { posterCache.record() }
         TvSession.install(this)
+        com.jing.sakura.player.mac.MacStandby.start(this, applicationKoin.get(), remotePlaybackScope)
         observeRegion(applicationKoin.get())
         TvSession.onChange = { active ->
             TvAudio.foreground(if (active) TvSession.foreground.value else null)

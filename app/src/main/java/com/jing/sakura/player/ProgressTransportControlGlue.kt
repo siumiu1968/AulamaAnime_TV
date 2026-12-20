@@ -35,7 +35,9 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     private val playPreviousEpisode: () -> Unit,
     private val playNextEpisode: () -> Unit,
     private val open4kModePicker: () -> Unit,
-    private val openSpeedPicker: () -> Unit
+    private val openSpeedPicker: () -> Unit,
+    private val deferSeek: () -> Boolean = { false },
+    private val confirmSeek: (Long) -> Unit = { impl.seekTo(it) }
 ) : PlaybackTransportControlGlue<T>(context, impl) {
 
     private val appContext = context
@@ -89,6 +91,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     }
 
     private val smoothScrubber = PlaybackSmoothScrubber()
+    private var deferred = false
     private var transportPresenter: PlaybackTransportRowPresenter? = null
     private var attachedSeekBar: SeekBar? = null
     private var smoothFrameScheduled = false
@@ -100,7 +103,8 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
             smoothFrameScheduled = false
             val bar = attachedSeekBar ?: return
             val duration = playerAdapter.duration
-            if (duration <= 0L || !bar.isAttachedToWindow) {
+            if (duration <= 0L) return
+            if (!bar.isAttachedToWindow) {
                 resetProgressSeek()
                 return
             }
@@ -123,16 +127,23 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
 
     fun resetProgressSeek() {
         stopSmoothFrameLoop()
+        deferred = false
         smoothScrubber.reset()
         updateSeekIncrement()
     }
 
+    fun freezeProgressSeek() {
+        stopSmoothFrameLoop()
+        smoothScrubber.freezeSelection()
+    }
+
     fun finishSmoothProgressSeek(cancelled: Boolean) {
         stopSmoothFrameLoop()
-        val finalSeek = smoothScrubber.finishAndConsumeFinalSeek(cancelled)
+        val finalSeek = smoothScrubber.finishAndConsumeFinalSeek(cancelled, deferred)
+        deferred = false
         updateSeekIncrement()
         if (finalSeek != null) {
-            playerAdapter.seekTo(finalSeek)
+            confirmSeek(finalSeek)
             controlsRow?.currentPosition = finalSeek
         }
     }
@@ -160,7 +171,8 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
             .coerceIn(0, max)
         bar.progress = progress
         controlsRow?.currentPosition = output.visualPositionMs
-        output.commitSeekMs?.let { playerAdapter.seekTo(it) }
+        // Mac seeks reopen a network decoder. Scrubbing only moves the cursor until OK.
+        if (!deferred) output.commitSeekMs?.let { playerAdapter.seekTo(it) }
         if (output.keepAnimating) {
             scheduleSmoothFrameLoop(bar)
         } else {
@@ -189,16 +201,14 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
             else -> 0
         }
         val duration = playerAdapter.duration
-        if ((!controlsVisible && !scrubbing) || seekBar == null || !seekBar.hasFocus() ||
-            direction == 0 || event.isCanceled || !isSeekEnabled || seekProvider != null || duration <= 0L) {
-            if (direction == 0 && (event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
-                    event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
-                resetProgressSeek()
-            } else if (seekBar?.hasFocus() != true) {
-                resetProgressSeek()
-            }
-            return false
-        }
+        if (direction == 0) return false
+        val inProgress = scrubbing && smoothScrubber.isActive
+        if (!inProgress && (!controlsVisible || seekBar?.hasFocus() != true ||
+                !isSeekEnabled || seekProvider != null)) return false
+        // Never let a transient focus or duration loss dispatch pulses a second time to
+        // Leanback's step-based seek handler while the smooth preview owns this gesture.
+        if (seekBar == null || duration <= 0L) return inProgress
+        if (event.isCanceled && event.action != KeyEvent.ACTION_UP) return inProgress
         attachedSeekBar = seekBar
         val nowMs = SystemClock.uptimeMillis()
         if (event.action == KeyEvent.ACTION_UP) {
@@ -208,6 +218,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         }
         if (event.action != KeyEvent.ACTION_DOWN) return false
 
+        if (!smoothScrubber.isActive) deferred = deferSeek()
         if (!scrubbing) {
             // Enter Leanback's native seek mode (hiding rows & saving cancel position) without
             // jumping the SeekBar or issuing a premature seek.

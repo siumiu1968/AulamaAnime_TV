@@ -110,6 +110,69 @@ class PlaybackSmoothScrubberTest {
         assertNull(scrubber.onFrame(4_288L))
     }
 
+    @Test fun repeatedDownWithFreshDownTimesCannotResurrectATapAfterLongHold() {
+        // A CEC bridge changes downTime with every repeat, without sending intervening UPs.
+        val times = listOf(0L, 443L, 755L, 1041L, 1383L, 1673L, 2017L, 2321L, 2645L, 2937L, 3274L, 3564L)
+        for (freshDownTime in listOf(true, false)) for (direction in listOf(-1, 1)) {
+            val scrub = PlaybackSmoothScrubber()
+            val start = 4_373_050L
+            var nextFrame = 16L
+            fun frameUntil(end: Long) {
+                while (nextFrame <= end) {
+                    scrub.onFrame(nextFrame)
+                    nextFrame += 16L
+                }
+            }
+            times.forEachIndexed { index, time ->
+                frameUntil(time)
+                scrub.onKeyDown(direction, if (freshDownTime) time else 0L, time, index,
+                    start, 6_733_000L, nowMs = time)
+            }
+            frameUntil(3707L)
+            val visible = scrub.currentVisualPositionMs
+            assertTrue((visible - start) * direction > 600_000L)
+            assertEquals(visible, scrub.onKeyUp(direction, 0, 3707L, 3707L)?.commitSeekMs)
+            frameUntil(3878L)
+            scrub.freezeSelection()
+            frameUntil(4051L)
+            assertEquals(visible, scrub.finishAndConsumeFinalSeek(false, deferred = true))
+        }
+    }
+
+    @Test fun cecConfirmUsesTheDisplayedMoviePositionEvenWithLatePulsesOrRelease() {
+        val movie = 6_733_000L
+        for (direction in listOf(-1, 1)) for (wait in listOf(0L, 480L)) {
+            val scrub = PlaybackSmoothScrubber()
+            val start = 3_300_000L
+            for (t in 0L..3_840L step 16L) {
+                if (t % 192L == 0L) {
+                    scrub.onKeyDown(direction, t, t, 0, start, movie, t)
+                    scrub.onKeyUp(direction, 0, t + 6, t + 6)
+                }
+                scrub.onFrame(t)
+            }
+            for (t in 3_856L..3_840L + wait step 16L) scrub.onFrame(t)
+            val selected = scrub.currentVisualPositionMs
+            assertTrue((selected - start) * direction > 600_000L)
+            scrub.freezeSelection()
+            scrub.onKeyDown(direction, 4_330L, 4_330L, 0, start, movie, 4_330L)
+            scrub.onKeyUp(direction, 0, 4_360L, 4_360L)
+            assertNull(scrub.onFrame(4_380L))
+            assertEquals(selected, scrub.finishAndConsumeFinalSeek(cancelled = false, deferred = true))
+            assertNull(scrub.finishAndConsumeFinalSeek(cancelled = false, deferred = true))
+        }
+    }
+
+    @Test fun deferredTapConfirmsTheFullStepAndBackDiscardsIt() {
+        val scrub = PlaybackSmoothScrubber()
+        for (cancel in listOf(true, false)) {
+            scrub.onKeyDown(-1, 100L, 100L, 0, 180_000L, 7_200_000L, 100L)
+            scrub.freezeSelection()
+            assertEquals(if (cancel) null else 170_000L,
+                scrub.finishAndConsumeFinalSeek(cancelled = cancel, deferred = true))
+        }
+    }
+
     @Test fun physicalHoldTransitionsSeamlesslyWithoutWaitingForOsKeyRepeat() {
         val scrubber = PlaybackSmoothScrubber()
         scrubber.onKeyDown(1, 1_000L, 1_000L, 0, 100_000L, duration, nowMs = 1_000L)

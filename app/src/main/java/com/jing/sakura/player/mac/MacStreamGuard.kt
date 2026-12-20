@@ -9,7 +9,11 @@ internal class MacStreamGuard {
         bufferingSince = if (buffering) now else null
     }
 
-    fun stalled(now: Long): Boolean = bufferingSince?.let { now - it >= 12_000L } ?: false
+    // A source change may spend most of the first interval loading a remote keyframe.
+    // Only actual decoder input buys more time. A hung renderer still has a hard limit.
+    fun stalled(now: Long, lastFrame: Long = 0L): Boolean = bufferingSince?.let { start ->
+        now - maxOf(start, lastFrame) >= 12_000L || now - start >= 30_000L
+    } ?: false
 
     // A seek opens a fresh authenticated stream. Never renew a retired stream
     // while its replacement is buffering. The Mac enforces its own 90 s limit.

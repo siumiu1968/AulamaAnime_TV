@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -262,6 +263,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     viewModel: HomeViewModel, account: AulamaAccount?, isCheckingForUpdate: Boolean,
     onCheckForUpdate: () -> Unit, onLogin: () -> Unit, onLogout: () -> Unit, onReload: () -> Unit,
     onExit: () -> Unit = {},
+    onLeaveHome: () -> Unit,
     overlaysAllowed: Boolean = true, opening: Boolean = false, drawHome: Boolean = true,
     onReadyChanged: (Boolean) -> Unit = {}
 ) {
@@ -307,7 +309,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
         }
     }
     var selected by remember(viewModel.currentSourceId) { mutableStateOf<AnimeData?>(null) }
-    var browsing by remember { mutableStateOf(false) }
+    var homeFocused by remember { mutableStateOf(false) }
     var hero by remember(viewModel.currentSourceId) { mutableStateOf<HomeHero?>(null) }
     val top = interactive()
     var notice by remember { mutableStateOf<TvNotice?>(null) }
@@ -366,7 +368,26 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     val previews by TvPreviewPreferences.get(context).previewEnabled.collectAsState()
     val canPreview = previews && top && !overlayOpen && overlaysAllowed && notice == null && selected != null
     val armed = PreviewRequest(selected?.takeIf { canPreview }, { viewModel.prepareHeroPreview(it) }, viewModel::cancelHeroPreview)
-    BackHandler(browsing && !overlayOpen) { selected = null; root.requestFocus() }
+    val handleHomeBack = top && !overlayOpen && overlaysAllowed && notice == null
+    var exitUntil by remember(handleHomeBack, homeFocused) { mutableLongStateOf(0L) }
+    LaunchedEffect(exitUntil) {
+        if (exitUntil > 0L) {
+            delay((exitUntil - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
+            exitUntil = 0L
+        }
+    }
+    BackHandler(handleHomeBack) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!homeFocused && ready) {
+            selected = null
+            root.requestFocus()
+        } else if (now < exitUntil) {
+            exitUntil = 0L
+            onLeaveHome()
+        } else {
+            exitUntil = now + 2_500L
+        }
+    }
     val density = LocalDensity.current
     var titleTop by remember { mutableFloatStateOf(-1f) }
     fun detail(anime: AnimeData) = DetailActivity.startActivity(
@@ -402,6 +423,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     // wait until the opening no longer covers the screen.
     Box(Modifier.fillMaxSize().onPreviewKeyEvent {
         if (it.type == KeyEventType.KeyDown) {
+            if (it.key != Key.Back) exitUntil = 0L
             entering = false
             if (heroFocused) input++
         }
@@ -521,14 +543,14 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                             }
                             else -> false
                         }
-                    },Icons.Rounded.PlayArrow,onFocus = { selected = null; browsing = true }) { detail(feature ?: item) }
+                    },Icons.Rounded.PlayArrow,onFocus = { selected = null }) { detail(feature ?: item) }
                     Spacer(Modifier.width(6.dp))
                     if (drawHome) FeatureDots(featured.size, position, accent)
                 }
             }
             Shelves(rows, Modifier.fillMaxWidth().padding(top = 540.dp - HomeShelfHeight).height(HomeShelfHeight)
                 .enterHome(arrival, HomeLayer.Shelf).graphicsLayer { translationY=expansion*128.dp.toPx() }, rail,heroButton,
-                { selected=it; browsing=true }, active, home = true, showFirst = expanded,
+                { selected = it }, active, home = true, showFirst = expanded,
                 ready = carouselReady, open = ::detail)
         } else if (!opening) {
             // Keep a path to Settings and the support address even if the catalogue is offline.
@@ -543,8 +565,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             branded = true, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.graphicsLayer { alpha = if (opening) 0f else 1f }) { Logo(HomeLogoWidth) }
             val navigation = Modifier.enterHome(arrival, HomeLayer.Navigation).focusProperties { down = heroButton }
-            NavDestination(words("首頁"), Icons.Rounded.Home, navigation.focusRequester(root),
-                current = true, onFocus = { browsing = false }) {
+            NavDestination(words("首頁"), Icons.Rounded.Home, navigation.focusRequester(root)
+                .onFocusChanged { homeFocused = it.isFocused }, current = true) {
                 selected = null
                 heroButton.requestFocus()
             }
@@ -572,6 +594,17 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                 searchHidden = searching,
                 onSearch = { searching = true },
                 onSettings = { settings = true })
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = exitUntil > 0L,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp),
+            enter = fadeIn(tween(motion(120))), exit = fadeOut(tween(motion(140)))
+        ) {
+            Text(words("再按一次返回鍵即可退出", "再撳一次返回掣就退出", "再按一次返回键即可退出"),
+                Modifier.background(Color(0xee191922), RoundedCornerShape(50))
+                    .padding(horizontal = 22.dp, vertical = 11.dp)
+                    .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
+                color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
         // Focus the action while it is still covered so the navigation pill never flashes.
         if (item != null && drawHome) TakeFocus(heroButton)

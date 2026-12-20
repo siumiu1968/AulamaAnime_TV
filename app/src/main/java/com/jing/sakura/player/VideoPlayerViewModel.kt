@@ -12,6 +12,7 @@ import com.jing.sakura.auth.PlaybackHistoryPayload
 import com.jing.sakura.auth.PlaybackHistorySyncQueue
 import com.jing.sakura.auth.PlaybackHistorySyncScheduler
 import com.jing.sakura.auth.PlaybackSegments
+import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.data.AnimePlayListEpisode
 import com.jing.sakura.data.Resource
@@ -254,6 +255,7 @@ class VideoPlayerViewModel(
 
     private fun fetchPlaybackSegments(episode: AnimePlayListEpisode, index: Int) {
         playbackSegmentsJob?.cancel()
+        if (!TvOptions.introPrompt && !TvOptions.outroPrompt) return
         val episodeId = episode.episodeId
         playbackSegmentsJob = viewModelScope.launch(Dispatchers.IO) {
             var segments: PlaybackSegments? = null

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LaptopMac
+import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
@@ -38,10 +39,14 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jing.sakura.TvOptions
 import com.jing.sakura.player.Tv4kMode
 import com.jing.sakura.player.mac.Mac4kLevel
 import com.jing.sakura.player.mac.MacConnectionIssue
@@ -81,6 +86,11 @@ internal fun PictureControls(
     registerBack: (((() -> Unit)?) -> Unit)? = null,
     onChange: (Tv4kMode) -> Unit
 ) {
+    var showNotice by remember { mutableStateOf(!TvOptions.hidePictureNotice) }
+    val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+    LaunchedEffect(showNotice) {
+        inputMode.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard)
+    }
     val connecting = mac as? MacControl.Connecting
     val connected = mac as? MacControl.Connected
     // Only the thumb and label follow intermediate steps. Reconfiguring the decoder
@@ -101,9 +111,16 @@ internal fun PictureControls(
     }
     PlayerPanel(
         close, { commit(); connecting?.cancel?.invoke(); showControls() },
-        width = 308.dp, inPlayerWindow = !includeSaver, registerBack = registerBack,
+        width = if (showNotice) 436.dp else 308.dp, inPlayerWindow = !includeSaver, registerBack = registerBack,
         surface = Modifier.background(Color(0xe614141c), RoundedCornerShape(28.dp))
     ) { finish ->
+        if (showNotice) {
+            PictureNotice { hide ->
+                if (hide) TvOptions.hidePictureNotice = true
+                showNotice = false
+            }
+            return@PlayerPanel
+        }
         val focus = remember { FocusRequester() }
         val action = remember { FocusRequester() }
         val active = LocalPlayerPanelActive.current
@@ -160,6 +177,81 @@ internal fun PictureControls(
         // Updating a level, or receiving the PIN during discovery, must not steal focus.
         val target = if (connecting != null || issue != null) action else focus
         TakeFocus(target, mac?.javaClass to issue)
+    }
+}
+
+@Composable
+internal fun PictureNotice(proceed: (Boolean) -> Unit) {
+    val focus = remember { FocusRequester() }
+    val active = LocalPlayerPanelActive.current
+    var remaining by remember { mutableIntStateOf(3) }
+    LaunchedEffect(Unit) {
+        while (remaining > 0) {
+            delay(1_000)
+            remaining--
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(words("4K 超解像與 HDR 增強", "4K 超解像與 HDR 增強", "4K 超分辨率与 HDR 增强"),
+            color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+        PictureNote(Icons.Rounded.Tv, words("電視本機", cn = "电视本机"), LabelFocus,
+            words("電視晶片算力有限時", cn = "电视芯片算力有限时"),
+            words("，4K 畫質提升通常不及 Mac 明顯。", "，4K 畫質改善通常冇用 Mac 咁明顯。",
+                "，4K 画质提升通常不如 Mac 明显。"))
+        PictureNote(Icons.Rounded.LaptopMac, words("電腦輔助運算", cn = "电脑辅助运算"), AssistedInk,
+            words("目前只支援 Mac", "暫時只支援 Mac", "目前仅支持 Mac"),
+            words("，需足夠算力。請安裝並開啟 Aulama Anime macOS 版，兩端須使用同一網絡及 Aulama ID。",
+                "，需足夠算力。安裝同開啟 Aulama Anime macOS 版後，兩部機要用同一個網絡同 Aulama ID。",
+                "，需足够算力。请安装并打开 Aulama Anime macOS 版，两端须使用同一网络和 Aulama ID。"),
+            words("在電視選「連接 MacBook」，再到 Mac 的「電視 4K 協作」輸入配對碼。",
+                "喺電視揀「連接 MacBook」，再喺 Mac 嘅「電視 4K 協作」輸入配對碼。",
+                "在电视上选「连接 MacBook」，再到 Mac 的「电视 4K 协作」输入配对码。"))
+        PictureNote(Icons.Rounded.Brightness6, words("HDR 增強", cn = "HDR 增强"), HdrLabelFocus,
+            words("色溫與亮度因電視而異", "色溫同亮度因電視而異", "色温和亮度因电视而异"),
+            words("，視乎面板及色調映射。若偏冷或偏暗，可調整色溫、降低 HDR 強度，或只開 4K。",
+                "，視乎面板同色調映射。偏冷或偏暗時，可以調色溫、降低 HDR 強度，或者只開 4K。",
+                "，取决于面板和色调映射。若偏冷或偏暗，可调整色温、降低 HDR 强度，或只开 4K。"))
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Action(words("繼續", "繼續", "继续"), Modifier.weight(1f).focusRequester(focus)) {
+                if (active()) proceed(false)
+            }
+            val hide = words("不再顯示", "唔再顯示", "不再显示")
+            val button = Modifier.weight(1.3f)
+            if (remaining > 0) {
+                Box(button.height(40.dp).background(Color(0x18ffffff), RoundedCornerShape(50))
+                    .semantics { disabled() }, contentAlignment = Alignment.Center) {
+                    Text("$hide (${remaining}s)", fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                        color = Color(0xffb3b3c2))
+                }
+            } else {
+                Action(hide, button) { if (active()) proceed(true) }
+            }
+        }
+    }
+    TakeFocus(focus)
+}
+
+@Composable
+private fun PictureNote(
+    icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, tint: Color,
+    keyPoint: String, body: String, extra: String? = null
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Icon(icon, null, Modifier.size(18.dp), tint = tint)
+            Text(title, color = tint, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+        val copyStyle = androidx.compose.material3.LocalTextStyle.current.copy(
+            fontSize = 14.sp, lineHeight = 20.sp, color = Color(0xffe0e0ea),
+            lineBreak = androidx.compose.ui.text.style.LineBreak.Heading
+        )
+        Text(buildAnnotatedString {
+            withStyle(SpanStyle(color = Color(0xffff8585), fontWeight = FontWeight.Bold)) {
+                append(keyPoint)
+            }
+            append(body)
+        }, style = copyStyle)
+        if (extra != null) Text(extra, style = copyStyle)
     }
 }
 
@@ -248,7 +340,7 @@ private fun AssistedSliders(mac: MacControl.Connected, focus: FocusRequester, di
     PictureRow(hdr, if (mac.hdrSupported) config.hdr.code else 0, MacHdrLevel.entries.lastIndex,
         remember { FocusRequester() }, dismiss,
         change = { if (mac.hdrSupported) mac.onConfigChange(config.copy(hdr = MacHdrLevel.fromCode(it))) },
-        semanticLabel = "HDR", hdrStyle = true, enabled = mac.hdrSupported)
+        semanticLabel = words("HDR 增強", cn = "HDR 增强"), hdrStyle = true, enabled = mac.hdrSupported)
     if (mac.hdrSupported && config.hdr.isEnabled) {
         val warmth = when (config.warmth) {
             MacWarmth.ORIGINAL -> words("原色")

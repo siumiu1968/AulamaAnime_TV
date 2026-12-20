@@ -168,3 +168,14 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         }
     }
 }
+
+// Leanback measures its row before changing the gaps between button centres.
+// Anchor the actual last button, even on the frame a long Mac caption shrinks.
+class SecondaryControlsDock(context: Context, attrs: AttributeSet) : FrameLayout(context, attrs) {
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        val row = getChildAt(0) as? ViewGroup ?: return
+        val last = row.getChildAt(row.childCount - 1) ?: return
+        row.offsetLeftAndRight(width - paddingRight - row.left - last.right)
+    }
+}

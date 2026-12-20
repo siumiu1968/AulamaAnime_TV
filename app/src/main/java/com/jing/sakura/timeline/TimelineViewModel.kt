@@ -1,5 +1,6 @@
 package com.jing.sakura.timeline
 
+import com.jing.sakura.TvOptions
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
@@ -124,7 +125,7 @@ class TimelineViewModel(
             try {
                 val spec = preparePreviewWithRetry {
                     val detail = repository.fetchDetailPage(anime.id, anime.sourceId)
-                    val selection = previewEpisode(detail, null, null) ?: error("未有可預覽集數")
+                    val selection = previewEpisode(detail, null, null, TvOptions.playbackLine) ?: error("未有可預覽集數")
                     repository.previewSpec(anime, detail, selection, requestKey, generation)
                 }
                 publishPreview(

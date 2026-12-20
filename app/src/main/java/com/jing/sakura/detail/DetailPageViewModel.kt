@@ -1,5 +1,6 @@
 package com.jing.sakura.detail
 
+import com.jing.sakura.TvOptions
 import android.util.Log
 import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
@@ -345,7 +346,7 @@ class DetailPageViewModel constructor(
         generation: Long
     ): HeroPreviewSpec = withContext(Dispatchers.IO) {
         val detail = repository.fetchDetailPage(anime.id, relatedSourceId)
-        val selection = previewEpisode(detail, null, null)
+        val selection = previewEpisode(detail, null, null, TvOptions.playbackLine)
             ?: throw RelatedPreviewPreparationException("未有可播放集數")
         try {
             repository.previewSpec(anime, detail, selection, requestKey, generation, sourceId = relatedSourceId)

@@ -31,19 +31,20 @@ internal object PlaybackSourceFallbackPolicy {
         currentEpisode: AnimePlayListEpisode,
         excludedPlaylistIndexes: Set<Int> = emptySet()
     ): List<PlaybackSourceFallback> {
-        val episodeKey = episodeKey(currentEpisode.episode)
-        if (episodeKey.isBlank()) return emptyList()
         return playlists.mapIndexedNotNull { playlistIndex, playlist ->
             if (playlistIndex == currentPlaylistIndex || playlistIndex in excludedPlaylistIndexes) {
                 return@mapIndexedNotNull null
             }
-            val episodeIndex = playlist.episodeList.indexOfFirst {
-                episodeKey(it.episode) == episodeKey
-            }
-            episodeIndex.takeIf { it >= 0 }?.let {
+            matchingEpisode(playlist, currentEpisode)?.let {
                 PlaybackSourceFallback(playlistIndex, playlist.name, it)
             }
         }
+    }
+
+    fun matchingEpisode(playlist: AnimePlayList, episode: AnimePlayListEpisode): Int? {
+        val key = episodeKey(episode.episode)
+        if (key.isBlank()) return null
+        return playlist.episodeList.indexOfFirst { episodeKey(it.episode) == key }.takeIf { it >= 0 }
     }
 
     private fun episodeKey(label: String): String {

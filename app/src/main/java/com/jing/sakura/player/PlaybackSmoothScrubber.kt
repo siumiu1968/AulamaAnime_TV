@@ -21,6 +21,7 @@ internal class PlaybackSmoothScrubber {
     )
 
     private var active = false
+    private var confirmedMs: Long? = null
     private var direction = 0
     private var device = 0
     private var nativeDownTime = 0L
@@ -64,6 +65,7 @@ internal class PlaybackSmoothScrubber {
         deviceId: Int = 0,
         simpleMotion: Boolean = false
     ): FrameOutput {
+        confirmedMs?.let { return FrameOutput(it, null, false) }
         this.durationMs = durationMs.coerceAtLeast(0L)
         if (!active) {
             visualPosMs = currentPositionMs.coerceIn(0L, this.durationMs).toDouble()
@@ -73,7 +75,9 @@ internal class PlaybackSmoothScrubber {
         }
 
         val sameKey = direction == this.direction && deviceId == device && eventTimeMs >= lastKeyEventAtMs
-        val isNativeRepeat = sameKey && repeatCount > 0 && downTimeMs == nativeDownTime
+        // HDMI-CEC may refresh downTime on each repeat. While no UP intervened,
+        // this is one continuous hold, not a new tap on top of the moving thumb.
+        val isNativeRepeat = sameKey && repeatCount > 0 && (keyPhysicallyDown || downTimeMs == nativeDownTime)
         val isCecPulse = sameKey && !nativeRepeat && eventTimeMs - lastKeyEventAtMs <= CEC_PULSE_GAP_MS
         if (isCecPulse) pulseIntervalMs = eventTimeMs - lastKeyEventAtMs
         lastKeyEventAtMs = eventTimeMs
@@ -102,15 +106,15 @@ internal class PlaybackSmoothScrubber {
         nativeDownTime = downTimeMs
         pulses++
 
-        if (!isNativeRepeat && pulses < CEC_HOLD_PULSES) {
+        if (!holding && !isNativeRepeat && pulses < CEC_HOLD_PULSES) {
             keyPhysicallyDown = true
             downReceivedAtMs = nowMs
             return startTapGlide(direction, nowMs, simpleMotion)
         }
 
+        tapAnimating = false
         if (!holding) {
             holding = true
-            tapAnimating = false
             holdStartedAtMs = nowMs
             lastFrameAtMs = nowMs
             pendingFinalCommit = true
@@ -123,7 +127,7 @@ internal class PlaybackSmoothScrubber {
     }
 
     fun onKeyUp(direction: Int, deviceId: Int, eventTimeMs: Long, nowMs: Long): FrameOutput? {
-        if (!active || this.direction != direction || device != deviceId) return null
+        if (!active || confirmedMs != null || this.direction != direction || device != deviceId) return null
         keyPhysicallyDown = false
         if (nativeRepeat || physicalHold) {
             val wasHolding = holding
@@ -154,7 +158,7 @@ internal class PlaybackSmoothScrubber {
     }
 
     fun onFrame(nowMs: Long): FrameOutput? {
-        if (!active) return null
+        if (!active || confirmedMs != null) return null
         val dtMs = (nowMs - lastFrameAtMs).coerceIn(0L, MAX_FRAME_DT_MS)
         lastFrameAtMs = nowMs
 
@@ -229,13 +233,19 @@ internal class PlaybackSmoothScrubber {
         return null
     }
 
-    /** Called right before seek finishes (confirmed) so ExoPlayer lands on the exact final position. */
-    fun finishAndConsumeFinalSeek(cancelled: Boolean): Long? {
-        val target = if (!cancelled && active) {
-            val pos = (if (tapAnimating) tapTargetMs else visualPosMs).roundToLong().coerceIn(0L, durationMs)
-            if (pendingFinalCommit || pos != lastCommittedSeekMs) pos else null
-        } else {
-            null
+    // Select DOWN and UP can be separated by a final CEC direction pulse or a delayed
+    // release. Keep the frame the viewer confirmed, including a tap still gliding into place.
+    fun freezeSelection() {
+        if (active && confirmedMs == null) {
+            confirmedMs = (if (tapAnimating) tapTargetMs else visualPosMs)
+                .roundToLong().coerceIn(0L, durationMs)
+        }
+    }
+
+    fun finishAndConsumeFinalSeek(cancelled: Boolean, deferred: Boolean = false): Long? {
+        if (!cancelled) freezeSelection()
+        val target = confirmedMs?.takeIf {
+            !cancelled && (deferred || pendingFinalCommit || it != lastCommittedSeekMs)
         }
         reset()
         return target
@@ -243,6 +253,7 @@ internal class PlaybackSmoothScrubber {
 
     fun reset() {
         active = false
+        confirmedMs = null
         direction = 0
         device = 0
         nativeDownTime = 0L
@@ -303,7 +314,7 @@ internal class PlaybackSmoothScrubber {
         const val CEC_PULSE_GAP_MS = 380L
         const val CEC_HOLD_PULSES = 3
         const val CEC_RELEASE_GRACE_MS = 260L
-        const val NATIVE_HOLD_WATCHDOG_MS = 340L
+        const val NATIVE_HOLD_WATCHDOG_MS = 450L
         const val PHYSICAL_HOLD_WATCHDOG_MS = 12_000L
         const val MAX_FRAME_DT_MS = 64L
     }

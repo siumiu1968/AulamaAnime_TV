@@ -1,5 +1,6 @@
 package com.jing.sakura.history
 
+import com.jing.sakura.TvOptions
 import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -195,7 +196,7 @@ class HistoryViewModel(
     }
 
     private fun selection(detail: AnimeDetailPageData, record: VideoHistoryEntity?) =
-        previewEpisode(detail, record?.let { content.value.library.historyItems.matchingRecord(it) }?.toPreviewHistory(), record)
+        previewEpisode(detail, record?.let { content.value.library.historyItems.matchingRecord(it) }?.toPreviewHistory(), record, TvOptions.playbackLine)
 
     fun preparePreview(anime: AnimeData, record: VideoHistoryEntity?) {
         cancelPreview()

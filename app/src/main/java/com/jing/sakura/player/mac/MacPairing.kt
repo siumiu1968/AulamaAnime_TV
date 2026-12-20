@@ -117,6 +117,11 @@ internal sealed interface MacControl {
 }
 
 internal object MacPairingStore {
+    private const val KEY_PREFER_LOCAL = "prefer_local_4k"
+    fun prefersLocal(context: Context) = store(context).getBoolean(KEY_PREFER_LOCAL, false)
+    fun setLocalPreference(context: Context, local: Boolean) {
+        store(context).edit().putBoolean(KEY_PREFER_LOCAL, local).apply()
+    }
     private const val KEY_MAC_4K_LEVEL = "mac_assist_4k_level"
     private const val KEY_MAC_HDR_LEVEL = "mac_assist_hdr_level"
     private const val KEY_MAC_WARMTH = "mac_assist_hdr_warmth"
@@ -128,7 +133,10 @@ internal object MacPairingStore {
         if (email.isBlank()) null else store(context).getString(slot(email), null)?.takeIf(pinPattern::matches)
     fun isBound(context: Context, email: String): Boolean = bound(context, email) != null
     fun forget(context: Context, email: String) {
-        if (email.isNotBlank()) store(context).edit().remove(slot(email)).apply()
+        if (email.isNotBlank()) {
+            store(context).edit().remove(slot(email)).apply()
+            MacStandby.clear()
+        }
     }
     // Session and binding must still be the ones we checked when the reply arrives.
     @RequiresApi(34)

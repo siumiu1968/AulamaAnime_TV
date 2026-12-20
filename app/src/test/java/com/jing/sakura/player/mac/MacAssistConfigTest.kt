@@ -6,6 +6,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MacAssistConfigTest {
+    @Test fun onlyFinalRequestedModeIsAppliedOnReset() {
+        val original = MacAssistConfig(Mac4kLevel.OFF)
+        val route = MacRoute(original)
+        route.requested = MacAssistConfig(Mac4kLevel.FAST)
+        val highest = MacAssistConfig(Mac4kLevel.QUALITY, MacHdrLevel.HIGH)
+        route.requested = highest
+        assertEquals(original, route.applied)
+        assertEquals(highest, route.onReset())
+        assertEquals(highest, route.applied)
+        route.requested = original
+        assertEquals(original, route.onReset())
+    }
+
     @Test fun separateBufferingIntervalsDoNotAccumulate() {
         val guard = MacStreamGuard()
         guard.playback(true, 0)
@@ -17,6 +30,20 @@ class MacAssistConfigTest {
         assertTrue(guard.stalled(26000))
         guard.playback(false, 26200)
         assertFalse(guard.stalled(36000))
+    }
+
+    @Test fun keyframePrerollAndSuccessiveSeeksDoNotLookLikeDisconnects() {
+        val guard = MacStreamGuard()
+        guard.playback(true, 0)
+        assertFalse(guard.stalled(12000, 10200))
+        assertFalse(guard.stalled(22000, 10200))
+        assertTrue(guard.stalled(22200, 10200))
+        assertTrue(guard.stalled(30000, 29999))
+        guard.playback(true, 30100)
+        assertFalse(guard.stalled(41000, 29999))
+        assertTrue(guard.stalled(42100, 29999))
+        guard.playback(false, 42200)
+        assertFalse(guard.stalled(99000, 42200))
     }
 
     @Test fun renewalFollowsTheLastAcceptedStreamAndRetriesWithinItsLease() {

@@ -56,6 +56,7 @@ import com.jing.sakura.extend.showShortToast
 import com.jing.sakura.auth.favoriteEpisodeNumber
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.player.PlaybackActivity
+import com.jing.sakura.player.PlaybackCompletionPolicy
 import com.jing.sakura.player.DetailEpisodeWarmup
 import com.jing.sakura.SakuraApplication
 import okhttp3.OkHttpClient
@@ -141,12 +142,25 @@ fun DetailScreen(
     }
     val lines = data.playLists
     var chosen by remember(data.animeId) { mutableIntStateOf(-1) }
-    val line = chosen.takeIf { it in lines.indices } ?: lines.indexOfFirst { p ->
-        p.episodeList.any { it.episodeId == history?.episodeId }
-    }.takeIf { it >= 0 } ?: data.defaultPlayListIndex.takeIf { lines.getOrNull(it)?.episodeList?.isNotEmpty() == true }
+    val preference = TvOptions.playbackLine
+    val savedLine = remember(lines, history?.episodeId) {
+        history?.let { record ->
+            lines.indexOfFirst { line -> line.episodeList.any { it.episodeId == record.episodeId } }.takeIf { it >= 0 }
+        }
+    }
+    val preferred = remember(lines, chosen, preference, history, initialResumeEpisode) {
+        val saved = savedLine?.let { lines[it].episodeList.first { ep -> ep.episodeId == history?.episodeId } }
+        val label = history?.lastEpisodeName?.takeIf { it.isNotBlank() } ?: initialResumeEpisode
+        val target = saved ?: label.takeIf { it.isNotBlank() }?.let { AnimePlayListEpisode(it, "") }
+        if (chosen in lines.indices) null else preference.pick(lines, target)
+    }
+    val line = chosen.takeIf { it in lines.indices } ?: preferred?.playlistIndex
+        ?: savedLine
+        ?: data.defaultPlayListIndex.takeIf { lines.getOrNull(it)?.episodeList?.isNotEmpty() == true }
         ?: lines.indexOfFirst { it.episodeList.isNotEmpty() }.coerceAtLeast(0)
     val episodes = lines.getOrNull(line)?.episodeList.orEmpty()
     val resume = episodes.indexOfFirst { it.episodeId == history?.episodeId }.takeIf { it >= 0 }
+        ?: preferred?.episodeIndex
         ?: episodes.indexOfFirst { it.episode == initialResumeEpisode && it.episode.isNotBlank() }.takeIf { it >= 0 }
         ?: data.lastPlayEpisodePosition.takeIf { it.first == line && it.second in episodes.indices }?.second ?: 0
     val mediaClient = koinInject<OkHttpClient>(qualifier(SakuraApplication.KoinOkHttpClient.MEDIA))
@@ -163,13 +177,23 @@ fun DetailScreen(
         else -> -1
     }
     val target = episodes.getOrNull(candidate)
-    LaunchedEffect(warmup, line, target) {
-        if (target != null) warmup.watch(line) { viewModel.resolveForWarmup(data.animeId, target) }
+    val crossLineStart = history?.takeIf {
+        preferred != null && (savedLine != null || it.lastEpisodeName.isNotBlank()) &&
+            preferred.episodeIndex == resume && episodes.getOrNull(resume)?.episodeId != it.episodeId
+    }?.let { PlaybackCompletionPolicy.resumePosition(it.lastPlayTime, it.videoDuration) }
+    LaunchedEffect(warmup, line, target, crossLineStart) {
+        if (target != null) warmup.watch(line) {
+            val resolved = viewModel.resolveForWarmup(data.animeId, target)
+            if (candidate == resume && crossLineStart != null) resolved?.copy(lastPlayPosition = crossLineStart)
+            else resolved
+        }
     }
     fun play(index: Int) {
         if (index !in episodes.indices) return
         val arg = NavigateToPlayerArg(data.animeName, data.animeId, data.imageUrl.ifBlank { initialImageUrl },
-            index, episodes, viewModel.sourceId, playlists = lines, playlistIndex = line)
+            index, episodes, viewModel.sourceId,
+            resumePositionMs = crossLineStart?.takeIf { index == resume } ?: NavigateToPlayerArg.NO_REMOTE_RESUME_POSITION,
+            playlists = lines, playlistIndex = line)
         val ticket = if (viewModel.samePlaybackOwner()) warmup.take(arg) else arg
         try {
             PlaybackActivity.startFromDetail(context, ticket, playerLauncher)
@@ -235,7 +259,7 @@ fun DetailScreen(
                 alpha = actionOpacity.value
             }.onFocusChanged { actionsFocused = it.hasFocus }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (episodes.isNotEmpty()) {
-                    val playing = history?.episodeId == episodes[resume].episodeId
+                    val playing = crossLineStart != null || history?.episodeId == episodes[resume].episodeId
                     val label = (if (playing) words("繼續觀看","繼續睇") else words("播放")) + "  " + episodes[resume].episode
                     Action(label, Modifier.widthIn(max = 215.dp).focusRequester(focus)
                         .onFocusChanged { playFocused = it.isFocused }, Icons.Rounded.PlayArrow) { play(resume) }

@@ -18,6 +18,7 @@ import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvPreviewPreferences
 import com.jing.sakura.home.PreviewTimer
+import com.jing.sakura.player.PlaybackLinePreference
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -27,6 +28,25 @@ import org.junit.Test
 @OptIn(ExperimentalTestApi::class)
 class SettingsPanelTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun pictureNoticeAllowsContinueAndDelaysOnlyTheOptOut() {
+        val choices = mutableListOf<Boolean>()
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                PictureNotice { choices.add(it) }
+            }
+        }
+        compose.mainClock.advanceTimeBy(350)
+        compose.onNodeWithText("Aulama Anime macOS", substring = true).assertExists()
+        compose.onNodeWithText("不再顯示", substring = true).assertHasNoClickAction()
+        compose.onNodeWithText("繼續").performClick()
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNodeWithText("不再顯示", substring = true).assertHasNoClickAction()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("不再顯示").performClick()
+        compose.runOnIdle { assertEquals(listOf(false, true), choices) }
+    }
 
     @Test fun reloadRespectsTheViewersSoundChoiceAndDoesNotChangePreviewMute() {
         val effects = TvOptions.effects
@@ -94,6 +114,54 @@ class SettingsPanelTest {
             compose.runOnIdle { TvOptions.muted = muted }
             prefs.setPreviewEnabled(previews)
             prefs.setAutoEnterPlayer(automatic)
+        }
+    }
+
+    @Test fun playbackChoicesWorkWithPreviewsOffAndKeepTheirValuesOnReopen() {
+        val prefs = TvPreviewPreferences.get(InstrumentationRegistry.getInstrumentation().targetContext)
+        val preview = prefs.previewEnabled.value
+        val line = TvOptions.playbackLine
+        val intro = TvOptions.introPrompt
+        val outro = TvOptions.outroPrompt
+        try {
+            prefs.setPreviewEnabled(false)
+            TvOptions.playbackLine = PlaybackLinePreference.AUTO
+            TvOptions.introPrompt = true
+            TvOptions.outroPrompt = true
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                    Preferences(null, false, {}, {}, {}, {}, {}, null, {})
+                }
+            }
+            val group = compose.onNodeWithText("預覽與播放")
+            val picker = compose.onNodeWithText("預設線路")
+            val opening = compose.onNodeWithText("跳過片頭提示")
+            val ending = compose.onNodeWithText("跳過片尾提示")
+            group.performTouchInput { click() }
+            compose.onNodeWithText("自動播放預覽").assertIsOff().performKeyInput { pressKey(Key.DirectionDown) }
+            picker.assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+            picker.assertIsFocused().assertTextContains("後備 B")
+            picker.performKeyInput { pressKey(Key.DirectionRight) }
+            picker.assertTextContains("自動").performKeyInput { pressKey(Key.DirectionRight) }
+            picker.assertTextContains("cyc線路").performKeyInput { pressKey(Key.DirectionDown) }
+            opening.assertIsFocused().assertIsOn().performKeyInput { pressKey(Key.DirectionCenter) }
+            opening.assertIsOff()
+            ending.assertIsOn().performTouchInput { click() }
+            ending.assertIsOff()
+            compose.onNodeWithText("返回設定").performTouchInput { click() }
+            group.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            picker.assertTextContains("cyc線路")
+            opening.assertIsOff()
+            ending.assertIsOff()
+            compose.onNodeWithText("自動播放預覽").performKeyInput { pressKey(Key.Tab) }
+            picker.assertIsFocused()
+        } finally {
+            compose.runOnIdle {
+                TvOptions.playbackLine = line
+                TvOptions.introPrompt = intro
+                TvOptions.outroPrompt = outro
+                prefs.setPreviewEnabled(preview)
+            }
         }
     }
 

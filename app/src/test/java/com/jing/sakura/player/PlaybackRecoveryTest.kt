@@ -11,6 +11,7 @@ import org.junit.Test
 class PlaybackRecoveryTest {
     @Test fun distinguishesTransportFailuresFromSourceErrors() {
         assertNull(PlaybackRecovery.cause(IOException("source error")))
+        assertEquals(Failure.SOURCE_IO, PlaybackRecovery.cause(IOException("source", java.io.EOFException())))
         assertEquals(Failure.MAC_TRANSPORT, PlaybackRecovery.cause(
             IOException("wrapper", IOException("video", MacTransportException()))))
     }

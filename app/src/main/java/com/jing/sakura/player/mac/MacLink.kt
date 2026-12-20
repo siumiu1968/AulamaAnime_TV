@@ -147,6 +147,8 @@ internal class MacEndpoint(
 
 internal class MacTicket(private val endpoint: MacEndpoint, private val key: ByteArray,
                          private val assistKey: suspend (ByteArray) -> ByteArray) {
+    var route: MacRoute? = null
+    @Volatile var lastFrameMs = 0L
     @Volatile var hasVideo = false
     @Volatile var acceptedAtMs: Long? = null
         private set

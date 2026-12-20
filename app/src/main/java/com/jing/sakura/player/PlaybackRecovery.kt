@@ -7,7 +7,7 @@ import com.jing.sakura.player.mac.MacTransportException
 /** A stale media URL and a broken LAN stream have independent retry budgets.
  * Rearm only after sustained playback, never just because prepare() returned. */
 internal class PlaybackRecovery {
-    enum class Failure { EXPIRED_SOURCE, MAC_TRANSPORT }
+    enum class Failure { EXPIRED_SOURCE, SOURCE_IO, MAC_TRANSPORT }
     private val used = mutableSetOf<Failure>()
     private var playingSince: Long? = null
 
@@ -27,7 +27,9 @@ internal class PlaybackRecovery {
             for (cause in generateSequence(error) { it.cause }.take(12)) {
                 when (cause) {
                     is HttpDataSource.InvalidResponseCodeException ->
-                        return if (cause.responseCode == 410) Failure.EXPIRED_SOURCE else null
+                        return if (cause.responseCode == 410 || cause.responseCode == 416)
+                            Failure.EXPIRED_SOURCE else Failure.SOURCE_IO
+                    is HttpDataSource.HttpDataSourceException, is java.io.EOFException -> return Failure.SOURCE_IO
                     is MacTransportException -> return Failure.MAC_TRANSPORT
                 }
             }

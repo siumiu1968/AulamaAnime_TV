@@ -201,6 +201,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                             viewModel = home,
                             account = (authState as? AuthUiState.Authenticated)?.account,
                             onReload = reload, onExit = ::exitFromSettings,
+                            onLeaveHome = { moveTaskToBack(true) },
                             opening = opening, onReadyChanged = { homeReady = it },
                             drawHome = !opening || drawDestination,
                             overlaysAllowed = !opening && regionBlock == null && availableUpdate.value == null && audience == null && guestPrompt == null,

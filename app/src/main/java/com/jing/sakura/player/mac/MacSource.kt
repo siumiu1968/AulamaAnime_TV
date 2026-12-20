@@ -42,8 +42,9 @@ internal class MacSource(
     private val ticket: MacTicket,
     private val config: MacAssistConfig = MacAssistConfig.DEFAULT,
 ) : WrappingMediaSource(source) {
+    private val route = MacRoute(config).also { ticket.route = it }
     override fun createPeriod(id: MediaSource.MediaPeriodId, allocator: Allocator, startPositionUs: Long) =
-        Period(super.createPeriod(id, allocator, startPositionUs), ticket, config)
+        Period(super.createPeriod(id, allocator, startPositionUs), ticket, route)
     override fun releasePeriod(mediaPeriod: MediaPeriod) {
         val period = mediaPeriod as Period
         period.close()
@@ -53,7 +54,7 @@ internal class MacSource(
     class Period(
         val child: MediaPeriod,
         private val ticket: MacTicket,
-        private val config: MacAssistConfig,
+        private val route: MacRoute,
     ) : MediaPeriod by child {
         private var video: MacStream? = null
         override fun prepare(callback: MediaPeriod.Callback, positionUs: Long) {
@@ -76,7 +77,7 @@ internal class MacSource(
                 val sample = target[i] ?: continue
                 if (selections[i]?.trackGroup?.type != C.TRACK_TYPE_VIDEO) continue
                 video = if (old?.upstream === sample) old.also { if (streamResetFlags[i]) it.reset() }
-                        else MacStream(sample, ticket, config)
+                        else MacStream(sample, ticket, route)
                 target[i] = video
             }
             if (old !== video) old?.reset()
@@ -94,12 +95,23 @@ internal class MacSource(
     }
 }
 
+/** Publish a slider change only across a decoder flush. A previously queued frame
+ * must always be described by the format under which it was encoded. */
+internal class MacRoute(initial: MacAssistConfig) {
+    @Volatile var requested = initial
+    @Volatile var applied = initial
+        private set
+    fun onReset(): MacAssistConfig = requested.also { applied = it }
+}
+
 @UnstableApi
 internal class MacStream(
     val upstream: SampleStream,
     private val ticket: MacTicket,
-    private val assistConfig: MacAssistConfig = MacAssistConfig.DEFAULT,
+    private val route: MacRoute,
 ) : SampleStream {
+    private var assistConfig = route.onReset()
+    private var requireFormat = true
     private val holder = FormatHolder()
     private val input = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
     private var client: MacLink? = null
@@ -111,6 +123,8 @@ internal class MacStream(
     fun reset() {
         client?.close()
         client = null
+        assistConfig = route.onReset()
+        requireFormat = true
         output = null
         error = null
         eos = false
@@ -142,6 +156,7 @@ internal class MacStream(
                                     "fps=${format.frameRate} 4k=${assistConfig.upscale} hdr=${assistConfig.hdr} " +
                                     "word=0x${headerWord.toUInt().toString(16)} cfg=${config.size}B"
                             )
+                            ticket.lastFrameMs = SystemClock.elapsedRealtime()
                             client = MacLink(ticket, config, headerWord)
                         }
                     }
@@ -169,6 +184,7 @@ internal class MacStream(
     }
 
     override fun isReady(): Boolean {
+        if (!assistConfig.isEnabled) return upstream.isReady
         pump()
         // readData refuses queued frames after a link failure. Reporting those
         // frames as ready prevents Media3 from polling maybeThrowError().
@@ -180,6 +196,12 @@ internal class MacStream(
     }
 
     override fun readData(formatHolder: FormatHolder, buffer: DecoderInputBuffer, readFlags: Int): Int {
+        if (!assistConfig.isEnabled) {
+            val flags = if (requireFormat) readFlags or SampleStream.FLAG_REQUIRE_FORMAT else readFlags
+            return upstream.readData(formatHolder, buffer, flags).also {
+                if (it == C.RESULT_FORMAT_READ) requireFormat = false
+            }
+        }
         pump()
         if (error != null) return C.RESULT_NOTHING_READ
         val link = client ?: return C.RESULT_NOTHING_READ
@@ -214,6 +236,7 @@ internal class MacStream(
                 .setAverageBitrate(55000000).setPeakBitrate(75000000).build()
             val modeDesc = if (assistConfig.hdr.isEnabled) "BT2020 ST2084 HDR10" else "BT709 10-bit SDR"
             Log.i("Mac4K", "Received 4K HEVC setup (${config.size}B) -> 3840x2160 Main10 $modeDesc")
+            ticket.lastFrameMs = SystemClock.elapsedRealtime()
             output = format
             formatHolder.format = format
             formatHolder.drmSession = null
@@ -225,6 +248,7 @@ internal class MacStream(
             if (!peek) eos = true
             buffer.setFlags(C.BUFFER_FLAG_END_OF_STREAM)
         } else {
+            if (!peek) ticket.lastFrameMs = SystemClock.elapsedRealtime()
             buffer.timeUs = picture.pts
             buffer.setFlags(if (picture.sync) C.BUFFER_FLAG_KEY_FRAME else 0)
             if (readFlags and SampleStream.FLAG_OMIT_SAMPLE_DATA == 0) {
@@ -236,5 +260,5 @@ internal class MacStream(
     }
 
     // No safe in-place drop across reference frames. Explicit seeks recreate the link.
-    override fun skipData(positionUs: Long) = 0
+    override fun skipData(positionUs: Long) = if (assistConfig.isEnabled) 0 else upstream.skipData(positionUs)
 }

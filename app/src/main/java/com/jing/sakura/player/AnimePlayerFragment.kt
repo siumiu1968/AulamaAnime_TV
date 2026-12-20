@@ -56,6 +56,8 @@ import com.jing.sakura.player.mac.MacControl
 import com.jing.sakura.player.mac.MacHdrLevel
 import com.jing.sakura.player.mac.MacPairing
 import com.jing.sakura.player.mac.MacPairingStore
+import com.jing.sakura.player.mac.MacSource
+import com.jing.sakura.player.mac.MacStandby
 import com.jing.sakura.player.mac.MacSwitch
 import com.jing.sakura.player.mac.MacTicket
 import com.jing.sakura.player.mac.MacStreamGuard
@@ -127,6 +129,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var pending4kMode by androidx.compose.runtime.mutableStateOf<Tv4kMode?>(null)
     private val pairing by lazy { MacPairing(get()) }
     private var macTicket: MacTicket? = null
+    private var macOwner: String? = null
+    private var restoreLocalMode = Tv4kMode.OFF
     private var macConnected by androidx.compose.runtime.mutableStateOf(false)
     private var macActive by androidx.compose.runtime.mutableStateOf(false)
     private var macConfig by androidx.compose.runtime.mutableStateOf(MacAssistConfig.DEFAULT)
@@ -151,7 +155,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var primaryControlsDock: ViewGroup? = null
     private var playbackProgress: View? = null
     private val progressFocusListener = ViewTreeObserver.OnGlobalFocusChangeListener { old, next ->
-        if (old?.id == LeanbackR.id.playback_progress && next !== old) glue?.resetProgressSeek()
+        if (!scrubbing && old?.id == LeanbackR.id.playback_progress && next !== old) glue?.resetProgressSeek()
     }
     private var scrubbing = false
     private var lastPrimaryControl: View? = null
@@ -291,6 +295,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             if (isPlaying) activity?.window?.addFlags(flag) else activity?.window?.clearFlags(flag)
             snapshotPlaybackPosition()
             if (isPlaying) {
+                restoreLocalPreference()
                 viewModel.startSaveHistory()
                 skipSegmentButton?.resumeCountdown()
                 scheduleControlsAutoHide()
@@ -349,13 +354,23 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
                 return
             }
-            if (local != null && episode != null && macActive && macTicket?.hasVideo == true &&
-                cause == PlaybackRecovery.Failure.MAC_TRANSPORT &&
-                recovery.take(cause, SystemClock.elapsedRealtime())) {
-                Log.i("Mac4K", "Reopening interrupted stream at current position")
-                macStream.playback(true, SystemClock.elapsedRealtime())
-                local.switchMacSource(episodeSource(episode), macTicket, appliedMacConfig)
-                return
+            if (local != null && episode != null && macActive) {
+                if (cause == PlaybackRecovery.Failure.MAC_TRANSPORT &&
+                    recovery.take(cause, SystemClock.elapsedRealtime())) {
+                    // The Mac may have restarted. The old stream ticket is no longer valid.
+                    Log.i("Mac4K", "Resuming original video and refreshing Mac session")
+                    restoreLocal()
+                    watchMac(local, episode)
+                    return
+                }
+                if (cause == PlaybackRecovery.Failure.SOURCE_IO) {
+                    val retry = if (recovery.take(cause, SystemClock.elapsedRealtime())) episode
+                        else remainingFallbackUrls.firstOrNull()?.let {
+                            episode.copy(videoUrl = it, fallbackUrls = remainingFallbackUrls.drop(1))
+                        }
+                    resumeSource(local, retry, error.errorCodeName)
+                    return
+                }
             }
             if (local != null && openingWarmSource && !macActive) {
                 // A speculative URL may have expired or failed before the handoff. Resolve once afresh.
@@ -679,7 +694,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun refreshExpiredSource(local: ExoPlayer, episode: EpisodeUrlAndHistory, error: String) {
-        Log.i("Mac4K", "Media HTTP 410, requesting fresh playback URL")
+        Log.i("Mac4K", "Media URL or byte range expired, requesting fresh playback URL")
         openingWarmSource = false
         progressBarManager.show()
         sourceRefresh?.cancel()
@@ -761,12 +776,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
             return
         }
         cancelModeChange()
+        val previousTicket = macTicket?.takeIf { macConnected && !macDisconnectedByUser &&
+            macOwner == pairing.current() && pairing.bound(requireContext()) != null }
         clearMac()
         macEpisode = payload
-        macSuppressed = macDisconnectedByUser
+        macSuppressed = macDisconnectedByUser || MacPairingStore.prefersLocal(requireContext())
         macIssue = null
         macConfig = MacPairingStore.loadConfig(requireContext())
-        watchMac(localPlayer,payload)
+        restoreLocalMode = savedLocalMode()
+        val ready = if (macSuppressed) null else previousTicket ?: MacStandby.take(requireContext(), pairing)
+        ready?.route = null
         viewModel.changePlayingEpisode(payload.episode)
         menu = null
         menuTrigger = null
@@ -777,7 +796,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
         glue?.title = ""
         glue?.subtitle = ""
         if (retainsPreview) {
+            watchMac(localPlayer, payload, ready)
             localPlayer.volume = 1f
+            if (localPlayer.isPlaying) restoreLocalPreference()
             localPlayer.playWhenReady = true
             snapshotPlaybackPosition()
             viewModel.startSaveHistory()
@@ -808,9 +829,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
         // A new episode or source must pass its own decoder and colour checks.
         if (streamer != null || localPlayer.srRoute()?.requested == true)
             apply4kMode(Tv4kMode.OFF, announce = false)
-        localPlayer.setMediaSource(mediaSource, startPositionMs)
+        // Begin with untouched video. Once the actual tracks pass eligibility checks,
+        // enable assistance on the existing buffer without downloading the episode twice.
+        val source = if (ready != null) MacSource(mediaSource, ready, MacAssistConfig(Mac4kLevel.OFF))
+                     else mediaSource
+        localPlayer.setMediaSource(source, startPositionMs)
         localPlayer.playWhenReady = payload.sourceSwitchPlaying ?: true
         localPlayer.prepare()
+        watchMac(localPlayer, payload, ready)
     }
 
     private fun episodeSource(payload: EpisodeUrlAndHistory) =
@@ -862,20 +888,26 @@ class AnimePlayerFragment : VideoSupportFragment() {
     // Continue local playback throughout discovery. Only a saved TLS
     // fingerprint can trigger a switch without a remote-control action.
     @Suppress("DEPRECATION")
-    private fun watchMac(local: ExoPlayer, episode: EpisodeUrlAndHistory) {
+    private fun watchMac(local: ExoPlayer, episode: EpisodeUrlAndHistory, previous: MacTicket? = null) {
         macSearch?.cancel()
         macSearch = null
         if (Build.VERSION.SDK_INT < 34 || !supports4kOutput() || pairing.bound(requireContext()) == null) return
+        val owner = pairing.current()
+        val savedPin = pairing.bound(requireContext())
         macSearch = viewLifecycleOwner.lifecycleScope.launch {
-            kotlinx.coroutines.delay(500)
+            var reusable = previous
+            val fastUntil = SystemClock.elapsedRealtime() + 8_000L
             while (isActive && player === local && macEpisode === episode) {
                 if (pairing.bound(requireContext()) == null) { macSearch = null; break }
-                if (!macSuppressed && !macConnected && !pairing.busy && local.isPlaying &&
+                if (!macSuppressed && !macConnected && !pairing.busy && !MacStandby.busy && local.isPlaying &&
                     menu == null && !current4kMode.isEnabled && pending4kMode == null &&
                     pairing.eligible(local, requireActivity().windowManager.defaultDisplay, requireHdr = false)) {
-                    connectMac(automatic = true)
+                    connectMac(automatic = true, previous = reusable?.takeIf {
+                        pairing.current() == owner && pairing.bound(requireContext()) == savedPin
+                    })
+                    reusable = null
                     kotlinx.coroutines.delay(15000)
-                } else kotlinx.coroutines.delay(1500)
+                } else kotlinx.coroutines.delay(if (!macConnected && SystemClock.elapsedRealtime() < fastUntil) 100 else 1500)
             }
         }
     }
@@ -889,6 +921,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         macConfigJob = null
         val wasConnected = macConnected || macActive
         macTicket = null
+        macOwner = null
         macConnected = false
         macActive = false
         if (wasConnected) glue?.update4kAction(current4kMode)
@@ -957,6 +990,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
             appliedMacConfig = next
             MacPairingStore.saveConfig(requireContext(), next)
+            if (switchBufferedMac(local, episode, ticket, next)) return@launch
             if (!next.isEnabled) {
                 if (macActive) {
                     macActive = false
@@ -973,8 +1007,30 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
     }
 
+    private fun switchBufferedMac(local: ExoPlayer, episode: EpisodeUrlAndHistory,
+                                  ticket: MacTicket, next: MacAssistConfig): Boolean {
+        val route = ticket.route ?: return false
+        if (local.playbackState != Player.STATE_READY || !local.isCurrentMediaItemSeekable) return false
+        macActive = next.isEnabled
+        glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = next)
+        if (route.applied == next && route.requested == next) return true
+        macStream.playback(macActive, SystemClock.elapsedRealtime())
+        route.requested = next
+        // A one-millisecond offset prevents Media3 eliding a seek while paused.
+        Log.i("Mac4K", "Changing quality on buffered source")
+        local.seekPastSegment(local.currentPosition.coerceAtLeast(0L) + 1L)
+        macConfigJob = viewLifecycleOwner.lifecycleScope.launch {
+            kotlinx.coroutines.delay(500)
+            if (route.applied == next || ticket.route !== route || macTicket !== ticket ||
+                !macConnected || macEpisode !== episode || player !== local) return@launch
+            Log.i("Mac4K", "Decoder did not reset, replacing source")
+            local.switchMacSource(episodeSource(episode), ticket, next)
+        }
+        return true
+    }
+
     @Suppress("DEPRECATION")
-    private fun connectMac(automatic: Boolean) {
+    private fun connectMac(automatic: Boolean, previous: MacTicket? = null) {
         if (Build.VERSION.SDK_INT < 34 || macConnected || pairing.busy) return
         val local = player
         val episode = macEpisode
@@ -984,7 +1040,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
             return
         }
         cancelModeChange()
-        pairing.connect(requireContext().applicationContext, viewLifecycleOwner.lifecycleScope, automatic) { ticket, failure ->
+        val context = requireContext().applicationContext
+        val ready = previous ?: MacStandby.take(context, pairing)
+        fun start(result: (MacTicket?, MacConnectionIssue?) -> Unit) {
+            if (ready != null) result(ready, null)
+            else {
+                MacStandby.clear()
+                pairing.connect(context, viewLifecycleOwner.lifecycleScope, automatic, result)
+            }
+        }
+        start connect@{ ticket, failure ->
             if (player !== local || episode !== macEpisode) return@connect
             if (failure == MacConnectionIssue.REVOKED) {
                 macIssue = failure
@@ -1008,17 +1073,21 @@ class AnimePlayerFragment : VideoSupportFragment() {
             macConfig = targetConfig
             appliedMacConfig = targetConfig
             macTicket = ticket
+            macOwner = owner
             macConnected = true
             macIssue = null
             macDisconnectedByUser = false
+            if (!automatic) MacPairingStore.setLocalPreference(context, false)
             macSuppressed = false
             if (macSearch == null) watchMac(local, episode)
             if (targetConfig.isEnabled) {
                 if (current4kMode.isEnabled) apply4kMode(Tv4kMode.OFF, announce = false)
-                macActive = true
-                glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = targetConfig)
-                macStream.playback(true, SystemClock.elapsedRealtime())
-                local.switchMacSource(episodeSource(episode), ticket, targetConfig)
+                if (!switchBufferedMac(local, episode, ticket, targetConfig)) {
+                    macActive = true
+                    glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = targetConfig)
+                    macStream.playback(true, SystemClock.elapsedRealtime())
+                    local.switchMacSource(episodeSource(episode), ticket, targetConfig)
+                }
             } else {
                 macActive = false
                 glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = targetConfig)
@@ -1050,8 +1119,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 while (isActive && macTicket === ticket && player === local) {
                     kotlinx.coroutines.delay(1000)
                     val changed = pairing.current() != owner
-                    if (changed || macActive && macStream.stalled(SystemClock.elapsedRealtime())) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (changed || macActive && macStream.stalled(now, ticket.lastFrameMs)) {
+                        if (!changed && ticket.hasVideo && recovery.take(PlaybackRecovery.Failure.MAC_TRANSPORT, now)) {
+                            Log.w("Mac4K", "Retrying stalled stream at current position")
+                            macStream.playback(true, now)
+                            local.switchMacSource(episodeSource(macEpisode ?: episode), ticket, appliedMacConfig)
+                            continue
+                        }
                         Log.w("Mac4K", if (changed) "Session changed" else "Continuous buffering timeout")
+                        if (!changed) macSuppressed = true
                         restoreLocal(failed = macActive)
                         break
                     }
@@ -1142,7 +1219,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
             playPreviousEpisode = viewModel::playPreviousEpisodeIfExists,
             playNextEpisode = ::advanceToNextEpisode,
             open4kModePicker = { openMenu("quality") },
-            openSpeedPicker = { openMenu("speed") }
+            openSpeedPicker = { openMenu("speed") },
+            deferSeek = { macActive },
+            confirmSeek = { localPlayer.seekPastSegment(it) }
         ).apply {
             title = ""
             subtitle = ""
@@ -1281,7 +1360,26 @@ class AnimePlayerFragment : VideoSupportFragment() {
         mode == current4kMode && (mode != Tv4kMode.BALANCED || Build.VERSION.SDK_INT < 34 ||
             streamer?.requestedMode != Tv4kMode.QUALITY)
 
+    private fun savedLocalMode(): Tv4kMode {
+        val name = MacPairingStore.store(requireContext()).getString("local_4k_preference", null)
+        return Tv4kMode.entries.firstOrNull { it.name == name } ?: Tv4kMode.OFF
+    }
+
+    private fun restoreLocalPreference() {
+        val mode = restoreLocalMode
+        restoreLocalMode = Tv4kMode.OFF
+        if (mode.isEnabled && !macConnected && !pairing.busy && !current4kMode.isEnabled &&
+            pending4kMode == null && player?.playbackParameters?.speed == 1f &&
+            (macDisconnectedByUser || MacPairingStore.prefersLocal(requireContext()) ||
+                pairing.bound(requireContext()) == null)) {
+            apply4kMode(mode, announce = false)
+        }
+    }
+
     private fun request4kMode(mode: Tv4kMode) {
+        MacPairingStore.setLocalPreference(requireContext(), true)
+        MacPairingStore.store(requireContext()).edit().putString("local_4k_preference", mode.name).apply()
+        restoreLocalMode = Tv4kMode.OFF
         macSuppressed = true
         pairing.cancel()
         if (macActive) restoreLocal()
@@ -1586,9 +1684,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
 
             override fun onSeekFinished(cancelled: Boolean) {
+                client.onSeekFinished(cancelled)
                 glue?.finishSmoothProgressSeek(cancelled)
                 scrubbing = false
-                client.onSeekFinished(cancelled)
                 animateSeekChrome(hide = false)
                 scheduleControlsAutoHide()
             }
@@ -1628,6 +1726,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         if (scrubbing && bar != null && menu == null && !seasonFinaleVisible) {
             val down = event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
             if (event.keyCode == KeyEvent.KEYCODE_BACK || isCenterKey(event.keyCode) || down) {
+                if (event.action == KeyEvent.ACTION_DOWN) glue?.freezeProgressSeek()
                 bar.dispatchKeyEvent(if (event.keyCode == KeyEvent.KEYCODE_BACK) event
                     else KeyEvent(event.action, KeyEvent.KEYCODE_DPAD_CENTER))
                 if (down && event.action == KeyEvent.ACTION_UP && !scrubbing) {
@@ -2260,7 +2359,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun activeSkipAt(positionMs: Long) = PlaybackSkipPolicy.activeSkip(
         viewModel.playbackSegments.value, positionMs, viewModel.hasNextEpisode(),
-        player?.contentDuration?.coerceAtLeast(0L) ?: 0L
+        player?.contentDuration?.coerceAtLeast(0L) ?: 0L,
+        introEnabled = TvOptions.introPrompt, outroEnabled = TvOptions.outroPrompt
     )
 
     private fun renderSkipSegment(positionMs: Long, wake: Boolean = false) {
@@ -2284,7 +2384,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
         }
         if (
-            !nearEndAutoAdvanceSuppressed &&
+            TvOptions.outroPrompt && !nearEndAutoAdvanceSuppressed &&
             PlaybackSkipPolicy.shouldAutoAdvanceAtEnd(
                 positionMs,
                 durationMs,

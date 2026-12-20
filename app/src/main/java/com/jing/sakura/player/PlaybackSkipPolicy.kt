@@ -23,13 +23,16 @@ object PlaybackSkipPolicy {
         segments: PlaybackSegments?,
         positionMs: Long,
         hasNextEpisode: Boolean,
-        durationMs: Long = 0L
+        durationMs: Long = 0L,
+        introEnabled: Boolean = true,
+        outroEnabled: Boolean = true
     ): ActivePlaybackSkip? {
         if (segments == null || positionMs < 0L) return null
         val intro = activeRange(segments.introStartMs, segments.introEndMs, positionMs)
-        if (intro != null) {
+        if (introEnabled && intro != null) {
             return ActivePlaybackSkip(ActivePlaybackSkip.Type.INTRO, intro, advancesEpisode = false)
         }
+        if (!outroEnabled) return null
         val outro = activeRange(segments.outroStartMs, segments.outroEndMs, positionMs)
             ?: return null
         return ActivePlaybackSkip(

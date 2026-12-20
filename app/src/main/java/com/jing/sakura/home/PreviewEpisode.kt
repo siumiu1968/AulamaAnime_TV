@@ -5,6 +5,7 @@ import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.data.AnimePlayListEpisode
 import com.jing.sakura.room.VideoHistoryEntity
 import com.jing.sakura.player.PlaybackCompletionPolicy
+import com.jing.sakura.player.PlaybackLinePreference
 
 internal data class PreviewEpisodeSelection(
     val playlistIndex: Int,
@@ -19,7 +20,8 @@ internal data class PreviewEpisodeSelection(
 internal fun previewEpisode(
     detail: AnimeDetailPageData,
     remote: HeroPreviewHistory?,
-    local: VideoHistoryEntity?
+    local: VideoHistoryEntity?,
+    preference: PlaybackLinePreference = PlaybackLinePreference.AUTO
 ): PreviewEpisodeSelection? {
     val lines = detail.playLists
     val default = detail.defaultPlayListIndex.takeIf { lines.getOrNull(it)?.episodeList?.isNotEmpty() == true }
@@ -35,11 +37,12 @@ internal fun previewEpisode(
     val position = current?.positionMs?.coerceAtLeast(0) ?: 0L
     fun selected(line: Int, index: Int): PreviewEpisodeSelection {
         val episodes = lines[line].episodeList
-        if (current?.completed == true) {
-            val next = if (index < episodes.lastIndex) index + 1 else index
-            return PreviewEpisodeSelection(line, episodes, next, 0L)
-        }
-        return PreviewEpisodeSelection(line, episodes, index, position)
+        val completed = current?.completed == true
+        val target = if (completed && index < episodes.lastIndex) index + 1 else index
+        val start = if (completed) 0L else position
+        val pick = preference.pick(lines, current?.let { episodes[target] })
+        return if (pick == null || pick.playlistIndex == line) PreviewEpisodeSelection(line, episodes, target, start)
+        else PreviewEpisodeSelection(pick.playlistIndex, lines[pick.playlistIndex].episodeList, pick.episodeIndex, start)
     }
     if (current == null) return selected(default, 0)
     if (current.episodeId.isNotBlank()) {

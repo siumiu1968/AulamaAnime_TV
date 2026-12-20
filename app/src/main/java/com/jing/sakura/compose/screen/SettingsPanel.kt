@@ -53,6 +53,7 @@ import com.jing.sakura.BuildConfig
 import com.jing.sakura.R
 import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
+import com.jing.sakura.player.PlaybackLinePreference
 import com.jing.sakura.TvSession
 import com.jing.sakura.auth.AulamaAccount
 import com.jing.sakura.compose.common.*
@@ -97,9 +98,9 @@ internal class SettingsFocusTrack {
 
 internal val LocalSettingsFocusTrack = staticCompositionLocalOf<SettingsFocusTrack?> { null }
 
-private fun rowAppearProgress(appear: Float, rowIndex: Int): Float =
+private fun rowAppearProgress(appear: Float, rowIndex: Int, playback: Boolean): Float =
     if (appear >= 1f) 1f
-    else LinearOutSlowInEasing.transform(((appear - .084f * rowIndex) / .48f).coerceIn(0f, 1f))
+    else LinearOutSlowInEasing.transform(((appear - (if (playback) .052f else .084f) * rowIndex) / .48f).coerceIn(0f, 1f))
 
 @Composable
 private fun Modifier.trackSettingsRow(
@@ -245,7 +246,7 @@ internal fun Preferences(
                                 appear.animateTo(1f, tween(duration, delay, easing = LinearEasing))
                             }
                             fun appearRow(i: Int) = Modifier.fillMaxWidth().graphicsLayer {
-                                val p = rowAppearProgress(appear.value, i)
+                                val p = rowAppearProgress(appear.value, i, page == Section.Playback)
                                 compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                 alpha = p
                                 translationY = (1f - p) * 9.dp.toPx()
@@ -268,7 +269,7 @@ internal fun Preferences(
                                         if (hasPlaced && active != null) {
                                             val r = pillRect.value
                                             if (!r.isEmpty) {
-                                                val p = rowAppearProgress(appear.value, active.rowIndex)
+                                                val p = rowAppearProgress(appear.value, active.rowIndex, page == Section.Playback)
                                                 val dy = (1f - p) * 9.dp.toPx()
                                                 val topLeft = Offset(r.left, r.top + dy)
                                                 val corner = CornerRadius(r.height / 2f)
@@ -365,7 +366,18 @@ internal fun Preferences(
                                                     change = preview::setAutoEnterPlayer)
                                                 if (autoEnter) TimingSetting(words("預覽播放時間"), PreviewTimer.AutoEnter, preview, row(5))
                                             }
-                                            if (source != null) Action(words("片源") + "    " + source, row(6)) { nextSource(); close() }
+                                            Spacer(appearRow(6).padding(horizontal = 14.dp, vertical = 3.dp)
+                                                .height(1.dp).background(Color.White.copy(alpha = .18f)))
+                                            ChoiceSetting(
+                                                words("預設線路", cn = "默认线路"), PlaybackLinePreference.entries,
+                                                TvOptions.playbackLine, row(6),
+                                                optionLabel = { localizedText(it.shortLabel) }
+                                            ) { TvAudio.effect(); TvOptions.playbackLine = it }
+                                            SettingSwitch(words("跳過片頭提示", cn = "跳过片头提示"),
+                                                TvOptions.introPrompt, row(7)) { TvOptions.introPrompt = it }
+                                            SettingSwitch(words("跳過片尾提示", cn = "跳过片尾提示"),
+                                                TvOptions.outroPrompt, row(8)) { TvOptions.outroPrompt = it }
+                                            if (source != null) Action(words("片源") + "    " + source, row(9)) { nextSource(); close() }
                                         }
                                         Section.Comments -> CommentChoices(first, row = { row(it) })
                                         Section.System -> {
@@ -383,7 +395,7 @@ internal fun Preferences(
                                         Section.Star, Section.Apps, Section.Feedback -> Unit
                                     }
                                     if (page != null) Action(words("返回設定", cn = "返回设置"), row(when (page) {
-                                        Section.Playback -> 7
+                                        Section.Playback -> if (source != null) 10 else 9
                                         Section.System -> 6
                                         else -> 5
                                     }).height(SettingHeight), Icons.AutoMirrored.Rounded.ArrowBack,
@@ -657,7 +669,7 @@ private fun <T> ChoiceSetting(
     options: List<T>,
     selected: T,
     modifier: Modifier,
-    optionLabel: (T) -> String,
+    optionLabel: @Composable (T) -> String,
     onSelect: (T) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }

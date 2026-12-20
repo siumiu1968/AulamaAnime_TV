@@ -8,6 +8,21 @@ import org.junit.Test
 
 class PlaybackSkipPolicyTest {
     @Test
+    fun disabledSegmentsDoNotShowOrStartCountdownEvenOnSeek() {
+        val segments = PlaybackSegments(introStartMs = 0, introEndMs = 80_000,
+            outroStartMs = 1_200_000, outroEndMs = 1_440_000, outroAction = "next")
+        for (intro in listOf(true, false)) for (outro in listOf(true, false)) {
+            fun at(ms: Long) = PlaybackSkipPolicy.activeSkip(segments, ms, true, 1_440_000, intro, outro)
+            assertEquals(intro, at(0)?.type == ActivePlaybackSkip.Type.INTRO)
+            assertEquals(outro, at(1_201_000)?.advancesEpisode == true)
+            assertEquals(intro, at(30_000) != null)
+            assertEquals(null, at(90_000))
+        }
+        val credits = segments.copy(outroEndMs = 1_300_000, outroAction = "skip")
+        assertEquals(null, PlaybackSkipPolicy.activeSkip(credits, 1_230_000, true, outroEnabled = false))
+    }
+
+    @Test
     fun noCreditOutroAdvancesToNextEpisode() {
         val active = PlaybackSkipPolicy.activeSkip(
             segments = PlaybackSegments(
