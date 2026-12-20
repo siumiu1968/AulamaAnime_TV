@@ -1062,6 +1062,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             it.release()
         }
         player = null
+        if (scrubbing) resetSeekChrome()
         scrubbing = false
         adoptedPreviewHandoffId = null
         previewQualityPromotionPending = false
@@ -1433,6 +1434,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     override fun setPlaybackSeekUiClient(client: PlaybackSeekUi.Client?) {
+        if (scrubbing) resetSeekChrome()
         scrubbing = false
         if (client == null) return super.setPlaybackSeekUiClient(null)
         super.setPlaybackSeekUiClient(object : PlaybackSeekUi.Client() {
@@ -1453,6 +1455,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 glue?.finishSmoothProgressSeek(cancelled)
                 scrubbing = false
                 client.onSeekFinished(cancelled)
+                animateSeekChrome(hide = false)
                 scheduleControlsAutoHide()
             }
         })
@@ -1532,7 +1535,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             cancelAutoNextForRemoteInteraction()
             refreshTransientSkipAutoHideForRemoteInteraction()
-            if (!isCenterKey(event.keyCode) && event.keyCode != KeyEvent.KEYCODE_BACK) showPlayerHeader()
+            if (!scrubbing && !(isLeftRight && bar?.hasFocus() == true) &&
+                !isCenterKey(event.keyCode) && event.keyCode != KeyEvent.KEYCODE_BACK) showPlayerHeader()
         }
 
         if (handleSkipFocusDirection(event, primaryFocused, continueFocused)) return true
@@ -1540,10 +1544,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
             return handleSkipActionKey(event, continueFocused)
         }
 
+        val wasScrubbing = scrubbing
         if (glue?.prepareProgressSeekKeyEvent(
                 event, bar as? androidx.leanback.widget.SeekBar, scrubbing, controlsVisible
             ) == true
         ) {
+            // Leanback hides its button children synchronously after onSeekStarted.
+            // Restore them before drawing this frame and move just their shared row.
+            if (!wasScrubbing && scrubbing) animateSeekChrome(hide = true)
             flushAndHideQuickSeek()
             return true
         }
@@ -1780,7 +1788,50 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
     }
 
+    private fun animateSeekChrome(hide: Boolean) {
+        val row = view?.findViewById<ViewGroup>(R.id.transport_actions) ?: return
+        if (hide) {
+            row.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            for (id in intArrayOf(LeanbackR.id.controls_dock, LeanbackR.id.secondary_controls_dock)) {
+                row.findViewById<ViewGroup>(id)?.getChildAt(0)?.visibility = View.VISIBLE
+            }
+        } else {
+            row.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        }
+        val duration = if (TvOptions.simpleMotion) 0L else if (hide) 190L else 240L
+        val easing = if (hide) AccelerateInterpolator() else EmphasizedDecelerateInterpolator
+        fun slide(part: View, offset: Float) {
+            part.animate().cancel()
+            if (!hide && part.visibility != View.VISIBLE) {
+                part.translationY = offset
+                part.alpha = 0f
+                part.visibility = View.VISIBLE
+            }
+            part.animate().translationY(if (hide) offset else 0f)
+                .alpha(if (hide) 0f else 1f)
+                .setInterpolator(easing).setDuration(duration).start()
+        }
+        val density = resources.displayMetrics.density
+        slide(row, row.height + 32f * density)
+        playerHeader?.let { header ->
+            header.removeCallbacks(hideHeaderRunnable)
+            slide(header, -header.height - 36f * density)
+            if (!hide) header.postDelayed(hideHeaderRunnable, PLAYER_HEADER_VISIBLE_MS)
+        }
+    }
+
+    private fun resetSeekChrome() {
+        view?.findViewById<ViewGroup>(R.id.transport_actions)?.apply {
+            animate().cancel()
+            translationY = 0f
+            alpha = 1f
+            descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        }
+        hidePlayerHeaderNow()
+    }
+
     private fun showPlayerHeader() {
+        if (scrubbing) return
         val header = playerHeader ?: return
         header.removeCallbacks(hideHeaderRunnable)
         header.let { chrome ->
@@ -1843,16 +1894,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val zone = when {
             primaryFocused -> PlaybackSkipFocusZone.PRIMARY_ACTION
             continueFocused -> PlaybackSkipFocusZone.SECONDARY_ACTION
+            playbackProgress?.hasFocus() == true -> PlaybackSkipFocusZone.PROGRESS
             isTransportControlFocused() -> PlaybackSkipFocusZone.TRANSPORT
             else -> return false
         }
         val actionsVisible = areSkipActionsShown()
-        if (
-            zone == PlaybackSkipFocusZone.TRANSPORT &&
-            (!actionsVisible || direction != PlaybackSkipDirection.UP)
-        ) {
-            return false
-        }
+        if (zone == PlaybackSkipFocusZone.TRANSPORT && direction != PlaybackSkipDirection.UP) return false
+        if (zone == PlaybackSkipFocusZone.PROGRESS &&
+            (!actionsVisible || direction != PlaybackSkipDirection.UP)) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (
                 PlaybackSkipFocusPolicy.action(
@@ -1870,7 +1919,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     skipSegmentButton?.requestFocus()
                 }
                 PlaybackSkipFocusAction.ENTER_SECONDARY -> continueOutroButton?.requestFocus()
-                PlaybackSkipFocusAction.RETURN_TO_TRANSPORT -> restoreTransportFocus()
+                PlaybackSkipFocusAction.ENTER_PROGRESS -> {
+                    // One press moves exactly one row, even if the skip chip has auto-focused.
+                    pendingWakeDirectionKey = event.keyCode
+                    releaseSkipFocus()
+                    if (!areTransportControlsVisible()) glue?.host?.showControlsOverlay(true)
+                    focusPlaybackProgress()
+                    scheduleControlsAutoHide()
+                }
                 PlaybackSkipFocusAction.RETURN_TO_PRIMARY_CONTROLS -> {
                     restoreTransportFocus(preferPrimaryControls = true)
                 }

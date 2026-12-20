@@ -2,6 +2,7 @@ package com.jing.sakura.player
 
 internal enum class PlaybackSkipFocusZone {
     TRANSPORT,
+    PROGRESS,
     PRIMARY_ACTION,
     SECONDARY_ACTION
 }
@@ -17,7 +18,7 @@ internal enum class PlaybackSkipFocusAction {
     KEEP_CURRENT,
     ENTER_PRIMARY,
     ENTER_SECONDARY,
-    RETURN_TO_TRANSPORT,
+    ENTER_PROGRESS,
     RETURN_TO_PRIMARY_CONTROLS
 }
 
@@ -30,6 +31,10 @@ internal object PlaybackSkipFocusPolicy {
         secondaryVisible: Boolean
     ): PlaybackSkipFocusAction = when (zone) {
         PlaybackSkipFocusZone.TRANSPORT -> {
+            if (direction == PlaybackSkipDirection.UP) PlaybackSkipFocusAction.ENTER_PROGRESS
+            else PlaybackSkipFocusAction.KEEP_CURRENT
+        }
+        PlaybackSkipFocusZone.PROGRESS -> {
             if (direction == PlaybackSkipDirection.UP && actionsVisible) {
                 PlaybackSkipFocusAction.ENTER_PRIMARY
             } else {
@@ -41,7 +46,7 @@ internal object PlaybackSkipFocusPolicy {
                 PlaybackSkipFocusAction.RETURN_TO_PRIMARY_CONTROLS
             }
             direction == PlaybackSkipDirection.DOWN -> {
-                PlaybackSkipFocusAction.RETURN_TO_TRANSPORT
+                PlaybackSkipFocusAction.ENTER_PROGRESS
             }
             direction == PlaybackSkipDirection.RIGHT && secondaryVisible -> {
                 PlaybackSkipFocusAction.ENTER_SECONDARY
@@ -49,7 +54,7 @@ internal object PlaybackSkipFocusPolicy {
             else -> PlaybackSkipFocusAction.KEEP_CURRENT
         }
         PlaybackSkipFocusZone.SECONDARY_ACTION -> when (direction) {
-            PlaybackSkipDirection.DOWN -> PlaybackSkipFocusAction.RETURN_TO_TRANSPORT
+            PlaybackSkipDirection.DOWN -> PlaybackSkipFocusAction.ENTER_PROGRESS
             PlaybackSkipDirection.LEFT -> PlaybackSkipFocusAction.ENTER_PRIMARY
             else -> PlaybackSkipFocusAction.KEEP_CURRENT
         }

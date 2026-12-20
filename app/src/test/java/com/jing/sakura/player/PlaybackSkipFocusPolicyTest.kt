@@ -37,11 +37,24 @@ class PlaybackSkipFocusPolicyTest {
     }
 
     @Test
-    fun onlyDirectionUpEntersVisibleSkipActions() {
+    fun upFromButtonsAlwaysStopsAtProgressBeforeSkip() {
+        for (visible in listOf(true, false)) {
+            assertEquals(
+                PlaybackSkipFocusAction.ENTER_PROGRESS,
+                PlaybackSkipFocusPolicy.action(
+                    PlaybackSkipFocusZone.TRANSPORT, PlaybackSkipDirection.UP,
+                    actionsVisible = visible, secondaryVisible = false
+                )
+            )
+        }
+    }
+
+    @Test
+    fun upFromProgressEntersOnlyVisibleSkipActions() {
         assertEquals(
             PlaybackSkipFocusAction.ENTER_PRIMARY,
             PlaybackSkipFocusPolicy.action(
-                zone = PlaybackSkipFocusZone.TRANSPORT,
+                zone = PlaybackSkipFocusZone.PROGRESS,
                 direction = PlaybackSkipDirection.UP,
                 actionsVisible = true,
                 secondaryVisible = true
@@ -50,7 +63,7 @@ class PlaybackSkipFocusPolicyTest {
         assertEquals(
             PlaybackSkipFocusAction.KEEP_CURRENT,
             PlaybackSkipFocusPolicy.action(
-                zone = PlaybackSkipFocusZone.TRANSPORT,
+                zone = PlaybackSkipFocusZone.PROGRESS,
                 direction = PlaybackSkipDirection.UP,
                 actionsVisible = false,
                 secondaryVisible = false
@@ -59,13 +72,13 @@ class PlaybackSkipFocusPolicyTest {
     }
 
     @Test
-    fun directionDownReturnsFromEitherActionToTransport() {
+    fun directionDownReturnsFromEitherActionToProgress() {
         listOf(
             PlaybackSkipFocusZone.PRIMARY_ACTION,
             PlaybackSkipFocusZone.SECONDARY_ACTION
         ).forEach { zone ->
             assertEquals(
-                PlaybackSkipFocusAction.RETURN_TO_TRANSPORT,
+                PlaybackSkipFocusAction.ENTER_PROGRESS,
                 PlaybackSkipFocusPolicy.action(
                     zone = zone,
                     direction = PlaybackSkipDirection.DOWN,
