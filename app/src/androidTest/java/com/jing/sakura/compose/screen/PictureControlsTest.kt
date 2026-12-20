@@ -11,6 +11,10 @@ import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.player.Tv4kMode
+import com.jing.sakura.player.mac.Mac4kLevel
+import com.jing.sakura.player.mac.MacAssistConfig
+import com.jing.sakura.player.mac.MacConnectionIssue
+import com.jing.sakura.player.mac.MacControl
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -115,75 +119,107 @@ class PictureControlsTest {
         }
     }
 
-    @Test fun macPairingFollowsRemoteTouchAndBack() {
-        var presses = 0
+    @Test fun connectCancelRetryAndDisconnectKeepThePanelOpen() {
+        var attempts = 0
+        var disconnects = 0
+        var mac by mutableStateOf<MacControl?>(null)
+        fun local(paired: Boolean = false, issue: MacConnectionIssue? = null) =
+            MacControl.Local(paired, issue) { attempts++ }
+        mac = local()
         compose.setContent {
-            var stage by remember { mutableIntStateOf(0) }
-            var open by remember { mutableStateOf(true) }
             CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
-                if (open) PictureControls(Tv4kMode.OFF, close = { open = false }, showControls = {},
-                    includeSaver = false, mac = com.jing.sakura.player.mac.MacControl(
-                        listOf("Mac 4K HDR","停止 Mac 4K HDR")[stage],
-                        { presses++; stage = 1 - stage }, active = stage == 1
-                    )) {}
+                PictureControls(Tv4kMode.OFF, { closed++ }, {}, false, mac) { updates.add(it) }
             }
         }
+        compose.onNodeWithText("電視本機").assertIsDisplayed()
         quality.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        compose.onNodeWithText("Mac 4K HDR").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
-        quality.assertDoesNotExist()
-        compose.onNodeWithText("停止 Mac 4K HDR").assertIsFocused().performTouchInput { click() }
-        quality.assertIsFocused().performKeyInput { pressKey(Key.Tab) }
-        compose.onNodeWithText("Mac 4K HDR").assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
-        quality.assertIsFocused()
+        compose.onNodeWithText("連接 MacBook").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals(1, attempts); mac = MacControl.Connecting(null) { mac = local() } }
+        compose.onNodeWithText("正在連接 Mac…").assertIsDisplayed()
+        compose.onNodeWithText("取消連線").assertIsFocused()
         Espresso.pressBack()
-        compose.waitForIdle()
-        quality.assertDoesNotExist()
-        assertEquals(2, presses)
+        quality.assertIsFocused().performKeyInput { pressKey(Key.Tab) }
+        compose.onNodeWithText("連接 MacBook").assertIsFocused().performTouchInput { click() }
+        compose.runOnIdle { assertEquals(2, attempts); mac = local(issue = MacConnectionIssue.NOT_FOUND) }
+        compose.onNodeWithText("找不到 Mac", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("重試連線").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle {
+            assertEquals(3, attempts)
+            mac = MacControl.Connected(true, MacAssistConfig.DEFAULT, true, {}) {
+                disconnects++
+                mac = local(paired = true)
+            }
+        }
+        compose.onNodeWithText("電腦輔助運算").assertIsDisplayed()
+        quality.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithContentDescription("HDR").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText("斷開 Mac 連線").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("Mac 已配對").assertIsDisplayed()
+        quality.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText("重新連接 Mac").assertIsFocused().performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(4, attempts)
+            assertEquals(1, disconnects)
+            assertEquals(0, closed)
+            assertTrue(updates.isEmpty())
+        }
     }
 
-    @Test fun firstPairingKeepsLeadingZeroAndCanBeCancelled() {
+    @Test fun firstPairingKeepsLeadingZeroAndBackCancelsOnlyPairing() {
+        var pin by mutableStateOf<String?>("012345")
         compose.setContent {
-            var pin by remember { mutableStateOf<String?>("012345") }
             CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Cantonese) {
-                PictureControls(Tv4kMode.OFF, close = {}, showControls = {}, includeSaver = false,
-                    mac = com.jing.sakura.player.mac.MacControl("取消連線", { pin = null }, code = pin)) {}
+                val mac = if (pin != null) MacControl.Connecting(pin) { pin = null }
+                    else MacControl.Local(false, null) {}
+                PictureControls(Tv4kMode.OFF, { closed++ }, {}, false, mac) {}
             }
         }
-        compose.onNodeWithText("012345").assertExists()
-        compose.onNodeWithText("取消連線").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("012345").assertIsDisplayed()
+        compose.onNodeWithText("取消連線").assertIsFocused()
+        Espresso.pressBack()
         compose.onNodeWithText("012345").assertDoesNotExist()
         quality.assertIsFocused()
+        assertEquals(0, closed)
+        Espresso.pressBack()
+        compose.waitForIdle()
+        assertEquals(1, closed)
     }
 
-    @Test fun forgetMacRunsOnceAndClosesPanel() {
-        var removed = 0
+    @Test fun connectedDoesNotMeanProcessingAndUnsupportedHdrIsSkipped() {
+        var config by mutableStateOf(MacAssistConfig(upscale = Mac4kLevel.OFF))
+        var disconnected = false
         compose.setContent {
-            var open by remember { mutableStateOf(true) }
-            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
-                if (open) PictureControls(Tv4kMode.OFF, close = { open = false }, showControls = {},
-                    includeSaver = false, mac = com.jing.sakura.player.mac.MacControl(
-                        "Mac 4K HDR", {}, forget = { removed++ })) {}
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Simplified) {
+                PictureControls(Tv4kMode.OFF, {}, {}, false, MacControl.Connected(
+                    config.isEnabled, config, false, { config = it }, { disconnected = true }
+                )) {}
             }
         }
+        compose.onNodeWithText("电视本机").assertIsDisplayed()
+        compose.onNodeWithText("Mac 已连接").assertIsDisplayed()
+        compose.onNodeWithContentDescription("HDR").assertIsNotEnabled()
+        quality.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNodeWithText("电脑辅助运算").assertIsDisplayed()
         quality.performKeyInput { pressKey(Key.DirectionDown) }
-        compose.onNodeWithText("Mac 4K HDR").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        compose.onNodeWithText("解除 Mac 配對").assertIsFocused().performKeyInput {
-            pressKey(Key.DirectionCenter)
-            pressKey(Key.DirectionCenter)
-        }
-        compose.waitForIdle()
-        quality.assertDoesNotExist()
-        assertEquals(1,removed)
+        compose.onNodeWithText("断开 Mac 连接").assertIsFocused().performTouchInput { click() }
+        compose.runOnIdle { assertTrue(disconnected) }
     }
 
     @Test fun saverIsSelectableWhereSupported() {
         open(includeSaver = true)
-        quality.performKeyInput { pressKey(Key.DirectionRight) }
-        quality.assertTextContains("省電")
-        quality.performKeyInput { pressKey(Key.DirectionRight) }
-        quality.assertTextContains("快速")
-        assertTrue(updates.isEmpty())
-        compose.mainClock.advanceTimeBy(1_100)
-        assertEquals(listOf(Tv4kMode.FAST), updates)
+        compose.mainClock.autoAdvance = false
+        try {
+            quality.performKeyInput { pressKey(Key.DirectionRight) }
+            compose.mainClock.advanceTimeBy(100)
+            quality.assertTextContains("省電")
+            quality.performKeyInput { pressKey(Key.DirectionRight) }
+            compose.mainClock.advanceTimeBy(100)
+            quality.assertTextContains("快速")
+            assertTrue(updates.isEmpty())
+            compose.mainClock.advanceTimeBy(1_100)
+            assertEquals(listOf(Tv4kMode.FAST), updates)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
     }
 }

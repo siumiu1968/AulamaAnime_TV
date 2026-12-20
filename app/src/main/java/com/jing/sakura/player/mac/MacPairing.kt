@@ -68,16 +68,25 @@ internal data class MacAssistConfig(
     }
 }
 
-internal data class MacControl(
-    val label: String,
-    val activate: () -> Unit,
-    val active: Boolean = false,
-    val code: String? = null,
-    val forget: (() -> Unit)? = null,
-    val config: MacAssistConfig = MacAssistConfig.DEFAULT,
-    val hdrSupported: Boolean = true,
-    val onConfigChange: ((MacAssistConfig) -> Unit)? = null,
-)
+internal enum class MacConnectionIssue { SIGN_IN, NOT_FOUND, ACCOUNT, PAIRING, SOURCE, INTERRUPTED }
+
+internal sealed interface MacControl {
+    data class Local(
+        val paired: Boolean,
+        val issue: MacConnectionIssue?,
+        val connect: () -> Unit,
+    ) : MacControl
+
+    data class Connecting(val code: String?, val cancel: () -> Unit) : MacControl
+
+    data class Connected(
+        val processing: Boolean,
+        val config: MacAssistConfig,
+        val hdrSupported: Boolean,
+        val onConfigChange: (MacAssistConfig) -> Unit,
+        val disconnect: () -> Unit,
+    ) : MacControl
+}
 
 internal object MacPairingStore {
     private const val KEY_MAC_4K_LEVEL = "mac_assist_4k_level"
@@ -153,11 +162,11 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
     }
 
     @RequiresApi(34)
-    fun connect(context: Context, scope: CoroutineScope, automatic: Boolean, result: (MacTicket?, String?) -> Unit) {
+    fun connect(context: Context, scope: CoroutineScope, automatic: Boolean, result: (MacTicket?, MacConnectionIssue?) -> Unit) {
         if (busy) return
         val session = auth.session.value
         if (session == null || session.isExpired() || session.account.email.isBlank()) {
-            result(null,"請先登入 Aulama ID")
+            result(null, MacConnectionIssue.SIGN_IN)
             return
         }
         val fingerprint = bound(context)
@@ -165,12 +174,12 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
         busy = true
         job = scope.launch(start = CoroutineStart.LAZY) {
             val currentJob = coroutineContext.job
-            var failure = "搵唔到 Mac，請檢查網絡同協作設定"
+            var failure = MacConnectionIssue.NOT_FOUND
             try {
                 Log.i("Mac4K", "Discovering Mac (automatic=$automatic, bound=${fingerprint?.take(8)})")
                 val endpoint = discoverMac(context,fingerprint)
                 Log.i("Mac4K", "Found Mac ${endpoint.pin.take(8)}..., starting TLS pairing")
-                failure = "未能連接 Mac，請確認兩邊用緊同一個 Aulama ID"
+                failure = MacConnectionIssue.ACCOUNT
                 val ticket = withContext(Dispatchers.IO) {
                     endpoint.pair({
                         if (!currentJob.isActive) throw CancellationException()
@@ -179,7 +188,7 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
                         withContext(Dispatchers.Main.immediate) {
                             ensureActive()
                             code = value
-                            failure = "配對未完成，請重新連線"
+                            failure = MacConnectionIssue.PAIRING
                         }
                     }, fingerprint) { challenge -> auth.assistKey(session,challenge) }
                 }

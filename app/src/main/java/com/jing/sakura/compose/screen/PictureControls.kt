@@ -13,8 +13,12 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.LaptopMac
+import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -40,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jing.sakura.player.Tv4kMode
 import com.jing.sakura.player.mac.Mac4kLevel
+import com.jing.sakura.player.mac.MacConnectionIssue
+import com.jing.sakura.player.mac.MacControl
 import com.jing.sakura.player.mac.MacHdrLevel
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -47,7 +53,7 @@ import kotlin.math.roundToInt
 private val Thumb = Color(0xfff6f8fb)
 private val LabelFocus = Color(0xffa1dfff)
 private val HdrLabelFocus = Color(0xffffd28a)
-private val MacConnectedDot = Color(0xff5ce0b5)
+private val AssistedInk = Color(0xff5ce0b5)
 private val Glide = CubicBezierEasing(.22f, 1f, .36f, 1f)
 private val Badge = Brush.linearGradient(listOf(Color(0xff7fe1ff), Color(0xff8fa6ff), Color(0xffb48cff)))
 private val HdrBadgeBrush = Brush.linearGradient(listOf(Color(0xffffe29a), Color(0xffffaa5c), Color(0xffff7282)))
@@ -70,14 +76,15 @@ internal fun PictureControls(
     close: () -> Unit,
     showControls: () -> Unit,
     includeSaver: Boolean,
-    mac: com.jing.sakura.player.mac.MacControl? = null,
+    mac: MacControl? = null,
     onChange: (Tv4kMode) -> Unit
 ) {
-    val dualSlider = mac != null && mac.active && mac.code == null && mac.onConfigChange != null
+    val connecting = mac as? MacControl.Connecting
+    val connected = mac as? MacControl.Connected
     // Only the thumb and label follow intermediate steps. Reconfiguring the decoder
     // or its output surface while crossing a level would interrupt the video.
-    val input = remember { PictureInput() }
-    var draft by remember(mac?.active, mac?.code) { mutableStateOf<Tv4kMode?>(null) }
+    val input = remember(mac?.javaClass) { PictureInput() }
+    var draft by remember(mac?.javaClass) { mutableStateOf<Tv4kMode?>(null) }
     val applyLevel by rememberUpdatedState(onChange)
     fun commit() {
         val target = draft ?: return
@@ -90,131 +97,153 @@ internal fun PictureControls(
         delay(LOCAL_SETTLE_MS)
         if (input.held == 0 && !input.dragging) commit()
     }
-    val shown = draft ?: mode
-    PlayerPanel(close, { commit(); showControls() }, width = if (dualSlider) 308.dp else 280.dp,
-        inPlayerWindow = !includeSaver && mac?.active != true && mac?.code == null,
-        surface = Modifier.background(Color(0xb80e0e10), RoundedCornerShape(28.dp))) { finish ->
+    PlayerPanel(
+        close, { commit(); showControls() }, popPage = connecting?.cancel,
+        width = 308.dp, inPlayerWindow = !includeSaver,
+        surface = Modifier.background(Color(0xe614141c), RoundedCornerShape(28.dp))
+    ) { finish ->
         val focus = remember { FocusRequester() }
-        val hdrFocus = remember { FocusRequester() }
-        val levels = if (includeSaver) Tv4kMode.entries else UpscaleLevels
-        val display = when (shown) {
-            Tv4kMode.OFF -> words("關閉", cn = "关闭")
-            Tv4kMode.RESOURCE_SAVER -> words("省電", cn = "省电")
-            Tv4kMode.FAST -> words("快速")
-            Tv4kMode.BALANCED -> words("平衡")
-            Tv4kMode.QUALITY -> words("畫質", cn = "画质")
-        }
-        if (mac != null && mac.code != null) {
-            val active = LocalPlayerPanelActive.current
-            Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(words("在 Mac 帳戶選單輸入配對碼", "喺 Mac 帳戶選單輸入配對碼", "在 Mac 账户菜单输入配对码"),
-                    color = Thumb, fontSize = 14.5.sp)
-                Text(mac.code, Modifier.padding(vertical = 10.dp), color = Color.White,
-                    fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
-                Action(words(mac.label), Modifier.fillMaxWidth().focusRequester(focus)) {
-                    if (active()) { draft = null; mac.activate() }
-                }
-            }
-            TakeFocus(focus)
-            return@PlayerPanel
-        }
-        if (dualSlider) {
-            val config = mac!!.config
-            val onConfigChange = mac.onConfigChange!!
-            val upscaleDisplay = when (config.upscale) {
-                Mac4kLevel.OFF -> words("關閉", cn = "关闭")
-                Mac4kLevel.FAST -> words("快速")
-                Mac4kLevel.BALANCED -> words("平衡")
-                Mac4kLevel.QUALITY -> words("畫質", cn = "画质")
-            }
-            val hdrDisplay = if (!mac.hdrSupported) {
-                words("不支援", cn = "不支持")
-            } else {
-                when (config.hdr) {
-                    MacHdrLevel.OFF -> words("關閉", cn = "关闭")
-                    MacHdrLevel.LOW -> words("低")
-                    MacHdrLevel.MEDIUM -> words("中")
-                    MacHdrLevel.HIGH -> words("高")
-                }
-            }
-            Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(MacConnectedDot))
-                    Text(
-                        words("已連接 MacBook", cn = "已连接 MacBook"),
-                        color = Color.White.copy(alpha = 0.9f),
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-                FitWelcomeType(1.2f) {
-                    PictureRow(
-                        display = upscaleDisplay,
-                        value = config.upscale.code,
-                        max = Mac4kLevel.entries.lastIndex,
-                        focus = focus,
-                        dismiss = { finish {} },
-                        change = { onConfigChange(config.copy(upscale = Mac4kLevel.fromCode(it))) },
-                        semanticLabel = "4K",
-                        highlightRow = true,
-                        hdrStyle = false,
-                    )
-                    PictureRow(
-                        display = hdrDisplay,
-                        value = if (mac.hdrSupported) config.hdr.code else 0,
-                        max = MacHdrLevel.entries.lastIndex,
-                        focus = hdrFocus,
-                        dismiss = { finish {} },
-                        change = {
-                            if (mac.hdrSupported) {
-                                onConfigChange(config.copy(hdr = MacHdrLevel.fromCode(it)))
+        val action = remember { FocusRequester() }
+        val active = LocalPlayerPanelActive.current
+        val issue = (mac as? MacControl.Local)?.issue
+        FitWelcomeType(1.2f) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+                ProcessingSource(mac)
+                if (connecting != null) {
+                    PairingStep(connecting, action)
+                } else {
+                    if (connected != null) {
+                        AssistedSliders(connected, focus) { finish {} }
+                    } else {
+                        val levels = if (includeSaver) Tv4kMode.entries else UpscaleLevels
+                        val shown = draft ?: mode
+                        val display = when (shown) {
+                            Tv4kMode.OFF -> words("關閉", cn = "关闭")
+                            Tv4kMode.RESOURCE_SAVER -> words("省電", cn = "省电")
+                            Tv4kMode.FAST -> words("快速")
+                            Tv4kMode.BALANCED -> words("平衡")
+                            Tv4kMode.QUALITY -> words("畫質", cn = "画质")
+                        }
+                        PictureRow(display, levels.indexOf(shown).coerceAtLeast(0), levels.lastIndex,
+                            focus, dismiss = { finish {} }, change = { draft = levels[it] }, input = input,
+                            localUpscaling = !includeSaver)
+                    }
+                    if (issue != null) ConnectionHint(issue)
+                    val button = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp)
+                        .focusRequester(action)
+                    when (mac) {
+                        is MacControl.Local -> Action(
+                            when {
+                                issue != null -> words("重試連線", "再試一次", "重新连接")
+                                mac.paired -> words("重新連接 Mac", cn = "重新连接 Mac")
+                                else -> words("連接 MacBook", cn = "连接 MacBook")
+                            }, button, Icons.Rounded.LaptopMac
+                        ) {
+                            if (active()) {
+                                draft = null
+                                mac.connect()
                             }
-                        },
-                        semanticLabel = "HDR",
-                        highlightRow = true,
-                        hdrStyle = true,
-                        enabled = mac.hdrSupported,
-                    )
-                }
-            }
-            TakeFocus(focus)
-            return@PlayerPanel
-        }
-        if (mac != null && mac.active) {
-            val active = LocalPlayerPanelActive.current
-            Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Action(words(mac.label), Modifier.fillMaxWidth().focusRequester(focus)) {
-                    if (active()) { draft = null; mac.activate() }
-                }
-            }
-            TakeFocus(focus)
-            return@PlayerPanel
-        }
-        Column {
-            FitWelcomeType(1.2f) {
-                PictureRow(display, levels.indexOf(shown).coerceAtLeast(0), levels.lastIndex,
-                    focus, dismiss = { finish {} }, change = { draft = levels[it] }, input = input,
-                    localUpscaling = !includeSaver)
-            }
-            if (mac != null) {
-                val active = LocalPlayerPanelActive.current
-                Action(words(mac.label), Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) { if (active()) { draft = null; mac.activate() } }
-                mac.forget?.let { forget ->
-                    Action(words("解除 Mac 配對",cn = "解除 Mac 配对"),
-                        Modifier.fillMaxWidth().padding(start = 14.dp,end = 14.dp,bottom = 14.dp)) {
-                        if (active()) { draft = null; finish { forget() } }
+                        }
+                        is MacControl.Connected -> Action(
+                            words("斷開 Mac 連線", cn = "断开 Mac 连接"), button, Icons.Rounded.LinkOff
+                        ) { if (active()) mac.disconnect() }
+                        else -> Unit
                     }
                 }
             }
         }
-        TakeFocus(focus)
+        // Re-enter the slider after a successful connection, cancellation or disconnect.
+        // Updating a level, or receiving the PIN during discovery, must not steal focus.
+        val target = if (connecting != null || issue != null) action else focus
+        TakeFocus(target, mac?.javaClass to issue)
     }
+}
+
+@Composable
+private fun ProcessingSource(mac: MacControl?) {
+    val assisted = mac is MacControl.Connected && mac.processing
+    val tint = if (assisted) AssistedInk else LabelFocus
+    Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(if (assisted) Icons.Rounded.LaptopMac else Icons.Rounded.Tv, null,
+            Modifier.size(20.dp), tint = tint)
+        Text(if (assisted) words("電腦輔助運算", cn = "电脑辅助运算") else words("電視本機", cn = "电视本机"),
+            Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+            color = tint, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        val status = when {
+            mac is MacControl.Connected && !assisted -> words("Mac 已連接", cn = "Mac 已连接")
+            mac is MacControl.Local && mac.paired -> words("Mac 已配對", cn = "Mac 已配对")
+            else -> null
+        }
+        if (status != null) Text(status, color = Thumb.copy(.78f), fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun PairingStep(mac: MacControl.Connecting, action: FocusRequester) {
+    val active = LocalPlayerPanelActive.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (mac.code == null) {
+            Text(words("正在連接 Mac…", "連接緊 Mac…", "正在连接 Mac…"),
+                Modifier.padding(top = 6.dp), fontSize = 17.sp, color = Thumb)
+            Text(words("在 Mac 帳戶選單開啟\n「電視 4K 協作」",
+                "喺 Mac 帳戶選單開啟\n「電視 4K 協作」",
+                "在 Mac 账户菜单开启\n「电视 4K 协作」"),
+                Modifier.padding(vertical = 12.dp), color = Thumb.copy(.82f), fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
+        } else {
+            Text(words("在 Mac 的「電視 4K 協作」\n輸入以下配對碼",
+                "喺 Mac 嘅「電視 4K 協作」\n輸入以下配對碼",
+                "在 Mac 的「电视 4K 协作」\n输入以下配对码"),
+                Modifier.padding(top = 6.dp), color = Thumb, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
+            Text(mac.code, Modifier.padding(vertical = 12.dp), color = Color.White,
+                fontSize = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 4.sp)
+        }
+        Action(words("取消連線", cn = "取消连接"), Modifier.fillMaxWidth().focusRequester(action)) {
+            if (active()) mac.cancel()
+        }
+    }
+}
+
+@Composable
+private fun ConnectionHint(issue: MacConnectionIssue) {
+    val hint = when (issue) {
+        MacConnectionIssue.SIGN_IN -> words("請先登入 Aulama ID", cn = "请先登录 Aulama ID")
+        MacConnectionIssue.NOT_FOUND -> words("找不到 Mac。請連上同一網路，並開啟「電視 4K 協作」。",
+            "搵唔到 Mac。請連上同一個網絡，再開啟「電視 4K 協作」。",
+            "找不到 Mac。请连接同一网络，并开启「电视 4K 协作」。")
+        MacConnectionIssue.ACCOUNT -> words("請確認電視與 Mac 已登入相同的 Aulama ID",
+            "請確認電視同 Mac 用緊同一個 Aulama ID", "请确认电视和 Mac 已登录同一 Aulama ID")
+        MacConnectionIssue.PAIRING -> words("配對未完成，請重新連線", "未配對成功，請再試一次", "配对未完成，请重新连接")
+        MacConnectionIssue.SOURCE -> words("目前無法使用 Mac 協作，請以正常速度播放支援的影片。",
+            "暫時用唔到 Mac 協作，請用正常速度播放支援嘅影片。",
+            "目前无法使用 Mac 协作，请以正常速度播放支持的视频。")
+        MacConnectionIssue.INTERRUPTED -> words("Mac 連線中斷，已切回電視", "Mac 斷咗線，已經切返電視", "Mac 连接中断，已切回电视")
+    }
+    Text(hint, Modifier.padding(horizontal = 18.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        color = HdrLabelFocus, fontSize = 14.sp, lineHeight = 20.sp)
+}
+
+@Composable
+private fun AssistedSliders(mac: MacControl.Connected, focus: FocusRequester, dismiss: () -> Unit) {
+    val config = mac.config
+    val upscale = when (config.upscale) {
+        Mac4kLevel.OFF -> words("關閉", cn = "关闭")
+        Mac4kLevel.FAST -> words("快速")
+        Mac4kLevel.BALANCED -> words("平衡")
+        Mac4kLevel.QUALITY -> words("畫質", cn = "画质")
+    }
+    val hdr = if (!mac.hdrSupported) words("不支援", cn = "不支持") else when (config.hdr) {
+        MacHdrLevel.OFF -> words("關閉", cn = "关闭")
+        MacHdrLevel.LOW -> words("低")
+        MacHdrLevel.MEDIUM -> words("中")
+        MacHdrLevel.HIGH -> words("高")
+    }
+    PictureRow(upscale, config.upscale.code, Mac4kLevel.entries.lastIndex, focus, dismiss,
+        change = { mac.onConfigChange(config.copy(upscale = Mac4kLevel.fromCode(it))) })
+    PictureRow(hdr, if (mac.hdrSupported) config.hdr.code else 0, MacHdrLevel.entries.lastIndex,
+        remember { FocusRequester() }, dismiss,
+        change = { if (mac.hdrSupported) mac.onConfigChange(config.copy(hdr = MacHdrLevel.fromCode(it))) },
+        semanticLabel = "HDR", hdrStyle = true, enabled = mac.hdrSupported)
 }
 
 @Composable
@@ -222,7 +251,6 @@ private fun PictureRow(
     display: String, value: Int, max: Int, focus: FocusRequester,
     dismiss: () -> Unit, change: (Int) -> Unit,
     semanticLabel: String = "4K",
-    highlightRow: Boolean = false,
     hdrStyle: Boolean = false,
     enabled: Boolean = true,
     input: PictureInput = remember { PictureInput() },
@@ -251,13 +279,13 @@ private fun PictureRow(
         delay(260)
         while (held == direction && focused && active() && move(direction)) delay(150)
     }
-    val rowBg = if (highlightRow && focused) Color.White.copy(alpha = 0.08f) else Color.Transparent
+    val rowBg = if (focused) Color.White.copy(alpha = 0.08f) else Color.Transparent
     val activeLabelColor = if (hdrStyle) HdrLabelFocus else LabelFocus
     Row(Modifier.fillMaxWidth()
-        .padding(horizontal = if (highlightRow) 8.dp else 16.dp, vertical = 2.dp)
+        .padding(horizontal = 8.dp, vertical = 2.dp)
         .clip(RoundedCornerShape(14.dp))
         .background(rowBg)
-        .padding(horizontal = if (highlightRow) 10.dp else 0.dp, vertical = 2.dp)
+        .padding(horizontal = 10.dp, vertical = 2.dp)
         .height(50.dp)
         .focusRequester(focus)
         .onFocusChanged {
@@ -289,16 +317,18 @@ private fun PictureRow(
         }
         .semantics(mergeDescendants = true) {
             contentDescription = semanticLabel
+            if (!enabled) disabled()
             stateDescription = display
             progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), 0f..max.toFloat(), max - 1)
             setProgress { set(it) }
         }
-        .focusable()
-        .pointerInput(focus) { detectTapGestures { focus.requestFocus() } },
+        .focusable(enabled)
+        .pointerInput(focus, enabled) { if (enabled) detectTapGestures { focus.requestFocus() } },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (hdrStyle) HdrBadge(wide = highlightRow) else PictureBadge(wide = highlightRow)
+        if (hdrStyle) HdrBadge() else PictureBadge()
         PictureTrack(value.toFloat() / max, max, focused && enabled, hdrStyle, localUpscaling, Modifier.weight(1f).fillMaxHeight()
-            .pointerInput(focus) {
+            .pointerInput(focus, enabled) {
+                if (!enabled) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
@@ -327,14 +357,14 @@ private fun PictureRow(
 }
 
 @Composable
-private fun PictureBadge(wide: Boolean = false) {
+private fun PictureBadge() {
     val mark = remember { Path().apply {
         moveTo(12.4f, 15.2f); lineTo(12.4f, 4.8f); lineTo(6.4f, 12.1f); lineTo(14.1f, 12.1f)
         moveTo(17.4f, 4.8f); lineTo(17.4f, 15.2f)
         moveTo(24f, 4.8f); lineTo(17.7f, 10.3f); lineTo(24.3f, 15.2f)
     } }
     Box(
-        Modifier.size(if (wide) 36.dp else 30.dp, 20.dp).background(Badge, RoundedCornerShape(5.dp)),
+        Modifier.size(36.dp, 20.dp).background(Badge, RoundedCornerShape(5.dp)),
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.size(30.dp, 20.dp)) {
@@ -346,7 +376,7 @@ private fun PictureBadge(wide: Boolean = false) {
 }
 
 @Composable
-private fun HdrBadge(wide: Boolean = true) {
+private fun HdrBadge() {
     val mark = remember { Path().apply {
         // H
         moveTo(5.6f, 5.2f); lineTo(5.6f, 14.8f)
@@ -366,7 +396,7 @@ private fun HdrBadge(wide: Boolean = true) {
         moveTo(27.8f, 10.2f); lineTo(30.7f, 14.8f)
     } }
     Box(
-        Modifier.size(if (wide) 36.dp else 30.dp, 20.dp).background(HdrBadgeBrush, RoundedCornerShape(5.dp)),
+        Modifier.size(36.dp, 20.dp).background(HdrBadgeBrush, RoundedCornerShape(5.dp)),
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.size(36.dp, 20.dp)) {

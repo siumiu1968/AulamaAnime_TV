@@ -51,6 +51,7 @@ import com.jing.sakura.R
 import com.jing.sakura.player.sr.SrSupport
 import com.jing.sakura.player.mac.Mac4kLevel
 import com.jing.sakura.player.mac.MacAssistConfig
+import com.jing.sakura.player.mac.MacConnectionIssue
 import com.jing.sakura.player.mac.MacControl
 import com.jing.sakura.player.mac.MacHdrLevel
 import com.jing.sakura.player.mac.MacPairing
@@ -126,6 +127,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var macEpisode: EpisodeUrlAndHistory? = null
     private var macSearch: kotlinx.coroutines.Job? = null
     private var macSuppressed = false
+    private var macDisconnectedByUser = false
+    private var macIssue by androidx.compose.runtime.mutableStateOf<MacConnectionIssue?>(null)
     private var macGuard: kotlinx.coroutines.Job? = null
     private var modeChange: kotlinx.coroutines.Job? = null
     private var skipSegmentActions: View? = null
@@ -482,6 +485,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 val restoreControls: () -> Unit = { glue?.host?.showControlsOverlay(true) }
                 val close = {
                     pairing.cancel()
+                    macIssue = null
                     menu = null
                     val target = menuTrigger
                     menuTrigger = null
@@ -660,7 +664,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         cancelModeChange()
         clearMac()
         macEpisode = payload
-        macSuppressed = false
+        macSuppressed = macDisconnectedByUser
+        macIssue = null
         macConfig = MacPairingStore.loadConfig(requireContext())
         watchMac(localPlayer,payload)
         viewModel.changePlayingEpisode(payload.episode)
@@ -793,17 +798,27 @@ class AnimePlayerFragment : VideoSupportFragment() {
         if (Build.VERSION.SDK_INT < 34 || !supports4kOutput()) return null
         if (macConnected) {
             val hdrSupported = pairing.supportsHdr10(requireActivity().windowManager.defaultDisplay)
-            return MacControl(
-                label = "已連接 MacBook",
-                activate = {},
-                active = true,
+            return MacControl.Connected(
+                processing = macActive,
                 config = if (hdrSupported) macConfig else macConfig.copy(hdr = MacHdrLevel.OFF),
                 hdrSupported = hdrSupported,
                 onConfigChange = ::requestMacConfig,
+                disconnect = {
+                    // Respect this choice through auto-next. Keep the saved pairing for reconnection.
+                    macDisconnectedByUser = true
+                    macSuppressed = true
+                    restoreLocal()
+                },
             )
         }
-        if (pairing.busy) return MacControl("取消連線", { macSuppressed = true; pairing.cancel() }, code = pairing.code)
-        return MacControl("連接 MacBook", { connectMac(automatic = false) })
+        if (pairing.busy) return MacControl.Connecting(pairing.code) {
+            macSuppressed = true
+            pairing.cancel()
+        }
+        return MacControl.Local(pairing.bound(requireContext()) != null, macIssue) {
+            macIssue = null
+            connectMac(automatic = false)
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -844,11 +859,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
     @Suppress("DEPRECATION")
     private fun connectMac(automatic: Boolean) {
         if (Build.VERSION.SDK_INT < 34 || macConnected || pairing.busy) return
-        val local = player ?: return
-        val episode = macEpisode ?: return
+        val local = player
+        val episode = macEpisode
         val display = requireActivity().windowManager.defaultDisplay
-        if (!pairing.eligible(local, display, requireHdr = false)) {
-            if (!automatic) requireContext().showShortToast(playerText("需要支援嘅影片同 4K 顯示器先可以用 MacBook 算力"))
+        if (local == null || episode == null || !pairing.eligible(local, display, requireHdr = false)) {
+            if (!automatic) macIssue = MacConnectionIssue.SOURCE
             return
         }
         cancelModeChange()
@@ -858,7 +873,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 if (macSuppressed || !local.isPlaying || menu != null || current4kMode.isEnabled) return@connect
             } else if (menu != "quality") return@connect
             if (ticket == null || !pairing.eligible(local, display, requireHdr = false)) {
-                if (!automatic) requireContext().showShortToast(playerText(failure ?: "片源已改變"))
+                if (!automatic) macIssue = failure ?: MacConnectionIssue.SOURCE
                 return@connect
             }
             val owner = pairing.current() ?: return@connect
@@ -872,6 +887,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
             macConfig = targetConfig
             macTicket = ticket
             macConnected = true
+            macIssue = null
+            macDisconnectedByUser = false
             macSuppressed = false
             if (macSearch == null) watchMac(local, episode)
             if (targetConfig.isEnabled) {
@@ -912,7 +929,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val wasActive = macActive
         clearMac()
         if (failed) {
-            requireContext().showShortToast(playerText("MacBook 協作中斷，已切回原片"))
+            if (menu == "quality") macIssue = MacConnectionIssue.INTERRUPTED
+            else requireContext().showShortToast(playerText("MacBook 協作中斷，已切回原片"))
         }
         if (wasActive) {
             local.switchMacSource(episodeSource(episode), null)
