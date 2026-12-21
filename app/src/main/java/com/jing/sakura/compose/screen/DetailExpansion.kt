@@ -22,6 +22,8 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.dp
 import com.jing.sakura.compose.common.AulamaMotion
 import com.jing.sakura.data.AnimePlayList
@@ -150,6 +152,16 @@ internal fun DetailExpansionContent(
     }
 }
 
+internal fun episodeCountColor(count: Int, range: IntRange, onLightBackground: Boolean): Color {
+    val green = if (onLightBackground) Color(0xff087044) else Color(0xff69edaa)
+    if (count == range.last) return green
+    val red = if (onLightBackground) Color(0xffb52635) else Color(0xffff8585)
+    val amber = if (onLightBackground) Color(0xff895000) else Color(0xffffd264)
+    val fraction = (count - range.first).toFloat() / (range.last - range.first)
+    return if (fraction <= .5f) lerp(red, amber, fraction * 2)
+    else lerp(amber, green, fraction * 2 - 1)
+}
+
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
 private fun DetailLines(
@@ -162,6 +174,10 @@ private fun DetailLines(
     if (lines.isEmpty()) {
         LaunchedEffect(Unit) { state.close() }
         return
+    }
+    val countRange = remember(lines) {
+        val counts = lines.map { it.episodeList.size }.filter { it > 0 }
+        if (counts.isEmpty()) IntRange.EMPTY else counts.min()..counts.max()
     }
     Column(Modifier.padding(end = Margin, bottom = 18.dp).graphicsLayer {
         val t = state.amount.value
@@ -196,6 +212,13 @@ private fun DetailLines(
                         }, if (selected) Icons.Rounded.Check else null, selected = selected,
                         // Reserve the checkmark's width even before the user selects the line.
                         labelModifier = if (selected) Modifier else Modifier.padding(horizontal = 12.dp),
+                        styleLabel = if (!available) null else { text, light ->
+                            val tint = episodeCountColor(item.episodeList.size, countRange, light)
+                            buildAnnotatedString {
+                                append(text)
+                                addStyle(SpanStyle(color = tint), text.length - info.length, text.length)
+                            }
+                        },
                         selectedColor = accent, opacity = if (available) 1f else .58f) {
                         if (state.open && available) {
                             choose(index)

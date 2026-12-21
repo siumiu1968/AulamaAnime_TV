@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -158,7 +159,9 @@ internal val InPanel = staticCompositionLocalOf { false }
     selected: Boolean = false, compact: Boolean = false, onFocus: () -> Unit = {},
     opacity: Float = 1f, labelModifier: Modifier = Modifier, idleColor: Color? = null,
     showCheck: Boolean = false, iconModifier: Modifier = Modifier, destructive: Boolean = false,
-    selectedColor: Color = Rose, onClick: () -> Unit
+    selectedColor: Color = Rose,
+    styleLabel: ((text: String, onLightBackground: Boolean) -> AnnotatedString)? = null,
+    onClick: () -> Unit
 ) {
     var focus by remember { mutableStateOf(false) }
     val track = if (compact) LocalPillTrack.current else null
@@ -231,7 +234,11 @@ internal val InPanel = staticCompositionLocalOf { false }
                     fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else {
-            Text(localizedText(label), labelModifier, color = fg, fontSize = if (large) 17.sp else if (compact) 14.sp else 15.sp,
+            val translated = localizedText(label)
+            val text = remember(translated, styleLabel, styleLabel != null && fg == Ink) {
+                styleLabel?.invoke(translated, fg == Ink) ?: AnnotatedString(translated)
+            }
+            Text(text, labelModifier, color = fg, fontSize = if (large) 17.sp else if (compact) 14.sp else 15.sp,
                 fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
