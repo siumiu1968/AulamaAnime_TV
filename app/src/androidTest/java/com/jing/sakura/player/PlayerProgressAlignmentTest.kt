@@ -2,6 +2,7 @@ package com.jing.sakura.player
 
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Rect
 import android.graphics.RectF
@@ -127,21 +128,27 @@ class PlayerProgressAlignmentTest {
                 }
                 val label = last.findViewById<TextView>(R.id.transport_caption)
                 val neutral = last.background as GradientDrawable
-                for ((mode, color) in listOf(
-                    "4K・畫質" to 0xff80ddff.toInt(), "畫質・省資源" to 0xff80ddff.toInt(),
-                    "Mac 4K" to 0xff67efbc.toInt(), "Mac HDR" to 0xffffdd86.toInt(),
-                    "Mac 4K HDR" to 0xffffdd86.toInt(), "Mac 已連接" to Color.WHITE,
-                    "畫質・關閉" to Color.WHITE, "Mac 4K" to 0xff67efbc.toInt(), "選擇集數" to Color.WHITE,
+                for ((mode, enhanced) in listOf(
+                    "4K・畫質" to true, "畫質・省資源" to true,
+                    "Mac 4K" to true, "Mac HDR" to true, "Mac 4K HDR" to true,
+                    "Mac 已連接" to false, "畫質・關閉" to false,
+                    "Mac 4K" to true, "選擇集數" to false,
                 )) {
                     last.contentDescription = mode
-                    assertEquals(mode, color, label.currentTextColor)
+                    fun checkCaption() {
+                        assertEquals(mode, Color.WHITE, label.currentTextColor)
+                        if (enhanced) assertTrue(mode, label.paint.shader is LinearGradient)
+                        else assertTrue(mode, label.paint.shader == null)
+                    }
+                    checkCaption()
                     assertTrue(last.background === neutral)
                     assertTrue(last.requestFocus())
                     assertEquals(0xff11121a.toInt(), label.currentTextColor)
+                    assertTrue(mode, label.paint.shader == null)
                     assertEquals(0f, label.shadowRadius, 0f)
                     if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(Color.WHITE, neutral.color?.defaultColor)
                     assertTrue(first.requestFocus())
-                    assertEquals(mode, color, label.currentTextColor)
+                    checkCaption()
                     if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(0x70232630, neutral.color?.defaultColor)
                 }
                 presenter.onUnbindViewHolder(holder)
