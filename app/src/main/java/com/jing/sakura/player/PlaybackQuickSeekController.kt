@@ -9,7 +9,7 @@ import kotlin.math.abs
  *   because each seek replaces the network and decoder session.
  * - Rapid repeated taps within [BURST_WINDOW_MS] accumulate from the virtual target position
  *   (immune to stale ExoPlayer `currentPosition` while buffering) and coalesce decoder seeks via
- *   [COALESCE_COMMIT_MS] so fast multi-taps produce one crisp seek instead of repeated flushes.
+ *   [COALESCE_COMMIT_MS] locally or [MAC_COALESCE_MS] when reopening the network decoder.
  * - Reversing direction mid-burst steps cleanly from the current virtual target rather than
  *   discarding pending steps.
  * - Held key repeats (`repeatCount > 0`) throttle to [HOLD_REPEAT_INTERVAL_MS] and flush
@@ -83,7 +83,7 @@ internal class PlaybackQuickSeekController {
         virtualTargetMs = nextTarget
         lastStepAtMs = nowMs
 
-        if (!moved && sameDirectionBurst) {
+        if (!moved && sameDirectionBurst && pendingCommitTargetMs == null) {
             // Already clamped at 0 or duration: keep visual pulse without issuing redundant seeks.
             return StepResult(
                 direction = direction,
@@ -113,7 +113,11 @@ internal class PlaybackQuickSeekController {
                 targetPositionMs = nextTarget,
                 displayedDeltaSec = displayedDeltaSec,
                 commitImmediately = false,
-                debounceCommitDelayMs = if (heldRepeatActive) HOLD_COMMIT_WATCHDOG_MS else COALESCE_COMMIT_MS,
+                debounceCommitDelayMs = when {
+                    coalesceFirst -> MAC_COALESCE_MS
+                    heldRepeatActive -> HOLD_COMMIT_WATCHDOG_MS
+                    else -> COALESCE_COMMIT_MS
+                },
                 pulseCount = pulseCount
             )
         }
@@ -147,6 +151,7 @@ internal class PlaybackQuickSeekController {
         const val STEP_MS = STEP_SEC * 1_000L
         const val BURST_WINDOW_MS = 900L
         const val COALESCE_COMMIT_MS = 200L
+        const val MAC_COALESCE_MS = 550L
         const val HOLD_REPEAT_INTERVAL_MS = 160L
         const val HOLD_COMMIT_WATCHDOG_MS = 240L
         const val OVERLAY_HIDE_DELAY_MS = 750L

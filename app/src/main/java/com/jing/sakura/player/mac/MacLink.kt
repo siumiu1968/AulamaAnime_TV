@@ -229,9 +229,11 @@ internal class MacLink(
 
     private val reader = Thread({
         try {
-            ticket.open {
-                raw = it
-                if (closed) { it.close(); throw IOException() }
+            openMacVideoChannel(cancelled = { closed }) {
+                ticket.open {
+                    raw = it
+                    if (closed) { it.close(); throw IOException() }
+                }
             }.use { peer ->
                 val input = DataInputStream(peer.inputStream.buffered(65536))
                 writer = Thread({
@@ -291,7 +293,12 @@ internal class MacLink(
 
     fun room() = !closed && !ended && send.remainingCapacity() > 0 && submitted - consumed < 64
     fun submit(picture: Picture) {
-        check(room())
+        // The reader can lose the connection between room() and submit().
+        // Keep this on the transport recovery path, not a generic decoder error.
+        if (!room()) {
+            if (failed) throw MacTransportException()
+            error("Mac stream cannot accept a picture")
+        }
         if (picture.data.isEmpty()) ended = true
         else {
             if (picture.data.size > 4194304 || submitted == 0 && !picture.sync ||

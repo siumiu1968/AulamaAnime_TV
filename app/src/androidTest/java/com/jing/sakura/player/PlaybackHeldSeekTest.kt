@@ -40,9 +40,12 @@ class PlaybackHeldSeekTest {
         instrumentation.runOnMainSync {
             val context = ContextThemeWrapper(instrumentation.targetContext, androidx.leanback.R.style.Theme_Leanback)
             val adapter = SeekAdapter()
+            var mac = false
+            var scrubbing = false
             val glue = ProgressTransportControlGlue(context, Activity(), adapter,
                 updateProgress = {}, openComments = {}, chooseEpisode = {}, switchSourceFallback = {},
-                playPreviousEpisode = {}, playNextEpisode = {}, open4kModePicker = {}, openSpeedPicker = {})
+                playPreviousEpisode = {}, playNextEpisode = {}, open4kModePicker = {}, openSpeedPicker = {},
+                deferSeek = { mac })
             val seekHost = SeekHost()
             glue.isSeekEnabled = true
             glue.host = seekHost
@@ -51,13 +54,31 @@ class PlaybackHeldSeekTest {
             val holder = presenter.onCreateViewHolder(parent) as PlaybackTransportRowPresenter.ViewHolder
             parent.addView(holder.view)
             presenter.onBindViewHolder(holder, glue.controlsRow)
-            holder.setPlaybackSeekUiClient(checkNotNull(seekHost.seekClient))
+            // Match AnimePlayerFragment: Leanback enters seek mode with a synthetic
+            // key. Only the smooth cursor owns the target during that event.
+            val client = checkNotNull(seekHost.seekClient)
+            holder.setPlaybackSeekUiClient(object : PlaybackSeekUi.Client() {
+                override fun isSeekEnabled() = client.isSeekEnabled
+                override fun getPlaybackSeekDataProvider() = client.playbackSeekDataProvider
+                override fun onSeekPositionChanged(pos: Long) {
+                    if (!glue.isSuppressingNativeSeekUpdate) client.onSeekPositionChanged(pos)
+                }
+                override fun onSeekStarted() {
+                    scrubbing = true
+                    client.onSeekStarted()
+                }
+                override fun onSeekFinished(cancelled: Boolean) {
+                    client.onSeekFinished(cancelled)
+                    glue.finishSmoothProgressSeek(cancelled)
+                    scrubbing = false
+                }
+            })
             val seek = holder.view.findViewById<SeekBar>(androidx.leanback.R.id.playback_progress)
             seek.requestFocus()
 
             fun send(action: Int, key: Int, time: Long, repeat: Int = 0, down: Long = 1_000L) {
                 val event = KeyEvent(down, time, action, key, repeat)
-                if (!glue.prepareProgressSeekKeyEvent(event, seek, scrubbing = false, controlsVisible = true) &&
+                if (!glue.prepareProgressSeekKeyEvent(event, seek, scrubbing = scrubbing, controlsVisible = true) &&
                     !glue.onKey(seek, key, event)) seek.dispatchKeyEvent(event)
             }
             send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, 1_000)
@@ -65,29 +86,37 @@ class PlaybackHeldSeekTest {
             assertEquals(105_000.0, adapter.positionMs.toDouble(), 1.0)
             send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, 1_050, 1)
             assertEquals(1, adapter.seeks.size)
-            var previous = adapter.positionMs
-            for ((time, step) in listOf(1_800L to 10_000L, 3_000L to 20_000L, 7_000L to 28_800L)) {
-                send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, time, 2)
-                assertEquals(step.toDouble(), (adapter.positionMs - previous).toDouble(), 1.0)
-                previous = adapter.positionMs
+            // Held motion is frame driven. Repeats alone must not flush the decoder.
+            for (t in 1_100L..1_800L step 100) {
+                send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, t, 2)
             }
-            assertEquals(4, adapter.seeks.size)
-            send(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT, 7_001)
-            send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 7_200, 6)
-            assertEquals(5_000.0, (previous - adapter.positionMs).toDouble(), 1.0)
-            send(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT, 7_201)
-            // Match a bridge that produces a fresh downTime and no repeat flag on every pulse.
-            for (t in 8_000L..12_000L step 200) {
-                val before = adapter.positionMs
+            assertEquals(1, adapter.seeks.size)
+            fun finish(key: Int) {
+                assertTrue(scrubbing)
+                glue.freezeProgressSeek()
+                seek.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+                seek.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+                assertFalse(scrubbing)
+            }
+            finish(KeyEvent.KEYCODE_BACK)
+            assertEquals(100_000L, adapter.positionMs)
+
+            mac = true
+            adapter.seeks.clear()
+            glue.controlsRow.currentPosition = adapter.positionMs
+            // CEC sends separate pulses. No intermediate Mac stream may be opened.
+            for (t in listOf(8_000L, 8_200L)) {
                 send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, t, down = t)
                 send(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT, t + 30, down = t)
-                assertEquals(PlaybackSeekPolicy.heldIncrementMs(adapter.duration, t - 8_000).toDouble(),
-                    (adapter.positionMs - before).toDouble(), 1.0)
+                assertTrue(adapter.seeks.isEmpty())
             }
-            // The fragment passes Back directly to the seek bar while scrubbing.
-            seek.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
-            seek.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
-            assertEquals(100_000L, adapter.positionMs)
+            finish(KeyEvent.KEYCODE_DPAD_CENTER)
+            assertEquals(listOf(110_000L), adapter.seeks)
+            send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 9_000, down = 9_000)
+            send(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT, 9_050, down = 9_000)
+            assertEquals(1, adapter.seeks.size)
+            finish(KeyEvent.KEYCODE_DPAD_CENTER)
+            assertEquals(listOf(110_000L, 105_000L), adapter.seeks)
             val writes = adapter.seeks.size
             val oldHold = KeyEvent(1_000, 8_000, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, 99)
             assertFalse(glue.prepareProgressSeekKeyEvent(oldHold, null, scrubbing = false, controlsVisible = true))
