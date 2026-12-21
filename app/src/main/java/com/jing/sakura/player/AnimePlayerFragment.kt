@@ -51,6 +51,8 @@ import com.jing.sakura.R
 import com.jing.sakura.player.sr.SrSupport
 import com.jing.sakura.player.mac.Mac4kLevel
 import com.jing.sakura.player.mac.MacAssistConfig
+import com.jing.sakura.player.mac.MacAdmissionException
+import com.jing.sakura.player.mac.isAdmissionIssue
 import com.jing.sakura.player.mac.MacConnectionIssue
 import com.jing.sakura.player.mac.MacControl
 import com.jing.sakura.player.mac.MacHdrLevel
@@ -351,6 +353,17 @@ class AnimePlayerFragment : VideoSupportFragment() {
             Log.e(TAG, "playerError=${error.errorCodeName}: ${error.message}", error)
             val local = player
             val episode = macEpisode
+            val denied = generateSequence<Throwable>(error) { it.cause }.take(12)
+                .filterIsInstance<MacAdmissionException>().firstOrNull()
+            if (macActive && denied != null) {
+                // A prewarmed channel can lose a slot before its first sample.
+                // Play locally, retain the pairing, and preflight on the next retry.
+                restoreLocal()
+                macIssue = denied.issue
+                macReconnect.waitForSlot(SystemClock.elapsedRealtime())
+                if (local != null && episode != null) watchMac(local, episode)
+                return
+            }
             if (macActive && generateSequence<Throwable>(error) { it.cause }.take(12).any {
                     it is com.jing.sakura.player.mac.UnsupportedMacTrack }) {
                 macSuppressed = true
@@ -1092,11 +1105,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
             if (ready != null) result(ready, null)
             else {
                 MacStandby.clear()
-                pairing.connect(context, viewLifecycleOwner.lifecycleScope, automatic, result)
+                pairing.connect(context, viewLifecycleOwner.lifecycleScope, automatic, result = result)
             }
         }
         start connect@{ ticket, failure ->
             if (player !== local || episode !== macEpisode) return@connect
+            if (failure?.isAdmissionIssue == true) {
+                macIssue = failure
+                macReconnect.waitForSlot(SystemClock.elapsedRealtime())
+                return@connect
+            }
             if (failure == MacConnectionIssue.REVOKED) {
                 macIssue = failure
                 return@connect

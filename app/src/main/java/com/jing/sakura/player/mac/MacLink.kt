@@ -51,7 +51,7 @@ private fun signChallenge(challenge: ByteArray): Pair<ByteArray,ByteArray> {
  * the same Aulama login, bound to the actual TLS leaf and both nonces. */
 internal class MacEndpoint(
     private val network: SocketFactory, private val address: InetSocketAddress,
-    val pin: String
+    val pin: String, private val multiTV: Boolean = false
 ) {
     init { require(pin.matches(Regex("[0-9a-f]{48}"))) }
 
@@ -120,14 +120,22 @@ internal class MacEndpoint(
         }
 
     suspend fun pair(register: (Socket) -> Unit, showCode: suspend (String) -> Unit,
-                     bound: String?, newCode: () -> Int = { SecureRandom().nextInt(1000000) },
+                     bound: String?, forPlayback: Boolean = true, newCode: () -> Int = { SecureRandom().nextInt(1000000) },
                      assistKey: suspend (ByteArray) -> ByteArray): MacTicket {
         require(bound == null || pin == bound)
         connect(register).use { peer ->
             val input = DataInputStream(peer.inputStream)
-            val (mac, binding) = authenticate(peer, if (bound == null) 3 else 4, assistKey)
+            // Older Macs use op 4. A busy Mac must not trigger a source
+            // replacement on each automatic retry while local playback is fine.
+            val preflight = bound != null && multiTV && forPlayback
+            val op: Byte = when {
+                bound == null -> 3
+                preflight -> 8
+                else -> 4
+            }
+            val (mac, binding) = authenticate(peer, op, assistKey)
+            if (bound == null || preflight) requireMacAdmission(input.readUnsignedByte())
             if (bound == null) {
-                if (input.readUnsignedByte() != 1) throw IOException()
                 val code = newCode().toString().padStart(6,'0')
                 val expected = mac.doFinal(byteArrayOf(3) + binding + code.toByteArray())
                 peer.soTimeout = 95000
@@ -194,7 +202,7 @@ internal class MacTicket(private val endpoint: MacEndpoint, private val key: Byt
         try {
             kotlinx.coroutines.runBlocking { endpoint.authenticate(peer,if (renew) 5 else 2,assistKey) }
             peer.outputStream.write(key)
-            if (peer.inputStream.read() != 1) throw IOException()
+            requireMacAdmission(peer.inputStream.read())
             acceptedAtMs = android.os.SystemClock.elapsedRealtime()
             peer.soTimeout = 0 // Pausing playback must not expire a quiet connection.
             return peer
@@ -218,7 +226,7 @@ internal class MacLink(
     private val outstanding = java.util.concurrent.ConcurrentSkipListSet<Long>()
     @Volatile private var raw: Socket? = null
     @Volatile private var closed = false
-    @Volatile private var failed = false
+    @Volatile private var failure: IOException? = null
     @Volatile var setup: ByteArray? = null
         private set
     @Volatile private var writer: Thread? = null
@@ -257,6 +265,7 @@ internal class MacLink(
                     }
                 }, "AniLuma AVC").apply { start() }
                 val size = input.readInt()
+                if (size in -7..-3) requireMacAdmission(-size)
                 if (size !in 24..65536) throw IOException("Bad HEVC header size=$size")
                 val header = input.block(size)
                 if (!header.startCode() || (header[4].toInt() shr 1 and 63) != 32) throw IOException("Invalid HEVC VPS header")
@@ -282,7 +291,7 @@ internal class MacLink(
             }
         } catch (e: Exception) {
             if (!closed) Log.w("Mac4K", "Reader failed: ${e.javaClass.simpleName}: ${e.message}")
-            fail()
+            fail(e as? MacAdmissionException)
         }
     }, "AniLuma HEVC")
 
@@ -296,7 +305,7 @@ internal class MacLink(
         // The reader can lose the connection between room() and submit().
         // Keep this on the transport recovery path, not a generic decoder error.
         if (!room()) {
-            if (failed) throw MacTransportException()
+            failure?.let { throw it }
             error("Mac stream cannot accept a picture")
         }
         if (picture.data.isEmpty()) ended = true
@@ -311,13 +320,13 @@ internal class MacLink(
     // the network and display queues must never change the in-flight count.
     fun next(peek: Boolean) = if (peek) received.peek() else received.poll()?.also { consumed++ }
     fun checkProgress(nowMs: Long) {
-        if (failed) throw MacTransportException()
+        failure?.let { throw it }
         if (received.isNotEmpty() || !ended && outstanding.size < 32) waitingSince = 0
         else if (waitingSince == 0L) waitingSince = nowMs
         else if (nowMs - waitingSince > 10000) throw MacTransportException()
     }
-    private fun fail() {
-        if (!closed) failed = true
+    private fun fail(reason: MacAdmissionException? = null) {
+        if (!closed) failure = reason ?: MacTransportException()
         close()
     }
     override fun close() {

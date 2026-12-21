@@ -31,9 +31,18 @@ internal class MacReconnect {
     var pending = false
         private set
 
-    fun due(now: Long) = !pending || now >= nextAt
+    private var checkSlotAt = 0L
+
+    fun due(now: Long) = now >= checkSlotAt && (!pending || now >= nextAt)
+
+    fun waitForSlot(now: Long) {
+        pending = false
+        consecutiveFailures = 0
+        checkSlotAt = now + 15_000L
+    }
 
     fun restored(now: Long) {
+        checkSlotAt = 0L
         if (!pending) return
         pending = false
         consecutiveFailures = 0
