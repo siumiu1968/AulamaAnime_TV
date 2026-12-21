@@ -6,6 +6,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MacAssistConfigTest {
+    @Test fun cachedSeekDoesNotCountDecoderStartupAsSlowPlayback() {
+        val guard = MacStreamGuard()
+        guard.playback(true, 0)
+        assertFalse(guard.behind(500, 13_000, 2f, 0, 120_000))
+        assertFalse(guard.behind(7_000, 13_000, 2f, 0, 120_000))
+        guard.playback(false, 7_500)
+        assertFalse(guard.behind(8_000, 14_000, 2f, 0, 119_000))
+        assertFalse(guard.behind(14_000, 26_000, 2f, 0, 107_000))
+    }
+
+    @Test fun highSpeedFallbackRequiresSustainedLagWithSourceDataAvailable() {
+        val guard = MacStreamGuard()
+        assertTrue(supportsMacSpeed(2f))
+        assertTrue(supportsMacSpeed(3f))
+        assertFalse(supportsMacSpeed(4f))
+        assertFalse(guard.behind(0, 0, 3f, 0, 120_000))
+        assertFalse(guard.behind(6_000, 18_000, 3f, 0, 100_000))
+        assertFalse(guard.behind(12_000, 20_000, 3f, 0, 200))
+        assertFalse(guard.behind(13_000, 23_000, 3f, 0, 90_000))
+        guard.resetRate() // seek or pause
+        assertFalse(guard.behind(20_000, 1_000, 3f, 0, 90_000))
+        assertTrue(guard.behind(26_000, 13_000, 3f, 0, 80_000))
+        assertFalse(guard.behind(32_000, 19_000, 1f, 0, 75_000))
+        assertFalse(guard.behind(33_000, 20_000, 2f, 0, 75_000))
+        assertTrue(guard.behind(39_000, 32_000, 2f, 70, 60_000))
+    }
+
     @Test fun statusRequiresAPositiveLiveReply() {
         assertEquals(MacPairStatus.UNPAIRED, pairingStatus(0))
         assertEquals(MacPairStatus.PAIRED, pairingStatus(1))

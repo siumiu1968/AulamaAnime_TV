@@ -278,7 +278,7 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
             display.mode.supportedHdrTypes.contains(Display.HdrCapabilities.HDR_TYPE_HDR10)
 
     fun eligible(player: ExoPlayer, display: Display, requireHdr: Boolean = false, macActive: Boolean = false): Boolean {
-        if (Build.VERSION.SDK_INT < 34 || player.playbackParameters.speed != 1f ||
+        if (Build.VERSION.SDK_INT < 34 || !supportsMacSpeed(player.playbackParameters.speed) ||
             player.isPlayingAd || player.currentMediaItem?.localConfiguration?.drmConfiguration != null) return false
         if (requireHdr && !supportsHdr10(display)) return false
         val format = player.videoFormat ?: return false

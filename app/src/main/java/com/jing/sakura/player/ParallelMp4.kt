@@ -17,7 +17,7 @@ private const val SAMPLE = 64L * 1024
 private val openRange = Regex("bytes=([0-9]+)-", RegexOption.IGNORE_CASE)
 private val returnedRange = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+)", RegexOption.IGNORE_CASE)
 
-private data class Mp4Object(val url: HttpUrl, val length: Long, val validator: String, val value: String) {
+internal data class Mp4Object(val url: HttpUrl, val length: Long, val validator: String, val value: String) {
     fun accepts(response: Response, start: Long, end: Long): Boolean =
         response.code == 206 && response.request.url == url && response.identityEncoding() &&
             response.header(validator) == value &&
@@ -57,6 +57,7 @@ private data class Mp4Object(val url: HttpUrl, val length: Long, val validator: 
 /** Stream the very first bytes normally. Split only a slow, validated, seekable MP4. */
 internal class ParallelMp4(
     private val client: OkHttpClient,
+    private val validated: (Mp4Object) -> Unit = {},
     private val lanes: (bytesPerSecond: Long) -> Int
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -68,6 +69,7 @@ internal class ParallelMp4(
             ?.toLongOrNull() ?: return response
         val file = Mp4Object.from(response, start) ?: return response
         val body = response.body ?: return response
+        validated(file)
         val source = RangeReader(client, request, file, start, body.source(), lanes)
         return response.newBuilder().body(source.buffer().asResponseBody(body.contentType(), body.contentLength())).build()
     }
