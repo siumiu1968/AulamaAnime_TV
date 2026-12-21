@@ -1,6 +1,8 @@
 package com.jing.sakura.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TvVideoOutputTest {
@@ -24,5 +26,22 @@ class TvVideoOutputTest {
     @Test fun decoderOrWideUiAloneDoesNotImplyUhd() {
         assertEquals(TvOutputPlan(false), tvOutputPlan(hd, 1920, 1080, listOf(hd)))
         assertEquals(TvOutputPlan(false), tvOutputPlan(hd, 3840, 1080, listOf(hd, uhd.copy(id = 0))))
+    }
+
+    @Test fun pendingModeChangeDoesNotLeaveVideoAtUiResolution() {
+        val pending = tvOutputPlan(hd, 1920, 1080, listOf(hd, uhd))
+        assertTrue(pending.needsUhdBuffer(0, 0, false))
+        val active = tvOutputPlan(uhd, 3840, 2160, listOf(hd, uhd))
+        assertTrue(active.needsUhdBuffer(1920, 1080, false))
+        assertTrue(active.needsUhdBuffer(3840, 2160, true))
+        assertFalse(active.needsUhdBuffer(3840, 2160, false))
+    }
+
+    @Test fun independentVideoPlaneUsesUhdButHdOnlySinkReleasesIt() {
+        val plane = tvOutputPlan(hd, 3840, 2160, listOf(hd))
+        assertTrue(plane.needsUhdBuffer(0, 0, false))
+        assertTrue(plane.needsUhdBuffer(1920, 1080, false))
+        val hdOnly = tvOutputPlan(hd, 1920, 1080, listOf(hd))
+        assertFalse(hdOnly.needsUhdBuffer(1920, 1080, true))
     }
 }

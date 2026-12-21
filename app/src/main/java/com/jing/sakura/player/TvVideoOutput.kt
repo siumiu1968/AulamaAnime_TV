@@ -3,7 +3,6 @@ package com.jing.sakura.player
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.Build
-import android.util.Log
 import android.view.Display
 import android.view.SurfaceHolder
 import android.view.Window
@@ -17,6 +16,12 @@ internal data class TvDisplayMode(val id: Int, val width: Int, val height: Int, 
 private fun isUhd(width: Int, height: Int) = maxOf(width, height) >= 3840 && minOf(width, height) >= 2160
 
 internal data class TvOutputPlan(val supported: Boolean, val requestModeId: Int = 0, val videoPlane: Boolean = false)
+
+// A mode request is asynchronous and the system is free to ignore it. A 4K mode can
+// also coexist with a 1080p UI. Keep an acquired buffer until this UHD session ends.
+internal fun TvOutputPlan.needsUhdBuffer(width: Int, height: Int, acquired: Boolean): Boolean =
+    supported && (videoPlane || requestModeId != 0 || acquired ||
+        width > 0 && height > 0 && !isUhd(width, height))
 
 // Never use the size of the UI, a decoder profile or the TV's model as evidence of a 4K panel.
 internal fun tvOutputPlan(current: TvDisplayMode, physicalWidth: Int, physicalHeight: Int,
@@ -47,30 +52,70 @@ internal fun tvVideoOutput(context: Context, screen: Display? = null): TvOutputP
 }
 
 /** A window preference only applies to this playback. No global resolution or density changes. */
-internal class TvVideoOutput {
+internal class TvVideoOutput : DisplayManager.DisplayListener {
     private var previousMode: Int? = null
     private var requested = 0
     private var fixed: SurfaceHolder? = null
+    private var owner: Window? = null
+    private var surface: SurfaceHolder? = null
+    private var manager: DisplayManager? = null
+
+    override fun onDisplayAdded(displayId: Int) = Unit
+    override fun onDisplayRemoved(displayId: Int) = Unit
+
+    override fun onDisplayChanged(displayId: Int) {
+        val window = owner ?: return
+        val screen = window.decorView.display ?: return
+        if (screen.displayId != displayId) return
+        apply(window, surface, tvVideoOutput(window.context, screen), true)
+    }
 
     fun apply(window: Window, holder: SurfaceHolder?, plan: TvOutputPlan, uhd: Boolean) {
         if (Build.VERSION.SDK_INT < 23) return
-        if (uhd && plan.requestModeId != 0 && previousMode == null) {
-            val attrs = window.attributes
-            previousMode = attrs.preferredDisplayModeId
-            requested = plan.requestModeId
-            attrs.preferredDisplayModeId = requested
-            window.attributes = attrs
-            Log.i("TvVideo", "Requested UHD display mode for playback")
+        if (!uhd || !plan.supported) {
+            release()
+            return
         }
-        val next = holder?.takeIf { uhd && plan.videoPlane }
+        if (owner !== window) {
+            release()
+            owner = window
+            manager = window.context.getSystemService(DisplayManager::class.java)
+            manager?.registerDisplayListener(this, null)
+        }
+        surface = holder
+        if (plan.requestModeId != 0 && plan.requestModeId != requested) {
+            val attrs = window.attributes
+            if (previousMode == null || attrs.preferredDisplayModeId == requested) {
+                if (previousMode == null) previousMode = attrs.preferredDisplayModeId
+                requested = plan.requestModeId
+                attrs.preferredDisplayModeId = requested
+                window.attributes = attrs
+            }
+        }
+        val next = holder?.takeIf {
+            val frame = it.surfaceFrame
+            plan.needsUhdBuffer(frame?.width() ?: 0, frame?.height() ?: 0, fixed === it)
+        }
         if (fixed !== next) {
             fixed?.setSizeFromLayout()
             fixed = next
             next?.setFixedSize(3840, 2160)
+        } else if (next != null) {
+            // The view can revert to layout sizing without replacing the holder.
+            // SurfaceView ignores repeated requests for the same fixed size.
+            val frame = next.surfaceFrame
+            if (frame != null && !frame.isEmpty && !isUhd(frame.width(), frame.height())) {
+                next.setFixedSize(3840, 2160)
+            }
         }
     }
 
-    fun release(window: Window) {
+    fun release() {
+        val window = owner ?: return
+        manager?.unregisterDisplayListener(this)
+        manager = null
+        owner = null
+        surface = null
         fixed?.setSizeFromLayout()
         fixed = null
         if (Build.VERSION.SDK_INT < 23) return
@@ -81,5 +126,6 @@ internal class TvVideoOutput {
             window.attributes = attrs
         }
         previousMode = null
+        requested = 0
     }
 }

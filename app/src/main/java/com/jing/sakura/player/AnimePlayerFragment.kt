@@ -332,8 +332,15 @@ class AnimePlayerFragment : VideoSupportFragment() {
         override fun onRenderedFirstFrame() {
             macStream.resetRate()
             val video = player?.videoFormat
+            // A replacement surface or a new episode with the same dimensions may
+            // deliver a first frame without another video-size callback.
+            if (video != null && video.width > 0 && video.height > 0) {
+                syncVideoSize(video.width, video.height)
+            }
+            val frame = surfaceView?.holder?.surfaceFrame
             Log.i("Mac4K", "First frame assisted=${macActive && video?.width == 3840} " +
-                "size=${video?.width}x${video?.height} transfer=${video?.colorInfo?.colorTransfer}")
+                "size=${video?.width}x${video?.height} transfer=${video?.colorInfo?.colorTransfer} " +
+                "surface=${frame?.width()}x${frame?.height()}")
             if (openingWarmSource) {
                 openingWarmSource = false
                 releaseNextBuffer()
@@ -492,8 +499,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             val local = player ?: return
             if (videoSize.width > 0 && videoSize.height > 0) {
-                syncVideoOutput(videoSize.width >= 3840 || videoSize.height >= 2160 ||
-                    current4kMode.targetWidth >= 3840 || macActive)
+                syncVideoSize(videoSize.width, videoSize.height)
             }
             if (current4kMode.isEnabled && planFor(local, current4kMode) != appliedPlan) {
                 apply4kMode(current4kMode, announce = false)
@@ -747,7 +753,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         snapshotPlaybackPosition()
         viewModel.stopSaveHistory()
         destroyPlayer()
-        videoOutput.release(requireActivity().window)
+        videoOutput.release()
         super.onStop()
     }
 
@@ -1084,6 +1090,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             macSpeedBypass = false
             appliedMacConfig = next
             MacPairingStore.saveConfig(requireContext(), next)
+            if (next.isEnabled) syncVideoOutput(true)
             if (switchBufferedMac(local, episode, ticket, next)) return@launch
             if (!next.isEnabled) {
                 if (macActive) {
@@ -1113,6 +1120,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         macConfigJob?.cancel()
         macSpeedBypass = bypass
         macStream.resetRate()
+        if (next.isEnabled) syncVideoOutput(true)
         Log.i("Mac4K", "Temporary speed bypass=$bypass")
         if (!switchBufferedMac(local, episode, ticket, next)) {
             macActive = next.isEnabled
@@ -1785,6 +1793,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun outputPlan() = tvVideoOutput(requireContext(), requireActivity().windowManager.defaultDisplay)
 
     private fun supports4kOutput() = outputPlan().supported
+
+    private fun syncVideoSize(width: Int, height: Int) {
+        syncVideoOutput(width >= 3840 || height >= 2160 || current4kMode.targetWidth >= 3840 || macActive)
+    }
 
     private fun syncVideoOutput(uhd: Boolean) {
         if (!isAdded || view == null || streamer != null) return
