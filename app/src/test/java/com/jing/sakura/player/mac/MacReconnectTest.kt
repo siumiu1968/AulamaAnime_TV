@@ -6,6 +6,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MacReconnectTest {
+    @Test fun namedChannelPreservesPriorityAndLegacyFraming() {
+        val priority = MacPriority(true)
+        priority.request(playback = true)
+        assertEquals(5, priority.openOperation(true, named = true).toInt())
+        assertEquals(12, priority.openOperation(false, named = true).toInt())
+        assertEquals(11, priority.openOperation(false, named = true).toInt())
+        assertEquals(2, priority.openOperation(false).toInt())
+        assertEquals("客廳", tvDisplayName(" 客廳 ", "Model")!!.decodeToString())
+        assertEquals("Model", tvDisplayName("  ", "Model")!!.decodeToString())
+        assertNull(tvDisplayName(null, "unknown"))
+        assertEquals("📺".repeat(28), tvDisplayName("📺".repeat(30), null)!!.decodeToString())
+    }
+
     @Test fun foregroundAndPlaybackPriorityAreSingleUse() {
         val request = MacPriority(true)
         val word = 0x732003e9

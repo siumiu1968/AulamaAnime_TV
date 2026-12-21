@@ -5,6 +5,8 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import androidx.annotation.RequiresApi
 import java.io.IOException
@@ -55,7 +57,13 @@ internal suspend fun discoverMac(context: Context, bound: String?): MacEndpoint 
                     found.complete(MacEndpoint(network.socketFactory, InetSocketAddress(ip,service.port),
                         info.serviceName.substringAfter('-'),
                         multiTV = service.attributes["multi"]?.decodeToString() == "1",
-                        handoff = service.attributes["handoff"]?.decodeToString() == "1"))
+                        handoff = service.attributes["handoff"]?.decodeToString() == "1",
+                        displayName = if (service.attributes["names"]?.decodeToString() == "1") {
+                            val name = runCatching {
+                                Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+                            }.getOrNull()
+                            tvDisplayName(name, Build.MODEL)
+                        } else null))
                 }
             })
         }
