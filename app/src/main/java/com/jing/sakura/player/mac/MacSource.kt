@@ -239,7 +239,7 @@ internal class MacStream(
                     .build()
             }
             val format = checkNotNull(source).buildUpon().setSampleMimeType(MimeTypes.VIDEO_H265)
-                .setCustomData(MacVideoStream)
+                .setCustomData(if (assistConfig.upscale.isEnabled) MacVideoStream else null)
                 .setCodecs("hvc1.2.4.L153.B0").setWidth(3840).setHeight(2160)
                 .setColorInfo(color).setInitializationData(listOf(config)).setMaxInputSize(4194304)
                 .setAverageBitrate(55000000).setPeakBitrate(75000000).build()

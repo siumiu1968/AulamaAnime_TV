@@ -7,6 +7,7 @@ import android.view.Display
 import android.view.SurfaceHolder
 import android.view.Window
 import androidx.core.view.DisplayCompat
+import com.jing.sakura.player.mac.MacAssistConfig
 import kotlin.math.abs
 
 internal data class TvDisplayMode(val id: Int, val width: Int, val height: Int, val hz: Float) {
@@ -16,6 +17,10 @@ internal data class TvDisplayMode(val id: Int, val width: Int, val height: Int, 
 private fun isUhd(width: Int, height: Int) = maxOf(width, height) >= 3840 && minOf(width, height) >= 2160
 
 internal data class TvOutputPlan(val supported: Boolean, val requestModeId: Int = 0, val videoPlane: Boolean = false)
+
+// The source dimensions, pairing status and HDR switch do not opt the user into upscaling.
+internal fun requestsUhdOutput(local: Tv4kMode, activeMac: MacAssistConfig?): Boolean =
+    activeMac?.upscale?.isEnabled ?: (local.isEnabled && local.targetWidth >= 3840)
 
 // A mode request is asynchronous and the system is free to ignore it. A 4K mode can
 // also coexist with a 1080p UI. Keep an acquired buffer until this UHD session ends.
@@ -67,12 +72,12 @@ internal class TvVideoOutput : DisplayManager.DisplayListener {
         val window = owner ?: return
         val screen = window.decorView.display ?: return
         if (screen.displayId != displayId) return
-        apply(window, surface, tvVideoOutput(window.context, screen), true)
+        apply(window, surface, tvVideoOutput(window.context, screen))
     }
 
-    fun apply(window: Window, holder: SurfaceHolder?, plan: TvOutputPlan, uhd: Boolean) {
+    fun apply(window: Window, holder: SurfaceHolder?, plan: TvOutputPlan) {
         if (Build.VERSION.SDK_INT < 23) return
-        if (!uhd || !plan.supported) {
+        if (!plan.supported) {
             release()
             return
         }

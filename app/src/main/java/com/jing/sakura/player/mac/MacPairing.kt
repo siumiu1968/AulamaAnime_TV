@@ -28,7 +28,7 @@ internal enum class Mac4kLevel(val code: Int) {
     val isEnabled: Boolean get() = this != OFF
 
     companion object {
-        fun fromCode(code: Int): Mac4kLevel = entries.firstOrNull { it.code == code } ?: QUALITY
+        fun fromCode(code: Int): Mac4kLevel = entries.firstOrNull { it.code == code } ?: OFF
     }
 }
 
@@ -53,7 +53,7 @@ internal enum class MacWarmth(val code: Int) {
 }
 
 internal data class MacAssistConfig(
-    val upscale: Mac4kLevel = Mac4kLevel.QUALITY,
+    val upscale: Mac4kLevel = Mac4kLevel.OFF,
     val hdr: MacHdrLevel = MacHdrLevel.OFF,
     val warmth: MacWarmth = MacWarmth.ORIGINAL,
 ) {
@@ -80,7 +80,7 @@ internal data class MacAssistConfig(
 
     companion object {
         const val EXPLICIT_MODE_BIT = 1 shl 28
-        val DEFAULT = MacAssistConfig(upscale = Mac4kLevel.QUALITY, hdr = MacHdrLevel.OFF)
+        val DEFAULT = MacAssistConfig()
     }
 }
 
@@ -218,7 +218,7 @@ internal object MacPairingStore {
     fun loadConfig(context: Context): MacAssistConfig {
         val prefs = store(context)
         return MacAssistConfig(
-            upscale = Mac4kLevel.fromCode(prefs.getInt(KEY_MAC_4K_LEVEL, Mac4kLevel.QUALITY.code)),
+            upscale = Mac4kLevel.fromCode(prefs.getInt(KEY_MAC_4K_LEVEL, MacAssistConfig.DEFAULT.upscale.code)),
             hdr = MacHdrLevel.fromCode(prefs.getInt(KEY_MAC_HDR_LEVEL, MacHdrLevel.OFF.code)),
             warmth = MacWarmth.fromCode(prefs.getInt(KEY_MAC_WARMTH, MacWarmth.ORIGINAL.code)),
         )

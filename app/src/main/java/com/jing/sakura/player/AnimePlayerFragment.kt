@@ -334,9 +334,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             val video = player?.videoFormat
             // A replacement surface or a new episode with the same dimensions may
             // deliver a first frame without another video-size callback.
-            if (video != null && video.width > 0 && video.height > 0) {
-                syncVideoSize(video.width, video.height)
-            }
+            syncVideoOutput()
             val frame = surfaceView?.holder?.surfaceFrame
             Log.i("Mac4K", "First frame assisted=${macActive && video?.width == 3840} " +
                 "size=${video?.width}x${video?.height} transfer=${video?.colorInfo?.colorTransfer} " +
@@ -498,9 +496,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             val local = player ?: return
-            if (videoSize.width > 0 && videoSize.height > 0) {
-                syncVideoSize(videoSize.width, videoSize.height)
-            }
+            if (videoSize.width > 0 && videoSize.height > 0) syncVideoOutput()
             if (current4kMode.isEnabled && planFor(local, current4kMode) != appliedPlan) {
                 apply4kMode(current4kMode, announce = false)
             }
@@ -1022,7 +1018,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         macOwner = null
         macConnected = false
         macActive = false
-        if (wasConnected) glue?.update4kAction(current4kMode)
+        if (wasConnected) {
+            syncVideoOutput()
+            glue?.update4kAction(current4kMode)
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -1090,7 +1089,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             macSpeedBypass = false
             appliedMacConfig = next
             MacPairingStore.saveConfig(requireContext(), next)
-            if (next.isEnabled) syncVideoOutput(true)
+            syncVideoOutput(next)
             if (switchBufferedMac(local, episode, ticket, next)) return@launch
             if (!next.isEnabled) {
                 if (macActive) {
@@ -1120,7 +1119,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         macConfigJob?.cancel()
         macSpeedBypass = bypass
         macStream.resetRate()
-        if (next.isEnabled) syncVideoOutput(true)
+        syncVideoOutput(next)
         Log.i("Mac4K", "Temporary speed bypass=$bypass")
         if (!switchBufferedMac(local, episode, ticket, next)) {
             macActive = next.isEnabled
@@ -1211,20 +1210,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
             val owner = pairing.current() ?: return@connect
             val hdrSupported = pairing.supportsHdr10(display)
-            var targetConfig = MacPairingStore.loadConfig(requireContext()).forDisplay(hdrSupported)
-            if (!automatic && !targetConfig.isEnabled) {
-                targetConfig = MacAssistConfig.DEFAULT
-                MacPairingStore.saveConfig(requireContext(), targetConfig)
-            }
+            val targetConfig = MacPairingStore.loadConfig(requireContext()).forDisplay(hdrSupported)
             if (MacStandby.waitingForRender) MacStandby.clear()
             if (priority && targetConfig.isEnabled) ticket.requestPriority(playback = true)
             firstMacPlayback = false
+            if (current4kMode.isEnabled) apply4kMode(Tv4kMode.OFF, announce = false)
             bindMac(local, episode, ticket, owner, targetConfig)
             if (!automatic) MacPairingStore.setLocalPreference(context, false)
             macSuppressed = false
             if (macSearch == null) watchMac(local, episode)
             if (targetConfig.isEnabled) {
-                if (current4kMode.isEnabled) apply4kMode(Tv4kMode.OFF, announce = false)
                 if (!switchBufferedMac(local, episode, ticket, targetConfig)) {
                     macActive = true
                     glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = targetConfig)
@@ -1241,7 +1236,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun bindMac(local: ExoPlayer, episode: EpisodeUrlAndHistory, ticket: MacTicket,
                         owner: String, targetConfig: MacAssistConfig) {
-        if (targetConfig.isEnabled) syncVideoOutput(true)
+        syncVideoOutput(targetConfig)
         macStream.newSpeedSession()
         macConfig = targetConfig
         appliedMacConfig = targetConfig
@@ -1717,7 +1712,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 appliedPlan = plan
             }
             current4kMode = effectiveMode
-            syncVideoOutput(effectiveMode.targetWidth >= 3840 || (input?.width ?: 0) >= 3840 || macActive)
+            syncVideoOutput()
             drops.reset()
             val switchPath = (route?.requested == true) != useSr
             if (switchPath || previousMode.trackConstraint != effectiveMode.trackConstraint) {
@@ -1766,6 +1761,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             Log.w(TAG, "Unable to apply TV quality mode $mode", error)
             if (!appliedPlan.bypass) runCatching { localPlayer.setVideoEffects(emptyList()) }
             current4kMode = Tv4kMode.OFF
+            syncVideoOutput()
             appliedPlan = Tv4kMode.OFF.effectPlan
             drops.reset()
             route?.fallback = null
@@ -1794,13 +1790,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun supports4kOutput() = outputPlan().supported
 
-    private fun syncVideoSize(width: Int, height: Int) {
-        syncVideoOutput(width >= 3840 || height >= 2160 || current4kMode.targetWidth >= 3840 || macActive)
-    }
-
-    private fun syncVideoOutput(uhd: Boolean) {
+    private fun syncVideoOutput(activeMac: MacAssistConfig? = appliedMacConfig.takeIf { macActive && !macSpeedBypass }) {
         if (!isAdded || view == null || streamer != null) return
-        videoOutput.apply(requireActivity().window, surfaceView?.holder, outputPlan(), uhd)
+        if (!requestsUhdOutput(current4kMode, activeMac)) {
+            videoOutput.release()
+            return
+        }
+        videoOutput.apply(requireActivity().window, surfaceView?.holder, outputPlan())
     }
 
     private fun isLowRamDevice(): Boolean =

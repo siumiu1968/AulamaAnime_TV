@@ -1,5 +1,8 @@
 package com.jing.sakura.player
 
+import com.jing.sakura.player.mac.Mac4kLevel
+import com.jing.sakura.player.mac.MacAssistConfig
+import com.jing.sakura.player.mac.MacHdrLevel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -8,6 +11,16 @@ import org.junit.Test
 class TvVideoOutputTest {
     private val hd = TvDisplayMode(4, 1920, 1080, 59.94f)
     private val uhd = TvDisplayMode(11, 3840, 2160, 60f)
+
+    @Test fun onlyEnabledUpscalingRequestsUhd() {
+        assertFalse(requestsUhdOutput(Tv4kMode.OFF, null))
+        assertFalse(requestsUhdOutput(Tv4kMode.RESOURCE_SAVER, null))
+        assertFalse(requestsUhdOutput(Tv4kMode.OFF, MacAssistConfig.DEFAULT))
+        assertFalse(requestsUhdOutput(Tv4kMode.OFF, MacAssistConfig(Mac4kLevel.OFF, MacHdrLevel.HIGH)))
+        assertTrue(requestsUhdOutput(Tv4kMode.QUALITY, null))
+        assertTrue(requestsUhdOutput(Tv4kMode.OFF, MacAssistConfig(Mac4kLevel.FAST)))
+        assertFalse(requestsUhdOutput(Tv4kMode.QUALITY, MacAssistConfig.DEFAULT))
+    }
 
     @Test fun nativeUhdKeepsCurrentMode() {
         assertEquals(TvOutputPlan(true), tvOutputPlan(uhd, 1920, 1080, listOf(uhd, hd)))
