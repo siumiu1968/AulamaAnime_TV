@@ -33,8 +33,20 @@ internal object MacStandby {
     private var warming: Job? = null
     private var returning: Session? = null
     private var inPlayer: MacTicket? = null
+    private var foregroundPriority = true
+    var waitingForRender = false
+        private set
+
+    // Keep a separate idle channel while the player is showing its original
+    // source. An automatic retry still has to pass the render preflight.
+    fun waitForRender() {
+        waitingForRender = true
+        foregroundPriority = false
+    }
 
     fun acquired(ticket: MacTicket) {
+        waitingForRender = false
+        foregroundPriority = false
         inPlayer = ticket
     }
 
@@ -44,6 +56,7 @@ internal object MacStandby {
     }
 
     fun clear() {
+        waitingForRender = false
         preparing?.cancel()
         preparing = null
         warming?.cancel()
@@ -73,6 +86,7 @@ internal object MacStandby {
             return null
         }
         cached = null
+        waitingForRender = false
         // A very late first frame should perform a fresh authenticated open.
         if (saved.ticket.prepared && SystemClock.elapsedRealtime() - (saved.ticket.acceptedAtMs ?: 0L) >= 75_000L)
             saved.ticket.discardChannel()
@@ -129,6 +143,7 @@ internal object MacStandby {
                         delay(2_500)
                     if (cached != null) Log.i("Mac4K", "Closing standby after inactivity")
                     clear()
+                    foregroundPriority = true
                     return@collectLatest
                 }
                 val (owner, playing) = state
@@ -159,7 +174,7 @@ internal object MacStandby {
                                     if (renewed) Log.i("Mac4K", "Standby channel renewed") else clear()
                                 }
                             }
-                        } else if (!playing && !busy && ready == null) {
+                        } else if ((!playing || waitingForRender) && !busy && ready == null && inPlayer == null) {
                             val resume = returning
                             returning = null
                             if (resume != null) {
@@ -171,13 +186,16 @@ internal object MacStandby {
                                     if (preparing !== pairing) return@connect
                                     preparing = null
                                     if (ticket != null && owner == pairing.current() && pairing.bound(context) == pin &&
-                                        network(context) == net && auth.regionBlock.value == null)
+                                        network(context) == net && auth.regionBlock.value == null && inPlayer == null) {
+                                        if (foregroundPriority) ticket.requestPriority(playback = false)
+                                        foregroundPriority = false
                                         warm(context, pairing, scope, Session(owner, pin, net, ticket))
+                                    }
                                 }
                             }
                         }
                     }
-                    delay(if (cached != null || busy) 3_000 else 10_000)
+                    delay(if (cached != null || busy) 3_000 else if (playing) 1_000 else 10_000)
                 }
             }
         }

@@ -65,3 +65,30 @@ internal class MacReconnect {
         val delays = longArrayOf(0, 2_000, 5_000, 10_000, 20_000, 30_000)
     }
 }
+
+/** Only a new foreground visit or playback can take a slot. A prepared socket
+ * bypasses open(), so the video header also consumes any unused open priority. */
+internal class MacPriority(private val supported: Boolean) {
+    private var connection = false
+    private var render = false
+
+    @Synchronized fun request(playback: Boolean) {
+        if (!supported) return
+        connection = true
+        render = playback
+    }
+
+    @Synchronized fun openOperation(renew: Boolean): Byte {
+        if (renew) return 5
+        if (!connection) return 2
+        connection = false
+        return 9
+    }
+
+    @Synchronized fun header(word: Int): Int {
+        connection = false
+        if (!render) return word
+        render = false
+        return word or Int.MIN_VALUE
+    }
+}

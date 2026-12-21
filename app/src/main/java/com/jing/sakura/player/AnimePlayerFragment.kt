@@ -124,6 +124,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var remainingFallbackUrls: List<String> = emptyList()
     private var recovery = PlaybackRecovery()
     private var macReconnect = MacReconnect()
+    // Once per player visit, not per seek, autoplay or network retry.
+    private var firstMacPlayback = true
+    private var announcedHandoff = false
     private var sourceRefresh: kotlinx.coroutines.Job? = null
     private var nextAttempted = false
     private var previewQualityPromotionPending = false
@@ -322,6 +325,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
             progressBarManager.hide()
             if (macActive && video?.width == 3840) {
+                if (announcedHandoff) {
+                    announcedHandoff = false
+                    requireContext().showShortToast(playerText("已自動恢復 Mac 運算"))
+                }
                 macReconnect.restored(SystemClock.elapsedRealtime())
                 glue?.update4kAction(current4kMode, mac = true, macConfig = appliedMacConfig)
             }
@@ -359,8 +366,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 // A prewarmed channel can lose a slot before its first sample.
                 // Play locally, retain the pairing, and preflight on the next retry.
                 restoreLocal()
-                macIssue = denied.issue
-                macReconnect.waitForSlot(SystemClock.elapsedRealtime())
+                waitForMacSlot(denied.issue)
                 if (local != null && episode != null) watchMac(local, episode)
                 return
             }
@@ -880,6 +886,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
             @Suppress("DEPRECATION")
             val target = macConfig.forDisplay(pairing.supportsHdr10(requireActivity().windowManager.defaultDisplay))
             if (!target.isEnabled) ready.discardChannel()
+            if (firstMacPlayback && target.isEnabled) ready.requestPriority(playback = true)
+            firstMacPlayback = false
             bindMac(localPlayer, payload, ready, owner, target)
             macActive = target.isEnabled
             macStream.playback(macActive, SystemClock.elapsedRealtime())
@@ -1043,6 +1051,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
                 kotlinx.coroutines.delay(100)
             }
+            if (next.isEnabled && !appliedMacConfig.isEnabled) ticket.requestPriority(playback = true)
             appliedMacConfig = next
             MacPairingStore.saveConfig(requireContext(), next)
             if (switchBufferedMac(local, episode, ticket, next)) return@launch
@@ -1088,6 +1097,17 @@ class AnimePlayerFragment : VideoSupportFragment() {
         return true
     }
 
+    private fun waitForMacSlot(issue: MacConnectionIssue) {
+        macIssue = issue
+        macReconnect.waitForSlot(SystemClock.elapsedRealtime())
+        if (issue == MacConnectionIssue.HANDED_OFF || issue == MacConnectionIssue.BUSY ||
+            issue == MacConnectionIssue.STANDBY) MacStandby.waitForRender()
+        if (issue == MacConnectionIssue.HANDED_OFF && !announcedHandoff) {
+            announcedHandoff = true
+            requireContext().showShortToast(playerText("Mac 已轉為其他電視運算，繼續播放原片"))
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun connectMac(automatic: Boolean) {
         if (Build.VERSION.SDK_INT < 34 || macConnected || pairing.busy) return
@@ -1100,19 +1120,20 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
         cancelModeChange()
         val context = requireContext().applicationContext
-        val ready = MacStandby.take(context, pairing)
+        val priority = !automatic || firstMacPlayback
+        val ready = if (automatic && MacStandby.waitingForRender) null else MacStandby.take(context, pairing)
         fun start(result: (MacTicket?, MacConnectionIssue?) -> Unit) {
             if (ready != null) result(ready, null)
             else {
-                MacStandby.clear()
-                pairing.connect(context, viewLifecycleOwner.lifecycleScope, automatic, result = result)
+                if (!MacStandby.waitingForRender) MacStandby.clear()
+                pairing.connect(context, viewLifecycleOwner.lifecycleScope, automatic, priority = priority, result = result)
             }
         }
         start connect@{ ticket, failure ->
             if (player !== local || episode !== macEpisode) return@connect
             if (failure?.isAdmissionIssue == true) {
-                macIssue = failure
-                macReconnect.waitForSlot(SystemClock.elapsedRealtime())
+                firstMacPlayback = false
+                waitForMacSlot(failure)
                 return@connect
             }
             if (failure == MacConnectionIssue.REVOKED) {
@@ -1137,6 +1158,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 targetConfig = MacAssistConfig.DEFAULT
                 MacPairingStore.saveConfig(requireContext(), targetConfig)
             }
+            if (MacStandby.waitingForRender) MacStandby.clear()
+            if (priority && targetConfig.isEnabled) ticket.requestPriority(playback = true)
+            firstMacPlayback = false
             bindMac(local, episode, ticket, owner, targetConfig)
             if (!automatic) MacPairingStore.setLocalPreference(context, false)
             macSuppressed = false

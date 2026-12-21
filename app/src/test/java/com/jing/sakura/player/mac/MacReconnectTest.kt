@@ -6,6 +6,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MacReconnectTest {
+    @Test fun foregroundAndPlaybackPriorityAreSingleUse() {
+        val request = MacPriority(true)
+        val word = 0x732003e9
+        request.request(playback = false)
+        assertEquals(5, request.openOperation(true).toInt())
+        assertEquals(9, request.openOperation(false).toInt())
+        assertEquals(word, request.header(word))
+        request.request(playback = true)
+        assertEquals(word or Int.MIN_VALUE, request.header(word))
+        assertEquals(2, request.openOperation(false).toInt())
+        assertEquals(word, request.header(word))
+        request.request(playback = true)
+        assertEquals(9, request.openOperation(false).toInt())
+        assertEquals(2, request.openOperation(false).toInt())
+        assertEquals(word or Int.MIN_VALUE, request.header(word))
+        val legacy = MacPriority(false)
+        legacy.request(playback = true)
+        assertEquals(2, legacy.openOperation(false).toInt())
+        assertEquals(word, legacy.header(word))
+    }
+
     @Test fun aFullMacDoesNotCauseDisconnectWarningsOrRapidSourceChanges() {
         val reconnect = MacReconnect()
         reconnect.interrupted(0)
@@ -20,7 +41,7 @@ class MacReconnectTest {
     @Test fun capacityAndAccessRepliesDoNotRevokePairing() {
         requireMacAdmission(1)
         listOf(MacConnectionIssue.PAIR_LIMIT, MacConnectionIssue.CONNECTION_LIMIT,
-            MacConnectionIssue.PAUSED, MacConnectionIssue.STANDBY, MacConnectionIssue.BUSY)
+            MacConnectionIssue.PAUSED, MacConnectionIssue.STANDBY, MacConnectionIssue.BUSY, MacConnectionIssue.HANDED_OFF)
             .forEachIndexed { index, issue ->
                 val error = assertThrows(MacAdmissionException::class.java) { requireMacAdmission(index + 3) }
                 assertEquals(issue, error.issue)
