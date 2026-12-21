@@ -479,6 +479,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             val local = player ?: return
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                syncVideoOutput(videoSize.width >= 3840 || videoSize.height >= 2160 ||
+                    current4kMode.targetWidth >= 3840 || macActive)
+            }
             if (current4kMode.isEnabled && planFor(local, current4kMode) != appliedPlan) {
                 apply4kMode(current4kMode, announce = false)
             }
@@ -704,6 +708,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     override fun onStart() {
         super.onStart()
+        val plan = outputPlan()
+        Log.i("TvVideo", "UHD available=${plan.supported} videoPlane=${plan.videoPlane} mode=${plan.requestModeId}")
         if (player == null) player = buildPlayer()
         view?.post {
             bindPlaybackFocusTargets()
@@ -729,6 +735,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         snapshotPlaybackPosition()
         viewModel.stopSaveHistory()
         destroyPlayer()
+        videoOutput.release(requireActivity().window)
         super.onStop()
     }
 
@@ -1214,6 +1221,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun bindMac(local: ExoPlayer, episode: EpisodeUrlAndHistory, ticket: MacTicket,
                         owner: String, targetConfig: MacAssistConfig) {
+        if (targetConfig.isEnabled) syncVideoOutput(true)
         macConfig = targetConfig
         appliedMacConfig = targetConfig
         macTicket = ticket
@@ -1680,6 +1688,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 appliedPlan = plan
             }
             current4kMode = effectiveMode
+            syncVideoOutput(effectiveMode.targetWidth >= 3840 || (input?.width ?: 0) >= 3840 || macActive)
             drops.reset()
             val switchPath = (route?.requested == true) != useSr
             if (switchPath || previousMode.trackConstraint != effectiveMode.trackConstraint) {
@@ -1749,13 +1758,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
         )
     }
 
-    private fun supports4kOutput(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
-        @Suppress("DEPRECATION")
-        val mode = requireActivity().windowManager.defaultDisplay.mode
-        val longEdge = maxOf(mode.physicalWidth, mode.physicalHeight)
-        val shortEdge = minOf(mode.physicalWidth, mode.physicalHeight)
-        return longEdge >= FAST_4K_WIDTH && shortEdge >= FAST_4K_HEIGHT
+    private val videoOutput = TvVideoOutput()
+
+    @Suppress("DEPRECATION")
+    private fun outputPlan() = tvVideoOutput(requireContext(), requireActivity().windowManager.defaultDisplay)
+
+    private fun supports4kOutput() = outputPlan().supported
+
+    private fun syncVideoOutput(uhd: Boolean) {
+        if (!isAdded || view == null || streamer != null) return
+        videoOutput.apply(requireActivity().window, surfaceView?.holder, outputPlan(), uhd)
     }
 
     private fun isLowRamDevice(): Boolean =
@@ -1764,7 +1776,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     // Keep the normal HD preference, but do not discard the only available track
     // when a native UHD or HDR source exceeds that preference.
-    private fun allowNativeUhd() = (SrSupport.streamer || SrSupport.target) && supports4kOutput()
+    private fun allowNativeUhd() = supports4kOutput()
 
     // TrackSelector reselects adaptive streams in place. Seeking here also
     // resets the skip/next-episode state and can trigger a second decoder flush.
@@ -2832,8 +2844,6 @@ class AnimePlayerFragment : VideoSupportFragment() {
         private const val SEEK_INCREMENT_MS = 10_000L
         private const val EPISODE_PANEL_WIDTH_DP = 420
         private const val QUALITY_PANEL_WIDTH_DP = 400
-        private const val FAST_4K_WIDTH = 3840
-        private const val FAST_4K_HEIGHT = 2160
         private const val FOUR_K_DOWNGRADE_COOLDOWN_MS = 5_000L
         private const val PLAYER_HEADER_VISIBLE_MS = 4_500L
         private const val HEADER_FADE_IN_MS = 220L
