@@ -78,11 +78,11 @@ internal class MacPriority(private val supported: Boolean) {
         render = playback
     }
 
-    @Synchronized fun openOperation(renew: Boolean): Byte {
+    @Synchronized fun openOperation(renew: Boolean, named: Boolean = false): Byte {
         if (renew) return 5
-        if (!connection) return 2
+        if (!connection) return if (named) 11 else 2
         connection = false
-        return 9
+        return if (named) 12 else 9
     }
 
     @Synchronized fun header(word: Int): Int {
@@ -91,4 +91,12 @@ internal class MacPriority(private val supported: Boolean) {
         render = false
         return word or Int.MIN_VALUE
     }
+}
+
+// Up to 28 Unicode code points (112 bytes). Never use a network or hardware ID.
+internal fun tvDisplayName(setting: String?, model: String?): ByteArray? {
+    val text = sequenceOf(setting, model).filterNotNull().map { it.trim() }
+        .firstOrNull { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) } ?: return null
+    val end = text.offsetByCodePoints(0, minOf(28, text.codePointCount(0, text.length)))
+    return text.substring(0, end).encodeToByteArray()
 }

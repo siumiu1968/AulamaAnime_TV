@@ -51,7 +51,8 @@ private fun signChallenge(challenge: ByteArray): Pair<ByteArray,ByteArray> {
  * the same Aulama login, bound to the actual TLS leaf and both nonces. */
 internal class MacEndpoint(
     private val network: SocketFactory, private val address: InetSocketAddress,
-    val pin: String, private val multiTV: Boolean = false, val handoff: Boolean = false
+    val pin: String, private val multiTV: Boolean = false, val handoff: Boolean = false,
+    val displayName: ByteArray? = null
 ) {
     init { require(pin.matches(Regex("[0-9a-f]{48}"))) }
 
@@ -205,8 +206,11 @@ internal class MacTicket(private val endpoint: MacEndpoint, private val key: Byt
         }
         val peer = endpoint.connect(register)
         try {
-            kotlinx.coroutines.runBlocking { endpoint.authenticate(peer, priority.openOperation(renew), assistKey) }
-            peer.outputStream.write(key)
+            // Only send the TV name inside an authenticated, paired channel.
+            val name = if (renew) null else endpoint.displayName
+            val operation = priority.openOperation(renew, named = name != null)
+            kotlinx.coroutines.runBlocking { endpoint.authenticate(peer, operation, assistKey) }
+            peer.outputStream.write(if (name == null) key else key + name.size.toByte() + name)
             requireMacAdmission(peer.inputStream.read())
             acceptedAtMs = android.os.SystemClock.elapsedRealtime()
             peer.soTimeout = 0 // Pausing playback must not expire a quiet connection.
