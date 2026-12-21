@@ -219,10 +219,6 @@ class DetailExpansionTest {
             val layouts = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText(label).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val text = layouts.single().layoutInput.text
-            if (label.endsWith("暫不可用")) {
-                assertTrue(text.spanStyles.isEmpty())
-                return Color.Unspecified
-            }
             val span = text.spanStyles.single()
             assertEquals(label.substringAfter("   "), text.text.substring(span.start, span.end))
             return span.item.color
@@ -231,10 +227,28 @@ class DetailExpansionTest {
         assertEquals(Color(0xffffd264), countColor("後備A   9 集"))
         assertEquals(Color(0xff087044), countColor("主線路B（簡中）   12 集"))
         assertEquals(Color(0xff69edaa), countColor("後備B   12 集"))
-        countColor("後備C   暫不可用")
+        compose.onNodeWithText("後備C", substring = true).assertDoesNotExist()
         compose.onNodeWithText("主線路B（簡中）   12 集").performKeyInput { pressKey(Key.DirectionLeft) }
         assertEquals(Color(0xffb52635), countColor("主線路A   6 集"))
         assertEquals(Color(0xff69edaa), countColor("主線路B（簡中）   12 集"))
+    }
+
+    @Test fun emptyLinesLeaveNoGapsAndOkUsesTheOriginalPlaylistIndex() {
+        showLines(listOf(0, 12, 0, 8, 9))
+        compose.onNodeWithText("暫不可用", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("主線路A", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("後備A", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("主線路B（簡中）   12 集").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNodeWithText("後備B   8 集").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText("後備C   9 集").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("線路").assertIsFocused()
+        compose.runOnIdle { assertEquals(listOf(4), changes) }
+    }
+
+    @Test fun unavailableSelectionFallsBackToTheOnlyPlayableLine() {
+        showLines(listOf(0, 0, 8))
+        compose.onNodeWithText("後備A   8 集").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals(listOf(2), changes) }
     }
 
     @Test fun checkedLineKeepsItsFullNameAndCountAndRestoresFocus() {

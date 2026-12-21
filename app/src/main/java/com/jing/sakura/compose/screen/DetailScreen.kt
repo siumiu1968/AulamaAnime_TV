@@ -142,19 +142,20 @@ fun DetailScreen(
     }
     val lines = data.playLists
     var chosen by remember(data.animeId) { mutableIntStateOf(-1) }
+    val selectedLine = chosen.takeIf { lines.getOrNull(it)?.episodeList?.isNotEmpty() == true }
     val preference = TvOptions.playbackLine
     val savedLine = remember(lines, history?.episodeId) {
         history?.let { record ->
             lines.indexOfFirst { line -> line.episodeList.any { it.episodeId == record.episodeId } }.takeIf { it >= 0 }
         }
     }
-    val preferred = remember(lines, chosen, preference, history, initialResumeEpisode) {
+    val preferred = remember(lines, selectedLine, preference, history, initialResumeEpisode) {
         val saved = savedLine?.let { lines[it].episodeList.first { ep -> ep.episodeId == history?.episodeId } }
         val label = history?.lastEpisodeName?.takeIf { it.isNotBlank() } ?: initialResumeEpisode
         val target = saved ?: label.takeIf { it.isNotBlank() }?.let { AnimePlayListEpisode(it, "") }
-        if (chosen in lines.indices) null else preference.pick(lines, target)
+        if (selectedLine != null) null else preference.pick(lines, target)
     }
-    val line = chosen.takeIf { it in lines.indices } ?: preferred?.playlistIndex
+    val line = selectedLine ?: preferred?.playlistIndex
         ?: savedLine
         ?: data.defaultPlayListIndex.takeIf { lines.getOrNull(it)?.episodeList?.isNotEmpty() == true }
         ?: lines.indexOfFirst { it.episodeList.isNotEmpty() }.coerceAtLeast(0)
@@ -272,12 +273,11 @@ fun DetailScreen(
             Spacer(Modifier.height(19.dp))
             SlidingRow(Modifier.padding(start = Margin).arrive(1).belowExpansion(expansion)
                 .then(if (episodes.isEmpty()) revealRelated else Modifier).focusGroup(), verticalAlignment = Alignment.CenterVertically) {
-                if (lines.isNotEmpty()) Action(lines[line].name, Modifier.focusRequester(expansion.line).focusProperties {
-                    up = focus
-                    if (episodes.isNotEmpty()) down = rail
-                },
-                    Icons.Rounded.ExpandMore, compact = true) { expansion.show(DetailPane.Lines) }
                 if (episodes.isNotEmpty()) {
+                    Action(lines[line].name, Modifier.focusRequester(expansion.line).focusProperties {
+                        up = focus
+                        down = rail
+                    }, Icons.Rounded.ExpandMore, compact = true) { expansion.show(DetailPane.Lines) }
                     Action(if (reverse) words("倒序") else words("正序"), icon = Icons.Rounded.SwapVert, compact = true) { reverse = !reverse }
                     Action(words("全部集數") + "  ${episodes.size}", compact = true) { showEpisodes = true }
                 } else Caption(words("暫無可播放集數","未有得播"))
@@ -559,6 +559,5 @@ internal fun DetailHeading(title: String, meta: String, description: String, acc
     }
 }
 
-internal fun playbackLineAvailabilityText(playlist: AnimePlayList): String =
-    if (playlist.episodeList.isEmpty()) "不可用 · 未有可播放集數"
-    else "可用 · ${playlist.episodeList.size} 集"
+internal fun playableLines(playlists: List<AnimePlayList>) =
+    playlists.withIndex().filter { it.value.episodeList.isNotEmpty() }
