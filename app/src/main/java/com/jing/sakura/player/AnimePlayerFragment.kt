@@ -298,6 +298,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
         }
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Pausing during a rebuffer does not fire a second onIsPlayingChanged(false).
+            if (!playWhenReady && player?.playbackState == Player.STATE_BUFFERING) {
+                snapshotPlaybackPosition()
+                viewModel.stopSaveHistory()
+            }
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (!isPlaying && ::bufferControl.isInitialized) bufferControl.suspendPrefetch()
             recovery.playing(isPlaying, SystemClock.elapsedRealtime())
@@ -312,7 +320,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 skipSegmentButton?.resumeCountdown()
                 scheduleControlsAutoHide()
             } else {
-                viewModel.stopSaveHistory()
+                // Keep the periodic writer during a rebuffer. Repeatedly flushing the queue
+                // and replacing the sync worker here can starve playback on slower TVs.
+                val buffering = player?.let { it.playWhenReady && it.playbackState == Player.STATE_BUFFERING }
+                if (buffering != true) viewModel.stopSaveHistory()
                 skipSegmentButton?.pauseCountdown()
                 cancelControlsAutoHide()
             }
@@ -458,6 +469,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
             if (com.jing.sakura.BuildConfig.DEBUG) Log.d(TAG, "speed=${playbackParameters.speed}")
             macStream.resetRate()
+            if (playbackParameters.speed <= 1f) macStream.newSpeedSession()
             if (macActive && !supportsMacSpeed(playbackParameters.speed)) bypassMacForSpeed(true)
             else if (macSpeedBypass && playbackParameters.speed == 1f) bypassMacForSpeed(false)
             if (playbackParameters.speed != 1f && (player?.srRoute()?.requested == true || streamer != null)) {
@@ -479,6 +491,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             val local = player ?: return
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                syncVideoOutput(videoSize.width >= 3840 || videoSize.height >= 2160 ||
+                    current4kMode.targetWidth >= 3840 || macActive)
+            }
             if (current4kMode.isEnabled && planFor(local, current4kMode) != appliedPlan) {
                 apply4kMode(current4kMode, announce = false)
             }
@@ -704,6 +720,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     override fun onStart() {
         super.onStart()
+        val plan = outputPlan()
+        Log.i("TvVideo", "UHD available=${plan.supported} videoPlane=${plan.videoPlane} mode=${plan.requestModeId}")
         if (player == null) player = buildPlayer()
         view?.post {
             bindPlaybackFocusTargets()
@@ -729,6 +747,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         snapshotPlaybackPosition()
         viewModel.stopSaveHistory()
         destroyPlayer()
+        videoOutput.release(requireActivity().window)
         super.onStop()
     }
 
@@ -1214,6 +1233,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun bindMac(local: ExoPlayer, episode: EpisodeUrlAndHistory, ticket: MacTicket,
                         owner: String, targetConfig: MacAssistConfig) {
+        if (targetConfig.isEnabled) syncVideoOutput(true)
+        macStream.newSpeedSession()
         macConfig = targetConfig
         appliedMacConfig = targetConfig
         macTicket = ticket
@@ -1251,8 +1272,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 kotlinx.coroutines.delay(1000)
                 val changed = pairing.current() != owner
                 val now = SystemClock.elapsedRealtime()
-                if (!macActive || !local.isPlaying || scrubbing || changed ||
-                    menu != null || macConfigJob?.isActive == true) macStream.resetRate()
+                val busy = scrubbing || changed || menu != null || macConfigJob?.isActive == true
+                val watching = local.isPlaying || (local.playWhenReady && local.playbackState == Player.STATE_BUFFERING)
+                if (macSpeedBypass && !changed) {
+                    if (macStream.retryAtSpeed(now, local.playbackParameters.speed,
+                            !busy && local.isPlaying && local.isCurrentMediaItemSeekable, local.totalBufferedDuration)) {
+                        bypassMacForSpeed(false)
+                    }
+                    continue
+                }
+                if (!macActive || !watching || busy) macStream.resetRate()
                 else if (macStream.behind(now, local.currentPosition, local.playbackParameters.speed,
                         local.videoDecoderCounters?.droppedBufferCount ?: 0, local.totalBufferedDuration)) {
                     bypassMacForSpeed(true)
@@ -1680,6 +1709,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 appliedPlan = plan
             }
             current4kMode = effectiveMode
+            syncVideoOutput(effectiveMode.targetWidth >= 3840 || (input?.width ?: 0) >= 3840 || macActive)
             drops.reset()
             val switchPath = (route?.requested == true) != useSr
             if (switchPath || previousMode.trackConstraint != effectiveMode.trackConstraint) {
@@ -1749,13 +1779,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
         )
     }
 
-    private fun supports4kOutput(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
-        @Suppress("DEPRECATION")
-        val mode = requireActivity().windowManager.defaultDisplay.mode
-        val longEdge = maxOf(mode.physicalWidth, mode.physicalHeight)
-        val shortEdge = minOf(mode.physicalWidth, mode.physicalHeight)
-        return longEdge >= FAST_4K_WIDTH && shortEdge >= FAST_4K_HEIGHT
+    private val videoOutput = TvVideoOutput()
+
+    @Suppress("DEPRECATION")
+    private fun outputPlan() = tvVideoOutput(requireContext(), requireActivity().windowManager.defaultDisplay)
+
+    private fun supports4kOutput() = outputPlan().supported
+
+    private fun syncVideoOutput(uhd: Boolean) {
+        if (!isAdded || view == null || streamer != null) return
+        videoOutput.apply(requireActivity().window, surfaceView?.holder, outputPlan(), uhd)
     }
 
     private fun isLowRamDevice(): Boolean =
@@ -1764,7 +1797,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     // Keep the normal HD preference, but do not discard the only available track
     // when a native UHD or HDR source exceeds that preference.
-    private fun allowNativeUhd() = (SrSupport.streamer || SrSupport.target) && supports4kOutput()
+    private fun allowNativeUhd() = supports4kOutput()
 
     // TrackSelector reselects adaptive streams in place. Seeking here also
     // resets the skip/next-episode state and can trigger a second decoder flush.
@@ -2832,8 +2865,6 @@ class AnimePlayerFragment : VideoSupportFragment() {
         private const val SEEK_INCREMENT_MS = 10_000L
         private const val EPISODE_PANEL_WIDTH_DP = 420
         private const val QUALITY_PANEL_WIDTH_DP = 400
-        private const val FAST_4K_WIDTH = 3840
-        private const val FAST_4K_HEIGHT = 2160
         private const val FOUR_K_DOWNGRADE_COOLDOWN_MS = 5_000L
         private const val PLAYER_HEADER_VISIBLE_MS = 4_500L
         private const val HEADER_FADE_IN_MS = 220L

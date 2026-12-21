@@ -2,16 +2,13 @@ package com.jing.sakura.player
 
 import android.app.ActivityManager
 import android.content.Context
-import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.PowerManager
-import android.view.Display
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.jing.sakura.TvOptions
-import com.jing.sakura.player.sr.SrSupport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
@@ -50,13 +47,7 @@ internal class DetailEpisodeWarmup(private val context: Context, private val cli
         try {
             val episode = withTimeoutOrNull(8_000) { resolve() } ?: return
             if (!canWarmEpisode(context)) return
-            val selector = episodeSelector(context, (SrSupport.streamer || SrSupport.target) &&
-                Build.VERSION.SDK_INT >= 23 &&
-                (context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
-                    .getDisplay(Display.DEFAULT_DISPLAY)?.mode?.let {
-                        maxOf(it.physicalWidth, it.physicalHeight) >= 3840 &&
-                            minOf(it.physicalWidth, it.physicalHeight) >= 2160
-                    } == true)
+            val selector = episodeSelector(context, tvVideoOutput(context).supported)
             val control = PreviewHandoffLoadControl.create()
             val player = tvPlayerBuilder(context.applicationContext)
                 .setTrackSelector(selector).setLoadControl(control)

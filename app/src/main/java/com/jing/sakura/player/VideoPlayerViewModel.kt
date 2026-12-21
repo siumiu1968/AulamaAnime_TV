@@ -429,7 +429,7 @@ class VideoPlayerViewModel(
         _playList.getOrNull(_playIndex.value)?.episode.orEmpty()
 
     fun startSaveHistory() {
-        _saveHistoryJob?.cancel()
+        if (_saveHistoryJob?.isActive == true) return
         _saveHistoryJob = viewModelScope.launch(Dispatchers.IO) {
             while (true) {
                 com.jing.sakura.TvSession.awaitActive()
