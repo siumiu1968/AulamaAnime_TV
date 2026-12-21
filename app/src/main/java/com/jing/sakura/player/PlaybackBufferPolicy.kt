@@ -22,6 +22,9 @@ internal class PlaybackBufferPolicy {
     fun started() { stalled = false }
 }
 
+internal fun playoutBufferMs(bufferedUs: Long, speed: Float): Long =
+    (bufferedUs / 1_000.0 / speed.coerceAtLeast(0.1f)).toLong()
+
 /** Leave headroom for the decoder, artwork and the current media queue. */
 internal fun hasPlaybackHeadroom(): Boolean {
     val runtime = Runtime.getRuntime()

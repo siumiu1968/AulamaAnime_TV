@@ -5,6 +5,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.UriUtil
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.hls.HlsDataSourceFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistParserFactory
@@ -24,7 +26,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
-/** Each source owns its own queue. No signed URL or video bytes are stored on disk. */
+/** Cache clear source bytes below MacSource, never processed frames, keys or manifests. */
 @UnstableApi
 internal fun episodeMediaSource(
     client: OkHttpClient, url: String, headers: Map<String, String>,
@@ -33,20 +35,26 @@ internal fun episodeMediaSource(
     fun allowAhead() = control.playingFullEpisode && enabled() && !TvOptions.constrained && hasPlaybackHeadroom()
     fun http(transport: OkHttpClient) = OkHttpDataSource.Factory(transport).setDefaultRequestProperties(headers)
     val item = MediaItem.fromUri(url)
-    if (!url.contains("m3u8", true)) {
-        val ranges = ParallelMp4(client) { speed -> parallelism(speed, control.bufferedMs, allowAhead()) }
-        val transport = client.newBuilder().addInterceptor(ranges).build()
-        return DefaultMediaSourceFactory(http(transport)).createMediaSource(item)
+    val lookahead = if (url.contains("m3u8", true))
+        HlsLookahead(client) { allowAhead() && control.bufferedMs < 12_000 } else null
+    val preload = EpisodePreload(client, headers, control.cacheNamespace, lookahead,
+        { control.playingFullEpisode && enabled() }, { control.canPrefetch && allowAhead() })
+    val interceptor = lookahead ?: ParallelMp4(client, { preload.mp4 = it }) { speed ->
+        parallelism(speed, control.bufferedMs, allowAhead())
     }
-    val lookahead = HlsLookahead(client) { allowAhead() && control.bufferedMs < 12_000 }
-    val media = http(client.newBuilder().addInterceptor(lookahead).build())
-    val other = http(client)
-    val source = HlsMediaSource.Factory(HlsDataSourceFactory { type ->
-        (if (type == C.DATA_TYPE_MEDIA) media else other).createDataSource()
-    }).setPlaylistParserFactory(lookahead).createMediaSource(item)
+    val media = http(client.newBuilder().addInterceptor(interceptor).build())
+    val cached = DataSource.Factory { EpisodeReader(media, preload) }
+    val source = if (lookahead == null) DefaultMediaSourceFactory(cached).createMediaSource(item)
+    else {
+        val other = http(client)
+        HlsMediaSource.Factory(HlsDataSourceFactory { type ->
+            (if (type == C.DATA_TYPE_MEDIA) cached else other).createDataSource()
+        }).setPlaylistParserFactory(lookahead).createMediaSource(item)
+    }
     return object : WrappingMediaSource(source) {
         override fun releaseSourceInternal() {
-            lookahead.clear()
+            preload.cancel()
+            lookahead?.clear()
             super.releaseSourceInternal()
         }
     }
@@ -60,6 +68,29 @@ internal class HlsLookahead(
     private data class Part(val url: HttpUrl, val range: String?)
     private val parsers = DefaultHlsPlaylistParserFactory()
     private var following = emptyMap<Part, Part>()
+    private var eligible = emptySet<Part>()
+
+    private fun part(spec: DataSpec): Part? {
+        val url = spec.uri.toString().toHttpUrlOrNull() ?: return null
+        return Part(url, if (spec.length < 0) null else "bytes=${spec.position}-${spec.position + spec.length - 1}")
+    }
+
+    @Synchronized fun contains(spec: DataSpec): Boolean {
+        val candidate = part(spec) ?: return false
+        // A resumed request may cover only the tail of a previously indexed whole segment.
+        return candidate in eligible || candidate.copy(range = null) in eligible
+    }
+
+    @Synchronized fun next(spec: DataSpec): DataSpec? {
+        val next = following[part(spec)] ?: return null
+        return DataSpec.Builder().setUri(next.url.toString()).apply {
+            next.range?.removePrefix("bytes=")?.let {
+                val start = it.substringBefore('-').toLong()
+                setPosition(start)
+                setLength(it.substringAfter('-').toLong() - start + 1)
+            }
+        }.build()
+    }
     private var pending: Pair<Request, MediaReadAhead>? = null
     private var started = false
 
@@ -95,12 +126,14 @@ internal class HlsLookahead(
             previous = part
         }
         following = pairs
+        eligible = pairs.keys + pairs.values
     }
 
     @Synchronized fun clear() {
         pending?.second?.cancel()
         pending = null
         following = emptyMap()
+        eligible = emptySet()
         started = false
     }
 

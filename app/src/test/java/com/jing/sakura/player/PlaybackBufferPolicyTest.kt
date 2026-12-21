@@ -4,6 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PlaybackBufferPolicyTest {
+    @Test fun speculativeReadsUseRemainingPlaybackTimeAtTheActualSpeed() {
+        assertEquals(120_000L, playoutBufferMs(120_000_000, 1f))
+        assertEquals(60_000L, playoutBufferMs(120_000_000, 2f))
+        assertEquals(40_000L, playoutBufferMs(120_000_000, 3f))
+        assertEquals(2, parallelism(750_000, playoutBufferMs(24_000_000, 3f), true))
+    }
+
     @Test fun onlyAbandonParallelReadsOnASustainedSlowdown() {
         assertEquals(true, sharedLinkSlowed(640_000, 256_000, 900_000_000))
         assertEquals(false, sharedLinkSlowed(640_000, 256_000, 500_000_000))

@@ -64,6 +64,7 @@ import com.jing.sakura.player.mac.MacStandby
 import com.jing.sakura.player.mac.MacSwitch
 import com.jing.sakura.player.mac.MacTicket
 import com.jing.sakura.player.mac.MacStreamGuard
+import com.jing.sakura.player.mac.supportsMacSpeed
 import com.jing.sakura.player.mac.switchAction
 import com.jing.sakura.player.mac.switchMacSource
 import com.jing.sakura.player.sr.StreamerPlayback
@@ -151,6 +152,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var macDisconnectedByUser = false
     private var macIssue by androidx.compose.runtime.mutableStateOf<MacConnectionIssue?>(null)
     private val macStream = MacStreamGuard()
+    private var macSpeedBypass = false
     private var macGuard: kotlinx.coroutines.Job? = null
     private var modeChange: kotlinx.coroutines.Job? = null
     private var skipSegmentActions: View? = null
@@ -297,6 +299,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (!isPlaying && ::bufferControl.isInitialized) bufferControl.suspendPrefetch()
             recovery.playing(isPlaying, SystemClock.elapsedRealtime())
             overlay?.setPlaying(isPlaying)
             if (isResumed) com.jing.sakura.TvSession.playback(isPlaying)
@@ -316,6 +319,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
 
         override fun onRenderedFirstFrame() {
+            macStream.resetRate()
             val video = player?.videoFormat
             Log.i("Mac4K", "First frame assisted=${macActive && video?.width == 3840} " +
                 "size=${video?.width}x${video?.height} transfer=${video?.colorInfo?.colorTransfer}")
@@ -453,7 +457,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
             if (com.jing.sakura.BuildConfig.DEBUG) Log.d(TAG, "speed=${playbackParameters.speed}")
-            if (macActive && playbackParameters.speed != 1f) { macSuppressed = true; restoreLocal() }
+            macStream.resetRate()
+            if (macActive && !supportsMacSpeed(playbackParameters.speed)) bypassMacForSpeed(true)
+            else if (macSpeedBypass && playbackParameters.speed == 1f) bypassMacForSpeed(false)
             if (playbackParameters.speed != 1f && (player?.srRoute()?.requested == true || streamer != null)) {
                 apply4kMode(Tv4kMode.OFF, announce = false)
             }
@@ -484,6 +490,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
             reason: Int
         ) {
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                macStream.resetRate()
+                if (::bufferControl.isInitialized) bufferControl.suspendPrefetch()
                 if (macActive) macStream.playback(player?.playbackState == Player.STATE_BUFFERING, SystemClock.elapsedRealtime())
                 if (com.jing.sakura.BuildConfig.DEBUG) Log.d(TAG,
                     "seek=${newPosition.positionMs - oldPosition.positionMs} duration=${player?.duration}")
@@ -833,7 +841,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         macConfig = MacPairingStore.loadConfig(requireContext())
         restoreLocalMode = savedLocalMode()
         val ready = if (macSuppressed || Build.VERSION.SDK_INT < 34 || !supports4kOutput() ||
-            localPlayer.playbackParameters.speed != 1f) null
+            !supportsMacSpeed(localPlayer.playbackParameters.speed)) null
             else previousTicket ?: MacStandby.take(requireContext(), pairing)
         ready?.route = null
         viewModel.changePlayingEpisode(payload.episode)
@@ -975,6 +983,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun clearMac() {
+        macSpeedBypass = false
+        macStream.resetRate()
         pairing.cancel()
         macGuard?.cancel()
         macGuard = null
@@ -1052,6 +1062,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 kotlinx.coroutines.delay(100)
             }
             if (next.isEnabled && !appliedMacConfig.isEnabled) ticket.requestPriority(playback = true)
+            macSpeedBypass = false
             appliedMacConfig = next
             MacPairingStore.saveConfig(requireContext(), next)
             if (switchBufferedMac(local, episode, ticket, next)) return@launch
@@ -1068,6 +1079,26 @@ class AnimePlayerFragment : VideoSupportFragment() {
             macActive = true
             glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = next)
             macStream.playback(true, SystemClock.elapsedRealtime())
+            local.switchMacSource(episodeSource(episode), ticket, next)
+        }
+    }
+
+    // Keep the pairing, saved sliders and source buffer. Only bypass the encoder while
+    // the local playback clock cannot keep up. A seek or an ordinary pause never opts out.
+    private fun bypassMacForSpeed(bypass: Boolean) {
+        val local = player ?: return
+        val ticket = macTicket ?: return
+        val episode = macEpisode ?: return
+        if (!macConnected || bypass == macSpeedBypass || !appliedMacConfig.isEnabled) return
+        val next = if (bypass) MacAssistConfig(Mac4kLevel.OFF, MacHdrLevel.OFF) else appliedMacConfig
+        macConfigJob?.cancel()
+        macSpeedBypass = bypass
+        macStream.resetRate()
+        Log.i("Mac4K", "Temporary speed bypass=$bypass")
+        if (!switchBufferedMac(local, episode, ticket, next)) {
+            macActive = next.isEnabled
+            macStream.playback(macActive, SystemClock.elapsedRealtime())
+            glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = next)
             local.switchMacSource(episodeSource(episode), ticket, next)
         }
     }
@@ -1220,6 +1251,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 kotlinx.coroutines.delay(1000)
                 val changed = pairing.current() != owner
                 val now = SystemClock.elapsedRealtime()
+                if (!macActive || !local.isPlaying || scrubbing || changed ||
+                    menu != null || macConfigJob?.isActive == true) macStream.resetRate()
+                else if (macStream.behind(now, local.currentPosition, local.playbackParameters.speed,
+                        local.videoDecoderCounters?.droppedBufferCount ?: 0, local.totalBufferedDuration)) {
+                    bypassMacForSpeed(true)
+                    continue
+                }
                 if (changed || macActive && macStream.stalled(now, ticket.lastFrameMs)) {
                     if (!changed && ticket.hasVideo && recovery.take(PlaybackRecovery.Failure.MAC_TRANSPORT, now)) {
                         Log.w("Mac4K", "Retrying stalled stream at current position")
