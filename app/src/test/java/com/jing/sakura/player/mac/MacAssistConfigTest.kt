@@ -70,6 +70,29 @@ class MacAssistConfigTest {
         assertFalse(tick(26, 321))
     }
 
+    @Test fun retriesOnceAfterStablePlaybackAndNeverRearmsOnASeek() {
+        val guard = MacStreamGuard()
+        fun check(t: Int, stable: Boolean = true, speed: Float = 2f, ahead: Long = 80_000) =
+            guard.retryAtSpeed(t * 1000L, speed, stable, ahead)
+        assertFalse(check(0))
+        assertFalse(check(11))
+        assertFalse(check(12, stable = false))
+        assertFalse(check(13))
+        assertFalse(check(25, ahead = 3_000))
+        assertFalse(check(26))
+        guard.resetRate()
+        assertFalse(check(40))
+        assertTrue(check(52))
+        guard.resetRate()
+        assertFalse(check(60))
+        assertFalse(check(90))
+        guard.newSpeedSession()
+        assertFalse(check(91, speed = 3f))
+        assertFalse(check(105, speed = 3f))
+        assertFalse(check(110))
+        assertTrue(check(122))
+    }
+
     @Test fun statusRequiresAPositiveLiveReply() {
         assertEquals(MacPairStatus.UNPAIRED, pairingStatus(0))
         assertEquals(MacPairStatus.PAIRED, pairingStatus(1))

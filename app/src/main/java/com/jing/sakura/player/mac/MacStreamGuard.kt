@@ -15,7 +15,29 @@ internal class MacStreamGuard {
     private var decoderAt = -1L
     private var decoderDrops = 0
 
+    private var retryUsed = false
+    private var stableSince: Long? = null
+
+    fun newSpeedSession() {
+        retryUsed = false
+        stableSince = null
+    }
+
+    // One return to assisted playback per fast-forward session. A user seek,
+    // pause or empty source buffer postpones it without granting another attempt.
+    fun retryAtSpeed(now: Long, speed: Float, stable: Boolean, buffered: Long): Boolean {
+        if (retryUsed || !stable || speed <= 1f || speed > 2f || buffered < 20_000) {
+            stableSince = null
+            return false
+        }
+        val start = stableSince ?: now.also { stableSince = it }
+        if (now - start < 12_000L) return false
+        retryUsed = true
+        return true
+    }
+
     fun resetRate() {
+        stableSince = null
         decoderAt = -1L
         resetClock()
     }
@@ -65,6 +87,7 @@ internal class MacStreamGuard {
     }
 
     fun playback(buffering: Boolean, now: Long) {
+        stableSince = null
         resetClock()
         bufferingSince = if (buffering) now else null
     }

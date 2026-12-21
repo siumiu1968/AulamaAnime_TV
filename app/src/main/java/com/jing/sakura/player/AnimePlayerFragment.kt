@@ -469,6 +469,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
             if (com.jing.sakura.BuildConfig.DEBUG) Log.d(TAG, "speed=${playbackParameters.speed}")
             macStream.resetRate()
+            if (playbackParameters.speed <= 1f) macStream.newSpeedSession()
             if (macActive && !supportsMacSpeed(playbackParameters.speed)) bypassMacForSpeed(true)
             else if (macSpeedBypass && playbackParameters.speed == 1f) bypassMacForSpeed(false)
             if (playbackParameters.speed != 1f && (player?.srRoute()?.requested == true || streamer != null)) {
@@ -1233,6 +1234,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun bindMac(local: ExoPlayer, episode: EpisodeUrlAndHistory, ticket: MacTicket,
                         owner: String, targetConfig: MacAssistConfig) {
         if (targetConfig.isEnabled) syncVideoOutput(true)
+        macStream.newSpeedSession()
         macConfig = targetConfig
         appliedMacConfig = targetConfig
         macTicket = ticket
@@ -1270,9 +1272,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 kotlinx.coroutines.delay(1000)
                 val changed = pairing.current() != owner
                 val now = SystemClock.elapsedRealtime()
+                val busy = scrubbing || changed || menu != null || macConfigJob?.isActive == true
                 val watching = local.isPlaying || (local.playWhenReady && local.playbackState == Player.STATE_BUFFERING)
-                if (!macActive || !watching || scrubbing || changed ||
-                    menu != null || macConfigJob?.isActive == true) macStream.resetRate()
+                if (macSpeedBypass && !changed) {
+                    if (macStream.retryAtSpeed(now, local.playbackParameters.speed,
+                            !busy && local.isPlaying && local.isCurrentMediaItemSeekable, local.totalBufferedDuration)) {
+                        bypassMacForSpeed(false)
+                    }
+                    continue
+                }
+                if (!macActive || !watching || busy) macStream.resetRate()
                 else if (macStream.behind(now, local.currentPosition, local.playbackParameters.speed,
                         local.videoDecoderCounters?.droppedBufferCount ?: 0, local.totalBufferedDuration)) {
                     bypassMacForSpeed(true)
