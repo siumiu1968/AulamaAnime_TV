@@ -206,6 +206,21 @@ class MacAssistConfigTest {
     }
 
     @Test
+    fun hdrOnlyHdNeedsBothPeersAndKeepsWarmthAndRate() {
+        val hdr = MacAssistConfig(Mac4kLevel.OFF, MacHdrLevel.HIGH, MacWarmth.WARM)
+        assertEquals(MacVideoStream.LEGACY_HDR, hdr.videoStream(false))
+        assertEquals(0x530003e9, hdr.packHeaderWord(1001))
+        assertEquals(MacVideoStream.HDR_HD, hdr.videoStream(true))
+        assertEquals(1920, hdr.videoStream(true).width)
+        assertEquals(1080, hdr.videoStream(true).height)
+        assertEquals(0x538003e9, hdr.packHeaderWord(1001, hdrHd = true))
+        val both = hdr.copy(upscale = Mac4kLevel.QUALITY)
+        assertEquals(MacVideoStream.UPSCALED, both.videoStream(true))
+        assertEquals(0x533003e9, both.packHeaderWord(1001, hdrHd = true))
+        assertEquals(0x100003e9, MacAssistConfig.DEFAULT.packHeaderWord(1001, hdrHd = true))
+    }
+
+    @Test
     fun packHeaderWordMatchesMacWireProtocol() {
         // Explicit bit (28) + hdr=0 (bits 24..27) + upscale=3 (bits 20..23) + rate=1001 (0x3E9)
         val sdrHeavy = MacAssistConfig(Mac4kLevel.QUALITY, MacHdrLevel.OFF).packHeaderWord(1001)

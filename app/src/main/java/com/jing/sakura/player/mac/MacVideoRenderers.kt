@@ -10,8 +10,10 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import java.io.IOException
 
-// Only the locally encoded, non-reordered video from MacSource carries this marker.
-internal object MacVideoStream
+// Only the negotiated HDR-only transport is 1080p. Old Macs always return UHD.
+internal enum class MacVideoStream(val width: Int, val height: Int) {
+    UPSCALED(3840, 2160), HDR_HD(1920, 1080), LEGACY_HDR(3840, 2160)
+}
 
 @RequiresApi(34)
 @UnstableApi
@@ -20,7 +22,7 @@ internal class MacVideoRenderers(context: Context) : DefaultRenderersFactory(con
         val normal = super.getCodecAdapterFactory()
         return MediaCodecAdapter.Factory { config ->
             val codec = config.codecInfo
-            if (config.format.customData !== MacVideoStream || config.crypto != null ||
+            if (config.format.customData !== MacVideoStream.UPSCALED || config.crypto != null ||
                 !codec.hardwareAccelerated ||
                 codec.capabilities?.isFeatureSupported(CodecCapabilities.FEATURE_LowLatency) != true) {
                 return@Factory normal.createAdapter(config)

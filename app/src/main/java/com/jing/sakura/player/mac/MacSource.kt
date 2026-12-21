@@ -160,7 +160,7 @@ internal class MacStream(
                             val config = format.initializationData.fold(ByteArray(0)) { all, bytes -> all + bytes }
                             if (config.size !in 1..65536) throw IOException()
                             val rateToken = SrSupport.macRateToken(format.frameRate)
-                            val headerWord = assistConfig.packHeaderWord(rateToken)
+                            val headerWord = assistConfig.packHeaderWord(rateToken, ticket.hdrHd)
                             Log.i(
                                 "Mac4K",
                                 "Opening MacLink: ${format.sampleMimeType} ${format.width}x${format.height} " +
@@ -238,13 +238,14 @@ internal class MacStream(
                     .setChromaBitdepth(10)
                     .build()
             }
+            val stream = assistConfig.videoStream(ticket.hdrHd)
             val format = checkNotNull(source).buildUpon().setSampleMimeType(MimeTypes.VIDEO_H265)
-                .setCustomData(if (assistConfig.upscale.isEnabled) MacVideoStream else null)
-                .setCodecs("hvc1.2.4.L153.B0").setWidth(3840).setHeight(2160)
+                .setCustomData(stream).setWidth(stream.width).setHeight(stream.height)
+                .setCodecs(if (stream == MacVideoStream.HDR_HD) null else "hvc1.2.4.L153.B0")
                 .setColorInfo(color).setInitializationData(listOf(config)).setMaxInputSize(4194304)
                 .setAverageBitrate(55000000).setPeakBitrate(75000000).build()
             val modeDesc = if (assistConfig.hdr.isEnabled) "BT2020 ST2084 HDR10" else "BT709 10-bit SDR"
-            Log.i("Mac4K", "Received 4K HEVC setup (${config.size}B) -> 3840x2160 Main10 $modeDesc")
+            Log.i("Mac4K", "Received HEVC setup (${config.size}B) -> ${format.width}x${format.height} Main10 $modeDesc")
             ticket.lastFrameMs = SystemClock.elapsedRealtime()
             output = format
             formatHolder.format = format
