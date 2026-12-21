@@ -35,10 +35,10 @@ class QualityControlsTest {
 
     @Test fun pillMatchesActualProcessing() {
         val cases = mapOf(
-            off to QualityPill.MAC_IDLE,
-            hdr.copy(upscale = Mac4kLevel.OFF) to QualityPill.MAC_HDR,
-            MacAssistConfig.DEFAULT to QualityPill.MAC_4K,
-            hdr to QualityPill.MAC_BOTH
+            MacAssistConfig.DEFAULT to QualityPill.MAC_IDLE,
+            hdr to QualityPill.MAC_HDR,
+            MacAssistConfig(Mac4kLevel.QUALITY) to QualityPill.MAC_4K,
+            hdr.copy(upscale = Mac4kLevel.QUALITY) to QualityPill.MAC_BOTH
         )
         for ((config, pill) in cases) {
             assertEquals(pill, QualityPill.mac(config))

@@ -178,7 +178,7 @@ class MacAssistConfigTest {
 
     @Test fun warmthIsOptionalAndNeverChangesSdrOrOtherHeaderFields() {
         val hdr = MacAssistConfig(Mac4kLevel.BALANCED, MacHdrLevel.HIGH)
-        val sdr = MacAssistConfig.DEFAULT
+        val sdr = MacAssistConfig(Mac4kLevel.QUALITY)
         assertEquals(0x132003e9, hdr.packHeaderWord(1001))
         for (setting in MacWarmth.entries) {
             val packed = hdr.copy(warmth = setting).packHeaderWord(1001)
@@ -190,11 +190,11 @@ class MacAssistConfigTest {
     }
 
     @Test
-    fun defaultIs4kQualitySdr() {
+    fun pairingDoesNotEnableUpscaling() {
         val cfg = MacAssistConfig.DEFAULT
-        assertEquals(Mac4kLevel.QUALITY, cfg.upscale)
+        assertEquals(Mac4kLevel.OFF, cfg.upscale)
         assertEquals(MacHdrLevel.OFF, cfg.hdr)
-        assertTrue(cfg.isEnabled)
+        assertFalse(cfg.isEnabled)
     }
 
     @Test
@@ -230,7 +230,7 @@ class MacAssistConfigTest {
         assertEquals(Mac4kLevel.FAST, Mac4kLevel.fromCode(1))
         assertEquals(Mac4kLevel.BALANCED, Mac4kLevel.fromCode(2))
         assertEquals(Mac4kLevel.QUALITY, Mac4kLevel.fromCode(3))
-        assertEquals(Mac4kLevel.QUALITY, Mac4kLevel.fromCode(99))
+        assertEquals(Mac4kLevel.OFF, Mac4kLevel.fromCode(99))
 
         assertEquals(MacHdrLevel.OFF, MacHdrLevel.fromCode(0))
         assertEquals(MacHdrLevel.LOW, MacHdrLevel.fromCode(1))
