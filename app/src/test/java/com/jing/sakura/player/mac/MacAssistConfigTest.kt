@@ -30,7 +30,44 @@ class MacAssistConfigTest {
         assertTrue(guard.behind(26_000, 13_000, 3f, 0, 80_000))
         assertFalse(guard.behind(32_000, 19_000, 1f, 0, 75_000))
         assertFalse(guard.behind(33_000, 20_000, 2f, 0, 75_000))
-        assertTrue(guard.behind(39_000, 32_000, 2f, 70, 60_000))
+        assertFalse(guard.behind(39_000, 32_000, 2f, 70, 60_000))
+        assertTrue(guard.behind(45_000, 44_000, 2f, 115, 48_000))
+    }
+
+    @Test fun recoversFromOneSlowWindowAndIgnoresLagBeforePauseOrSeek() {
+        val guard = MacStreamGuard()
+        fun sample(second: Int, position: Int, drops: Int = 0) =
+            guard.behind(second * 1_000L, position * 1_000L, 2f, drops, 60_000)
+        assertFalse(sample(0, 0))
+        assertFalse(sample(6, 9))
+        assertFalse(sample(12, 21))
+        assertFalse(sample(18, 31, 40))
+        guard.resetRate()
+        assertFalse(sample(19, 15))
+        assertFalse(sample(25, 24))
+        assertTrue(sample(31, 33))
+        guard.resetRate()
+        assertFalse(sample(32, 100))
+        assertTrue(sample(38, 102))
+        guard.resetRate()
+        assertFalse(sample(40, 120))
+        assertTrue(sample(46, 132, 110))
+    }
+
+    @Test fun decoderOverloadSurvivesRebuffersButNotSeeksOrNetworkStalls() {
+        val guard = MacStreamGuard()
+        fun tick(second: Int, drops: Int, buffered: Long = 80_000): Boolean {
+            guard.playback(second % 2 == 0, second * 1000L)
+            return guard.behind(second * 1000L, 15_000, 2f, drops, buffered)
+        }
+        for (second in 0..6) assertFalse(tick(second, 0))
+        for (second in 7..11) assertFalse(tick(second, (second - 6) * 20))
+        assertTrue(tick(12, 120))
+        guard.resetRate()
+        assertFalse(tick(14, 200))
+        assertFalse(tick(19, 300, 250))
+        assertFalse(tick(20, 320))
+        assertFalse(tick(26, 321))
     }
 
     @Test fun statusRequiresAPositiveLiveReply() {

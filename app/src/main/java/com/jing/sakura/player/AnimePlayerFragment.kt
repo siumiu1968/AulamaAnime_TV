@@ -298,6 +298,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
         }
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Pausing during a rebuffer does not fire a second onIsPlayingChanged(false).
+            if (!playWhenReady && player?.playbackState == Player.STATE_BUFFERING) {
+                snapshotPlaybackPosition()
+                viewModel.stopSaveHistory()
+            }
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (!isPlaying && ::bufferControl.isInitialized) bufferControl.suspendPrefetch()
             recovery.playing(isPlaying, SystemClock.elapsedRealtime())
@@ -312,7 +320,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 skipSegmentButton?.resumeCountdown()
                 scheduleControlsAutoHide()
             } else {
-                viewModel.stopSaveHistory()
+                // Keep the periodic writer during a rebuffer. Repeatedly flushing the queue
+                // and replacing the sync worker here can starve playback on slower TVs.
+                val buffering = player?.let { it.playWhenReady && it.playbackState == Player.STATE_BUFFERING }
+                if (buffering != true) viewModel.stopSaveHistory()
                 skipSegmentButton?.pauseCountdown()
                 cancelControlsAutoHide()
             }
@@ -1259,7 +1270,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 kotlinx.coroutines.delay(1000)
                 val changed = pairing.current() != owner
                 val now = SystemClock.elapsedRealtime()
-                if (!macActive || !local.isPlaying || scrubbing || changed ||
+                val watching = local.isPlaying || (local.playWhenReady && local.playbackState == Player.STATE_BUFFERING)
+                if (!macActive || !watching || scrubbing || changed ||
                     menu != null || macConfigJob?.isActive == true) macStream.resetRate()
                 else if (macStream.behind(now, local.currentPosition, local.playbackParameters.speed,
                         local.videoDecoderCounters?.droppedBufferCount ?: 0, local.totalBufferedDuration)) {

@@ -11,16 +11,39 @@ internal class MacStreamGuard {
     private var samplePosition = 0L
     private var sampleDrops = 0
 
-    fun resetRate() { sampleAt = -1L }
+    private var lastWindowSlow = false
+    private var decoderAt = -1L
+    private var decoderDrops = 0
+
+    fun resetRate() {
+        decoderAt = -1L
+        resetClock()
+    }
+
+    private fun resetClock() {
+        sampleAt = -1L
+        lastWindowSlow = false
+    }
 
     // Measure the actual playback clock. A 60 Hz display may intentionally present fewer
     // frames at 3x, so a lower presentation rate alone does not indicate a slow stream.
     fun behind(now: Long, position: Long, speed: Float, dropped: Int, bufferedMs: Long): Boolean {
-        if (bufferingSince != null || speed <= 1f || bufferedMs < 5_000) {
+        if (speed <= 1f || bufferedMs < 5_000) {
             resetRate()
             return false
         }
+        // READY/BUFFERING can alternate many times per second when the decoder is
+        // overloaded. Only count actual drops across those edges, never time spent waiting.
+        if (decoderAt < 0 || dropped < decoderDrops || now - decoderAt >= 6_000) {
+            val overloaded = decoderAt >= 0 && now > decoderAt &&
+                (dropped - decoderDrops) * 1000L > (now - decoderAt) * 16
+            decoderAt = now
+            decoderDrops = dropped
+            if (overloaded) return true
+        }
+        if (bufferingSince != null) return false
         if (sampleAt < 0 || position < samplePosition || dropped < sampleDrops) {
+            lastWindowSlow = false
             sampleAt = now
             samplePosition = position
             sampleDrops = dropped
@@ -28,16 +51,21 @@ internal class MacStreamGuard {
         }
         val elapsed = now - sampleAt
         if (elapsed < 6_000) return false
-        val slow = position - samplePosition < elapsed * speed * 0.85f ||
-            (dropped - sampleDrops) * 1000L > elapsed * 6
+        val progress = (position - samplePosition) / (elapsed * speed)
+        val lost = (dropped - sampleDrops) * 1000L
+        val slow = progress < 0.85f || lost > elapsed * 6
+        // A burst of late pictures after a seek can cost one sample. Confirm
+        // moderate lag twice. A near-stall or severe decoder overload cannot wait.
+        val bypass = slow && (lastWindowSlow || progress < 0.55f || speed > 2f)
+        lastWindowSlow = slow
         sampleAt = now
         samplePosition = position
         sampleDrops = dropped
-        return slow
+        return bypass
     }
 
     fun playback(buffering: Boolean, now: Long) {
-        resetRate()
+        resetClock()
         bufferingSince = if (buffering) now else null
     }
 
