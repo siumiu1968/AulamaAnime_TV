@@ -74,14 +74,15 @@ class MacPlaybackTest {
         val args = InstrumentationRegistry.getArguments()
         val pin = args.getString("testPin")
         assumeNotNull(pin)
+        val priority = args.getString("handoff") == "1"
         val endpoint = MacEndpoint(SocketFactory.getDefault(),
-            InetSocketAddress("127.0.0.1",args.getString("testPort")!!.toInt()),pin!!)
+            InetSocketAddress("127.0.0.1",args.getString("testPort")!!.toInt()),pin!!, multiTV = priority, handoff = priority)
         val ticket = kotlinx.coroutines.runBlocking {
             var prompts = 0
             suspend fun connect(bound: String?) = endpoint.pair({}, {
                 check(it == "012345")
                 prompts++
-            },bound,newCode = { 12345 }) { challenge ->
+            },bound,priority = priority,newCode = { 12345 }) { challenge ->
                 challenge.joinToString("") { "%02x".format(it.toInt() and 255) }.toByteArray()
             }
             val other = if (pin.first() == '0') "1" + pin.drop(1) else "0" + pin.drop(1)
@@ -94,6 +95,7 @@ class MacPlaybackTest {
             connect(null)
             connect(pin).also { assertEquals(1, prompts) }
         }
+        if (priority) ticket.requestPriority(playback = true)
         val inst = InstrumentationRegistry.getInstrumentation()
         val bytes = File(inst.targetContext.cacheDir,"assist.mp4").readBytes()
         val source = if (args.getString("hls") == "1")

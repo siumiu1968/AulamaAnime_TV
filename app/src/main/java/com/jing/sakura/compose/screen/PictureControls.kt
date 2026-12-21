@@ -320,6 +320,7 @@ private fun ConnectionHint(issue: MacConnectionIssue) {
         MacConnectionIssue.CONNECTION_LIMIT -> words("Mac 連線已滿，稍後自動重試", cn = "Mac 连接已满，稍后自动重试")
         MacConnectionIssue.PAUSED -> words("請在 Mac 恢復這部電視的連線", "請喺 Mac 恢復呢部電視嘅連線", "请在 Mac 恢复这台电视的连接")
         MacConnectionIssue.STANDBY -> words("請在 Mac 允許這部電視使用算力", "請喺 Mac 允許呢部電視運算", "请在 Mac 允许这台电视使用算力")
+        MacConnectionIssue.HANDED_OFF -> words("Mac 正為其他電視運算，有空位會自動接回", cn = "Mac 正为其他电视运算，有空位会自动接回")
         MacConnectionIssue.BUSY -> words("Mac 運算名額已滿，稍後自動重試", cn = "Mac 运算名额已满，稍后自动重试")
         MacConnectionIssue.INTERRUPTED -> words("Mac 連線中斷，已切回電視", "Mac 斷咗線，已經切返電視", "Mac 连接中断，已切回电视")
     }

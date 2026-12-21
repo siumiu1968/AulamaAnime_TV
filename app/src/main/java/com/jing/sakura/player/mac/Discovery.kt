@@ -54,7 +54,8 @@ internal suspend fun discoverMac(context: Context, bound: String?): MacEndpoint 
                     Log.i("Mac4K", "NSD resolved ${service.serviceName} -> ${ip.hostAddress}:${service.port}")
                     found.complete(MacEndpoint(network.socketFactory, InetSocketAddress(ip,service.port),
                         info.serviceName.substringAfter('-'),
-                        multiTV = service.attributes["multi"]?.decodeToString() == "1"))
+                        multiTV = service.attributes["multi"]?.decodeToString() == "1",
+                        handoff = service.attributes["handoff"]?.decodeToString() == "1"))
                 }
             })
         }

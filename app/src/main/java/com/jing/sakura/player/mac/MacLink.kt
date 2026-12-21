@@ -51,7 +51,7 @@ private fun signChallenge(challenge: ByteArray): Pair<ByteArray,ByteArray> {
  * the same Aulama login, bound to the actual TLS leaf and both nonces. */
 internal class MacEndpoint(
     private val network: SocketFactory, private val address: InetSocketAddress,
-    val pin: String, private val multiTV: Boolean = false
+    val pin: String, private val multiTV: Boolean = false, val handoff: Boolean = false
 ) {
     init { require(pin.matches(Regex("[0-9a-f]{48}"))) }
 
@@ -120,7 +120,8 @@ internal class MacEndpoint(
         }
 
     suspend fun pair(register: (Socket) -> Unit, showCode: suspend (String) -> Unit,
-                     bound: String?, forPlayback: Boolean = true, newCode: () -> Int = { SecureRandom().nextInt(1000000) },
+                     bound: String?, forPlayback: Boolean = true, priority: Boolean = false,
+                     newCode: () -> Int = { SecureRandom().nextInt(1000000) },
                      assistKey: suspend (ByteArray) -> ByteArray): MacTicket {
         require(bound == null || pin == bound)
         connect(register).use { peer ->
@@ -130,6 +131,7 @@ internal class MacEndpoint(
             val preflight = bound != null && multiTV && forPlayback
             val op: Byte = when {
                 bound == null -> 3
+                preflight && handoff && priority -> 10
                 preflight -> 8
                 else -> 4
             }
@@ -156,6 +158,9 @@ internal class MacEndpoint(
 internal class MacTicket(private val endpoint: MacEndpoint, private val key: ByteArray,
                          private val assistKey: suspend (ByteArray) -> ByteArray) {
     val pin get() = endpoint.pin
+    private val priority = MacPriority(endpoint.handoff)
+    fun requestPriority(playback: Boolean) = priority.request(playback)
+    fun videoHeader(word: Int) = priority.header(word)
     private data class Standby(val raw: Socket, val peer: SSLSocket)
     private val idle = java.util.concurrent.atomic.AtomicReference<Standby?>()
     val prepared get() = idle.get() != null
@@ -200,7 +205,7 @@ internal class MacTicket(private val endpoint: MacEndpoint, private val key: Byt
         }
         val peer = endpoint.connect(register)
         try {
-            kotlinx.coroutines.runBlocking { endpoint.authenticate(peer,if (renew) 5 else 2,assistKey) }
+            kotlinx.coroutines.runBlocking { endpoint.authenticate(peer, priority.openOperation(renew), assistKey) }
             peer.outputStream.write(key)
             requireMacAdmission(peer.inputStream.read())
             acceptedAtMs = android.os.SystemClock.elapsedRealtime()
@@ -247,7 +252,7 @@ internal class MacLink(
                 writer = Thread({
                     try {
                         val out = DataOutputStream(peer.outputStream.buffered(65536))
-                        out.writeInt(denominator)
+                        out.writeInt(ticket.videoHeader(denominator))
                         out.writeInt(config.size)
                         out.write(config)
                         out.flush()
@@ -265,7 +270,7 @@ internal class MacLink(
                     }
                 }, "AniLuma AVC").apply { start() }
                 val size = input.readInt()
-                if (size in -7..-3) requireMacAdmission(-size)
+                if (size in -8..-3) requireMacAdmission(-size)
                 if (size !in 24..65536) throw IOException("Bad HEVC header size=$size")
                 val header = input.block(size)
                 if (!header.startCode() || (header[4].toInt() shr 1 and 63) != 32) throw IOException("Invalid HEVC VPS header")
