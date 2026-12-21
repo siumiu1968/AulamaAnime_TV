@@ -56,6 +56,7 @@ import com.jing.sakura.player.mac.MacControl
 import com.jing.sakura.player.mac.MacHdrLevel
 import com.jing.sakura.player.mac.MacPairing
 import com.jing.sakura.player.mac.MacPairingStore
+import com.jing.sakura.player.mac.MacReconnect
 import com.jing.sakura.player.mac.MacSource
 import com.jing.sakura.player.mac.MacStandby
 import com.jing.sakura.player.mac.MacSwitch
@@ -120,6 +121,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var openingWarmSource = false
     private var remainingFallbackUrls: List<String> = emptyList()
     private var recovery = PlaybackRecovery()
+    private var macReconnect = MacReconnect()
     private var sourceRefresh: kotlinx.coroutines.Job? = null
     private var nextAttempted = false
     private var previewQualityPromotionPending = false
@@ -317,8 +319,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 releaseNextBuffer()
             }
             progressBarManager.hide()
-            if (macActive && player?.videoFormat?.width == 3840)
+            if (macActive && video?.width == 3840) {
+                macReconnect.restored(SystemClock.elapsedRealtime())
                 glue?.update4kAction(current4kMode, mac = true, macConfig = appliedMacConfig)
+            }
             if (player?.srRoute()?.running == true) {
                 srCheck?.cancel()
                 srCheck = null
@@ -367,12 +371,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 return
             }
             if (local != null && episode != null && macActive) {
-                if (cause == PlaybackRecovery.Failure.MAC_TRANSPORT &&
-                    recovery.take(cause, SystemClock.elapsedRealtime())) {
-                    // The Mac may have restarted. The old stream ticket is no longer valid.
-                    Log.i("Mac4K", "Resuming original video and refreshing Mac session")
-                    restoreLocal()
-                    watchMac(local, episode)
+                if (cause == PlaybackRecovery.Failure.MAC_TRANSPORT) {
+                    recoverMacStream()
                     return
                 }
                 if (cause == PlaybackRecovery.Failure.SOURCE_IO) {
@@ -392,7 +392,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 return
             }
             if (local != null && macActive) {
-                if (error.errorCode in 4000..4999 || cause == PlaybackRecovery.Failure.MAC_TRANSPORT) macSuppressed = true
+                if (error.errorCode in 4000..4999) macSuppressed = true
                 restoreLocal(failed = true)
                 return
             }
@@ -773,6 +773,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun loadEpisode(payload: EpisodeUrlAndHistory) {
         recovery = PlaybackRecovery()
+        macReconnect = MacReconnect()
         remainingFallbackUrls = payload.fallbackUrls
         glue?.resetProgressSeek()
         val localPlayer = player ?: return
@@ -927,6 +928,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     // Continue local playback throughout discovery. Only a saved TLS
     // fingerprint can trigger a switch without a remote-control action.
+    private fun readyForAutomaticMac(local: ExoPlayer): Boolean =
+        !macSuppressed && !macDisconnectedByUser && !macConnected && menu == null &&
+            !current4kMode.isEnabled && pending4kMode == null && !scrubbing &&
+            !quickSeekController.hasPendingCommit &&
+            (local.isPlaying || macReconnect.pending && !local.playWhenReady && local.playbackState == Player.STATE_READY)
+
     @Suppress("DEPRECATION")
     private fun watchMac(local: ExoPlayer, episode: EpisodeUrlAndHistory) {
         macSearch?.cancel()
@@ -936,11 +943,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
             val fastUntil = SystemClock.elapsedRealtime() + 8_000L
             while (isActive && player === local && macEpisode === episode) {
                 if (pairing.bound(requireContext()) == null) { macSearch = null; break }
-                if (!macSuppressed && !macConnected && !pairing.busy && !MacStandby.busy && local.isPlaying &&
-                    menu == null && !current4kMode.isEnabled && pending4kMode == null &&
+                if (readyForAutomaticMac(local) && !pairing.busy && !MacStandby.busy &&
+                    macReconnect.due(SystemClock.elapsedRealtime()) &&
                     pairing.eligible(local, requireActivity().windowManager.defaultDisplay, requireHdr = false)) {
                     connectMac(automatic = true)
-                    kotlinx.coroutines.delay(15000)
+                    kotlinx.coroutines.delay(if (macReconnect.pending) 500 else 15000)
                 } else kotlinx.coroutines.delay(if (!macConnected && SystemClock.elapsedRealtime() < fastUntil) 100 else 1500)
             }
         }
@@ -1095,7 +1102,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 return@connect
             }
             if (automatic) {
-                if (macSuppressed || !local.isPlaying || menu != null || current4kMode.isEnabled) return@connect
+                if (!readyForAutomaticMac(local)) {
+                    ticket?.discardChannel()
+                    return@connect
+                }
+                if (ticket == null && macReconnect.pending) noteMacInterruption()
             } else if (menu != "quality") return@connect
             if (ticket == null || !pairing.eligible(local, display, requireHdr = false)) {
                 if (!automatic) macIssue = failure ?: MacConnectionIssue.SOURCE
@@ -1122,6 +1133,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
             } else {
                 macActive = false
+                macReconnect.restored(SystemClock.elapsedRealtime())
                 glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = targetConfig)
             }
         }
@@ -1147,7 +1159,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                         MacStreamGuard.Lease.WAIT -> continue
                         MacStreamGuard.Lease.EXPIRED -> {
                             Log.w("Mac4K", "Renewal deadline reached")
-                            restoreLocal(failed = true)
+                            recoverMacStream()
                             break
                         }
                         MacStreamGuard.Lease.RENEW -> {
@@ -1174,12 +1186,29 @@ class AnimePlayerFragment : VideoSupportFragment() {
                         continue
                     }
                     Log.w("Mac4K", if (changed) "Session changed" else "Continuous buffering timeout")
-                    if (!changed) macSuppressed = true
-                    restoreLocal(failed = macActive)
+                    if (changed) restoreLocal(failed = macActive) else recoverMacStream()
                     break
                 }
             }
         }
+    }
+
+    private fun noteMacInterruption() {
+        if (macReconnect.interrupted(SystemClock.elapsedRealtime())) showMacInterruption()
+    }
+
+    private fun recoverMacStream() {
+        val local = player ?: return
+        val episode = macEpisode ?: return
+        Log.i("Mac4K", "Resuming original video and refreshing Mac session")
+        noteMacInterruption()
+        restoreLocal()
+        watchMac(local, episode)
+    }
+
+    private fun showMacInterruption() {
+        if (menu == "quality") macIssue = MacConnectionIssue.INTERRUPTED
+        else requireContext().showShortToast(playerText("MacBook 協作中斷，已切回原片"))
     }
 
     private fun restoreLocal(failed: Boolean = false) {
@@ -1187,10 +1216,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val episode = macEpisode ?: return
         val wasActive = macActive
         clearMac()
-        if (failed) {
-            if (menu == "quality") macIssue = MacConnectionIssue.INTERRUPTED
-            else requireContext().showShortToast(playerText("MacBook 協作中斷，已切回原片"))
-        }
+        if (failed) showMacInterruption()
         if (wasActive) {
             local.switchMacSource(episodeSource(episode), null)
         }
@@ -1272,7 +1298,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             playNextEpisode = ::advanceToNextEpisode,
             open4kModePicker = { openMenu("quality") },
             openSpeedPicker = { openMenu("speed") },
-            deferSeek = { macActive },
+            deferSeek = { deferMacSeek() },
             confirmSeek = { localPlayer.seekPastSegment(it) }
         ).apply {
             title = ""
@@ -2003,6 +2029,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
     }
 
+    private fun deferMacSeek() = macActive || (macReconnect.pending && !macSuppressed)
+
     private fun handleSilentQuickSeekKey(event: KeyEvent) {
         val direction = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> -1
@@ -2021,7 +2049,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     currentPositionMs = localPlayer.currentPosition.coerceAtLeast(0L),
                     durationMs = duration,
                     nowMs = SystemClock.uptimeMillis(),
-                    coalesceFirst = macActive
+                    coalesceFirst = deferMacSeek()
                 ) ?: return
                 quickSeekOverlay?.showStep(step.direction, step.displayedDeltaSec)
                 view?.removeCallbacks(quickSeekCommitRunnable)

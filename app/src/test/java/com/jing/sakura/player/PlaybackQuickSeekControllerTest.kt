@@ -29,10 +29,22 @@ class PlaybackQuickSeekControllerTest {
             val step = controller.onKeyDown(direction, 0, 60_000L, duration, 1000L + i * 80L,
                 coalesceFirst = true)!!
             assertFalse(step.commitImmediately)
-            assertEquals(PlaybackQuickSeekController.COALESCE_COMMIT_MS, step.debounceCommitDelayMs)
+            assertEquals(PlaybackQuickSeekController.MAC_COALESCE_MS, step.debounceCommitDelayMs)
             assertNull(controller.onKeyUp(direction))
         }
         assertEquals(80_000L, controller.consumePendingCommit())
+        assertNull(controller.consumePendingCommit())
+    }
+
+    @Test fun macTapsDuringHandshakeKeepOnlyTheLastTargetEvenAtAnEdge() {
+        val controller = PlaybackQuickSeekController()
+        for (time in listOf(0L, 330L, 840L)) {
+            val step = controller.onKeyDown(-1, 0, 9_000L, duration, time, coalesceFirst = true)!!
+            assertFalse(step.commitImmediately)
+            assertTrue(step.debounceCommitDelayMs!! > 510L)
+            assertNull(controller.onKeyUp(-1))
+        }
+        assertEquals(0L, controller.consumePendingCommit())
         assertNull(controller.consumePendingCommit())
     }
 
