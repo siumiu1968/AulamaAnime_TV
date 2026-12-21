@@ -97,7 +97,28 @@ internal inline fun MacAssistConfig.switchAction(state: Int, hasVideo: Boolean, 
         else -> MacSwitch.UNSUPPORTED
     }
 
-internal enum class MacConnectionIssue { SIGN_IN, NOT_FOUND, ACCOUNT, PAIRING, REVOKED, SOURCE, INTERRUPTED }
+internal enum class MacConnectionIssue { SIGN_IN, NOT_FOUND, ACCOUNT, PAIRING, REVOKED, SOURCE, INTERRUPTED,
+    PAIR_LIMIT, CONNECTION_LIMIT, PAUSED, STANDBY, BUSY
+}
+
+internal class MacAdmissionException(val issue: MacConnectionIssue) : java.io.IOException(issue.name)
+
+internal fun requireMacAdmission(reply: Int) {
+    val issue = when (reply) {
+        1 -> return
+        3 -> MacConnectionIssue.PAIR_LIMIT
+        4 -> MacConnectionIssue.CONNECTION_LIMIT
+        5 -> MacConnectionIssue.PAUSED
+        6 -> MacConnectionIssue.STANDBY
+        7 -> MacConnectionIssue.BUSY
+        else -> throw java.io.IOException("Invalid Mac admission response")
+    }
+    throw MacAdmissionException(issue)
+}
+
+internal val MacConnectionIssue.isAdmissionIssue: Boolean
+    get() = this == MacConnectionIssue.PAIR_LIMIT || this == MacConnectionIssue.CONNECTION_LIMIT ||
+        this == MacConnectionIssue.PAUSED || this == MacConnectionIssue.STANDBY || this == MacConnectionIssue.BUSY
 
 internal sealed interface MacControl {
     data class Local(
@@ -267,7 +288,7 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
     }
 
     @RequiresApi(34)
-    fun connect(context: Context, scope: CoroutineScope, automatic: Boolean, result: (MacTicket?, MacConnectionIssue?) -> Unit) {
+    fun connect(context: Context, scope: CoroutineScope, automatic: Boolean, standby: Boolean = false, result: (MacTicket?, MacConnectionIssue?) -> Unit) {
         if (busy) return
         val session = auth.session.value
         if (session == null || session.isExpired() || session.account.email.isBlank()) {
@@ -300,7 +321,7 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
                                 code = value
                                 failure = MacConnectionIssue.PAIRING
                             }
-                        }, fingerprint) { challenge -> auth.assistKey(session,challenge) }
+                        }, fingerprint, forPlayback = !standby) { challenge -> auth.assistKey(session,challenge) }
                     }
                 }
                 ensureActive()
@@ -312,7 +333,9 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
                 result(ticket,null)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (fingerprint != null && failure == MacConnectionIssue.ACCOUNT && reconcile(context)) {
+                if (e is MacAdmissionException) {
+                    failure = e.issue
+                } else if (fingerprint != null && failure == MacConnectionIssue.ACCOUNT && reconcile(context)) {
                     failure = MacConnectionIssue.REVOKED
                 }
                 Log.w("Mac4K", "Mac connect failed ($failure): ${e.javaClass.simpleName}")

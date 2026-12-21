@@ -167,7 +167,7 @@ internal object MacStandby {
                                 warm(context, pairing, scope, resume)
                             } else {
                                 preparing = pairing
-                                pairing.connect(context, scope, automatic = true) { ticket, _ ->
+                                pairing.connect(context, scope, automatic = true, standby = true) { ticket, _ ->
                                     if (preparing !== pairing) return@connect
                                     preparing = null
                                     if (ticket != null && owner == pairing.current() && pairing.bound(context) == pin &&

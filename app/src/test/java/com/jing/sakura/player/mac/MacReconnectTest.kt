@@ -6,6 +6,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MacReconnectTest {
+    @Test fun aFullMacDoesNotCauseDisconnectWarningsOrRapidSourceChanges() {
+        val reconnect = MacReconnect()
+        reconnect.interrupted(0)
+        reconnect.waitForSlot(50)
+        assertFalse(reconnect.pending)
+        assertFalse(reconnect.due(15_049))
+        assertTrue(reconnect.due(15_050))
+        reconnect.restored(500)
+        assertTrue(reconnect.due(501))
+    }
+
+    @Test fun capacityAndAccessRepliesDoNotRevokePairing() {
+        requireMacAdmission(1)
+        listOf(MacConnectionIssue.PAIR_LIMIT, MacConnectionIssue.CONNECTION_LIMIT,
+            MacConnectionIssue.PAUSED, MacConnectionIssue.STANDBY, MacConnectionIssue.BUSY)
+            .forEachIndexed { index, issue ->
+                val error = assertThrows(MacAdmissionException::class.java) { requireMacAdmission(index + 3) }
+                assertEquals(issue, error.issue)
+                assertTrue(issue.isAdmissionIssue)
+                assertEquals(MacPairStatus.UNVERIFIED, pairingStatus(index + 3))
+            }
+        assertThrows(IOException::class.java) { requireMacAdmission(-1) }
+        assertFalse(MacConnectionIssue.INTERRUPTED.isAdmissionIssue)
+    }
+
     @Test fun aBusyMacCanAcceptTheSameSeekWithoutLeavingTheLoadingScreen() {
         val delays = mutableListOf<Long>()
         var opens = 0
