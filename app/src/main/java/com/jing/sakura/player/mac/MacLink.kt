@@ -52,7 +52,7 @@ private fun signChallenge(challenge: ByteArray): Pair<ByteArray,ByteArray> {
 internal class MacEndpoint(
     private val network: SocketFactory, private val address: InetSocketAddress,
     val pin: String, private val multiTV: Boolean = false, val handoff: Boolean = false,
-    val displayName: ByteArray? = null
+    val displayName: ByteArray? = null, val hdrHd: Boolean = false
 ) {
     init { require(pin.matches(Regex("[0-9a-f]{48}"))) }
 
@@ -159,6 +159,7 @@ internal class MacEndpoint(
 internal class MacTicket(private val endpoint: MacEndpoint, private val key: ByteArray,
                          private val assistKey: suspend (ByteArray) -> ByteArray) {
     val pin get() = endpoint.pin
+    val hdrHd get() = endpoint.hdrHd
     private val priority = MacPriority(endpoint.handoff)
     fun requestPriority(playback: Boolean) = priority.request(playback)
     fun videoHeader(word: Int) = priority.header(word)

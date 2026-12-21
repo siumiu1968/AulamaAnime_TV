@@ -58,6 +58,7 @@ internal suspend fun discoverMac(context: Context, bound: String?): MacEndpoint 
                         info.serviceName.substringAfter('-'),
                         multiTV = service.attributes["multi"]?.decodeToString() == "1",
                         handoff = service.attributes["handoff"]?.decodeToString() == "1",
+                        hdrHd = service.attributes["hdrhd"]?.decodeToString() == "1",
                         displayName = if (service.attributes["names"]?.decodeToString() == "1") {
                             val name = runCatching {
                                 Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)

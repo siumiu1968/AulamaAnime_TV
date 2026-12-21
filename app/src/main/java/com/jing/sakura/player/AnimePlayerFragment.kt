@@ -63,6 +63,7 @@ import com.jing.sakura.player.mac.MacSource
 import com.jing.sakura.player.mac.MacStandby
 import com.jing.sakura.player.mac.MacSwitch
 import com.jing.sakura.player.mac.MacTicket
+import com.jing.sakura.player.mac.MacVideoStream
 import com.jing.sakura.player.mac.MacStreamGuard
 import com.jing.sakura.player.mac.supportsMacSpeed
 import com.jing.sakura.player.mac.switchAction
@@ -336,7 +337,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
             // deliver a first frame without another video-size callback.
             syncVideoOutput()
             val frame = surfaceView?.holder?.surfaceFrame
-            Log.i("Mac4K", "First frame assisted=${macActive && video?.width == 3840} " +
+            val assisted = macActive && video?.customData is MacVideoStream
+            Log.i("Mac4K", "First frame assisted=$assisted " +
                 "size=${video?.width}x${video?.height} transfer=${video?.colorInfo?.colorTransfer} " +
                 "surface=${frame?.width()}x${frame?.height()}")
             if (openingWarmSource) {
@@ -344,7 +346,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 releaseNextBuffer()
             }
             progressBarManager.hide()
-            if (macActive && video?.width == 3840) {
+            if (assisted) {
                 if (announcedHandoff) {
                     announcedHandoff = false
                     requireContext().showShortToast(playerText("已自動恢復 Mac 運算"))

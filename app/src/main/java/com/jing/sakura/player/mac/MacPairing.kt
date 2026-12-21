@@ -61,20 +61,27 @@ internal data class MacAssistConfig(
 
     fun forDisplay(hdr10: Boolean) = if (hdr10) this else copy(hdr = MacHdrLevel.OFF)
 
+    fun videoStream(hdrHd: Boolean) = when {
+        upscale.isEnabled -> MacVideoStream.UPSCALED
+        hdr.isEnabled && hdrHd -> MacVideoStream.HDR_HD
+        else -> MacVideoStream.LEGACY_HDR
+    }
+
     /**
      * Wire header word matching macOS `TVFullHdrEngine.swift`:
      * - bits 29..30: optional HDR warmth, ignored by earlier explicit-mode engines
      * - bit 28 (0x1000_0000): explicit mode flag
      * - bits 24..27: hdrCode (0..3)
-     * - bits 20..23: upscaleCode (0..3)
+     * - bits 20..23: upscaleCode (0..3), or 8 for negotiated HDR-only HD
      * - bits 0..19: rateToken (1000, 1001, or 12000..120000)
      */
-    fun packHeaderWord(rateToken: Int): Int {
+    fun packHeaderWord(rateToken: Int, hdrHd: Boolean = false): Int {
+        val mode = if (videoStream(hdrHd) == MacVideoStream.HDR_HD) 8 else upscale.code
         val rate = rateToken and 0x000F_FFFF
         return EXPLICIT_MODE_BIT or
             ((if (hdr.isEnabled) warmth.code else 0) shl 29) or
             ((hdr.code and 0x0F) shl 24) or
-            ((upscale.code and 0x0F) shl 20) or
+            ((mode and 0x0F) shl 20) or
             rate
     }
 
@@ -285,7 +292,7 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
         // During a live mode change ExoPlayer reports the Mac's output. MacSource
         // still validates every upstream format and rejects DRM before sending.
         val macOutput = macActive && format.sampleMimeType == MimeTypes.VIDEO_H265 &&
-            format.width == 3840 && format.height == 2160 && SrSupport.clear(format)
+            format.customData is MacVideoStream && SrSupport.clear(format)
         return (macOutput || SrSupport.macVideo(format)) && player.audioFormat?.let { SrSupport.clear(it) } != false
     }
 
