@@ -82,7 +82,7 @@ class TimelineViewModel(
                 }
                 val initialCandidates = timelinePrefetchAnime(
                     data = data,
-                    selectedDayIndex = data.current
+                    selectedDayIndex = data.initialBrowseDay
                 )
                 hydrateCachedSynopses(initialCandidates)
                 _timelines.emit(Resource.Success(data))
