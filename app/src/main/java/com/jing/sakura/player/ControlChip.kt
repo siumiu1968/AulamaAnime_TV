@@ -2,7 +2,9 @@ package com.jing.sakura.player
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Rect
+import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
 import android.view.ViewGroup
@@ -129,11 +131,9 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
     private fun paintState() {
         val focused = isFocused
         val ink = 0xff11121a.toInt()
-        val accent = when (quality) {
-            QualityPill.LOCAL, QualityPill.SAVER -> 0xff80ddff.toInt()
-            QualityPill.MAC_4K -> 0xff67efbc.toInt()
-            QualityPill.MAC_HDR, QualityPill.MAC_BOTH -> 0xffffdd86.toInt()
-            else -> Color.WHITE
+        val enhanced = when (quality) {
+            null, QualityPill.OFF, QualityPill.MAC_IDLE -> false
+            else -> true
         }
         // Keep the circular controls legible even over a white video frame.
         shape.setColor(when {
@@ -147,10 +147,22 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             else -> Color.WHITE
         })
         caption?.apply {
-            setTextColor(if (focused) ink else accent)
+            setTextColor(if (focused) ink else Color.WHITE)
+            // Bind to the glyphs, not the fixed-width pill. Leanback can reuse this view
+            // for a shorter caption before the next layout pass.
+            paint.shader = if (enhanced && !focused && text.isNotEmpty()) {
+                LinearGradient(0f, 0f, paint.measureText(text, 0, text.length), 0f,
+                    qualityColors, null, Shader.TileMode.CLAMP)
+            } else null
             if (focused || transport) setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
             else setShadowLayer(3f, 0f, 1f, 0xa0000000.toInt())
         }
+    }
+    private companion object {
+        val qualityColors = intArrayOf(
+            0xff5ef5ef.toInt(), 0xff86caff.toInt(), 0xffccabff.toInt(),
+            0xffff91cf.toInt(), 0xffffd88b.toInt()
+        )
     }
 }
 
