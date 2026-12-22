@@ -21,6 +21,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import coil.imageLoader
 import com.jing.sakura.compose.screen.PlayerReturnOverlay
+import com.jing.sakura.compose.screen.showCastNotice
 import com.jing.sakura.compose.screen.returnBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -109,6 +110,11 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
                         detailBackdrop = withContext(Dispatchers.Default) { returnBackdrop(cover) }
                     }
                 }
+            }
+            if (savedInstanceState == null && arg.castSender != null) {
+                findViewById<FrameLayout>(R.id.playback_root).showCastNotice(
+                    arg.castSender, arg.animeName, arg.playlist.getOrNull(arg.playIndex)?.episode.orEmpty()
+                )
             }
             previewTransfer = PreviewPlaybackHandoff.claim(arg)
             previewTransfer?.snapshot?.let { bitmap ->

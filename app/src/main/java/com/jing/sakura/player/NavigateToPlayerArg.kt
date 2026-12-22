@@ -15,7 +15,8 @@ data class NavigateToPlayerArg(
     val playlists: List<AnimePlayList> = emptyList(),
     val playlistIndex: Int = 0,
     val previewHandoffId: String? = null,
-    val detailWarm: Boolean = false
+    val detailWarm: Boolean = false,
+    val castSender: String? = null
 ) : Serializable {
     companion object {
         const val NO_REMOTE_RESUME_POSITION = -1L
