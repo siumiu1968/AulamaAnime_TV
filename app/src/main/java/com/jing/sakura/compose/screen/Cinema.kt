@@ -227,17 +227,17 @@ internal val InPanel = staticCompositionLocalOf { false }
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         if (icon != null) Icon(icon, null, iconModifier.size(if (large) 22.dp else 19.dp).padding(end = 2.dp), tint = fg)
         if (icon != null) Spacer(Modifier.width(5.dp))
+        val translated = localizedText(label)
+        val text = remember(translated, styleLabel, styleLabel != null && fg == Ink) {
+            styleLabel?.invoke(translated, fg == Ink) ?: AnnotatedString(translated)
+        }
         if (showCheck) {
             Box(Modifier.fillMaxWidth().semantics { this.selected = selected }, contentAlignment = Alignment.Center) {
                 if (selected) Icon(Icons.Rounded.Check, null, Modifier.align(Alignment.CenterStart).size(19.dp), tint = fg)
-                Text(localizedText(label), labelModifier.padding(horizontal = 22.dp), color = fg, fontSize = 15.sp,
+                Text(text, labelModifier.padding(horizontal = 22.dp), color = fg, fontSize = 15.sp,
                     fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else {
-            val translated = localizedText(label)
-            val text = remember(translated, styleLabel, styleLabel != null && fg == Ink) {
-                styleLabel?.invoke(translated, fg == Ink) ?: AnnotatedString(translated)
-            }
             Text(text, labelModifier, color = fg, fontSize = if (large) 17.sp else if (compact) 14.sp else 15.sp,
                 fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

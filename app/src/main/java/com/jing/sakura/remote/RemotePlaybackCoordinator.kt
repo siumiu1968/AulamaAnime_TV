@@ -3,6 +3,8 @@ package com.jing.sakura.remote
 import android.os.SystemClock
 import com.jing.sakura.auth.AulamaAuthRepository
 import com.jing.sakura.player.NavigateToPlayerArg
+import com.jing.sakura.player.PlaybackLinePreference
+import com.jing.sakura.data.AnimePlayList
 import com.jing.sakura.repo.WebPageRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -125,16 +127,9 @@ object RemotePlaybackCoordinator {
     ): NavigateToPlayerArg {
         val sourceId = repository.resolveAnimationSourceId(command.sourceId)
         val detail = repository.fetchDetailPage(command.animeId, sourceId)
-        val playlistIndex = detail.defaultPlayListIndex
-            .takeIf { it in detail.playLists.indices }
-            ?: detail.playLists.indexOfFirst { it.defaultPlayList }.takeIf { it >= 0 }
-            ?: 0
-        val playlist = detail.playLists.getOrNull(playlistIndex)?.episodeList
-            ?.takeIf { it.isNotEmpty() }
-            ?: throw IllegalArgumentException("Anime playlist is empty")
-        if (command.episodeIndex !in playlist.indices) {
-            throw IndexOutOfBoundsException("Remote episode index is out of range")
-        }
+        val playlistIndex = castPlaylistIndex(detail.playLists, detail.defaultPlayListIndex, command)
+            ?: throw IllegalArgumentException("Remote episode unavailable")
+        val playlist = detail.playLists[playlistIndex].episodeList
         return NavigateToPlayerArg(
             animeName = detail.animeName,
             animeId = detail.animeId,
@@ -147,7 +142,8 @@ object RemotePlaybackCoordinator {
                 ?.roundToLong()
                 ?: NavigateToPlayerArg.NO_REMOTE_RESUME_POSITION,
             playlists = detail.playLists,
-            playlistIndex = playlistIndex
+            playlistIndex = playlistIndex,
+            castSender = command.senderKind ?: "device"
         )
     }
 
@@ -194,4 +190,16 @@ object RemotePlaybackCoordinator {
     } catch (_: Exception) {
         null
     }
+}
+
+
+// The repository resolves the catalogue. The sender chooses a line within that catalogue.
+internal fun castPlaylistIndex(
+    lines: List<AnimePlayList>, defaultIndex: Int, command: RemotePlaybackCommand.OpenAnime
+): Int? {
+    val requested = PlaybackLinePreference.fromKey(command.sourceId).pick(lines)?.playlistIndex
+    val index = requested ?: defaultIndex.takeIf { !lines.getOrNull(it)?.episodeList.isNullOrEmpty() }
+        ?: lines.indexOfFirst { it.defaultPlayList && it.episodeList.isNotEmpty() }
+            .takeIf { it >= 0 } ?: lines.indexOfFirst { it.episodeList.isNotEmpty() }
+    return index.takeIf { lines.getOrNull(it)?.episodeList?.getOrNull(command.episodeIndex) != null }
 }

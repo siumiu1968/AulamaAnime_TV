@@ -12,19 +12,6 @@ internal data class PlaybackSourceFallback(
 )
 
 internal object PlaybackSourceFallbackPolicy {
-    fun choices(
-        playlists: List<AnimePlayList>,
-        currentPlaylistIndex: Int,
-        currentEpisodeIndex: Int
-    ): List<PlaybackSourceFallback> {
-        val playlist = playlists.getOrNull(currentPlaylistIndex) ?: return emptyList()
-        val episode = playlist.episodeList.getOrNull(currentEpisodeIndex) ?: return emptyList()
-        val active = PlaybackSourceFallback(currentPlaylistIndex, playlist.name, currentEpisodeIndex)
-        return (candidates(playlists, currentPlaylistIndex, episode) + active)
-            .sortedBy { it.playlistIndex }
-            .map { it.copy(sourceName = it.sourceName.ifBlank { "線路 ${it.playlistIndex + 1}" }) }
-    }
-
     fun candidates(
         playlists: List<AnimePlayList>,
         currentPlaylistIndex: Int,
@@ -38,6 +25,13 @@ internal object PlaybackSourceFallbackPolicy {
             matchingEpisode(playlist, currentEpisode)?.let {
                 PlaybackSourceFallback(playlistIndex, playlist.name, it)
             }
+        }.sortedBy { candidate ->
+            // Provider order can vary between catalogues. Never spend a backup before a primary.
+            when (candidate.sourceName) {
+                PlaybackLinePreference.BACKUP_A.label -> 1
+                PlaybackLinePreference.BACKUP_B.label -> 2
+                else -> 0
+            }
         }
     }
 
@@ -47,7 +41,7 @@ internal object PlaybackSourceFallbackPolicy {
         return playlist.episodeList.indexOfFirst { episodeKey(it.episode) == key }.takeIf { it >= 0 }
     }
 
-    private fun episodeKey(label: String): String {
+    fun episodeKey(label: String): String {
         val normalized = Normalizer.normalize(label, Normalizer.Form.NFKC).trim()
         val number = EPISODE_NUMBER.matchEntire(normalized)?.groupValues?.getOrNull(1)
         return number?.trimStart('0')?.ifEmpty { "0" }

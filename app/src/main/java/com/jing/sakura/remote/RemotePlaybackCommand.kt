@@ -8,7 +8,8 @@ sealed interface RemotePlaybackCommand {
         val animeId: String,
         val sourceId: String,
         val episodeIndex: Int,
-        val currentTimeSeconds: Double? = null
+        val currentTimeSeconds: Double? = null,
+        val senderKind: String? = null
     ) : RemotePlaybackCommand
 
     data class Invalid(override val id: String) : RemotePlaybackCommand

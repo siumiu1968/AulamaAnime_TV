@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -238,11 +239,13 @@ class VideoPlayerViewModel(
                         ) else resolved
                     }
                 }
+                coroutineContext.ensureActive()
                 if (result is Resource.Success) pendingStart = null
                 _videoUrl.value = result
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                coroutineContext.ensureActive()
                 Log.e(TAG, "Episode lookup failed: ${e.javaClass.simpleName}")
                 _videoUrl.value = Resource.Error(e.message.orEmpty())
             } finally {
@@ -400,13 +403,20 @@ class VideoPlayerViewModel(
 
     internal fun switchToSourceFallback(
         fallback: PlaybackSourceFallback,
-        resumePositionMs: Long,
+        resumePositionMs: Long?,
         resumePlaying: Boolean = true
     ): Boolean {
         val targetPlaylist = playbackPlaylists.getOrNull(fallback.playlistIndex) ?: return false
         val targetEpisode = targetPlaylist.episodeList.getOrNull(fallback.episodeIndex) ?: return false
         val previousIndex = _playIndex.value
-        pendingStart = PendingStart(targetEpisode.episodeId, resumePositionMs.coerceAtLeast(0L), resumePlaying)
+        val pending = pendingStart?.takeIf { it.episodeId == _playList.getOrNull(previousIndex)?.episodeId }
+        pendingStart = when {
+            resumePositionMs == null -> null
+            pending != null -> pending.copy(episodeId = targetEpisode.episodeId)
+            playingEpisode?.episodeId == _playList.getOrNull(previousIndex)?.episodeId ->
+                PendingStart(targetEpisode.episodeId, resumePositionMs.coerceAtLeast(0L), resumePlaying)
+            else -> null // The failed lookup never started. The player may still hold the previous episode.
+        }
         _playList = targetPlaylist.episodeList
         currentPlaylistIndex = fallback.playlistIndex
         viewModelScope.launch {
