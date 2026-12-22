@@ -4,12 +4,6 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.flow.first
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -25,10 +19,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.CastConnected
+import androidx.compose.material.icons.rounded._4k
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -69,7 +63,6 @@ import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvLanguagePreferences
 import com.jing.sakura.compose.theme.animeDisplayFontFamily
 import com.jing.sakura.home.SupportAudience
-import com.jing.sakura.home.WelcomePage
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -96,77 +89,39 @@ internal fun SetupSoundtrack(enabled: Boolean, active: Boolean) {
 }
 
 @Composable
-internal fun FirstLaunchSetup(
-    audience: SupportAudience, nextIsHome: Boolean, initialPage: WelcomePage,
-    onPageChange: (WelcomePage) -> Unit, onExit: () -> Unit, onDismiss: (WelcomePage) -> Unit
-) {
+internal fun FirstLaunchSetup(audience: SupportAudience, onExit: () -> Unit, onDismiss: () -> Unit) {
     val languages = TvLanguagePreferences.get(LocalContext.current)
     val upgrade = audience == SupportAudience.Upgrade
-    var page by rememberSaveable(audience) { mutableStateOf(initialPage) }
-    var choosing by rememberSaveable(audience) {
-        mutableStateOf(page == WelcomePage.Intro && (upgrade || !languages.hasSelection))
-    }
+    var choosing by rememberSaveable(audience) { mutableStateOf(upgrade || !languages.hasSelection) }
     var introduced by rememberSaveable(audience) { mutableStateOf(!choosing) }
-    fun navigate(target: WelcomePage) {
-        page = target
-        onPageChange(target)
-    }
     BackHandler {
         if (choosing) onExit() else {
             TvAudio.effect()
-            when (page) {
-                WelcomePage.Links -> navigate(WelcomePage.Mac)
-                WelcomePage.Mac -> navigate(WelcomePage.Intro)
-                WelcomePage.Intro -> choosing = true
+            choosing = true
+        }
+    }
+    // Keep the introduction mounted through selection and the pull into the support page.
+    val animate = motion() > 0 && !TvOptions.constrained
+    val useMovie = remember { choosing && !introduced && animate }
+    var fallback by remember { mutableStateOf(false) }
+    val pages: @Composable (Int) -> Unit = { initialMillis ->
+        FirstLaunchPages(choosing, audience, onDismiss = {
+            if (!choosing) {
+                TvAudio.effect(R.raw.tv_star)
+                onDismiss()
+            }
+        }, skipIntro = introduced && choosing, initialMillis = initialMillis) { choice ->
+            if (choosing) {
+                TvAudio.effect(R.raw.tv_language)
+                if (!upgrade) languages.setLanguage(choice)
+                introduced = true
+                choosing = false
             }
         }
     }
-    val duration = motion(315)
-    AnimatedContent(page, transitionSpec = {
-        val direction = if (targetState > initialState) 1 else -1
-        (fadeIn(tween(duration)) + slideInHorizontally(tween(duration)) { it / 5 * direction })
-            .togetherWith(fadeOut(tween(duration)) + slideOutHorizontally(tween(duration)) { -it / 8 * direction })
-    }, label = "setup pages") { visible ->
-        fun ifCurrent(action: () -> Unit) {
-            if (page == visible) {
-                TvAudio.effect()
-                action()
-            }
-        }
-        when (visible) {
-            WelcomePage.Mac -> MacWelcome(
-                onDownload = { ifCurrent { navigate(WelcomePage.Links) } },
-                onSkip = { ifCurrent { onDismiss(visible) } }
-            )
-            WelcomePage.Links -> FitWelcomeType(1.12f) {
-                AppLinksScreen(back = { ifCurrent { onDismiss(visible) } },
-                    nextLabel = if (nextIsHome) words("進入首頁", "入首頁", "进入首页") else words("繼續"))
-            }
-            WelcomePage.Intro -> {
-                // Keep this branch mounted through selection and the pull into the next page.
-                val useMovie = remember { choosing && !introduced && duration > 0 && !TvOptions.constrained }
-                var fallback by remember { mutableStateOf(false) }
-                val pages: @Composable (Int) -> Unit = { initialMillis ->
-                    FirstLaunchPages(choosing, audience, onDismiss = {
-                        if (!choosing && page == visible) {
-                            TvAudio.effect(R.raw.tv_star)
-                            navigate(WelcomePage.Mac)
-                        }
-                    }, skipIntro = introduced && choosing, initialMillis = initialMillis) { choice ->
-                        if (choosing && page == visible) {
-                            TvAudio.effect(R.raw.tv_language)
-                            if (!upgrade) languages.setLanguage(choice)
-                            introduced = true
-                            choosing = false
-                        }
-                    }
-                }
-                if (useMovie && !fallback) {
-                    OpeningMovie(interactive(), onFailure = { fallback = true }) { pages(WordmarkTrace.DURATION) }
-                } else pages(0)
-            }
-        }
-    }
+    if (useMovie && !fallback) {
+        OpeningMovie(interactive(), onFailure = { fallback = true }) { pages(WordmarkTrace.DURATION) }
+    } else pages(0)
 }
 
 internal const val DOCK_START = WordmarkTrace.DURATION + 120
@@ -291,10 +246,10 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
 private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () -> Float, next: () -> Unit) {
     val focus = remember { FocusRequester() }
     val items = listOf(
-        Triple(Icons.Rounded.Speed, Color(0xffffd080), words("長按 OK 鎖定 2×", "撳實 OK 鎖定 2×", "长按 OK 锁定 2×")),
+        Triple(Icons.Rounded._4k, Color(0xffffd080), words("4K 畫質增強", cn = "4K 画质增强")),
         Triple(Icons.Rounded.ChatBubbleOutline, Color(0xffff9bc8), words("新增彈幕功能", "加入彈幕功能", "新增弹幕功能")),
-        Triple(Icons.Rounded.SwapHoriz, Color(0xff6cecff), words("自動切換線路", "播唔到自動轉線", "自动切换线路")),
-        Triple(Icons.Rounded.CastConnected, Color(0xffc8adff), words("投放連線提示", cn = "投屏连接提示"))
+        Triple(Icons.Rounded.ViewCarousel, Color(0xff6cecff), words("更流暢的介面", "更流暢嘅介面", "更流畅的界面")),
+        Triple(Icons.Rounded.PlayCircle, Color(0xffc8adff), words("全新優化的播放器", "全新優化嘅播放器", "全新优化的播放器"))
     )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         items.forEachIndexed { index, (image, tint, text) ->
@@ -304,7 +259,7 @@ private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () ->
                 translationY = (1f - p) * 9.dp.toPx()
             }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(image, null, Modifier.size(23.dp), tint = tint)
-                Heading(text, 19)
+                FitWelcomeType(1.12f) { Heading(text, 19) }
             }
         }
         Spacer(Modifier.height(2.dp))

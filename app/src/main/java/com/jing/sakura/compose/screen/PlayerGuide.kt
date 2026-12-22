@@ -2,6 +2,7 @@ package com.jing.sakura.compose.screen
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.StartOffsetType
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
+import com.jing.sakura.home.GuidePage
 import com.jing.sakura.player.DANMAKU_SCROLL_MS
 import com.jing.sakura.player.PlaybackCenterKeyController
 import com.jing.sakura.player.SpeedBoostOverlay
@@ -57,26 +59,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 @Composable
-internal fun MacWelcome(onDownload: () -> Unit, onSkip: () -> Unit) {
-    GuideScreen(mac = true, active = true, launch = true,
-        primaryLabel = words("掃碼下載", cn = "扫码下载"),
-        secondaryLabel = words("跳過", cn = "跳过"), advance = onDownload, back = onSkip)
-}
-
-@Composable
-internal fun PlayerGuide(active: Boolean, replay: Boolean = false, onFinish: () -> Unit) {
-    // The first-run flow has already shown the Mac introduction before the download codes.
-    var mac by rememberSaveable { mutableStateOf(false) }
-    fun advance() {
+internal fun PlayerGuide(
+    active: Boolean, replay: Boolean = false, initialPage: GuidePage = GuidePage.Playback,
+    onPageChange: (GuidePage) -> Unit = {}, onFinish: () -> Unit
+) {
+    var page by rememberSaveable { mutableStateOf(initialPage) }
+    fun navigate(target: GuidePage?) {
         if (!active) return
         TvAudio.effect()
-        if (replay && !mac) mac = true else onFinish()
+        if (target == null) onFinish() else {
+            page = target
+            onPageChange(target)
+        }
     }
-    fun back() {
-        if (!active) return
-        TvAudio.effect()
-        if (mac) mac = false else onFinish()
-    }
+    fun back() = navigate(when (page) {
+        GuidePage.Links -> GuidePage.Mac
+        GuidePage.Mac -> GuidePage.Playback
+        GuidePage.Playback -> null
+    })
     BackHandler(enabled = active, onBack = ::back)
     val handleBack = Modifier.onPreviewKeyEvent {
         // Consume both halves of Back so the enclosing settings dialog stays open.
@@ -84,49 +84,63 @@ internal fun PlayerGuide(active: Boolean, replay: Boolean = false, onFinish: () 
         if (it.type == KeyEventType.KeyUp) back()
         true
     }
-    GuideScreen(mac, active,
-        primaryLabel = if (replay && !mac) words("下一步") else words("完成"),
-        secondaryLabel = when {
-            !replay -> null
-            mac -> words("上一步")
-            else -> words("跳過教學", cn = "跳过教程")
-        },
-        advance = ::advance, back = ::back, modifier = handleBack)
+    val duration = motion(230)
+    AnimatedContent(page, modifier = handleBack.fillMaxSize().background(Ink), transitionSpec = {
+        (fadeIn(tween(duration)) + slideInHorizontally(tween(duration)) {
+            if (targetState > initialState) it / 20 else -it / 20
+        }) togetherWith fadeOut(tween(duration / 2))
+    }, label = "player guide") { visible ->
+        // Both pages have a primary action in the same spot. A double tap must not skip the Mac guide.
+        fun go(target: GuidePage?) {
+            if (visible == page && transition.currentState == EnterExitState.Visible) navigate(target)
+        }
+        when (visible) {
+            GuidePage.Playback -> GuideScreen(
+                mac = false, active = active && visible == page, launch = !replay,
+                primaryLabel = words("下一步"),
+                secondaryLabel = if (replay) words("跳過教學", cn = "跳过教程") else null,
+                advance = { go(GuidePage.Mac) }, secondary = { go(null) }
+            )
+            GuidePage.Mac -> GuideScreen(
+                mac = true, active = active && visible == page, launch = !replay,
+                primaryLabel = words("掃碼下載", cn = "扫码下载"),
+                secondaryLabel = if (replay) words("上一步") else words("跳過", cn = "跳过"),
+                advance = { go(GuidePage.Links) }, secondary = { go(if (replay) GuidePage.Playback else null) }
+            )
+            GuidePage.Links -> FitWelcomeType(1.12f) {
+                AppLinksScreen(back = { go(null) },
+                    nextLabel = if (replay) null else words("進入首頁", "入首頁", "进入首页"))
+            }
+        }
+    }
 }
 
 @Composable
 private fun GuideScreen(
-    mac: Boolean, active: Boolean, primaryLabel: String, secondaryLabel: String?,
-    advance: () -> Unit, back: () -> Unit, launch: Boolean = false, modifier: Modifier = Modifier
+    mac: Boolean, active: Boolean, launch: Boolean, primaryLabel: String, secondaryLabel: String?,
+    advance: () -> Unit, secondary: () -> Unit
 ) {
     val primary = remember { FocusRequester() }
-    val duration = motion(230)
-    Box(modifier.fillMaxSize().background(Ink)) {
+    Box(Modifier.fillMaxSize().background(Ink)) {
         WelcomeAurora(showStars = false)
         FitWelcomeType(1.16f) {
             Column(Modifier.fillMaxSize().padding(horizontal = 58.dp, vertical = 38.dp)) {
                 Logo(104)
-                AnimatedContent(mac, modifier = Modifier.weight(1f), transitionSpec = {
-                    (fadeIn(tween(duration)) + slideInHorizontally(tween(duration)) {
-                        if (targetState) it / 20 else -it / 20
-                    }) togetherWith fadeOut(tween(duration / 2))
-                }, label = "player guide") { pairing ->
-                    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(34.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (pairing) 15.dp else 11.dp)) {
-                            if (pairing) PairingSteps(launch) else PlaybackSteps()
-                        }
-                        GuidePreview(pairing, active && !mac)
+                Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(34.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (mac) 15.dp else 11.dp)) {
+                        if (mac) PairingSteps(launch) else PlaybackSteps()
                     }
+                    GuidePreview(mac, active && !mac)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Action(primaryLabel, Modifier.width(138.dp).focusRequester(primary), onClick = advance)
-                    if (secondaryLabel != null) Action(secondaryLabel, Modifier.width(124.dp), onClick = back)
+                    if (secondaryLabel != null) Action(secondaryLabel, Modifier.width(124.dp), onClick = secondary)
                 }
             }
         }
     }
-    if (active) TakeFocus(primary, mac)
+    if (active) TakeFocus(primary)
 }
 
 @Composable
