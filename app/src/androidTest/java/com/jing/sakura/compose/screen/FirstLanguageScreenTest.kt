@@ -1,5 +1,7 @@
 package com.jing.sakura.compose.screen
 
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.*
@@ -13,6 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import com.jing.sakura.compose.common.ChineseText
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.home.FirstLaunchSupportStore
 import com.jing.sakura.home.SupportAudience
 import com.jing.sakura.home.WelcomePage
 import com.jing.sakura.auth.AuthUiState
@@ -283,6 +286,7 @@ class FirstLanguageScreenTest {
                 }
             }
             compose.onNodeWithText("自動切換線路").assertIsDisplayed()
+            compose.onNodeWithText("長按 OK 鎖定 2×").assertIsDisplayed()
             compose.onNodeWithText("新增彈幕功能").assertIsDisplayed()
             compose.onNodeWithText("Mac 4K 協作").assertDoesNotExist()
             compose.onNodeWithText("下一步").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
@@ -333,6 +337,57 @@ class FirstLanguageScreenTest {
         compose.runOnIdle { assertEquals(List(3) { WelcomePage.Links }, finishes) }
     }
 
+    @Test fun previousGuideViewersSeeTheNewControlsOnceWithoutRepeatingWelcome() {
+        val app = compose.activity.applicationContext
+        val prefs = app.getSharedPreferences("test-player-guide", Context.MODE_PRIVATE)
+        val local = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int) = prefs
+        }
+        try {
+            prefs.edit().clear().putBoolean("welcome_v5_finished", true)
+                .putBoolean("player_guide_v1_finished", true).apply()
+            val store = FirstLaunchSupportStore(local)
+            assertEquals(null, store.pending())
+            assertEquals(true, store.playerGuidePending)
+            store.finishPlayerGuide()
+            assertEquals(false, FirstLaunchSupportStore(local).playerGuidePending)
+        } finally {
+            prefs.edit().clear().apply()
+        }
+    }
+
+    @Test fun playbackGuideTeachesBoostAndCommentsTogetherInAllLanguages() {
+        var language by mutableStateOf(TvLanguage.Cantonese)
+        val original = TvOptions.comments
+        try {
+            TvOptions.comments = false
+            showActiveSetup {
+                CompositionLocalProvider(LocalTvLanguage provides language) {
+                    PlayerGuide(active = true) {}
+                }
+            }
+            for (locale in TvLanguage.entries) {
+                compose.runOnIdle { language = locale }
+                val cn = locale == TvLanguage.Simplified
+                val boost = when (locale) {
+                    TvLanguage.Cantonese -> "撳實 OK 加速"
+                    TvLanguage.Traditional -> "長按 OK 加速"
+                    TvLanguage.Simplified -> "长按 OK 加速"
+                }
+                compose.onNodeWithText(boost).assertIsDisplayed()
+                compose.onNodeWithText("2×", substring = true).assertIsDisplayed()
+                    .assertTextContains("3 秒", substring = true)
+                compose.onNodeWithText(if (cn) "显示弹幕" else "顯示彈幕", substring = true)
+                    .assertIsDisplayed().assertTextContains("不透明度", substring = true)
+                compose.onNodeWithText("完成").assertIsFocused()
+                compose.runOnIdle { assertEquals(false, TvOptions.comments) }
+            }
+        } finally {
+            TvOptions.comments = original
+        }
+    }
+
     @Test fun automaticGuideFinishesAfterPlaybackAndManualReplayShowsOnePairingPage() {
         var replay by mutableStateOf(false)
         var completed = 0
@@ -350,6 +405,8 @@ class FirstLanguageScreenTest {
             assertEquals(1, completed)
             replay = true
         }
+        compose.onNodeWithText("顯示彈幕", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("2×", substring = true).assertIsDisplayed()
         compose.onNodeWithText("下一步").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithText("連接 Mac 增強畫質").assertIsDisplayed()
         compose.onNodeWithText("6 位數字", substring = true).assertIsDisplayed()

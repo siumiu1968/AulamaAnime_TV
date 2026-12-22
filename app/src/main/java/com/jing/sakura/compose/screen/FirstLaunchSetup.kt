@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -290,14 +291,15 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
 private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () -> Float, next: () -> Unit) {
     val focus = remember { FocusRequester() }
     val items = listOf(
+        Triple(Icons.Rounded.Speed, Color(0xffffd080), words("長按 OK 鎖定 2×", "撳實 OK 鎖定 2×", "长按 OK 锁定 2×")),
+        Triple(Icons.Rounded.ChatBubbleOutline, Color(0xffff9bc8), words("新增彈幕功能", "加入彈幕功能", "新增弹幕功能")),
         Triple(Icons.Rounded.SwapHoriz, Color(0xff6cecff), words("自動切換線路", "播唔到自動轉線", "自动切换线路")),
-        Triple(Icons.Rounded.CastConnected, Color(0xffc8adff), words("投放連線提示", cn = "投屏连接提示")),
-        Triple(Icons.Rounded.ChatBubbleOutline, Color(0xffff9bc8), words("新增彈幕功能", "加入彈幕功能", "新增弹幕功能"))
+        Triple(Icons.Rounded.CastConnected, Color(0xffc8adff), words("投放連線提示", cn = "投屏连接提示"))
     )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         items.forEachIndexed { index, (image, tint, text) ->
             Row(Modifier.graphicsLayer {
-                val p = FastOutSlowInEasing.transform(progress(time(), CHOICES_START + 65 * index, 300))
+                val p = FastOutSlowInEasing.transform(progress(time(), CHOICES_START + 40 * index, 300))
                 alpha = p
                 translationY = (1f - p) * 9.dp.toPx()
             }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
