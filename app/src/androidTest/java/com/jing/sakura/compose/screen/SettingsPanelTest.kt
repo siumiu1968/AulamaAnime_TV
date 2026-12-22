@@ -459,7 +459,11 @@ class SettingsPanelTest {
         val next = compose.onNodeWithText("下一步")
         next.performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithText("連接 Mac 增強畫質").assertIsDisplayed()
-        compose.onNodeWithText("完成").performKeyInput { pressKey(Key.Back) }
+        val download = compose.onNodeWithText("掃碼下載")
+        download.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("下載中心").assertIsDisplayed()
+        compose.onNodeWithText("返回設定").assertIsFocused().performKeyInput { pressKey(Key.Back) }
+        download.assertIsFocused().performKeyInput { pressKey(Key.Back) }
         next.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
         compose.onNodeWithText("跳過教學").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         guide.assertIsFocused()

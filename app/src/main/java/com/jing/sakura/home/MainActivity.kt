@@ -106,7 +106,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             val regionBlock = authRepository.regionBlock.collectAsState().value
             var audience by rememberSaveable { mutableStateOf(initialAudience) }
             val enteredApp = authState is AuthUiState.Guest || authState is AuthUiState.Authenticated
-            var returnPage by rememberSaveable(enteredApp) { mutableStateOf<WelcomePage?>(null) }
+            var canReturnToIntro by rememberSaveable(enteredApp) { mutableStateOf(false) }
             val unobstructed = regionBlock == null && downloadState is TvUpdateDownloadState.Idle
             var guidePending by remember { mutableStateOf(supportStore.playerGuidePending) }
             val showGuide = guidePending && audience == null && enteredApp && unobstructed && guestPrompt == null
@@ -165,20 +165,19 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 guestPrompt == null && availableUpdate.value == null) {
                 moveTaskToBack(true)
             }
-            // Back from login revisits the last page without resetting the one-time notice.
-            BackHandler(returnPage != null && audience == null && authState is AuthUiState.Welcome &&
+            // Back from login revisits the support page, never the post-login guide.
+            BackHandler(canReturnToIntro && audience == null && authState is AuthUiState.Welcome &&
                 unobstructed && availableUpdate.value == null) {
                 TvAudio.effect()
                 audience = SupportAudience.NewInstall
             }
             val setup = audience
             if (setup != null && unobstructed) {
-                FirstLaunchSetup(setup, enteredApp && !guidePending, returnPage ?: supportStore.pendingPage,
-                    onPageChange = supportStore::rememberPage, onExit = ::finish, onDismiss = { lastPage ->
+                FirstLaunchSetup(setup, onExit = ::finish) {
                     supportStore.markSeen()
-                    returnPage = lastPage.takeIf { setup == SupportAudience.NewInstall }
+                    canReturnToIntro = setup == SupportAudience.NewInstall
                     audience = null
-                })
+                }
                 return@setAulamaTvContent
             }
             // Fetch as soon as the session is known. Only mount a new screen when the
@@ -200,7 +199,11 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 ) {
                     when {
                         opening && (!showDestination || authState is AuthUiState.Checking) -> Unit
-                        showGuide -> PlayerGuide(active = active && !opening) {
+                        showGuide -> PlayerGuide(
+                            active = active && !opening,
+                            initialPage = supportStore.pendingGuidePage,
+                            onPageChange = supportStore::rememberGuidePage
+                        ) {
                             supportStore.finishPlayerGuide()
                             guidePending = false
                         }
