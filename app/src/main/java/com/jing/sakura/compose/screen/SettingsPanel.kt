@@ -494,7 +494,7 @@ private fun SettingsTransition(
                 }
             }
             Section.Star -> StarFromSettings(back, hideStar)
-            Section.Guide -> PlayerGuide(active = transition.targetState == EnterExitState.Visible, onFinish = back)
+            Section.Guide -> PlayerGuide(active = transition.targetState == EnterExitState.Visible, replay = true, onFinish = back)
             Section.Apps -> FitWelcomeType(1.12f) { AppLinksScreen(back) }
             Section.Feedback -> FitWelcomeType(1.24f) { FeedbackScreen(back) }
             else -> groups()

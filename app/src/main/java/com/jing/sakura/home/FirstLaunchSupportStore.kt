@@ -3,6 +3,7 @@ package com.jing.sakura.home
 import android.content.Context
 
 internal enum class SupportAudience { NewInstall, Upgrade }
+internal enum class WelcomePage { Intro, Mac, Links }
 
 internal class FirstLaunchSupportStore(context: Context) {
     private val appContext = context.applicationContext
@@ -13,20 +14,30 @@ internal class FirstLaunchSupportStore(context: Context) {
             .getOrNull() ?: return null
         return pendingSupportAudience(
             dismissed = preferences.getBoolean(WELCOME_FINISHED, false),
-            legacyNoticeSeen = preferences.getBoolean("seen", false) || preferences.getBoolean("github_star_dismissed", false),
+            legacyNoticeSeen = previousWelcome || preferences.getBoolean("seen", false) ||
+                preferences.getBoolean("github_star_dismissed", false),
             firstInstallTime = info.firstInstallTime,
             lastUpdateTime = info.lastUpdateTime
         )
     }
 
-    val pendingLinks get() = preferences.getBoolean(LINKS_PENDING, false)
+    private val previousWelcome get() = preferences.getBoolean("welcome_v4_finished", false) ||
+        preferences.getBoolean("welcome_v4_links", false)
 
-    fun markLinksPending() {
-        preferences.edit().putBoolean(LINKS_PENDING, true).apply()
+    // People who already reached the old download page only need the new introduction.
+    val pendingPage get() = when (preferences.getString(PENDING_PAGE, null)) {
+        WelcomePage.Links.name -> WelcomePage.Links
+        WelcomePage.Mac.name -> WelcomePage.Mac
+        WelcomePage.Intro.name -> WelcomePage.Intro
+        else -> if (previousWelcome) WelcomePage.Mac else WelcomePage.Intro
+    }
+
+    fun rememberPage(page: WelcomePage) {
+        preferences.edit().putString(PENDING_PAGE, page.name).apply()
     }
 
     fun markSeen() {
-        preferences.edit().putBoolean(WELCOME_FINISHED, true).remove(LINKS_PENDING).apply()
+        preferences.edit().putBoolean(WELCOME_FINISHED, true).remove(PENDING_PAGE).apply()
     }
 
     // Independent of the welcome notice so existing installations also see the controls once.
@@ -38,8 +49,8 @@ internal class FirstLaunchSupportStore(context: Context) {
 
     private companion object {
         const val PLAYER_GUIDE_FINISHED = "player_guide_v1_finished"
-        const val WELCOME_FINISHED = "welcome_v4_finished"
-        const val LINKS_PENDING = "welcome_v4_links"
+        const val WELCOME_FINISHED = "welcome_v5_finished"
+        const val PENDING_PAGE = "welcome_v5_page"
     }
 }
 

@@ -46,14 +46,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 @Composable
-internal fun PlayerGuide(active: Boolean, onFinish: () -> Unit) {
+internal fun MacWelcome(onDownload: () -> Unit, onSkip: () -> Unit) {
+    GuideScreen(mac = true, active = true, launch = true,
+        primaryLabel = words("掃碼下載", cn = "扫码下载"),
+        secondaryLabel = words("跳過", cn = "跳过"), advance = onDownload, back = onSkip)
+}
+
+@Composable
+internal fun PlayerGuide(active: Boolean, replay: Boolean = false, onFinish: () -> Unit) {
+    // The first-run flow has already shown the Mac introduction before the download codes.
     var mac by rememberSaveable { mutableStateOf(false) }
-    val primary = remember { FocusRequester() }
-    val duration = motion(230)
     fun advance() {
         if (!active) return
         TvAudio.effect()
-        if (mac) onFinish() else mac = true
+        if (replay && !mac) mac = true else onFinish()
     }
     fun back() {
         if (!active) return
@@ -61,12 +67,30 @@ internal fun PlayerGuide(active: Boolean, onFinish: () -> Unit) {
         if (mac) mac = false else onFinish()
     }
     BackHandler(enabled = active, onBack = ::back)
-    Box(Modifier.fillMaxSize().background(Ink).onPreviewKeyEvent {
+    val handleBack = Modifier.onPreviewKeyEvent {
         // Consume both halves of Back so the enclosing settings dialog stays open.
         if (it.key != Key.Back && it.key != Key.Escape) return@onPreviewKeyEvent false
         if (it.type == KeyEventType.KeyUp) back()
         true
-    }) {
+    }
+    GuideScreen(mac, active,
+        primaryLabel = if (replay && !mac) words("下一步") else words("完成"),
+        secondaryLabel = when {
+            !replay -> null
+            mac -> words("上一步")
+            else -> words("跳過教學", cn = "跳过教程")
+        },
+        advance = ::advance, back = ::back, modifier = handleBack)
+}
+
+@Composable
+private fun GuideScreen(
+    mac: Boolean, active: Boolean, primaryLabel: String, secondaryLabel: String?,
+    advance: () -> Unit, back: () -> Unit, launch: Boolean = false, modifier: Modifier = Modifier
+) {
+    val primary = remember { FocusRequester() }
+    val duration = motion(230)
+    Box(modifier.fillMaxSize().background(Ink)) {
         WelcomeAurora(showStars = false)
         FitWelcomeType(1.16f) {
             Column(Modifier.fillMaxSize().padding(horizontal = 58.dp, vertical = 38.dp)) {
@@ -79,16 +103,14 @@ internal fun PlayerGuide(active: Boolean, onFinish: () -> Unit) {
                     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(34.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-                            if (pairing) PairingSteps() else PlaybackSteps()
+                            if (pairing) PairingSteps(launch) else PlaybackSteps()
                         }
                         GuidePreview(pairing, active && !mac)
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Action(if (mac) words("完成") else words("下一步"),
-                        Modifier.width(138.dp).focusRequester(primary), onClick = ::advance)
-                    Action(if (mac) words("上一步") else words("跳過教學", cn = "跳过教程"),
-                        Modifier.width(124.dp), onClick = ::back)
+                    Action(primaryLabel, Modifier.width(138.dp).focusRequester(primary), onClick = advance)
+                    if (secondaryLabel != null) Action(secondaryLabel, Modifier.width(124.dp), onClick = back)
                 }
             }
         }
@@ -117,22 +139,23 @@ private fun PlaybackSteps() {
 }
 
 @Composable
-private fun PairingSteps() {
-    PageTitle(words("連接 Mac 增強畫質", cn = "连接 Mac 增强画质"), 32)
+private fun PairingSteps(launch: Boolean) {
+    PageTitle(if (launch) words("macOS 版正式上線", cn = "macOS 版正式上线")
+        else words("連接 Mac 增強畫質", cn = "连接 Mac 增强画质"), 32)
     GuideStep(words("準備兩部裝置", "準備兩部機", "准备两台设备"),
         words("安裝並開啟 Aulama Anime macOS 版。\n兩端須連上同一網路，登入相同的 Aulama ID。",
             "安裝同開啟 Aulama Anime macOS 版。\n兩部機要用同一個網絡同 Aulama ID。",
             "安装并打开 Aulama Anime macOS 版。\n两端连接同一网络，登录同一 Aulama ID。"),
         words("同一網路", "同一個網絡", "同一网络"), "Aulama ID")
-    GuideStep(words("開啟電視 4K 協作", cn = "开启电视 4K 协作"),
+    GuideStep(words("從電視發起連線", "喺電視開始連線", "从电视发起连接"),
         words("在 Mac 帳戶選單開啟「電視 4K 協作」。\n在電視播放器的「4K」選「連接 MacBook」。",
             "喺 Mac 帳戶選單開啟「電視 4K 協作」。\n喺電視播放器嘅「4K」揀「連接 MacBook」。",
             "在 Mac 账号菜单开启「电视 4K 协作」。\n在电视播放器的「4K」选「连接 MacBook」。"),
         words("電視 4K 協作", cn = "电视 4K 协作"), words("連接 MacBook", cn = "连接 MacBook"))
-    GuideStep(words("在 Mac 輸入配對碼", "喺 Mac 輸入配對碼", "在 Mac 输入配对码"),
-        words("在「電視 4K 協作」輸入電視顯示的 6 位數字。\n配對後，可到電視「設定」的「帳戶」查看連線。",
-            "喺「電視 4K 協作」輸入電視顯示嘅 6 位數字。\n配對後，去電視「設定」入面嘅「帳戶」睇連線。",
-            "在「电视 4K 协作」输入电视显示的 6 位数字。\n配对后，可到电视「设置」的「账号」查看连接。"),
+    GuideStep(words("完成配對", cn = "完成配对"),
+        words("在 Mac 輸入電視顯示的 6 位數字。\n配對後，可到電視「設定」的「帳戶」查看連線。",
+            "喺 Mac 輸入電視顯示嘅 6 位數字。\n配對後，去電視「設定」入面嘅「帳戶」睇連線。",
+            "在 Mac 上输入电视显示的 6 位数字。\n配对后，可到电视「设置」的「账号」查看连接。"),
         words("6 位數字", cn = "6 位数字"))
 }
 
@@ -155,12 +178,12 @@ private fun GuidePreview(pairing: Boolean, playing: Boolean) {
     Column(Modifier.width(368.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9)
-            .guideLandscape().clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-            if (pairing) GuidePictureLevels() else BoostDemo(playing)
+            .guideLandscape(sunHeight = if (pairing) .46f else .54f).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+            if (pairing) MacPreview() else BoostDemo(playing)
         }
-        Text(if (pairing) words("電視可使用本機 4K。連接 Mac 後，\n可在相容裝置分別調整 4K 和 HDR 增強。",
-            "電視可以用本機 4K。連接 Mac 後，\n支援嘅裝置可以分開調校 4K 同 HDR 增強。",
-            "电视可使用本机 4K。连接 Mac 后，\n可在兼容设备上分别调节 4K 和 HDR 增强。")
+        Text(if (pairing) words("讓 Mac 為相容的電視即時升頻至 4K，\n也可以單獨開啟 HDR 增強。",
+            "用 Mac 幫支援嘅電視即時升頻至 4K，\n亦可以單獨開啟 HDR 增強。",
+            "让 Mac 为兼容的电视实时提升画质至 4K，\n也可以单独开启 HDR 增强。")
         else words("出現鎖頭後，鬆手仍會以 2× 播放。", "見到鎖頭之後，放手都會繼續用 2× 播放。", "出现锁图标后，松手仍会以 2× 播放。"),
             color = Fog, textAlign = TextAlign.Center, fontSize = 15.sp, lineHeight = 23.sp)
     }
@@ -196,7 +219,7 @@ private fun BoostDemo(playing: Boolean) {
 }
 
 // A static backdrop keeps the demonstration independent of network, history and playback.
-private fun Modifier.guideLandscape() = drawWithCache {
+private fun Modifier.guideLandscape(sunHeight: Float) = drawWithCache {
     val w = size.width
     val h = size.height
     val sky = Brush.verticalGradient(0f to Color(0xff292868), .38f to Color(0xff9966bd),
@@ -210,7 +233,7 @@ private fun Modifier.guideLandscape() = drawWithCache {
     val far = ridge(.43f, .49f, .56f, .47f, .53f, .61f, .54f, .60f, .69f, .64f, .59f, .48f, .55f, .45f)
     val near = ridge(.35f, .46f, .49f, .57f, .59f, .68f, .73f, .79f, .75f, .69f, .68f, .61f, .58f, .52f)
     val front = ridge(.54f, .65f, .72f, .74f, .82f, .89f, .92f, .88f, .83f, .8f, .68f, .6f)
-    val sun = Offset(w * .68f, h * .54f)
+    val sun = Offset(w * .68f, h * sunHeight)
     val glow = Brush.radialGradient(listOf(Color(0xffffdb99), Color.Transparent), sun, h * .46f)
     // Rasterize the opaque scene once. A separate AA clip on each ridge leaks the pale sky.
     val scene = ImageBitmap(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1))

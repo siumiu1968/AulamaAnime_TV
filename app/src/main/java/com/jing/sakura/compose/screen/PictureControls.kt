@@ -195,17 +195,15 @@ internal fun PictureNotice(proceed: (Boolean) -> Unit) {
         Text(words("4K 超解像與 HDR 增強", "4K 超解像與 HDR 增強", "4K 超分辨率与 HDR 增强"),
             color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
         PictureNote(Icons.Rounded.Tv, words("電視本機", cn = "电视本机"), LabelFocus,
-            words("電視晶片算力有限時", cn = "电视芯片算力有限时"),
-            words("，4K 畫質提升通常不及 Mac 明顯。", "，4K 畫質改善通常冇用 Mac 咁明顯。",
-                "，4K 画质提升通常不如 Mac 明显。"))
+            words("不連接 Mac，", "唔連接 Mac，", "不连接 Mac，"),
+            words("也能在支援的電視上使用 4K 升頻。效果取決於電視晶片的算力。",
+                "都可以喺支援嘅電視用 4K 升頻。效果視乎電視晶片嘅算力。",
+                "也能在支持的电视上使用 4K 超分。效果取决于电视芯片的算力。"))
         PictureNote(Icons.Rounded.LaptopMac, words("電腦輔助運算", cn = "电脑辅助运算"), AssistedInk,
-            words("目前只支援 Mac", "暫時只支援 Mac", "目前仅支持 Mac"),
-            words("，需足夠算力。請安裝並開啟 Aulama Anime macOS 版，兩端須使用同一網絡及 Aulama ID。",
-                "，需足夠算力。安裝同開啟 Aulama Anime macOS 版後，兩部機要用同一個網絡同 Aulama ID。",
-                "，需足够算力。请安装并打开 Aulama Anime macOS 版，两端须使用同一网络和 Aulama ID。"),
-            words("在電視選「連接 MacBook」，再到 Mac 的「電視 4K 協作」輸入配對碼。",
-                "喺電視揀「連接 MacBook」，再喺 Mac 嘅「電視 4K 協作」輸入配對碼。",
-                "在电视上选「连接 MacBook」，再到 Mac 的「电视 4K 协作」输入配对码。"))
+            words("Mac 配對步驟", cn = "Mac 配对步骤"),
+            words("請見「設定」的「系統與更新」→「播放教學」。",
+                "可以去「設定」入面嘅「系統同更新」→「播放教學」重溫。",
+                "请在「设置」的「系统与更新」→「播放教程」中查看。"))
         PictureNote(Icons.Rounded.Brightness6, words("HDR 增強", cn = "HDR 增强"), HdrLabelFocus,
             words("色溫與亮度因電視而異", "色溫同亮度因電視而異", "色温和亮度因电视而异"),
             words("，視乎面板及色調映射。若偏冷或偏暗，可調整色溫、降低 HDR 強度，或只開 4K。",
@@ -236,7 +234,7 @@ internal val GuideEmphasis = SpanStyle(color = Color(0xffff8585), fontWeight = F
 @Composable
 private fun PictureNote(
     icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, tint: Color,
-    keyPoint: String, body: String, extra: String? = null
+    keyPoint: String, body: String
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -253,7 +251,6 @@ private fun PictureNote(
             }
             append(body)
         }, style = copyStyle)
-        if (extra != null) Text(extra, style = copyStyle)
     }
 }
 
@@ -477,7 +474,7 @@ private fun PictureRow(
 }
 
 @Composable
-private fun PictureBadge() {
+internal fun PictureBadge() {
     val mark = remember { Path().apply {
         moveTo(12.4f, 15.2f); lineTo(12.4f, 4.8f); lineTo(6.4f, 12.1f); lineTo(14.1f, 12.1f)
         moveTo(17.4f, 4.8f); lineTo(17.4f, 15.2f)
@@ -496,7 +493,7 @@ private fun PictureBadge() {
 }
 
 @Composable
-private fun HdrBadge() {
+internal fun HdrBadge() {
     val mark = remember { Path().apply {
         // H
         moveTo(5.6f, 5.2f); lineTo(5.6f, 14.8f)
@@ -621,19 +618,4 @@ private fun PictureTrack(fraction: Float, steps: Int, focused: Boolean, hdrStyle
             drawCircle(Thumb, knob + focus.value * 1.4f * u, Offset(x, y))
         }
     })
-}
-
-/** Read-only illustration. Do not create focus targets or a live Mac session in the guide. */
-@Composable
-internal fun GuidePictureLevels() {
-    Column(Modifier.width(208.dp).background(Color(0xff161622), RoundedCornerShape(19.dp))
-        .padding(horizontal = 14.dp, vertical = 6.dp)) {
-        for (hdr in listOf(false, true)) {
-            Row(Modifier.height(40.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (hdr) HdrBadge() else PictureBadge()
-                PictureTrack(if (hdr) 2f / 3 else 1f, 3, false, hdr, false, Modifier.weight(1f).fillMaxHeight())
-            }
-        }
-    }
 }

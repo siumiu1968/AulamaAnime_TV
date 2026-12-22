@@ -25,9 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.LaptopMac
-import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -68,6 +68,7 @@ import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvLanguagePreferences
 import com.jing.sakura.compose.theme.animeDisplayFontFamily
 import com.jing.sakura.home.SupportAudience
+import com.jing.sakura.home.WelcomePage
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -95,60 +96,74 @@ internal fun SetupSoundtrack(enabled: Boolean, active: Boolean) {
 
 @Composable
 internal fun FirstLaunchSetup(
-    audience: SupportAudience, nextIsHome: Boolean, pendingLinks: Boolean,
-    onShowLinks: () -> Unit, onExit: () -> Unit, onDismiss: () -> Unit
+    audience: SupportAudience, nextIsHome: Boolean, initialPage: WelcomePage,
+    onPageChange: (WelcomePage) -> Unit, onExit: () -> Unit, onDismiss: (WelcomePage) -> Unit
 ) {
     val languages = TvLanguagePreferences.get(LocalContext.current)
     val upgrade = audience == SupportAudience.Upgrade
-    var links by rememberSaveable(audience) { mutableStateOf(upgrade && pendingLinks) }
-    var choosing by rememberSaveable(audience) { mutableStateOf(if (upgrade) !links else !languages.hasSelection) }
+    var page by rememberSaveable(audience) { mutableStateOf(initialPage) }
+    var choosing by rememberSaveable(audience) {
+        mutableStateOf(page == WelcomePage.Intro && (upgrade || !languages.hasSelection))
+    }
     var introduced by rememberSaveable(audience) { mutableStateOf(!choosing) }
+    fun navigate(target: WelcomePage) {
+        page = target
+        onPageChange(target)
+    }
     BackHandler {
         if (choosing) onExit() else {
             TvAudio.effect()
-            if (links) links = false else choosing = true
+            when (page) {
+                WelcomePage.Links -> navigate(WelcomePage.Mac)
+                WelcomePage.Mac -> navigate(WelcomePage.Intro)
+                WelcomePage.Intro -> choosing = true
+            }
         }
     }
     val duration = motion(315)
-    AnimatedContent(links, transitionSpec = {
-        val direction = if (targetState) 1 else -1
+    AnimatedContent(page, transitionSpec = {
+        val direction = if (targetState > initialState) 1 else -1
         (fadeIn(tween(duration)) + slideInHorizontally(tween(duration)) { it / 5 * direction })
             .togetherWith(fadeOut(tween(duration)) + slideOutHorizontally(tween(duration)) { -it / 8 * direction })
-    }, label = "setup links") { showingLinks ->
-        if (showingLinks) {
-            FitWelcomeType(1.12f) {
-                AppLinksScreen(back = {
-                    if (links) {
-                        TvAudio.effect()
-                        onDismiss()
-                    }
-                }, nextLabel = if (nextIsHome) words("進入首頁", "入首頁", "进入首页") else words("繼續"))
+    }, label = "setup pages") { visible ->
+        fun ifCurrent(action: () -> Unit) {
+            if (page == visible) {
+                TvAudio.effect()
+                action()
             }
-        } else {
-            // Keep this branch mounted through selection and the pull into the next page.
-            val useMovie = remember { choosing && !introduced && duration > 0 && !TvOptions.constrained }
-            var fallback by remember { mutableStateOf(false) }
-            val pages: @Composable (Int) -> Unit = { initialMillis ->
-                FirstLaunchPages(choosing, audience, onDismiss = {
-                    if (!choosing && !links) {
-                        TvAudio.effect(R.raw.tv_star)
-                        if (upgrade) {
-                            onShowLinks()
-                            links = true
-                        } else onDismiss()
-                    }
-                }, skipIntro = introduced && choosing, initialMillis = initialMillis) { choice ->
-                    if (choosing) {
-                        TvAudio.effect(R.raw.tv_language)
-                        if (!upgrade) languages.setLanguage(choice)
-                        introduced = true
-                        choosing = false
+        }
+        when (visible) {
+            WelcomePage.Mac -> MacWelcome(
+                onDownload = { ifCurrent { navigate(WelcomePage.Links) } },
+                onSkip = { ifCurrent { onDismiss(visible) } }
+            )
+            WelcomePage.Links -> FitWelcomeType(1.12f) {
+                AppLinksScreen(back = { ifCurrent { onDismiss(visible) } },
+                    nextLabel = if (nextIsHome) words("進入首頁", "入首頁", "进入首页") else words("繼續"))
+            }
+            WelcomePage.Intro -> {
+                // Keep this branch mounted through selection and the pull into the next page.
+                val useMovie = remember { choosing && !introduced && duration > 0 && !TvOptions.constrained }
+                var fallback by remember { mutableStateOf(false) }
+                val pages: @Composable (Int) -> Unit = { initialMillis ->
+                    FirstLaunchPages(choosing, audience, onDismiss = {
+                        if (!choosing && page == visible) {
+                            TvAudio.effect(R.raw.tv_star)
+                            navigate(WelcomePage.Mac)
+                        }
+                    }, skipIntro = introduced && choosing, initialMillis = initialMillis) { choice ->
+                        if (choosing && page == visible) {
+                            TvAudio.effect(R.raw.tv_language)
+                            if (!upgrade) languages.setLanguage(choice)
+                            introduced = true
+                            choosing = false
+                        }
                     }
                 }
+                if (useMovie && !fallback) {
+                    OpeningMovie(interactive(), onFailure = { fallback = true }) { pages(WordmarkTrace.DURATION) }
+                } else pages(0)
             }
-            if (useMovie && !fallback) {
-                OpeningMovie(interactive(), onFailure = { fallback = true }) { pages(WordmarkTrace.DURATION) }
-            } else pages(0)
         }
     }
 }
@@ -275,8 +290,8 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
 private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () -> Float, next: () -> Unit) {
     val focus = remember { FocusRequester() }
     val items = listOf(
-        Triple(Icons.Rounded.LaptopMac, Color(0xff6cecff), words("Mac 4K 協作", cn = "Mac 4K 协作")),
-        Triple(Icons.Rounded.Speed, Color(0xffc8adff), words("長按 OK 鎖定 2×", "撳實 OK 鎖定 2×", "长按 OK 锁定 2×")),
+        Triple(Icons.Rounded.SwapHoriz, Color(0xff6cecff), words("自動切換線路", "播唔到自動轉線", "自动切换线路")),
+        Triple(Icons.Rounded.CastConnected, Color(0xffc8adff), words("投放連線提示", cn = "投屏连接提示")),
         Triple(Icons.Rounded.ChatBubbleOutline, Color(0xffff9bc8), words("新增彈幕功能", "加入彈幕功能", "新增弹幕功能"))
     )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {

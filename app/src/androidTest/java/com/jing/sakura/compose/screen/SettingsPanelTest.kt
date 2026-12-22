@@ -38,7 +38,8 @@ class SettingsPanelTest {
             }
         }
         compose.mainClock.advanceTimeBy(350)
-        compose.onNodeWithText("Aulama Anime macOS", substring = true).assertExists()
+        compose.onNodeWithText("播放教學", substring = true).assertExists()
+        compose.onNodeWithText("連接 MacBook", substring = true).assertDoesNotExist()
         compose.onNodeWithText("不再顯示", substring = true).assertHasNoClickAction()
         compose.onNodeWithText("繼續").performClick()
         compose.mainClock.advanceTimeBy(2_000)
@@ -457,6 +458,7 @@ class SettingsPanelTest {
         guide.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         val next = compose.onNodeWithText("下一步")
         next.performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("連接 Mac 增強畫質").assertIsDisplayed()
         compose.onNodeWithText("完成").performKeyInput { pressKey(Key.Back) }
         next.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
         compose.onNodeWithText("跳過教學").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
