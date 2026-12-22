@@ -8,6 +8,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.espresso.Espresso
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.data.AnimePlayList
+import com.jing.sakura.data.AnimePlayListEpisode
 import com.jing.sakura.player.PlaybackSourceFallback
 import org.junit.Assert.*
 import org.junit.Rule
@@ -16,17 +18,18 @@ import org.junit.Test
 @OptIn(ExperimentalTestApi::class)
 class PlayerMenuTest {
     @get:Rule val compose = createComposeRule()
-    private val routes = listOf(
-        PlaybackSourceFallback(0, "主線路A", 11),
-        PlaybackSourceFallback(2, "主線路B", 9)
-    )
+    private fun line(name: String, range: IntRange) = AnimePlayList(name, range.map {
+        AnimePlayListEpisode("第${it}集", "$name-$it")
+    })
+    private val routes = listOf(line("cyc線路", 1..36), line("空白", 1..0),
+        line("gg線路（繁中）", 3..24), line("後備 A", 1..5))
     private val labels = (1..36).map { "第${it}集" }
     private var closing = 0
     private var closes = 0
     private var switched: PlaybackSourceFallback? = null
     private var episode = -1
 
-    private fun open(lines: List<PlaybackSourceFallback> = routes) {
+    private fun open(lines: List<AnimePlayList> = routes) {
         compose.setContent {
             CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional,
                 LocalCardOrigin provides CardOrigin().apply { activate(Rect(100f, 620f, 213f, 675f)) }) {
@@ -44,18 +47,36 @@ class PlayerMenuTest {
         val nextX = compose.onNodeWithText("第13集", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.center.x
         assertEquals(nextX, labelX, 1f)
         selected.performKeyInput { pressKey(Key.DirectionLeft) }
-        compose.onNodeWithText("主線路A").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("cyc線路").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithText("選擇線路").assertExists()
         Espresso.pressBack()
-        compose.onNodeWithText("主線路A").assertIsFocused()
+        compose.onNodeWithText("cyc線路").assertIsFocused()
         assertEquals(0, closes)
         assertNull(switched)
-        compose.onNodeWithText("主線路A").performTouchInput { click() }
-        compose.onNodeWithText("主線路A").assertIsSelected().performKeyInput { pressKey(Key.DirectionDown) }
-        compose.onNodeWithText("主線路B").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("cyc線路").performTouchInput { click() }
+        compose.onNodeWithText("cyc線路   36 集").assertIsSelected().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText("gg線路（繁中）   22 集").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("第12集").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        assertNull(switched)
+        assertEquals(0, closes)
+        compose.onNodeWithText("第13集").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle {
             assertEquals(1, closes)
-            assertEquals(routes.last(), switched)
+            assertEquals(PlaybackSourceFallback(2, "gg線路（繁中）", 10), switched)
+            assertEquals(-1, episode)
+        }
+    }
+
+    @Test fun missingEpisodeStartsAtFirstAndBackCancelsPreview() {
+        open()
+        compose.onNodeWithText("cyc線路").performClick()
+        compose.onNodeWithText("空白", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("後備 A   5 集").performTouchInput { click() }
+        compose.onNodeWithText("第1集").assertIsFocused().assertIsNotSelected()
+        Espresso.pressBack()
+        compose.runOnIdle {
+            assertEquals(1, closes)
+            assertNull(switched)
             assertEquals(-1, episode)
         }
     }
@@ -82,7 +103,7 @@ class PlayerMenuTest {
 
     @Test fun singleLineStillSelectsEpisodesWithoutAnEmptyPicker() {
         open(routes.take(1))
-        compose.onNodeWithText("主線路A").assertDoesNotExist()
+        compose.onNodeWithText("cyc線路").assertDoesNotExist()
         compose.onNodeWithText("第12集").performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNodeWithText("第13集").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle {

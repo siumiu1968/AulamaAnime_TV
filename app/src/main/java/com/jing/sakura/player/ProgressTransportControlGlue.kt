@@ -31,7 +31,6 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     private val updateProgress: () -> Unit,
     private val openComments: () -> Unit,
     private val chooseEpisode: () -> Unit,
-    private val switchSourceFallback: () -> Unit,
     private val playPreviousEpisode: () -> Unit,
     private val playNextEpisode: () -> Unit,
     private val open4kModePicker: () -> Unit,
@@ -66,13 +65,6 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         13L, "播放速度 · 1×", null,
         ContextCompat.getDrawable(context, R.drawable.ic_player_speed)
     )
-    private val sourceFallbackAction = Action(
-        ACTION_SOURCE_FALLBACK,
-        context.getString(R.string.player_switch_source),
-        null,
-        ContextCompat.getDrawable(context, R.drawable.play_list)
-    )
-
     override fun onCreatePrimaryActions(primaryActionsAdapter: ArrayObjectAdapter) {
         super.onCreatePrimaryActions(primaryActionsAdapter)
         primaryActionsAdapter.add(0, previousAction)
@@ -268,7 +260,6 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
             fastForwardAction -> seekBy(PlaybackSeekPolicy.incrementMs(playerAdapter.duration))
             nextAction -> playNextEpisode()
             episodeListAction -> chooseEpisode()
-            sourceFallbackAction -> switchSourceFallback()
             fast4kAction -> open4kModePicker()
             commentsAction -> openComments()
             speedAction -> openSpeedPicker()
@@ -354,16 +345,8 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         }
     }
 
-    fun showSourceFallbackAction(visible: Boolean) {
-        val adapter = secondaryActionsAdapter ?: return
-        val index = adapter.indexOf(sourceFallbackAction)
-        if (visible && index < 0) adapter.add(sourceFallbackAction)
-        if (!visible && index >= 0) adapter.remove(sourceFallbackAction)
-    }
-
     companion object {
         private const val ACTION_EPISODE_LIST = 10L
         private const val ACTION_FAST_4K = 11L
-        private const val ACTION_SOURCE_FALLBACK = 12L
     }
 }

@@ -43,7 +43,7 @@ class PlaybackHeldSeekTest {
             var mac = false
             var scrubbing = false
             val glue = ProgressTransportControlGlue(context, Activity(), adapter,
-                updateProgress = {}, openComments = {}, chooseEpisode = {}, switchSourceFallback = {},
+                updateProgress = {}, openComments = {}, chooseEpisode = {},
                 playPreviousEpisode = {}, playNextEpisode = {}, open4kModePicker = {}, openSpeedPicker = {},
                 deferSeek = { mac })
             val seekHost = SeekHost()

@@ -203,7 +203,6 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var last4kDowngradeAtMs = -5_000L
     private var handledEndedEpisodeIndex = -1
     private var nearEndAutoAdvanceSuppressed = false
-    private var pendingSourceFallback: PlaybackSourceFallback? = null
     private val failedPlaylistIndexes = mutableSetOf<Int>()
     private var fallbackEpisodeLabel = ""
     private var seasonFinaleView: ComposeView? = null
@@ -635,12 +634,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     "episode" -> com.jing.sakura.compose.screen.PlayerChoices(
                         getString(R.string.player_episode_picker_title), viewModel.playList.map { it.episode },
                         viewModel.playIndex, close,
-                        sources = PlaybackSourceFallbackPolicy.choices(viewModel.anime.playlists,
-                            viewModel.currentPlaylistIndex(), viewModel.playIndex),
+                        sources = viewModel.anime.playlists,
                         currentSource = viewModel.currentPlaylistIndex(),
                         showControls = restoreControls,
                         switch = { switchSource(it, manual = true) }
-                    ) { viewModel.playEpisodeOfIndex(it) }
+                    ) {
+                        failedPlaylistIndexes.clear()
+                        if (it == viewModel.playIndex && (viewModel.videoUrl.value is Resource.Error || player?.playerError != null))
+                            viewModel.retryLoadEpisode()
+                        else viewModel.playEpisodeOfIndex(it)
+                    }
                     "quality" -> {
                         androidx.compose.runtime.LaunchedEffect(macActive, macConnected, pairing.busy) {
                             if (Build.VERSION.SDK_INT >= 34 && !macActive && !pairing.busy) {
@@ -794,7 +797,6 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 remainingFallbackUrls = emptyList()
                 clearComments()
                 progressBarManager.show()
-                glue?.showSourceFallbackAction(false)
                 playerHeaderEpisode?.text = playerText(getString(R.string.player_loading_episode))
                 showPlayerHeader()
             }
@@ -831,12 +833,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         handledEndedEpisodeIndex = -1
         nearEndAutoAdvanceSuppressed = false
         clearSkipState()
-        glue?.showSourceFallbackAction(false)
-        pendingSourceFallback = null
-        if (fallbackEpisodeLabel != payload.episode.episode) {
-            fallbackEpisodeLabel = payload.episode.episode
-            failedPlaylistIndexes.clear()
-        }
+        trackFallbackEpisode(payload.episode.episode)
 
         nextAttempted = false
         val retainsPreview = payload.previewHandoffId != null &&
@@ -1391,6 +1388,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     action.index == PlayPauseAction.INDEX_PLAY &&
                     viewModel.videoUrl.value is Resource.Error
                 ) {
+                    failedPlaylistIndexes.clear()
                     viewModel.retryLoadEpisode()
                     true
                 } else {
@@ -1407,7 +1405,6 @@ class AnimePlayerFragment : VideoSupportFragment() {
             },
             chooseEpisode = { openMenu("episode") },
             openComments = { openMenu("comments") },
-            switchSourceFallback = ::confirmSourceFallback,
             playPreviousEpisode = viewModel::playPreviousEpisodeIfExists,
             playNextEpisode = ::advanceToNextEpisode,
             open4kModePicker = { openMenu("quality") },
@@ -1826,51 +1823,43 @@ class AnimePlayerFragment : VideoSupportFragment() {
         errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
             errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
 
-    private fun showPlaybackFailure(message: String) {
-        val episodeLabel = viewModel.currentEpisodeLabel()
-        if (fallbackEpisodeLabel != episodeLabel) {
-            fallbackEpisodeLabel = episodeLabel
+    private fun trackFallbackEpisode(label: String) {
+        val key = PlaybackSourceFallbackPolicy.episodeKey(label)
+        if (fallbackEpisodeLabel != key) {
+            fallbackEpisodeLabel = key
             failedPlaylistIndexes.clear()
         }
+    }
+
+    private fun showPlaybackFailure(message: String) {
+        trackFallbackEpisode(viewModel.currentEpisodeLabel())
         failedPlaylistIndexes += viewModel.currentPlaylistIndex()
         val fallback = viewModel.sourceFallbackCandidates(failedPlaylistIndexes).firstOrNull()
-        pendingSourceFallback = fallback
-        glue?.showSourceFallbackAction(fallback != null)
-        playerHeaderEpisode?.text = playerText(fallback?.let {
-            getString(
-                R.string.player_source_fallback_hint,
-                it.sourceName.ifBlank { getString(R.string.player_switch_source) }
-            )
-        } ?: getString(R.string.player_retry_hint))
+        if (fallback != null && switchSource(fallback, manual = false)) return
+        playerHeaderEpisode?.text = playerText(getString(R.string.player_retry_hint))
         showPlayerHeader()
         glue?.host?.showControlsOverlay(true)
-        requireContext().showLongToast(
-            getString(R.string.player_load_error_template, message)
-        )
+        requireContext().showLongToast(getString(R.string.player_load_error_template, message))
     }
 
-    private fun confirmSourceFallback() {
-        pendingSourceFallback?.let { switchSource(it, manual = false) }
-    }
-
-    private fun switchSource(fallback: PlaybackSourceFallback, manual: Boolean) {
-        val current = player ?: return
-        if (viewModel.sourceFallbackCandidates().none {
-            it.playlistIndex == fallback.playlistIndex && it.episodeIndex == fallback.episodeIndex
-        }) return
-        val resumePositionMs = current.currentPosition.coerceAtLeast(0L)
-        val resumePlaying = !manual || current.playWhenReady || current.playerError != null
+    private fun switchSource(fallback: PlaybackSourceFallback, manual: Boolean): Boolean {
+        val line = viewModel.anime.playlists.getOrNull(fallback.playlistIndex) ?: return false
+        val target = line.episodeList.getOrNull(fallback.episodeIndex) ?: return false
+        val key = PlaybackSourceFallbackPolicy.episodeKey(viewModel.currentEpisodeLabel())
+        val sameEpisode = key.isNotEmpty() && key == PlaybackSourceFallbackPolicy.episodeKey(target.episode)
+        if (!manual && !sameEpisode) return false
+        val current = player
+        val position = if (sameEpisode) current?.currentPosition?.coerceAtLeast(0L) ?: 0L else null
+        val resumePlaying = !manual || !sameEpisode || current?.playWhenReady != false || current.playerError != null
         if (manual) failedPlaylistIndexes.clear()
         snapshotPlaybackPosition()
-        current.pause()
+        current?.pause()
         clearSkipState()
-        pendingSourceFallback = null
-        glue?.showSourceFallbackAction(false)
-        if (viewModel.switchToSourceFallback(fallback, resumePositionMs, resumePlaying)) {
-            progressBarManager.show()
-            playerHeaderEpisode?.text = playerText(getString(R.string.player_loading_episode))
-            showPlayerHeader()
-        }
+        if (!viewModel.switchToSourceFallback(fallback, position, resumePlaying)) return false
+        progressBarManager.show()
+        playerHeaderEpisode?.text = playerText(getString(R.string.player_loading_episode))
+        showPlayerHeader()
+        return true
     }
 
     override fun setPlaybackSeekUiClient(client: PlaybackSeekUi.Client?) {

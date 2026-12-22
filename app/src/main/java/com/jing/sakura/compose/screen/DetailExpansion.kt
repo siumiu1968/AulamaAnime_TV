@@ -152,6 +152,12 @@ internal fun DetailExpansionContent(
     }
 }
 
+internal fun episodeCountLabel(text: String, count: Int, range: IntRange, light: Boolean) =
+    buildAnnotatedString {
+        append(text)
+        addStyle(SpanStyle(color = episodeCountColor(count, range, light)), text.length - "$count 集".length, text.length)
+    }
+
 internal fun episodeCountColor(count: Int, range: IntRange, onLightBackground: Boolean): Color {
     val green = if (onLightBackground) Color(0xff087044) else Color(0xff69edaa)
     if (count == range.last) return green
@@ -214,11 +220,7 @@ private fun DetailLines(
                         // Reserve the checkmark's width even before the user selects the line.
                         labelModifier = if (selected) Modifier else Modifier.padding(horizontal = 12.dp),
                         styleLabel = { text, light ->
-                            val tint = episodeCountColor(item.episodeList.size, countRange, light)
-                            buildAnnotatedString {
-                                append(text)
-                                addStyle(SpanStyle(color = tint), text.length - info.length, text.length)
-                            }
+                            episodeCountLabel(text, item.episodeList.size, countRange, light)
                         },
                         selectedColor = accent) {
                         if (state.open) {

@@ -23,16 +23,22 @@ class PlaybackSourceFallbackPolicyTest {
     }
 
     @Test
-    fun manualSwitchKeepsSourceOrderAndMatchesNumbersInsteadOfOffsets() {
-        val lines = playlists + AnimePlayList("副線", listOf(
-            AnimePlayListEpisode("特別篇", "special"), AnimePlayListEpisode("EP. 017", "other-17")
-        ))
-        assertEquals(listOf(
-            PlaybackSourceFallback(0, "線路 A", 0), PlaybackSourceFallback(1, "線路 B", 0),
-            PlaybackSourceFallback(3, "副線", 1)
-        ), PlaybackSourceFallbackPolicy.choices(lines, 1, 0))
-        assertTrue(PlaybackSourceFallbackPolicy.choices(lines, 1, 88).isEmpty())
-        assertTrue(PlaybackSourceFallbackPolicy.choices(lines, -1, 0).isEmpty())
+    fun triesEveryMatchingPrimaryBeforeBackupsAndNeverLoopsOnDifferentLabels() {
+        fun route(name: String, label: String) = AnimePlayList(name, listOf(
+            AnimePlayListEpisode("特別篇", "special"), AnimePlayListEpisode(label, name)))
+        val lines = listOf(playlists.first(), route("後備 B", "17"), route("xf線路", "EP. 017"),
+            route("後備 A", "第17話"), route("gg線路（繁中）", "17"), route("gg線路（簡中）", "18"))
+        var current = 0
+        val tried = linkedSetOf<Int>()
+        while (tried.add(current)) {
+            val ep = lines[current].episodeList.last()
+            assertEquals("17", PlaybackSourceFallbackPolicy.episodeKey(ep.episode))
+            val next = PlaybackSourceFallbackPolicy.candidates(lines, current, ep, tried).firstOrNull() ?: break
+            assertEquals(1, next.episodeIndex)
+            current = next.playlistIndex
+        }
+        assertEquals(listOf(0, 2, 4, 3, 1), tried.toList())
+        assertTrue(PlaybackSourceFallbackPolicy.candidates(lines, current, currentEpisode, tried).isEmpty())
     }
 
     @Test
