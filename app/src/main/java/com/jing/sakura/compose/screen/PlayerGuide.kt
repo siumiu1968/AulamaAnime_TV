@@ -2,6 +2,12 @@ package com.jing.sakura.compose.screen
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.StartOffsetType
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.animation.fadeIn
@@ -15,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -26,12 +33,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -40,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
+import com.jing.sakura.player.DANMAKU_SCROLL_MS
 import com.jing.sakura.player.PlaybackCenterKeyController
 import com.jing.sakura.player.SpeedBoostOverlay
 import kotlinx.coroutines.delay
@@ -102,7 +113,7 @@ private fun GuideScreen(
                 }, label = "player guide") { pairing ->
                     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(34.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (pairing) 15.dp else 11.dp)) {
                             if (pairing) PairingSteps(launch) else PlaybackSteps()
                         }
                         GuidePreview(pairing, active && !mac)
@@ -127,10 +138,10 @@ private fun PlaybackSteps() {
             "控制栏收起时，短按 OK 暂停或继续播放。\n按上、下键可显示控制栏。"),
         "OK", words("上、下鍵", "上、下掣", "上、下键"))
     GuideStep(words("長按 OK 加速", "撳實 OK 加速", "长按 OK 加速"),
-        words("按住半秒開始 2× 播放，鬆手恢復原速。\n按滿 3 秒即鎖定，按返回鍵解除。",
-            "撳住半秒就會用 2× 播放，放手回復原速。\n撳滿 3 秒就會鎖定，撳返回掣解除。",
-            "按住半秒开始 2× 播放，松手恢复原速。\n按满 3 秒即可锁定，按返回键解除。"),
-        "3 秒", words("返回鍵", "返回掣", "返回键"))
+        words("按住半秒開始 2× 播放，鬆手恢復原速。\n按滿 3 秒出現鎖頭，鬆手後仍以 2× 播放。\n按返回鍵解除鎖定。",
+            "撳住半秒就會用 2× 播放，放手回復原速。\n撳滿 3 秒見到鎖頭，放手都會繼續用 2× 播放。\n撳返回掣解除鎖定。",
+            "按住半秒开始 2× 播放，松手恢复原速。\n按满 3 秒出现锁图标，松手后仍以 2× 播放。\n按返回键解除锁定。"),
+        "2×", "3 秒", words("返回鍵", "返回掣", "返回键"))
     GuideStep(words("快退與快進", "快退同快進", "快退与快进"),
         words("在進度條上按左右鍵，按得越久移動越快。\n選好位置後按 OK 確認。",
             "喺進度條撳左右掣，撳得越耐就移得越快。\n揀好位置再撳 OK 確認。",
@@ -173,19 +184,48 @@ private fun GuideStep(title: String, body: String, vararg keyPoints: String) {
     }
 }
 
+private val GuidePreviewWidth = 368.dp
+
 @Composable
 private fun GuidePreview(pairing: Boolean, playing: Boolean) {
-    Column(Modifier.width(368.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    Column(Modifier.width(GuidePreviewWidth), horizontalAlignment = if (pairing) Alignment.CenterHorizontally else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9)
             .guideLandscape(sunHeight = if (pairing) .46f else .54f).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-            if (pairing) MacPreview() else BoostDemo(playing)
+            if (pairing) MacPreview() else {
+                BoostDemo(playing)
+                CommentDemo(playing)
+            }
         }
-        Text(if (pairing) words("讓 Mac 為相容的電視即時升頻至 4K，\n也可以單獨開啟 HDR 增強。",
-            "用 Mac 幫支援嘅電視即時升頻至 4K，\n亦可以單獨開啟 HDR 增強。",
-            "让 Mac 为兼容的电视实时提升画质至 4K，\n也可以单独开启 HDR 增强。")
-        else words("出現鎖頭後，鬆手仍會以 2× 播放。", "見到鎖頭之後，放手都會繼續用 2× 播放。", "出现锁图标后，松手仍会以 2× 播放。"),
-            color = Fog, textAlign = TextAlign.Center, fontSize = 15.sp, lineHeight = 23.sp)
+        if (pairing) {
+            Text(words("讓 Mac 為相容的電視即時升頻至 4K，\n也可以單獨開啟 HDR 增強。",
+                "用 Mac 幫支援嘅電視即時升頻至 4K，\n亦可以單獨開啟 HDR 增強。",
+                "让 Mac 为兼容的电视实时提升画质至 4K，\n也可以单独开启 HDR 增强。"),
+                color = Fog, textAlign = TextAlign.Center, fontSize = 15.sp, lineHeight = 23.sp)
+        } else {
+            GuideStep(words("開啟彈幕", "開彈幕", "开启弹幕"),
+                words("在控制列選「彈幕」，開啟「顯示彈幕」，\n就能看到其他觀眾的留言。\n可調整字體大小、不透明度和行數。",
+                    "喺控制列揀「彈幕」，開啟「顯示彈幕」，\n就睇到其他人嘅留言。\n你可以調校字體大小、不透明度同行數。",
+                    "在控制栏选择「弹幕」，开启「显示弹幕」，\n就能看到其他观众的留言。\n可调整字号、不透明度和行数。"),
+                words("顯示彈幕", cn = "显示弹幕"))
+        }
+    }
+}
+
+// An illustrative comment only. Never fetch episode data or override the viewer's preferences.
+@Composable
+private fun CommentDemo(playing: Boolean) {
+    val animate = motion() > 0 && !TvOptions.constrained
+    val phase = if (playing && animate) rememberInfiniteTransition(label = "guide comment").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(DANMAKU_SCROLL_MS, easing = LinearEasing),
+            initialStartOffset = StartOffset(DANMAKU_SCROLL_MS / 4, StartOffsetType.FastForward)), label = "scroll"
+    ) else null
+    Box(Modifier.fillMaxWidth().offset(y = (-38).dp).clipToBounds(), contentAlignment = Alignment.Center) {
+        Text(words("這片夕陽好美！", "個日落好靚呀！", "这片晚霞真美！"),
+            modifier = Modifier.graphicsLayer {
+                translationX = (.5f - (phase?.value ?: .5f)) * (GuidePreviewWidth.toPx() + size.width)
+            }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black,
+            style = TextStyle(shadow = Shadow(Color.Black, Offset(0f, 2f), 5f)))
     }
 }
 

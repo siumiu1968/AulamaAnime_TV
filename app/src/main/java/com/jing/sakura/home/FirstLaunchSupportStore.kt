@@ -48,7 +48,8 @@ internal class FirstLaunchSupportStore(context: Context) {
     }
 
     private companion object {
-        const val PLAYER_GUIDE_FINISHED = "player_guide_v1_finished"
+        // The first guide did not explain how to enable or adjust on-screen comments.
+        const val PLAYER_GUIDE_FINISHED = "player_guide_v2_finished"
         const val WELCOME_FINISHED = "welcome_v5_finished"
         const val PENDING_PAGE = "welcome_v5_page"
     }
