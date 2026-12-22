@@ -27,6 +27,13 @@ class PictureControlsTest {
     private var closed = 0
     private val quality get() = compose.onNodeWithContentDescription("4K")
 
+    private fun continueFromNotice() {
+        val proceed = hasText("繼續") or hasText("继续")
+        if (compose.onAllNodes(proceed).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNode(proceed).performClick()
+        }
+    }
+
     private fun open(initialMode: Tv4kMode = Tv4kMode.OFF, includeSaver: Boolean = false) {
         compose.setContent {
             var mode by remember { mutableStateOf(initialMode) }
@@ -39,6 +46,7 @@ class PictureControlsTest {
                 }
             }
         }
+        continueFromNotice()
         compose.waitForIdle()
     }
 
@@ -131,13 +139,13 @@ class PictureControlsTest {
                 PictureControls(Tv4kMode.OFF, { closed++ }, {}, false, mac) { updates.add(it) }
             }
         }
+        continueFromNotice()
         compose.onNodeWithText("電視本機").assertIsDisplayed()
         quality.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNodeWithText("連接 MacBook").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle { assertEquals(1, attempts); mac = MacControl.Connecting(null) { mac = local() } }
         compose.onNodeWithText("正在連接 Mac…").assertIsDisplayed()
-        compose.onNodeWithText("取消連線").assertIsFocused()
-        Espresso.pressBack()
+        compose.onNodeWithText("取消連線").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         quality.assertIsFocused().performKeyInput { pressKey(Key.Tab) }
         compose.onNodeWithText("連接 MacBook").assertIsFocused().performTouchInput { click() }
         compose.runOnIdle { assertEquals(2, attempts); mac = local(issue = MacConnectionIssue.NOT_FOUND) }
@@ -152,7 +160,7 @@ class PictureControlsTest {
         }
         compose.onNodeWithText("電腦輔助運算").assertIsDisplayed()
         quality.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        compose.onNodeWithContentDescription("HDR").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithContentDescription("HDR 增強").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNodeWithText("斷開 Mac 連線").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithText("Mac 已配對").assertIsDisplayed()
         quality.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
@@ -165,24 +173,31 @@ class PictureControlsTest {
         }
     }
 
-    @Test fun firstPairingKeepsLeadingZeroAndBackCancelsOnlyPairing() {
-        var pin by mutableStateOf<String?>("012345")
+    @Test fun firstPairingKeepsLeadingZeroAndBackCancelsAndClosesThePanel() {
+        val local = MacControl.Local(false, null) {}
+        var mac by mutableStateOf<MacControl>(local)
+        mac = MacControl.Connecting("012345") { mac = local }
+        var panelBack: (() -> Unit)? = null
         compose.setContent {
+            var visible by remember { mutableStateOf(true) }
             CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Cantonese) {
-                val mac = if (pin != null) MacControl.Connecting(pin) { pin = null }
-                    else MacControl.Local(false, null) {}
-                PictureControls(Tv4kMode.OFF, { closed++ }, {}, false, mac) {}
+                if (visible) PictureControls(Tv4kMode.OFF, { closed++; visible = false }, { closing++ },
+                    false, mac, registerBack = { panelBack = it }) {}
             }
         }
+        continueFromNotice()
         compose.onNodeWithText("012345").assertIsDisplayed()
         compose.onNodeWithText("取消連線").assertIsFocused()
-        Espresso.pressBack()
+        // The player forwards Back to this callback when it hosts the panel in its window.
+        compose.runOnIdle { checkNotNull(panelBack).invoke() }
         compose.onNodeWithText("012345").assertDoesNotExist()
-        quality.assertIsFocused()
-        assertEquals(0, closed)
-        Espresso.pressBack()
-        compose.waitForIdle()
-        assertEquals(1, closed)
+        quality.assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(local, mac)
+            assertEquals(1, closing)
+            assertEquals(1, closed)
+            assertEquals(null, panelBack)
+        }
     }
 
     @Test fun connectedDoesNotMeanProcessingAndUnsupportedHdrIsSkipped() {
@@ -195,9 +210,10 @@ class PictureControlsTest {
                 )) {}
             }
         }
+        continueFromNotice()
         compose.onNodeWithText("电视本机").assertIsDisplayed()
         compose.onNodeWithText("Mac 已连接").assertIsDisplayed()
-        compose.onNodeWithContentDescription("HDR").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("HDR 增强").assertIsNotEnabled()
         quality.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
         compose.onNodeWithText("电脑辅助运算").assertIsDisplayed()
         quality.performKeyInput { pressKey(Key.DirectionDown) }

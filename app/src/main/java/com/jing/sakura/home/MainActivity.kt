@@ -106,7 +106,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             val regionBlock = authRepository.regionBlock.collectAsState().value
             var audience by rememberSaveable { mutableStateOf(initialAudience) }
             val enteredApp = authState is AuthUiState.Guest || authState is AuthUiState.Authenticated
-            var canReturnToStar by rememberSaveable(enteredApp) { mutableStateOf(false) }
+            var returnPage by rememberSaveable(enteredApp) { mutableStateOf<WelcomePage?>(null) }
             val unobstructed = regionBlock == null && downloadState is TvUpdateDownloadState.Idle
             var guidePending by remember { mutableStateOf(supportStore.playerGuidePending) }
             val showGuide = guidePending && audience == null && enteredApp && unobstructed && guestPrompt == null
@@ -165,18 +165,18 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 guestPrompt == null && availableUpdate.value == null) {
                 moveTaskToBack(true)
             }
-            // Explicit Back can revisit Star during this setup, without resetting its one-time notice.
-            BackHandler(canReturnToStar && audience == null && authState is AuthUiState.Welcome &&
+            // Back from login revisits the last page without resetting the one-time notice.
+            BackHandler(returnPage != null && audience == null && authState is AuthUiState.Welcome &&
                 unobstructed && availableUpdate.value == null) {
                 TvAudio.effect()
                 audience = SupportAudience.NewInstall
             }
             val setup = audience
             if (setup != null && unobstructed) {
-                FirstLaunchSetup(setup, enteredApp && !guidePending, supportStore.pendingLinks,
-                    onShowLinks = supportStore::markLinksPending, onExit = ::finish, onDismiss = {
+                FirstLaunchSetup(setup, enteredApp && !guidePending, returnPage ?: supportStore.pendingPage,
+                    onPageChange = supportStore::rememberPage, onExit = ::finish, onDismiss = { lastPage ->
                     supportStore.markSeen()
-                    canReturnToStar = setup == SupportAudience.NewInstall
+                    returnPage = lastPage.takeIf { setup == SupportAudience.NewInstall }
                     audience = null
                 })
                 return@setAulamaTvContent

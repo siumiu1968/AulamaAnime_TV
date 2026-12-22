@@ -42,7 +42,7 @@ internal fun StarFromSettings(close: () -> Unit, hide: () -> Unit) {
 internal fun StarSupportScreen(audience: SupportAudience?, onDismiss: () -> Unit, hideEntry: (() -> Unit)? = null) {
     val primary = remember { FocusRequester() }
     val label = when (audience) {
-        SupportAudience.NewInstall -> words("開始使用", cn = "开始使用")
+        SupportAudience.NewInstall -> words("下一步")
         SupportAudience.Upgrade -> words("我知道了")
         null -> words("返回設定", cn = "返回设置")
     }

@@ -14,6 +14,7 @@ import com.jing.sakura.compose.common.ChineseText
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.home.SupportAudience
+import com.jing.sakura.home.WelcomePage
 import com.jing.sakura.auth.AuthUiState
 import com.jing.sakura.auth.DeviceCode
 import org.junit.Assert.assertEquals
@@ -267,6 +268,95 @@ class FirstLanguageScreenTest {
         compose.mainClock.advanceTimeBy(5_200)
         compose.onNodeWithText("下一步").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
         compose.runOnIdle { assertEquals(1, next) }
+    }
+
+    @Test fun upgradeShowsMacBeforeDownloadsAndRestoresFocusOnBack() {
+        val original = TvOptions.simpleMotion
+        val visits = mutableListOf<WelcomePage>()
+        var finished: WelcomePage? = null
+        try {
+            TvOptions.simpleMotion = true
+            showActiveSetup {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                    FirstLaunchSetup(SupportAudience.Upgrade, true, WelcomePage.Intro,
+                        { visits.add(it) }, { error("Unexpected exit") }, { finished = it })
+                }
+            }
+            compose.onNodeWithText("自動切換線路").assertIsDisplayed()
+            compose.onNodeWithText("新增彈幕功能").assertIsDisplayed()
+            compose.onNodeWithText("Mac 4K 協作").assertDoesNotExist()
+            compose.onNodeWithText("下一步").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            compose.onNodeWithText("我知道了").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            compose.onNodeWithText("macOS 版正式上線").assertIsDisplayed()
+            compose.onNodeWithText("掃碼下載").assertIsFocused().performKeyInput { pressKey(Key.Tab) }
+            compose.onNodeWithText("跳過").assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+            compose.onNodeWithText("掃碼下載").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            compose.onNodeWithText("下載中心").assertIsDisplayed()
+            compose.onNodeWithText("進入首頁").assertIsFocused()
+            compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithText("掃碼下載").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+            compose.onNodeWithText("跳過").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            compose.runOnIdle {
+                assertEquals(listOf(WelcomePage.Mac, WelcomePage.Links, WelcomePage.Mac), visits)
+                assertEquals(WelcomePage.Mac, finished)
+            }
+        } finally {
+            TvOptions.simpleMotion = original
+        }
+    }
+
+    @Test fun macIntroductionResumesInAllLanguagesAndContinuesToTheRightQrPage() {
+        var language by mutableStateOf(TvLanguage.Cantonese)
+        val finishes = mutableListOf<WelcomePage>()
+        showActiveSetup {
+            key(language) {
+                CompositionLocalProvider(LocalTvLanguage provides language) {
+                    FirstLaunchSetup(SupportAudience.NewInstall, false, WelcomePage.Mac,
+                        {}, { error("Unexpected exit") }, { finishes.add(it) })
+                }
+            }
+        }
+        for (locale in TvLanguage.entries) {
+            compose.runOnIdle { language = locale }
+            val cn = locale == TvLanguage.Simplified
+            val preparation = when (locale) {
+                TvLanguage.Cantonese -> "準備兩部機"
+                TvLanguage.Traditional -> "準備兩部裝置"
+                TvLanguage.Simplified -> "准备两台设备"
+            }
+            compose.onNodeWithText(preparation).assertIsDisplayed()
+            compose.onNodeWithText(if (cn) "6 位数字" else "6 位數字", substring = true).assertIsDisplayed()
+            compose.onNodeWithText(if (cn) "扫码下载" else "掃碼下載").assertIsFocused().performTouchInput { click() }
+            compose.onNodeWithText(if (cn) "下载中心" else "下載中心").assertIsDisplayed()
+            compose.onNodeWithText(if (cn) "继续" else "繼續").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+        }
+        compose.runOnIdle { assertEquals(List(3) { WelcomePage.Links }, finishes) }
+    }
+
+    @Test fun automaticGuideFinishesAfterPlaybackAndManualReplayShowsOnePairingPage() {
+        var replay by mutableStateOf(false)
+        var completed = 0
+        showActiveSetup {
+            key(replay) {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                    PlayerGuide(active = true, replay = replay) { completed++ }
+                }
+            }
+        }
+        compose.onNodeWithText("播放器操作").assertIsDisplayed()
+        compose.onNodeWithText("下一步").assertDoesNotExist()
+        compose.onNodeWithText("完成").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle {
+            assertEquals(1, completed)
+            replay = true
+        }
+        compose.onNodeWithText("下一步").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("連接 Mac 增強畫質").assertIsDisplayed()
+        compose.onNodeWithText("6 位數字", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("macOS 版正式上線").assertDoesNotExist()
+        compose.onNodeWithText("完成").assertIsFocused().performKeyInput { pressKey(Key.Back) }
+        compose.onNodeWithText("播放器操作").assertIsDisplayed()
+        compose.onNodeWithText("下一步").assertIsFocused()
     }
 
     @Test fun returningFromPairingRestoresTheLoginButton() {
