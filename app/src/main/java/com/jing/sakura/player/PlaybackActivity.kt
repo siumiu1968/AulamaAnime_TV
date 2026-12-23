@@ -37,6 +37,11 @@ internal enum class PlayerWindowMotion(val enter: Int, val openBehind: Int, val 
     Preview(0, 0, R.anim.tv_hold, R.anim.tv_player_fade),
     None(0, 0, 0, 0);
 
+    // A preview handoff can become a full episode. Only the automatic end of
+    // the playlist folds it away. Back during the preview keeps its fade.
+    fun shouldFold(fromDetail: Boolean, lastEpisode: Boolean) =
+        this != None && (lastEpisode || (fromDetail && this == Episode))
+
     companion object {
         fun select(previewHandoffId: String?, reduced: Boolean) = when {
             reduced -> None
@@ -60,7 +65,7 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     private var previewSnapshot: ImageView? = null
     private var previewBitmap: Bitmap? = null
     private var windowMotion = PlayerWindowMotion.None
-    private var returningToDetail = false
+    private var returning = false
     private var detailBackdrop: Bitmap? = null
     private var launchCover: ImageView? = null
     private val coverTimeout = Runnable { fadeLaunchCover() }
@@ -134,20 +139,24 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
         }
     }
 
-    override fun finish() {
-        if (returningToDetail) return
-        if (windowMotion != PlayerWindowMotion.Episode || !intent.getBooleanExtra(RETURN_TO_DETAIL, false) ||
-            !hasWindowFocus() || isFinishing || isDestroyed || isChangingConfigurations) {
+    override fun finish() = finishPlayback(lastEpisode = false)
+
+    internal fun finishLastEpisode() = finishPlayback(lastEpisode = true)
+
+    private fun finishPlayback(lastEpisode: Boolean) {
+        if (returning || isFinishing || isDestroyed) return
+        if (!windowMotion.shouldFold(intent.getBooleanExtra(RETURN_TO_DETAIL, false), lastEpisode) ||
+            !hasWindowFocus() || isChangingConfigurations) {
             super.finish()
             return
         }
-        returningToDetail = true
+        returning = true
         val player = supportFragmentManager.findFragmentByTag(TAG_PLAYER) as? AnimePlayerFragment
         player?.pauseForSleep()
         val root = findViewById<FrameLayout>(R.id.playback_root)
         PlayerReturn.capture(player?.surfaceView, root) { frame ->
             if (isDestroyed || isFinishing) return@capture
-            if (frame == null || !hasWindowFocus()) {
+            if (!hasWindowFocus() || !root.isAttachedToWindow) {
                 finishReturn()
                 return@capture
             }
@@ -166,7 +175,7 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     }
 
     override fun onStop() {
-        if (returningToDetail) finishReturn()
+        if (returning) finishReturn()
         super.onStop()
     }
 
@@ -254,7 +263,7 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     // ComponentActivity override carries a library restriction on its own declaration.
     @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (returningToDetail) return true
+        if (returning) return true
         if (event.action == KeyEvent.ACTION_DOWN) com.jing.sakura.TvSession.interact()
         val playerFragment = supportFragmentManager.findFragmentByTag(TAG_PLAYER)
             as? AnimePlayerFragment

@@ -87,8 +87,13 @@ internal fun returnBackdrop(cover: Bitmap): Bitmap? {
 
 /** Advance only on an actual draw. A delayed first buffer or a late vsync must not skip the fold. */
 internal class PlayerReturnOverlay(
-    context: Context, private val frame: Bitmap, private val backdrop: Bitmap?, private val onEnd: () -> Unit
+    context: Context, frame: Bitmap?, private val backdrop: Bitmap?, private val onEnd: () -> Unit
 ) : View(context) {
+    // At end of stream a decoder can relinquish its last buffer before PixelCopy.
+    // Fold the unlit video plane instead, without another full-size allocation.
+    private val frame = frame ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+        eraseColor(android.graphics.Color.BLACK)
+    }
     private val mesh = PlayerReturnMesh()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val bounds = Rect()
@@ -110,8 +115,11 @@ internal class PlayerReturnOverlay(
         val t = (elapsed / 520f).coerceAtMost(1f)
         paint.alpha = 255
         bounds.set(0, 0, width, height)
-        if (backdrop == null) canvas.drawColor(0xff09090d.toInt())
-        else canvas.drawBitmap(backdrop, null, bounds, paint)
+        if (backdrop == null) {
+            // Keep the curve visible even when the credits end on solid black.
+            canvas.drawColor(0xff09090d.toInt())
+            canvas.drawARGB((4f * t * (1f - t) * 46f).roundToInt(), 164, 164, 202)
+        } else canvas.drawBitmap(backdrop, null, bounds, paint)
         if (t < 1f) {
             mesh.update(width.toFloat(), height.toFloat(), t)
             val fade = ((1f - t) / .28f).coerceIn(0f, 1f)

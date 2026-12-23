@@ -2805,7 +2805,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     if (content != null && host != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                         showSeasonFinale(host, content)
                     } else {
-                        activity?.finish()
+                        (activity as? PlaybackActivity)?.finishLastEpisode() ?: activity?.finish()
                     }
                 }
             }
