@@ -390,9 +390,10 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     }
     val density = LocalDensity.current
     var titleTop by remember { mutableFloatStateOf(-1f) }
+    var titleWidth by remember { mutableFloatStateOf(-1f) }
     fun detail(anime: AnimeData) = DetailActivity.startActivity(
         context, anime.copy(description = resolveHeroDescription(anime.description, descriptions[homeDescriptionKey(anime)])),
-        titleTop = titleTop, featured = expanded
+        titleTop = titleTop, featured = expanded, titleWidth = titleWidth
     )
     var heroFocused by remember { mutableStateOf(false) }
     var input by remember { mutableIntStateOf(0) }
@@ -498,12 +499,13 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                                 Caption(words("精選推介", cn = "精选推荐"), color = tint, size = 15)
                             }
                             Spacer(Modifier.height(9.dp))
-                            Box(Modifier.width(width).height(44.dp).enterHome(arrival, HomeLayer.Title), contentAlignment = Alignment.CenterStart) {
-                                ArtworkTitle(shown.title, width, tint, Modifier.onGloballyPositioned {
-                                    if (frame == current) titleTop = it.boundsInWindow().top / density.density
-                                }, large = if (frame.featured) 35 else 31, moving = carouselReady && frame == current,
-                                    velocity = if (frame.featured) 30.dp else 24.dp)
-                            }
+                            HomeArtworkTitle(shown.title, width, tint, frame.featured,
+                                Modifier.width(width).enterHome(arrival, HomeLayer.Title).onGloballyPositioned {
+                                    if (frame == current) {
+                                        titleTop = it.boundsInWindow().top / density.density
+                                        titleWidth = width.value
+                                    }
+                                }, moving = carouselReady && frame == current)
                             Spacer(Modifier.height(10.dp))
                             Row(Modifier.height(23.dp).enterHome(arrival, HomeLayer.Metadata), horizontalArrangement = Arrangement.spacedBy(17.dp)) {
                                 meta.forEachIndexed { i, value -> EpisodeCaption(value, color = if (i == 0) tint else Color.White) }

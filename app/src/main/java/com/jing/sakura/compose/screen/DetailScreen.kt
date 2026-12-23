@@ -70,7 +70,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 fun DetailScreen(
     viewModel: DetailPageViewModel, initialTitle: String = "", initialImageUrl: String = "",
     initialDescription: String = "", initialTags: String = "", initialEpisodeInfo: String = "",
-    initialResumeEpisode: String = "", initialTitleTop: Float = -1f, fromFeatured: Boolean = false
+    initialResumeEpisode: String = "", initialTitleTop: Float = -1f, fromFeatured: Boolean = false,
+    initialTitleWidth: Float = -1f
 ) {
     val context = LocalContext.current
     var returnCount by remember { mutableIntStateOf(0) }
@@ -93,7 +94,8 @@ fun DetailScreen(
         }
     }
     val data = state.getOrNull()
-    var copyWidth by remember(initialImageUrl) { mutableStateOf(362.dp) }
+    val homeWidth = initialTitleWidth.takeIf { it > 0f }?.dp
+    var copyWidth by remember(initialImageUrl, homeWidth) { mutableStateOf(homeWidth ?: 362.dp) }
     val focus = remember { FocusRequester() }
     val panelFocus = remember { FocusRequester() }
     var showEpisodes by remember { mutableStateOf(false) }
@@ -110,7 +112,7 @@ fun DetailScreen(
             CinematicArt(initialImageUrl, Modifier.fillMaxSize()) { copyWidth = it }
             val accent = artworkColor(initialImageUrl)
             DetailHeading(initialTitle, listOf(initialEpisodeInfo, initialTags).filter { it.isNotBlank() }.joinToString("   ·   "),
-                initialDescription, accent, initialTitleTop, copyWidth, fromFeatured = fromFeatured)
+                initialDescription, accent, initialTitleTop, copyWidth, fromFeatured = fromFeatured, homeWidth = homeWidth)
         }
         return
     }
@@ -255,7 +257,8 @@ fun DetailScreen(
             translationY = -rel.value * 195.dp.toPx()
             alpha = 1f - rel.value
         }) {
-            DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance, expansion = expansion)
+            DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance,
+                fromFeatured = fromFeatured, expansion = expansion, homeWidth = homeWidth)
             Row(Modifier.padding(start = Margin).arrive(0).belowExpansion(expansion).graphicsLayer {
                 alpha = actionOpacity.value
             }.onFocusChanged { actionsFocused = it.hasFocus }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -446,24 +449,37 @@ internal val DetailHeaderHeight = 300.dp
 @OptIn(ExperimentalLayoutApi::class)
 internal fun DetailHeading(title: String, meta: String, description: String, accent: Color,
                           initialTop: Float, copyWidth: Dp, entrance: State<Float>? = null,
-                          fromFeatured: Boolean = false, expansion: DetailExpansion? = null) {
+                          fromFeatured: Boolean = false, expansion: DetailExpansion? = null, homeWidth: Dp? = null) {
     val text = localizedText(title)
     val profile = remember(text) { DetailTitleLayoutPolicy.forTitle(text) }
     val measure = rememberTextMeasurer(cacheSize = 6)
     val style = LocalTextStyle.current.copy(fontWeight = FontWeight.Black)
     val widthPx = with(LocalDensity.current) { copyWidth.roundToPx() }
-    val (font, lines) = remember(text, style, widthPx, measure) {
+    val homeSpan = homeWidth ?: copyWidth.takeIf { fromFeatured }
+    val homePx = with(LocalDensity.current) { homeSpan?.roundToPx() }
+    val (font, lines) = remember(text, style, widthPx, homePx, measure) {
         // Measure actual line breaks: punctuation and CJK word wrapping can move
         // a final character to an extra line even when a character count fits.
         fun lineCount(size: Int) = measure.measure(text,
             style.copy(fontSize = size.sp, lineHeight = (size + 6).sp),
             constraints = Constraints(maxWidth = widthPx), maxLines = 5).lineCount
+        // Only keep the single-line home treatment if the entire title fits without scrolling.
+        val fitsHome = homePx != null && measure.measure(text,
+            style.copy(fontSize = HomeTitleMinSp.sp), softWrap = false).let {
+                it.lineCount == 1 && it.size.width <= homePx
+            }
+        if (fitsHome) return@remember HomeTitleMinSp to 1
         var low = 22
-        var high = profile.fontSizeSp
-        if (lineCount(high) > profile.maxLines) {
+        var high = if (homePx != null) minOf(profile.fontSizeSp, HomeTitleMinSp) else profile.fontSizeSp
+        val targetLines = when {
+            lineCount(HomeTitleMinSp) == 1 -> 1
+            lineCount(low) <= 2 -> 2
+            else -> profile.maxLines
+        }
+        if (lineCount(high) > targetLines) {
             while (low < high) {
                 val candidate = (low + high + 1) / 2
-                if (lineCount(candidate) <= profile.maxLines) low = candidate else high = candidate - 1
+                if (lineCount(candidate) <= targetLines) low = candidate else high = candidate - 1
             }
         }
         high to lineCount(high)
@@ -499,11 +515,8 @@ internal fun DetailHeading(title: String, meta: String, description: String, acc
         }
     }) {
         Column {
-            if (fromFeatured) {
-                // Keep the same one-line fit as the featured title until the details arrive.
-                Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterStart) {
-                    ArtworkTitle(title, copyWidth, accent, velocity = 30.dp)
-                }
+            if (homeSpan != null && lines == 1) {
+                HomeArtworkTitle(title, homeSpan, accent, fromFeatured)
             } else if (flowing) ArtworkTitle(title, copyWidth, accent, large = font, small = font)
             else Text(text, Modifier.fillMaxWidth(), style = style.copy(brush = remember(accent) { artworkBrush(accent) }),
                 fontSize = font.sp, lineHeight = (font + 6).sp, maxLines = 4, overflow = TextOverflow.Ellipsis)

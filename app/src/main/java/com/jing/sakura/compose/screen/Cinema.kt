@@ -382,6 +382,21 @@ internal fun artworkBrush(accent: Color, length: Float = Float.POSITIVE_INFINITY
     1f to lerp(accent, Color.White, .375f), endX = length.coerceAtLeast(1f)
 )
 
+internal const val HomeTitleMinSp = 29
+
+// Fit against the same span throughout the home → loading → detail transition.
+@Composable
+internal fun HomeArtworkTitle(
+    title: String, fitWidth: Dp, accent: Color, featured: Boolean,
+    modifier: Modifier = Modifier, moving: Boolean = true
+) {
+    Box(modifier.height(44.dp), contentAlignment = Alignment.CenterStart) {
+        ArtworkTitle(title, fitWidth, accent, large = if (featured) 35 else 31, small = HomeTitleMinSp,
+            moving = moving,
+            velocity = if (featured) 30.dp else 24.dp)
+    }
+}
+
 @Composable
 internal fun ArtworkTitle(
     value: String, width: Dp, accent: Color, modifier: Modifier = Modifier,
