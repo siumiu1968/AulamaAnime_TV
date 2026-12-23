@@ -175,10 +175,11 @@ internal class MacStream(
                         else {
                             val data = input.data ?: throw IOException()
                             if (data.position() !in 1..4194304) throw IOException()
-                            val bytes = ByteArray(data.position())
+                            val length = data.position()
+                            val bytes = link.buffers.take(length)
                             data.flip()
-                            data.get(bytes)
-                            link.submit(Picture(input.timeUs,input.isKeyFrame,bytes))
+                            data.get(bytes, 0, length)
+                            link.submit(Picture(input.timeUs, input.isKeyFrame, bytes, length))
                         }
                     }
                     else -> break
@@ -254,7 +255,7 @@ internal class MacStream(
         }
         val peek = readFlags and SampleStream.FLAG_PEEK != 0
         val picture = if (eos) null else link.next(peek) ?: return C.RESULT_NOTHING_READ
-        if (picture == null || picture.data.isEmpty()) {
+        if (picture == null || picture.length == 0) {
             if (!peek) eos = true
             buffer.setFlags(C.BUFFER_FLAG_END_OF_STREAM)
         } else {
@@ -262,9 +263,11 @@ internal class MacStream(
             buffer.timeUs = picture.pts
             buffer.setFlags(if (picture.sync) C.BUFFER_FLAG_KEY_FRAME else 0)
             if (readFlags and SampleStream.FLAG_OMIT_SAMPLE_DATA == 0) {
-                buffer.ensureSpaceForWrite(picture.data.size)
-                buffer.data!!.put(picture.data)
+                buffer.ensureSpaceForWrite(picture.length)
+                picture.copyTo(buffer.data!!)
             }
+            // A peek still belongs to the queue, including when sample data is omitted.
+            if (!peek) link.buffers.recycle(picture.data)
         }
         return C.RESULT_BUFFER_READ
     }

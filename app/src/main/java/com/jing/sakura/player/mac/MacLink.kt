@@ -225,12 +225,11 @@ internal class MacTicket(private val endpoint: MacEndpoint, private val key: Byt
 
 internal class MacTransportException : IOException("Mac stream interrupted")
 
-internal class Picture(val pts: Long, val sync: Boolean, val data: ByteArray)
-
 /** One decoder session per seek. Network and pipe back pressure stay off Media3's playback thread. */
 internal class MacLink(
     ticket: MacTicket, config: ByteArray, denominator: Int
 ) : Closeable {
+    val buffers = MacPictureBuffers()
     private val send = java.util.concurrent.ArrayBlockingQueue<Picture>(12)
     private val received = java.util.concurrent.ArrayBlockingQueue<Picture>(36)
     private val outstanding = java.util.concurrent.ConcurrentSkipListSet<Long>()
@@ -263,11 +262,10 @@ internal class MacLink(
                         out.flush()
                         while (!closed) {
                             val p = send.take()
-                            out.writeLong(p.pts)
-                            out.writeInt(p.data.size)
-                            out.write(p.data)
+                            p.writeTo(out)
                             out.flush()
-                            if (p.data.isEmpty()) break
+                            if (p.length == 0) break
+                            buffers.recycle(p.data)
                         }
                     } catch (e: Exception) {
                         if (!closed) Log.w("Mac4K", "Writer failed: ${e.javaClass.simpleName}: ${e.message}")
@@ -292,10 +290,11 @@ internal class MacLink(
                     }
                     if (length !in 6..4194304 || key !in 0..1 || first && key == 0 ||
                         outstanding.pollFirst() != pts) throw IOException("Bad frame pts=$pts key=$key len=$length first=$first")
-                    val bytes = input.block(length)
+                    val bytes = buffers.take(length)
+                    input.readFully(bytes, 0, length)
                     if (!bytes.startCode()) throw IOException("Frame missing start code")
                     ticket.hasVideo = true
-                    received.put(Picture(pts,key == 1,bytes))
+                    received.put(Picture(pts, key == 1, bytes, length))
                     first = false
                 }
             }
@@ -318,9 +317,9 @@ internal class MacLink(
             failure?.let { throw it }
             error("Mac stream cannot accept a picture")
         }
-        if (picture.data.isEmpty()) ended = true
+        if (picture.length == 0) ended = true
         else {
-            if (picture.data.size > 4194304 || submitted == 0 && !picture.sync ||
+            if (picture.length > 4194304 || submitted == 0 && !picture.sync ||
                 !outstanding.add(picture.pts)) throw IOException()
             submitted++
         }
