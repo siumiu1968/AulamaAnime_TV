@@ -26,16 +26,21 @@ class ExternalPlaybackPlaylistPolicyTest {
                 provider("age", available = false, episodeCount = 0),
                 provider("girigiri_chs", available = true, episodeCount = 1),
                 provider("sakura", available = true, episodeCount = 0),
+                provider("xifan", available = true, episodeCount = 4),
                 provider("girigiri_cht", available = true, episodeCount = 7)
             ),
             canonicalEpisodeLabels = listOf("第1集", "第2集", "第3集")
         )
 
         assertEquals(
-            listOf("girigiri_cht", "girigiri_chs", "sakura"),
+            listOf("girigiri_cht", "girigiri_chs", "xifan", "sakura"),
             playlists.map { it.providerId }
         )
-        assertEquals(listOf(7, 1, 3), playlists.map { it.episodes.size })
+        assertEquals(
+            listOf("gg線路（繁中）", "gg線路（簡中）", "xf線路", "後備 A"),
+            playlists.map { it.displayName }
+        )
+        assertEquals(listOf(7, 1, 4, 3), playlists.map { it.episodes.size })
         assertTrue(playlists.flatMap { it.episodes }.all { it.catalogAnimeId == "12781" })
         assertEquals((0 until 7).toList(), playlists.first().episodes.map { it.index })
     }
@@ -44,7 +49,10 @@ class ExternalPlaybackPlaylistPolicyTest {
     fun omitsGirigiriLanguageLineWithoutPlayableEpisodes() {
         val playlists = ExternalPlaybackPlaylistPolicy.playlists(
             catalogAnimeId = "12781",
-            providers = listOf(provider("girigiri_cht", available = true, episodeCount = 0)),
+            providers = listOf(
+                provider("girigiri_cht", available = true, episodeCount = 0),
+                provider("xifan", available = true, episodeCount = 0)
+            ),
             canonicalEpisodeLabels = listOf("第1集")
         )
 

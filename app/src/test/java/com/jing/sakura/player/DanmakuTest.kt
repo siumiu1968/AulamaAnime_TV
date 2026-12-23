@@ -14,6 +14,7 @@ class DanmakuTest {
         fun route(json: String) = source.danmakuRoute("cycapi:" + json.encodeUtf8().base64())
         assertEquals("cycani" to "52391", route("""{"ws":"52391"}"""))
         assertEquals("girigiri_chs" to null, route("""{"xp":"girigiri_chs","xi":2,"ws":"52391"}"""))
+        assertEquals("xifan" to null, route("""{"xp":"xifan","xi":1}"""))
         assertEquals("sakura" to null, route("""{"xp":"sakura","xi":5}"""))
         assertEquals("cycani" to null, route("""{"ws":"https://example.test","xp":"bad"}"""))
         assertEquals("cycani" to null, source.danmakuRoute("cycapi:!"))
@@ -56,5 +57,20 @@ class DanmakuTest {
             assertEquals("GG! 😺", cues[3].text)
             assertEquals(first, cues.last().text)
         }
+    }
+
+    @Test fun checkInsHandleSimplifiedAndPreconvertedCommentsWithoutChangingOtherWords() {
+        for (language in listOf(TvLanguage.Cantonese, TvLanguage.Traditional)) {
+            val comments = listOf("签到", "簽到", "籤到", "纖到", "籖到", "纤到", "2026年籤到！",
+                "打卡纖到", "我来签个到", "第3集 籤 到", "每日签到+1", "籤到籤到")
+            val expected = listOf("簽到", "簽到", "簽到", "簽到", "簽到", "簽到", "2026年簽到！",
+                "打卡簽到", "我來簽個到", "第3集 簽 到", "每日簽到+1", "簽到簽到")
+            assertEquals(expected, comments.map { localizeDanmaku(it, language) })
+            val unchanged = "抽籤到我了，書籤到了，標籤到期，光纖到戶，纖維，纖細"
+            val regional = if (language == TvLanguage.Cantonese) unchanged.replace('戶', '户') else unchanged
+            assertEquals(regional, localizeDanmaku(unchanged, language))
+            assertEquals("籤到かな", localizeDanmaku("籤到かな", language))
+        }
+        assertEquals("签到，籤到", localizeDanmaku("签到，籤到", TvLanguage.Simplified))
     }
 }

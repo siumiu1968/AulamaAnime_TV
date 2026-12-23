@@ -88,6 +88,46 @@ class SrTimingTest {
         assertFalse(bad.accept(-1L))
     }
 
+    @Test fun macVideoAcceptsH264AndH265SdrAndComputesRateTokens() {
+        val h264Config = byteArrayOf(0, 0, 0, 1, 0x67, 0x64, 0, 0x28, 0, 0, 0, 1, 0x68, 0x1F)
+        val hevcConfig = byteArrayOf(
+            0, 0, 0, 1, 0x40, 0x01, 0x0C,
+            0, 0, 0, 1, 0x42, 0x01, 0x01,
+            0, 0, 0, 1, 0x44, 0x01, 0xC1.toByte()
+        )
+        val avc1080 = androidx.media3.common.Format.Builder()
+            .setSampleMimeType(androidx.media3.common.MimeTypes.VIDEO_H264)
+            .setWidth(1920).setHeight(1080).setFrameRate(23.976f)
+            .setInitializationData(listOf(h264Config)).build()
+        val hevc1080 = androidx.media3.common.Format.Builder()
+            .setSampleMimeType(androidx.media3.common.MimeTypes.VIDEO_H265)
+            .setWidth(1920).setHeight(1080).setFrameRate(24f)
+            .setInitializationData(listOf(hevcConfig)).build()
+        val hevc720 = androidx.media3.common.Format.Builder()
+            .setSampleMimeType(androidx.media3.common.MimeTypes.VIDEO_H265)
+            .setWidth(1280).setHeight(720).setFrameRate(29.97f)
+            .setInitializationData(listOf(hevcConfig)).build()
+        val alreadyHdr = hevc1080.buildUpon()
+            .setColorInfo(androidx.media3.common.ColorInfo.Builder()
+                .setColorSpace(androidx.media3.common.C.COLOR_SPACE_BT2020)
+                .setColorTransfer(androidx.media3.common.C.COLOR_TRANSFER_ST2084).build())
+            .build()
+        val native4k = hevc1080.buildUpon().setWidth(3840).setHeight(2160).build()
+
+        assertTrue(SrSupport.macVideo(avc1080))
+        assertTrue(SrSupport.macVideo(hevc1080))
+        assertTrue(SrSupport.macVideo(hevc720))
+        assertFalse(SrSupport.macVideo(alreadyHdr))
+        assertFalse(SrSupport.macVideo(native4k))
+
+        assertEquals(1000, SrSupport.macRateToken(24f))
+        assertEquals(1001, SrSupport.macRateToken(23.976f))
+        assertEquals(1001, SrSupport.macRateToken(androidx.media3.common.Format.NO_VALUE.toFloat()))
+        assertEquals(25000, SrSupport.macRateToken(25f))
+        assertEquals(29970, SrSupport.macRateToken(29.97f))
+        assertEquals(60000, SrSupport.macRateToken(60f))
+    }
+
     private fun running() = SrTiming().apply {
         onInput(0)
         prime(28, false, 1100)

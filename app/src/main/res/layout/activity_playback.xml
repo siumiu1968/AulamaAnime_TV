@@ -14,10 +14,10 @@
 
     <ProgressBar
         android:id="@+id/player_buffering"
-        android:layout_width="38dp"
-        android:layout_height="38dp"
+        android:layout_width="56dp"
+        android:layout_height="56dp"
         android:layout_gravity="center"
-        android:indeterminateTint="#FFFF6695"
+        android:indeterminate="true"
         android:visibility="gone" />
 
     <com.jing.sakura.player.DanmakuView
@@ -46,7 +46,7 @@
         android:clipChildren="false"
         android:visibility="gone">
 
-        <TextView
+        <com.jing.sakura.player.PlayerTitleView
             android:id="@+id/player_header_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -80,10 +80,16 @@
 
     <com.jing.sakura.player.SpeedBoostOverlay
         android:id="@+id/player_speed_boost"
-        android:layout_width="104dp"
-        android:layout_height="40dp"
-        android:layout_gravity="center_horizontal|top"
-        android:layout_marginTop="48dp"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:accessibilityLiveRegion="polite"
+        android:focusable="false"
+        android:visibility="gone" />
+
+    <com.jing.sakura.player.QuickSeekOverlay
+        android:id="@+id/player_quick_seek"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
         android:visibility="gone" />
 
     <LinearLayout

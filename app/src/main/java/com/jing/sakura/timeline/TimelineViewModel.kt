@@ -1,5 +1,6 @@
 package com.jing.sakura.timeline
 
+import com.jing.sakura.TvOptions
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
@@ -10,6 +11,8 @@ import com.jing.sakura.data.Resource
 import com.jing.sakura.data.UpdateTimeLine
 import com.jing.sakura.home.HeroPreviewSpec
 import com.jing.sakura.home.HeroPreviewState
+import com.jing.sakura.home.previewEpisode
+import com.jing.sakura.home.previewSpec
 import com.jing.sakura.home.HomeCatalogCache
 import com.jing.sakura.home.preparePreviewWithRetry
 import com.jing.sakura.http.preferredPosterUrl
@@ -79,7 +82,7 @@ class TimelineViewModel(
                 }
                 val initialCandidates = timelinePrefetchAnime(
                     data = data,
-                    selectedDayIndex = data.current
+                    selectedDayIndex = data.initialBrowseDay
                 )
                 hydrateCachedSynopses(initialCandidates)
                 _timelines.emit(Resource.Success(data))
@@ -122,43 +125,8 @@ class TimelineViewModel(
             try {
                 val spec = preparePreviewWithRetry {
                     val detail = repository.fetchDetailPage(anime.id, anime.sourceId)
-                    val playList = detail.playLists
-                        .getOrNull(detail.defaultPlayListIndex)
-                        ?.takeIf { it.episodeList.isNotEmpty() }
-                        ?: detail.playLists.firstOrNull {
-                            it.defaultPlayList && it.episodeList.isNotEmpty()
-                        }
-                        ?: detail.playLists.firstOrNull { it.episodeList.isNotEmpty() }
-                        ?: error("未有可預覽集數")
-                    val episode = playList.episodeList.first()
-                    val response = repository.fetchVideoUrl(
-                        episodeId = episode.episodeId,
-                        sourceId = anime.sourceId,
-                        animeId = anime.id
-                    )
-                    val video = when (response) {
-                        is Resource.Success -> response.data
-                        is Resource.Error -> error(response.message)
-                        is Resource.Loading -> error("預覽影片尚未準備好")
-                    }
-                    val playerArg = NavigateToPlayerArg(
-                        animeName = detail.animeName.ifBlank { anime.title },
-                        animeId = anime.id,
-                        coverUrl = preferredPosterUrl(detail.imageUrl, anime.imageUrl),
-                        playIndex = 0,
-                        playlist = playList.episodeList,
-                        sourceId = anime.sourceId,
-                        playlists = detail.playLists,
-                        playlistIndex = detail.playLists.indexOf(playList)
-                    )
-                    HeroPreviewSpec(
-                        key = "$requestKey:${episode.episodeId}:$generation",
-                        url = video.url,
-                        headers = video.headers,
-                        startPositionMs = 0L,
-                        posterUrl = playerArg.coverUrl,
-                        navigateToPlayerArg = playerArg
-                    )
+                    val selection = previewEpisode(detail, null, null, TvOptions.playbackLine) ?: error("未有可預覽集數")
+                    repository.previewSpec(anime, detail, selection, requestKey, generation)
                 }
                 publishPreview(
                     generation,

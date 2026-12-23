@@ -1,5 +1,7 @@
 package com.jing.sakura.compose.screen
 
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.*
@@ -7,12 +9,15 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.jing.sakura.TvSession
+import com.jing.sakura.TvOptions
 import androidx.test.filters.SdkSuppress
 import java.util.concurrent.atomic.AtomicBoolean
 import com.jing.sakura.compose.common.ChineseText
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.home.FirstLaunchSupportStore
 import com.jing.sakura.home.SupportAudience
+import com.jing.sakura.home.GuidePage
 import com.jing.sakura.auth.AuthUiState
 import com.jing.sakura.auth.DeviceCode
 import org.junit.Assert.assertEquals
@@ -22,6 +27,35 @@ import org.junit.Test
 @OptIn(ExperimentalTestApi::class)
 class FirstLanguageScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun onlyColdLaunchHoldsTheDockedLogoAndMissingArtworkCannotBlockIt() {
+        val original = TvOptions.simpleMotion
+        compose.mainClock.autoAdvance = false
+        try {
+            TvOptions.simpleMotion = false
+            var drawing by mutableStateOf(false)
+            var ready by mutableStateOf(true)
+            var cold = false
+            var warm = false
+            compose.setContent {
+                cold = homeRevealReady(true, drawing, ready, coldStart = true)
+                warm = homeRevealReady(true, drawing, ready, coldStart = false)
+            }
+            compose.mainClock.advanceTimeBy(3_000)
+            compose.runOnIdle { assertEquals(false, cold); drawing = true }
+            compose.mainClock.advanceTimeBy(1_850)
+            compose.runOnIdle { assertEquals(true, warm); assertEquals(false, cold) }
+            compose.mainClock.advanceTimeBy(350)
+            compose.runOnIdle { assertEquals(true, cold); ready = false }
+            compose.mainClock.advanceTimeBy(80)
+            compose.runOnIdle { assertEquals(false, cold) }
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.runOnIdle { assertEquals(true, cold) }
+        } finally {
+            TvOptions.simpleMotion = original
+            compose.mainClock.autoAdvance = true
+        }
+    }
 
     @Test fun systemLanguageSetsFocusButDoesNotRewriteTheOtherChoices() {
         val selected = mutableListOf<TvLanguage>()
@@ -80,14 +114,14 @@ class FirstLanguageScreenTest {
         assertEquals(true, done.get())
     }
 
-    @Test fun filmHandoffStartsAtTheFinishedLogoAndPausesBeforeDocking() {
+    @Test fun filmHandoffOnlyRevealsHomeWithoutReplayingTheGlide() {
         var active by mutableStateOf(true)
         var prepared = 0
         var finished = 0
         compose.mainClock.autoAdvance = false
         compose.setContent {
             ComposedOpening(active, ready = true, onPrepare = { prepared++ }, animate = true,
-                initialMillis = WordmarkTrace.DURATION) { finished++ }
+                initialMillis = DOCK_END, auroraMillis = OPENING_HOME_MOVIE_MS) { finished++ }
         }
         compose.mainClock.advanceTimeBy(80)
         compose.runOnIdle {
@@ -99,7 +133,7 @@ class FirstLanguageScreenTest {
             assertEquals(0, finished)
             active = true
         }
-        compose.mainClock.advanceTimeBy(1_100)
+        compose.mainClock.advanceTimeBy(HOME_REVEAL_DURATION + 80L)
         compose.runOnIdle {
             assertEquals(1, prepared)
             assertEquals(1, finished)
@@ -239,6 +273,202 @@ class FirstLanguageScreenTest {
         compose.runOnIdle { assertEquals(1, next) }
     }
 
+    @Test fun upgradeHighlightsStaySeparateFromTheGuideInAllLanguages() {
+        val original = TvOptions.simpleMotion
+        var language by mutableStateOf(TvLanguage.Cantonese)
+        var dismissed = 0
+        try {
+            TvOptions.simpleMotion = true
+            showActiveSetup {
+                key(language) {
+                    CompositionLocalProvider(LocalTvLanguage provides language) {
+                        FirstLaunchSetup(SupportAudience.Upgrade, onExit = { error("Unexpected exit") }) { dismissed++ }
+                    }
+                }
+            }
+            for (locale in TvLanguage.entries) {
+                compose.runOnIdle { language = locale }
+                val highlights = when (locale) {
+                    TvLanguage.Cantonese -> listOf("4K 畫質增強", "加入彈幕功能", "更流暢嘅介面", "全新優化嘅播放器")
+                    TvLanguage.Traditional -> listOf("4K 畫質增強", "新增彈幕功能", "更流暢的介面", "全新優化的播放器")
+                    TvLanguage.Simplified -> listOf("4K 画质增强", "新增弹幕功能", "更流畅的界面", "全新优化的播放器")
+                }
+                highlights.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+                compose.onNodeWithText("2×", substring = true).assertDoesNotExist()
+                compose.onNodeWithText("下一步").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+                compose.onNodeWithText("我知道了").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+                compose.onNodeWithText("macOS", substring = true).assertDoesNotExist()
+                compose.onNodeWithText("播放器操作").assertDoesNotExist()
+            }
+            compose.runOnIdle { assertEquals(3, dismissed) }
+        } finally {
+            TvOptions.simpleMotion = original
+        }
+    }
+
+    @Test fun playerThenMacThenBothQrCodesInAllLanguages() {
+        var language by mutableStateOf(TvLanguage.Cantonese)
+        val visits = mutableListOf<GuidePage>()
+        var completed = 0
+        showActiveSetup {
+            key(language) {
+                CompositionLocalProvider(LocalTvLanguage provides language) {
+                    PlayerGuide(active = true, onPageChange = { visits.add(it) }) { completed++ }
+                }
+            }
+        }
+        for (locale in TvLanguage.entries) {
+            compose.runOnIdle { language = locale }
+            val cn = locale == TvLanguage.Simplified
+            compose.onNodeWithText("播放器操作").assertIsDisplayed()
+            compose.onNodeWithText("下一步").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            val preparation = when (locale) {
+                TvLanguage.Cantonese -> "準備兩部機"
+                TvLanguage.Traditional -> "準備兩部裝置"
+                TvLanguage.Simplified -> "准备两台设备"
+            }
+            compose.onNodeWithText(preparation).assertIsDisplayed()
+            compose.onNodeWithText(if (cn) "6 位数字" else "6 位數字", substring = true).assertIsDisplayed()
+            compose.onNodeWithText(if (cn) "扫码下载" else "掃碼下載").assertIsFocused().performTouchInput { click() }
+            compose.onNodeWithText(if (cn) "网页版" else "網頁版").assertIsDisplayed()
+            compose.onNodeWithText(if (cn) "下载中心" else "下載中心").assertIsDisplayed()
+            val home = when (locale) {
+                TvLanguage.Cantonese -> "入首頁"
+                TvLanguage.Traditional -> "進入首頁"
+                TvLanguage.Simplified -> "进入首页"
+            }
+            compose.onNodeWithText(home).assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+        }
+        compose.runOnIdle {
+            assertEquals(TvLanguage.entries.flatMap { listOf(GuidePage.Mac, GuidePage.Links) }, visits)
+            assertEquals(3, completed)
+        }
+    }
+
+    @Test fun previousGuideViewersSeeTheNewControlsOnceWithoutRepeatingWelcome() {
+        val app = compose.activity.applicationContext
+        val prefs = app.getSharedPreferences("test-player-guide", Context.MODE_PRIVATE)
+        val local = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int) = prefs
+        }
+        try {
+            prefs.edit().clear().putBoolean("welcome_v5_finished", true)
+                .putBoolean("player_guide_v1_finished", true).apply()
+            val store = FirstLaunchSupportStore(local)
+            assertEquals(null, store.pending())
+            assertEquals(true, store.playerGuidePending)
+            assertEquals(GuidePage.Playback, store.pendingGuidePage)
+            for (page in listOf(GuidePage.Mac, GuidePage.Links, GuidePage.Mac)) {
+                store.rememberGuidePage(page)
+                assertEquals(page, FirstLaunchSupportStore(local).pendingGuidePage)
+            }
+            store.finishPlayerGuide()
+            assertEquals(false, FirstLaunchSupportStore(local).playerGuidePending)
+            assertEquals(GuidePage.Playback, store.pendingGuidePage)
+            prefs.edit().clear().putString("welcome_v5_page", "Links").apply()
+            val interrupted = FirstLaunchSupportStore(local)
+            assertEquals(null, interrupted.pending())
+            assertEquals(GuidePage.Playback, interrupted.pendingGuidePage)
+        } finally {
+            prefs.edit().clear().apply()
+        }
+    }
+
+    @Test fun playbackGuideTeachesBoostAndCommentsTogetherInAllLanguages() {
+        var language by mutableStateOf(TvLanguage.Cantonese)
+        val original = TvOptions.comments
+        try {
+            TvOptions.comments = false
+            showActiveSetup {
+                CompositionLocalProvider(LocalTvLanguage provides language) {
+                    PlayerGuide(active = true) {}
+                }
+            }
+            for (locale in TvLanguage.entries) {
+                compose.runOnIdle { language = locale }
+                val cn = locale == TvLanguage.Simplified
+                val boost = when (locale) {
+                    TvLanguage.Cantonese -> "撳實 OK 加速"
+                    TvLanguage.Traditional -> "長按 OK 加速"
+                    TvLanguage.Simplified -> "长按 OK 加速"
+                }
+                compose.onNodeWithText(boost).assertIsDisplayed()
+                compose.onNodeWithText("2×", substring = true).assertIsDisplayed()
+                    .assertTextContains("3 秒", substring = true)
+                compose.onNodeWithText(if (cn) "显示弹幕" else "顯示彈幕", substring = true)
+                    .assertIsDisplayed().assertTextContains("不透明度", substring = true)
+                compose.onNodeWithText("下一步").assertIsFocused()
+                compose.runOnIdle { assertEquals(false, TvOptions.comments) }
+            }
+        } finally {
+            TvOptions.comments = original
+        }
+    }
+
+    @Test fun confirmingAgainDuringTheTransitionDoesNotSkipTheMacGuide() {
+        val original = TvOptions.simpleMotion
+        val visits = mutableListOf<GuidePage>()
+        try {
+            TvOptions.simpleMotion = false
+            compose.mainClock.autoAdvance = false
+            showActiveSetup {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                    PlayerGuide(active = true, onPageChange = { visits.add(it) }) { error("Unexpected exit") }
+                }
+            }
+            compose.mainClock.advanceTimeBy(400)
+            compose.onNodeWithText("下一步").performClick()
+            compose.mainClock.advanceTimeBy(95)
+            compose.onNodeWithText("掃碼下載").performClick()
+            compose.mainClock.advanceTimeBy(400)
+            compose.runOnIdle { assertEquals(listOf(GuidePage.Mac), visits) }
+            compose.onNodeWithText("掃碼下載").assertIsFocused().performClick()
+            compose.mainClock.advanceTimeBy(400)
+            compose.onNodeWithText("下載中心").assertIsDisplayed()
+        } finally {
+            compose.mainClock.autoAdvance = true
+            TvOptions.simpleMotion = original
+        }
+    }
+
+    @Test fun guideResumesAtTheCodesAndBackRestoresEachPreviousPage() {
+        var completed = 0
+        showActiveSetup {
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                PlayerGuide(active = true, initialPage = GuidePage.Links) { completed++ }
+            }
+        }
+        compose.onNodeWithText("進入首頁").assertIsFocused()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("macOS 版正式上線").assertIsDisplayed()
+        compose.onNodeWithText("掃碼下載").assertIsFocused().performKeyInput { pressKey(Key.Tab) }
+        compose.onNodeWithText("跳過").assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+        compose.onNodeWithText("掃碼下載").assertIsFocused().performKeyInput { pressKey(Key.Back) }
+        compose.onNodeWithText("播放器操作").assertIsDisplayed()
+        compose.onNodeWithText("下一步").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("掃碼下載").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNodeWithText("跳過").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals(1, completed) }
+    }
+
+    @Test fun replayReturnsToSettingsAfterBothTutorialsAndTheCodes() {
+        var completed = 0
+        showActiveSetup {
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                PlayerGuide(active = true, replay = true) { completed++ }
+            }
+        }
+        compose.onNodeWithText("顯示彈幕", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("2×", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("下一步").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("連接 Mac 增強畫質").assertIsDisplayed()
+        compose.onNodeWithText("macOS 版正式上線").assertDoesNotExist()
+        compose.onNodeWithText("掃碼下載").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("返回設定").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals(1, completed) }
+    }
+
     @Test fun returningFromPairingRestoresTheLoginButton() {
         var page by mutableStateOf<AuthUiState>(AuthUiState.Welcome)
         val pairing = DeviceCode("test", "TEST-ONLY", "https://example.test/device", 120000, 5)
@@ -266,7 +496,7 @@ class FirstLanguageScreenTest {
             CompositionLocalProvider(LocalTvLanguage provides language) {
                 Row {
                     HomeTools(null, onSearch = {}, onSettings = {})
-                    CommentControls(allowComments = true, close = {}, changed = {})
+                    CommentControls(allowComments = true, close = {}, episodeCommentsEmpty = false, changed = {})
                 }
             }
         }

@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import com.jing.sakura.TvOptions
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
@@ -34,28 +35,46 @@ import androidx.leanback.widget.PlaybackSeekUi
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.media3.common.ColorInfo
 import androidx.media3.common.Effect
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.effect.LanczosResample
 import androidx.media3.effect.Presentation
 import androidx.media3.ui.leanback.LeanbackPlayerAdapter
 import com.jing.sakura.R
 import com.jing.sakura.player.sr.SrSupport
+import com.jing.sakura.player.mac.Mac4kLevel
+import com.jing.sakura.player.mac.MacAssistConfig
+import com.jing.sakura.player.mac.MacAdmissionException
+import com.jing.sakura.player.mac.isAdmissionIssue
+import com.jing.sakura.player.mac.MacConnectionIssue
+import com.jing.sakura.player.mac.MacControl
+import com.jing.sakura.player.mac.MacHdrLevel
+import com.jing.sakura.player.mac.MacPairing
+import com.jing.sakura.player.mac.MacPairingStore
+import com.jing.sakura.player.mac.MacReconnect
+import com.jing.sakura.player.mac.MacSource
+import com.jing.sakura.player.mac.MacStandby
+import com.jing.sakura.player.mac.MacSwitch
+import com.jing.sakura.player.mac.MacTicket
+import com.jing.sakura.player.mac.MacVideoStream
+import com.jing.sakura.player.mac.MacStreamGuard
+import com.jing.sakura.player.mac.supportsMacSpeed
+import com.jing.sakura.player.mac.switchAction
+import com.jing.sakura.player.mac.switchMacSource
+import com.jing.sakura.player.sr.StreamerPlayback
+import com.jing.sakura.player.sr.streamerFilter
 import com.jing.sakura.SakuraApplication
 import com.jing.sakura.auth.favoriteEpisodeNumber
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.compose.common.initialArtworkAccent
+import com.jing.sakura.compose.common.loadArtworkAccent
 import com.jing.sakura.compose.common.ChineseText
 import com.jing.sakura.compose.common.TvLanguagePreferences
 import com.jing.sakura.compose.theme.setAulamaTvContent
@@ -101,10 +120,42 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private var player: ExoPlayer? = null
     private var adoptedPreviewHandoffId: String? = null
+    private lateinit var bufferControl: PreviewHandoffLoadControl
+    private var nextBuffer: NextEpisodeBuffer? = null
+    private var openingWarmSource = false
+    private var remainingFallbackUrls: List<String> = emptyList()
+    private var recovery = PlaybackRecovery()
+    private var macReconnect = MacReconnect()
+    // Once per player visit, not per seek, autoplay or network retry.
+    private var firstMacPlayback = true
+    private var announcedHandoff = false
+    private var sourceRefresh: kotlinx.coroutines.Job? = null
+    private var nextAttempted = false
     private var previewQualityPromotionPending = false
     private var trackSelector: DefaultTrackSelector? = null
     private var glue: ProgressTransportControlGlue<LeanbackPlayerAdapter>? = null
-    private var current4kMode = Tv4kMode.OFF
+    private var current4kMode by androidx.compose.runtime.mutableStateOf(Tv4kMode.OFF)
+    private var pending4kMode by androidx.compose.runtime.mutableStateOf<Tv4kMode?>(null)
+    private val pairing by lazy { MacPairing(get()) }
+    private var macTicket: MacTicket? = null
+    private var macOwner: String? = null
+    private var restoreLocalMode = Tv4kMode.OFF
+    private var macConnected by androidx.compose.runtime.mutableStateOf(false)
+    private var macActive by androidx.compose.runtime.mutableStateOf(false)
+    private var macConfig by androidx.compose.runtime.mutableStateOf(MacAssistConfig.DEFAULT)
+    private var appliedMacConfig = MacAssistConfig.DEFAULT
+    private var macConfigJob: kotlinx.coroutines.Job? = null
+    private var macEpisode: EpisodeUrlAndHistory? = null
+    private var macOpening: kotlinx.coroutines.Job? = null
+    private var macPreviewSource: String? = null
+    private var macSearch: kotlinx.coroutines.Job? = null
+    private var macSuppressed = false
+    private var macDisconnectedByUser = false
+    private var macIssue by androidx.compose.runtime.mutableStateOf<MacConnectionIssue?>(null)
+    private val macStream = MacStreamGuard()
+    private var macSpeedBypass = false
+    private var macGuard: kotlinx.coroutines.Job? = null
+    private var modeChange: kotlinx.coroutines.Job? = null
     private var skipSegmentActions: View? = null
     private var skipActionsExiting = false
     private var skipSegmentButton: CountdownActionButton? = null
@@ -115,31 +166,43 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private val skipExitGrace = PlaybackSkipExitGracePolicy()
     private var primaryControlsDock: ViewGroup? = null
     private var playbackProgress: View? = null
+    private val progressFocusListener = ViewTreeObserver.OnGlobalFocusChangeListener { old, next ->
+        if (!scrubbing && old?.id == LeanbackR.id.playback_progress && next !== old) glue?.resetProgressSeek()
+    }
     private var scrubbing = false
     private var lastPrimaryControl: View? = null
     private var lastTransportFocus: View? = null
     private var skipFocusWasAutomatic = false
     private var focusBindAttempts = 0
     private var playerHeader: View? = null
-    private var playerHeaderTitle: TextView? = null
+    private var playerHeaderTitle: PlayerTitleView? = null
     private var playerHeaderEpisode: TextView? = null
     private var overlay: DanmakuView? = null
-    private var hasEpisodeComments by androidx.compose.runtime.mutableStateOf(false)
+    private var episodeCommentsEmpty by androidx.compose.runtime.mutableStateOf(false)
     private var commentJob: kotlinx.coroutines.Job? = null
     private var menu by androidx.compose.runtime.mutableStateOf<String?>(null)
     private var menuTrigger: View? = null
+    private var qualityBack: (() -> Unit)? = null
+    private var pendingQualityBack = false
     private var speedBoostIndicator: SpeedBoostOverlay? = null
+    private var quickSeekOverlay: QuickSeekOverlay? = null
+    private val quickSeekController = PlaybackQuickSeekController()
+    private var pendingWakeDirectionKey: Int? = null
+    private val quickSeekCommitRunnable = Runnable {
+        quickSeekController.consumePendingCommit()?.let(::commitQuickSeekPosition)
+    }
     private val centerKeyController = PlaybackCenterKeyController()
+    private var pendingCenterAction: ControlChip? = null
     private var speedBeforeBoost = 1f
     private var wasPlayingBeforeBoost = true
     private val drops = DropWindow()
     private var srCheck: kotlinx.coroutines.Job? = null
     private var announceSr = false
+    private var streamer: StreamerPlayback? = null
     private var appliedPlan = Tv4kMode.OFF.effectPlan
     private var last4kDowngradeAtMs = -5_000L
     private var handledEndedEpisodeIndex = -1
     private var nearEndAutoAdvanceSuppressed = false
-    private var pendingSourceFallback: PlaybackSourceFallback? = null
     private val failedPlaylistIndexes = mutableSetOf<Int>()
     private var fallbackEpisodeLabel = ""
     private var seasonFinaleView: ComposeView? = null
@@ -190,8 +253,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
             val now = SystemClock.uptimeMillis()
             applyCenterKeyAction(centerKeyController.onReleaseTimeout(now))
             applyCenterKeyAction(centerKeyController.onLongPressTimeout(now))
-            speedBoostIndicator?.updateCharge(centerKeyController.charge(now), centerKeyController.isLocked)
-            if (centerKeyController.isActive && !centerKeyController.isLocked) view?.postDelayed(this, 32L)
+            if (centerKeyController.isBoosting && !centerKeyController.isLocked) {
+                player?.let { updateBoostProgress(it, now) }
+            }
+            if (centerKeyController.isActive && !centerKeyController.isLocked) view?.postOnAnimation(this)
         }
     }
 
@@ -203,14 +268,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
         ) {
             val now = SystemClock.elapsedRealtime()
             if (
-                current4kMode.isEnabled &&
+                current4kMode.isEnabled && streamer == null &&
                 drops.overloaded(now, droppedFrames, elapsedMs, current4kMode) &&
                 now - last4kDowngradeAtMs >= FOUR_K_DOWNGRADE_COOLDOWN_MS
             ) {
                 last4kDowngradeAtMs = now
                 val overloaded = current4kMode
                 view?.post {
-                    if (player != null && current4kMode == overloaded) downgrade4kMode()
+                    if (player != null && streamer == null && current4kMode == overloaded) downgrade4kMode()
                 }
             }
         }
@@ -218,6 +283,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            macStream.playback(macActive && playbackState == Player.STATE_BUFFERING, SystemClock.elapsedRealtime())
             Log.d(TAG, "playbackState=${playbackStateName(playbackState)}")
             when (playbackState) {
                 Player.STATE_BUFFERING -> progressBarManager.show()
@@ -232,25 +298,61 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
         }
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Pausing during a rebuffer does not fire a second onIsPlayingChanged(false).
+            if (!playWhenReady && player?.playbackState == Player.STATE_BUFFERING) {
+                snapshotPlaybackPosition()
+                viewModel.stopSaveHistory()
+            }
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (!isPlaying && ::bufferControl.isInitialized) bufferControl.suspendPrefetch()
+            recovery.playing(isPlaying, SystemClock.elapsedRealtime())
             overlay?.setPlaying(isPlaying)
             if (isResumed) com.jing.sakura.TvSession.playback(isPlaying)
             val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
             if (isPlaying) activity?.window?.addFlags(flag) else activity?.window?.clearFlags(flag)
             snapshotPlaybackPosition()
             if (isPlaying) {
+                restoreLocalPreference()
                 viewModel.startSaveHistory()
                 skipSegmentButton?.resumeCountdown()
                 scheduleControlsAutoHide()
             } else {
-                viewModel.stopSaveHistory()
+                // Keep the periodic writer during a rebuffer. Repeatedly flushing the queue
+                // and replacing the sync worker here can starve playback on slower TVs.
+                val buffering = player?.let { it.playWhenReady && it.playbackState == Player.STATE_BUFFERING }
+                if (buffering != true) viewModel.stopSaveHistory()
                 skipSegmentButton?.pauseCountdown()
                 cancelControlsAutoHide()
             }
         }
 
         override fun onRenderedFirstFrame() {
+            macStream.resetRate()
+            val video = player?.videoFormat
+            // A replacement surface or a new episode with the same dimensions may
+            // deliver a first frame without another video-size callback.
+            syncVideoOutput()
+            val frame = surfaceView?.holder?.surfaceFrame
+            val assisted = macActive && video?.customData is MacVideoStream
+            Log.i("Mac4K", "First frame assisted=$assisted " +
+                "size=${video?.width}x${video?.height} transfer=${video?.colorInfo?.colorTransfer} " +
+                "surface=${frame?.width()}x${frame?.height()}")
+            if (openingWarmSource) {
+                openingWarmSource = false
+                releaseNextBuffer()
+            }
             progressBarManager.hide()
+            if (assisted) {
+                if (announcedHandoff) {
+                    announcedHandoff = false
+                    requireContext().showShortToast(playerText("已自動恢復 Mac 運算"))
+                }
+                macReconnect.restored(SystemClock.elapsedRealtime())
+                glue?.update4kAction(current4kMode, mac = true, macConfig = appliedMacConfig)
+            }
             if (player?.srRoute()?.running == true) {
                 srCheck?.cancel()
                 srCheck = null
@@ -269,7 +371,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     selector.setParameters(selector.buildUponParameters()
                         .setMaxVideoSize(constraint.maxWidth, constraint.maxHeight)
                         .setMaxVideoBitrate(constraint.maxBitrate)
-                        .setExceedVideoConstraintsIfNecessary(false))
+                        .setExceedVideoConstraintsIfNecessary(allowNativeUhd()))
                 }
             }
         }
@@ -278,7 +380,64 @@ class AnimePlayerFragment : VideoSupportFragment() {
             (activity as? PlaybackActivity)?.clearPreviewSnapshot()
             Log.e(TAG, "playerError=${error.errorCodeName}: ${error.message}", error)
             val local = player
-            val srFailed = local?.srRoute()?.requested == true && error.errorCode !in 2000..3999
+            val episode = macEpisode
+            val denied = generateSequence<Throwable>(error) { it.cause }.take(12)
+                .filterIsInstance<MacAdmissionException>().firstOrNull()
+            if (macActive && denied != null) {
+                // A prewarmed channel can lose a slot before its first sample.
+                // Play locally, retain the pairing, and preflight on the next retry.
+                restoreLocal()
+                waitForMacSlot(denied.issue)
+                if (local != null && episode != null) watchMac(local, episode)
+                return
+            }
+            if (macActive && generateSequence<Throwable>(error) { it.cause }.take(12).any {
+                    it is com.jing.sakura.player.mac.UnsupportedMacTrack }) {
+                macSuppressed = true
+                restoreLocal()
+                macIssue = MacConnectionIssue.SOURCE
+                return
+            }
+            val cause = PlaybackRecovery.cause(error)
+            if (local != null && episode != null && cause == PlaybackRecovery.Failure.EXPIRED_SOURCE) {
+                if (recovery.take(cause, SystemClock.elapsedRealtime())) {
+                    refreshExpiredSource(local, episode, error.errorCodeName)
+                } else {
+                    val alternate = remainingFallbackUrls.firstOrNull()?.let {
+                        episode.copy(videoUrl = it, fallbackUrls = remainingFallbackUrls.drop(1))
+                    }
+                    resumeSource(local, alternate, error.errorCodeName)
+                }
+                return
+            }
+            if (local != null && episode != null && macActive) {
+                if (cause == PlaybackRecovery.Failure.MAC_TRANSPORT) {
+                    recoverMacStream()
+                    return
+                }
+                if (cause == PlaybackRecovery.Failure.SOURCE_IO) {
+                    val retry = if (recovery.take(cause, SystemClock.elapsedRealtime())) episode
+                        else remainingFallbackUrls.firstOrNull()?.let {
+                            episode.copy(videoUrl = it, fallbackUrls = remainingFallbackUrls.drop(1))
+                        }
+                    resumeSource(local, retry, error.errorCodeName)
+                    return
+                }
+            }
+            if (local != null && openingWarmSource && !macActive) {
+                // A speculative URL may have expired or failed before the handoff. Resolve once afresh.
+                openingWarmSource = false
+                releaseNextBuffer()
+                viewModel.retryLoadEpisode()
+                return
+            }
+            if (local != null && macActive) {
+                if (error.errorCode in 4000..4999) macSuppressed = true
+                restoreLocal(failed = true)
+                return
+            }
+            val srFailed = (local?.srRoute()?.requested == true || streamer != null) &&
+                error.errorCode !in 2000..3999
             if (local != null && current4kMode.isEnabled && (srFailed || error.isVideoEffectFailure())) {
                 // Keep the same MediaSource, stream headers, audio state and comment timeline.
                 val position = local.currentPosition.coerceAtLeast(0L)
@@ -293,6 +452,21 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 local.playWhenReady = resume
                 return
             }
+            val current = macEpisode
+            if (local != null && !macActive && current != null && remainingFallbackUrls.isNotEmpty() &&
+                error.errorCode in 2000..3999
+            ) {
+                val nextUrl = remainingFallbackUrls.first()
+                remainingFallbackUrls = remainingFallbackUrls.drop(1)
+                val updated = current.copy(videoUrl = nextUrl, fallbackUrls = remainingFallbackUrls)
+                macEpisode = updated
+                val position = local.currentPosition.coerceAtLeast(0L)
+                val resume = local.playWhenReady
+                local.setMediaSource(episodeSource(updated), position)
+                local.prepare()
+                local.playWhenReady = resume
+                return
+            }
             progressBarManager.hide()
             viewModel.stopSaveHistory()
             showPlaybackFailure(error.errorCodeName)
@@ -300,23 +474,30 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
             if (com.jing.sakura.BuildConfig.DEBUG) Log.d(TAG, "speed=${playbackParameters.speed}")
-            if (playbackParameters.speed != 1f && player?.srRoute()?.requested == true) {
+            macStream.resetRate()
+            if (playbackParameters.speed <= 1f) macStream.newSpeedSession()
+            if (macActive && !supportsMacSpeed(playbackParameters.speed)) bypassMacForSpeed(true)
+            else if (macSpeedBypass && playbackParameters.speed == 1f) bypassMacForSpeed(false)
+            if (playbackParameters.speed != 1f && (player?.srRoute()?.requested == true || streamer != null)) {
                 apply4kMode(Tv4kMode.OFF, announce = false)
             }
         }
 
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
             val local = player ?: return
-            if (local.srRoute()?.requested != true) return
+            if (local.srRoute()?.requested != true && streamer == null) return
             val video = local.videoFormat ?: return
-            val audio = local.audioFormat ?: return
-            if (!SrSupport.video(video) || !SrSupport.audio(audio)) {
+            val audio = local.audioFormat
+            val videoSupported = if (streamer != null) SrSupport.streamerVideo(video) else SrSupport.video(video)
+            if (!videoSupported || audio != null &&
+                (if (streamer != null) !SrSupport.clear(audio) else !SrSupport.audio(audio))) {
                 apply4kMode(Tv4kMode.OFF, announce = false)
             }
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             val local = player ?: return
+            if (videoSize.width > 0 && videoSize.height > 0) syncVideoOutput()
             if (current4kMode.isEnabled && planFor(local, current4kMode) != appliedPlan) {
                 apply4kMode(current4kMode, announce = false)
             }
@@ -328,13 +509,21 @@ class AnimePlayerFragment : VideoSupportFragment() {
             reason: Int
         ) {
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                macStream.resetRate()
+                if (::bufferControl.isInitialized) bufferControl.suspendPrefetch()
+                if (macActive) macStream.playback(player?.playbackState == Player.STATE_BUFFERING, SystemClock.elapsedRealtime())
                 if (com.jing.sakura.BuildConfig.DEBUG) Log.d(TAG,
                     "seek=${newPosition.positionMs - oldPosition.positionMs} duration=${player?.duration}")
                 nearEndAutoAdvanceSuppressed = true
-                skipUiState.onSeek(newPosition.positionMs)
-                skipPromptKeyController.reset()
-                activePlaybackSkip = null
-                hideSkipUi()
+                // Repeated seeks within one segment must not replay the entrance animation.
+                if (skipUiState.sameAction(activeSkipAt(newPosition.positionMs))) {
+                    cancelAutoNextForRemoteInteraction()
+                } else {
+                    skipUiState.onSeek(newPosition.positionMs)
+                    skipPromptKeyController.reset()
+                    activePlaybackSkip = null
+                    hideSkipUi()
+                }
                 renderSkipSegment(newPosition.positionMs.coerceAtLeast(0L))
             }
         }
@@ -347,12 +536,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        view.viewTreeObserver.addOnGlobalFocusChangeListener(progressFocusListener)
         backgroundType = BG_NONE
         view.background = Color.BLACK.toDrawable()
         progressBarManager.setRootView(view as ViewGroup)
         progressBarManager.enableProgressBar()
         progressBarManager.initialDelay = 300L
         val waiting = requireActivity().findViewById<android.widget.ProgressBar>(R.id.player_buffering)
+        waiting.indeterminateDrawable = PlayerLoadingRing(TvOptions.simpleMotion)
         progressBarManager.setProgressBarView(waiting)
         skipSegmentActions = requireActivity().findViewById(R.id.player_skip_actions)
         skipSegmentButton = requireActivity().findViewById<CountdownActionButton>(R.id.player_skip_segment).apply {
@@ -363,7 +554,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             text = playerText(getString(R.string.player_continue_outro))
             setOnClickListener {
                 if (activePlaybackSkip?.advancesEpisode != true) return@setOnClickListener
-                skipUiState.onContinuePlayback()
+                skipUiState.onContinuePlayback(viewModel.playbackSegments.value?.outroStartMs)
                 nearEndAutoAdvanceSuppressed = true
                 finishSkipAction()
                 player?.play()
@@ -390,6 +581,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
         playerHeaderTitle?.setShadowLayer(3.3f * density, 0f, 1.5f * density, Color.BLACK)
         playerHeaderEpisode?.setShadowLayer(2.4f * density, 0f, 1.1f * density, Color.BLACK)
         playerHeaderTitle?.apply {
+            val cover = viewModel.anime.coverUrl
+            setArtworkAccent(initialArtworkAccent(cover))
+            viewLifecycleOwner.lifecycleScope.launch {
+                loadArtworkAccent(context, cover)?.let { setArtworkAccent(it) }
+            }
             if (!TvOptions.simpleMotion) {
                 setSingleLine()
                 ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
@@ -399,13 +595,18 @@ class AnimePlayerFragment : VideoSupportFragment() {
         overlay = requireActivity().findViewById<DanmakuView>(R.id.player_danmaku).apply {
             bind(roundedFont)
             position = { player?.currentPosition ?: 0L }
+            playbackSpeed = { player?.playbackParameters?.speed ?: 1f }
         }
         requireActivity().findViewById<ComposeView>(R.id.player_menu).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setAulamaTvContent {
                 val restoreControls: () -> Unit = { glue?.host?.showControlsOverlay(true) }
                 val close = {
+                    val quality = menu == "quality"
+                    pairing.cancel()
+                    macIssue = null
                     menu = null
+                    if (quality) restoreControls()
                     val target = menuTrigger
                     menuTrigger = null
                     target?.postOnAnimation {
@@ -425,7 +626,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
                 when (menu) {
                     "comments" -> com.jing.sakura.compose.screen.CommentControls(
-                        viewModel.allowComments, close, restoreControls, hasEpisodeComments
+                        viewModel.allowComments, close, restoreControls, episodeCommentsEmpty
                     ) {
                         if (!TvOptions.comments || commentJob == null) loadComments(true)
                         else this@AnimePlayerFragment.overlay?.applySettings()
@@ -433,15 +634,41 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     "episode" -> com.jing.sakura.compose.screen.PlayerChoices(
                         getString(R.string.player_episode_picker_title), viewModel.playList.map { it.episode },
                         viewModel.playIndex, close,
-                        sources = PlaybackSourceFallbackPolicy.choices(viewModel.anime.playlists,
-                            viewModel.currentPlaylistIndex(), viewModel.playIndex),
+                        sources = viewModel.anime.playlists,
                         currentSource = viewModel.currentPlaylistIndex(),
                         showControls = restoreControls,
                         switch = { switchSource(it, manual = true) }
-                    ) { viewModel.playEpisodeOfIndex(it) }
-                    "quality" -> com.jing.sakura.compose.screen.PlayerChoices(
-                        getString(R.string.player_4k_picker_title), Tv4kMode.entries.map { getString(it.labelRes) },
-                        current4kMode.ordinal, close, showControls = restoreControls) { apply4kMode(Tv4kMode.entries[it]) }
+                    ) {
+                        failedPlaylistIndexes.clear()
+                        if (it == viewModel.playIndex && (viewModel.videoUrl.value is Resource.Error || player?.playerError != null))
+                            viewModel.retryLoadEpisode()
+                        else viewModel.playEpisodeOfIndex(it)
+                    }
+                    "quality" -> {
+                        androidx.compose.runtime.LaunchedEffect(macActive, macConnected, pairing.busy) {
+                            if (Build.VERSION.SDK_INT >= 34 && !macActive && !pairing.busy) {
+                                while (pairing.bound(context) != null) {
+                                    if (pairing.reconcile(context.applicationContext)) {
+                                        if (macConnected) restoreLocal()
+                                        macIssue = MacConnectionIssue.REVOKED
+                                        break
+                                    }
+                                    kotlinx.coroutines.delay(15000)
+                                }
+                            }
+                        }
+                        com.jing.sakura.compose.screen.PictureControls(
+                            pending4kMode ?: current4kMode, close, restoreControls,
+                            includeSaver = !SrSupport.streamer, mac = macControl(), onChange = ::request4kMode,
+                            registerBack = { back ->
+                                qualityBack = back
+                                if (back != null && pendingQualityBack) {
+                                    pendingQualityBack = false
+                                    back()
+                                }
+                            }
+                        )
+                    }
                     "speed" -> {
                         val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
                         com.jing.sakura.compose.screen.PlayerChoices("播放速度",
@@ -455,6 +682,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
         }
         speedBoostIndicator = requireActivity().findViewById(R.id.player_speed_boost)
+        quickSeekOverlay = requireActivity().findViewById(R.id.player_quick_seek)
         seasonFinaleView = requireActivity().findViewById<ComposeView>(R.id.player_season_finale).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         }
@@ -474,6 +702,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 launch {
                     viewModel.videoUrl.collectLatest(::renderVideoState)
                 }
+                // Leanback can stop progress callbacks while the controls are hidden.
+                launch {
+                    while (isActive) {
+                        kotlinx.coroutines.delay(1_000)
+                        maybePrepareNext()
+                    }
+                }
                 launch {
                     viewModel.playbackSegments.collectLatest {
                         renderSkipSegment(player?.currentPosition ?: 0L)
@@ -492,6 +727,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     override fun onStart() {
         super.onStart()
+        val plan = outputPlan()
+        Log.i("TvVideo", "UHD available=${plan.supported} videoPlane=${plan.videoPlane} mode=${plan.requestModeId}")
         if (player == null) player = buildPlayer()
         view?.post {
             bindPlaybackFocusTargets()
@@ -500,6 +737,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     override fun onStop() {
+        flushAndHideQuickSeek()
+        pendingWakeDirectionKey = null
+        glue?.resetProgressSeek()
+        pendingCenterAction = null
+        view?.removeCallbacks(centerLongPressRunnable)
         menu = null
         menuTrigger = null
         clearComments()
@@ -512,53 +754,116 @@ class AnimePlayerFragment : VideoSupportFragment() {
         snapshotPlaybackPosition()
         viewModel.stopSaveHistory()
         destroyPlayer()
+        videoOutput.release()
         super.onStop()
     }
 
+    private fun refreshExpiredSource(local: ExoPlayer, episode: EpisodeUrlAndHistory, error: String) {
+        Log.i("Mac4K", "Media URL or byte range expired, requesting fresh playback URL")
+        openingWarmSource = false
+        progressBarManager.show()
+        sourceRefresh?.cancel()
+        sourceRefresh = viewLifecycleOwner.lifecycleScope.launch {
+            val updated = viewModel.refreshExpiredSource(episode)
+            if (!isActive || player !== local || macEpisode !== episode || local.playerError == null) return@launch
+            resumeSource(local, updated, error)
+        }
+    }
+
+    private fun resumeSource(local: ExoPlayer, updated: EpisodeUrlAndHistory?, error: String) {
+        if (updated == null) {
+            clearMac()
+            progressBarManager.hide()
+            viewModel.stopSaveHistory()
+            showPlaybackFailure(error)
+            return
+        }
+        macEpisode = updated
+        remainingFallbackUrls = updated.fallbackUrls
+        watchMac(local, updated)
+        val ticket = macTicket.takeIf { macActive }
+        if (ticket != null) macStream.playback(true, SystemClock.elapsedRealtime())
+        local.switchMacSource(episodeSource(updated), ticket, appliedMacConfig)
+    }
+
     private fun renderVideoState(resource: Resource<EpisodeUrlAndHistory>) {
+        macOpening?.cancel()
+        macOpening = null
+        sourceRefresh?.cancel()
+        sourceRefresh = null
         when (resource) {
             is Resource.Loading -> {
+                resetQuickSeekWithoutCommit()
+                remainingFallbackUrls = emptyList()
                 clearComments()
                 progressBarManager.show()
-                glue?.showSourceFallbackAction(false)
                 playerHeaderEpisode?.text = playerText(getString(R.string.player_loading_episode))
                 showPlayerHeader()
             }
             is Resource.Error -> {
+                remainingFallbackUrls = emptyList()
+                releaseNextBuffer()
                 (activity as? PlaybackActivity)?.clearPreviewSnapshot()
                 progressBarManager.hide()
                 showPlaybackFailure(resource.message)
             }
-            is Resource.Success -> loadEpisode(resource.data)
+            is Resource.Success -> {
+                // Let discovery finish alongside URL resolution, including when the
+                // user starts playback immediately after launching the app.
+                macOpening = viewLifecycleOwner.lifecycleScope.launch {
+                    if (macTicket == null && !macDisconnectedByUser && MacStandby.busy &&
+                        MacPairingStore.loadConfig(requireContext()).isEnabled) {
+                        kotlinx.coroutines.withTimeoutOrNull(2_500L) {
+                            while (MacStandby.busy) kotlinx.coroutines.delay(40)
+                        }
+                    }
+                    loadEpisode(resource.data)
+                }
+            }
         }
     }
 
     private fun loadEpisode(payload: EpisodeUrlAndHistory) {
+        recovery = PlaybackRecovery()
+        macReconnect = MacReconnect()
+        remainingFallbackUrls = payload.fallbackUrls
+        glue?.resetProgressSeek()
         val localPlayer = player ?: return
         progressBarManager.show()
         handledEndedEpisodeIndex = -1
         nearEndAutoAdvanceSuppressed = false
         clearSkipState()
-        glue?.showSourceFallbackAction(false)
-        pendingSourceFallback = null
-        if (fallbackEpisodeLabel != payload.episode.episode) {
-            fallbackEpisodeLabel = payload.episode.episode
-            failedPlaylistIndexes.clear()
-        }
+        trackFallbackEpisode(payload.episode.episode)
 
+        nextAttempted = false
         val retainsPreview = payload.previewHandoffId != null &&
             payload.previewHandoffId == adoptedPreviewHandoffId &&
             localPlayer.currentMediaItem?.localConfiguration?.uri?.toString() == payload.videoUrl &&
             localPlayer.playerError == null && localPlayer.playbackState != Player.STATE_IDLE &&
             localPlayer.playbackState != Player.STATE_ENDED
         adoptedPreviewHandoffId = null
-        if (payload.previewHandoffId != null && !retainsPreview) {
+        val sourceOnly = payload.previewHandoffId != null && payload.previewHandoffId == macPreviewSource
+        macPreviewSource = null
+        if (payload.previewHandoffId != null && !retainsPreview && !sourceOnly) {
             // The preview can fail after the activity claims it but before this listener binds.
             // Never strand a READY payload on an already-ended/error player or reuse that URL.
             (activity as? PlaybackActivity)?.clearPreviewSnapshot()
             viewModel.retryLoadEpisode()
             return
         }
+        cancelModeChange()
+        val previousTicket = macTicket?.takeIf { macConnected && !macDisconnectedByUser &&
+            macOwner == pairing.current() && pairing.bound(requireContext()) == it.pin }
+        clearMac()
+        macEpisode = payload
+        macSuppressed = macDisconnectedByUser || MacPairingStore.prefersLocal(requireContext())
+        macIssue = null
+        macConfig = MacPairingStore.loadConfig(requireContext())
+        restoreLocalMode = savedLocalMode()
+        val ready = if (macSuppressed || Build.VERSION.SDK_INT < 34 || !supports4kOutput() ||
+            !supportsMacSpeed(localPlayer.playbackParameters.speed)) null
+            else previousTicket ?: MacStandby.take(requireContext(), pairing)
+        ready?.route = null
         viewModel.changePlayingEpisode(payload.episode)
         menu = null
         menuTrigger = null
@@ -568,8 +873,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         showPlayerHeader()
         glue?.title = ""
         glue?.subtitle = ""
-        if (retainsPreview) {
+        if (retainsPreview && ready == null) {
+            watchMac(localPlayer, payload)
             localPlayer.volume = 1f
+            if (localPlayer.isPlaying) restoreLocalPreference()
             localPlayer.playWhenReady = true
             snapshotPlaybackPosition()
             viewModel.startSaveHistory()
@@ -579,25 +886,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
         (activity as? PlaybackActivity)?.clearPreviewSnapshot()
 
-        val dataSourceFactory = OkHttpDataSource.Factory { request ->
-            okHttpClient.newCall(request)
-        }.apply {
-            setDefaultRequestProperties(payload.headers)
-        }
-        val mediaItem = MediaItem.Builder()
-            .setUri(payload.videoUrl)
-            .apply {
-                if (payload.videoUrl.contains("m3u8", ignoreCase = true)) {
-                    setMimeType(MimeTypes.APPLICATION_M3U8)
-                }
-            }
-            .build()
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-        val mediaSource = mediaSourceFactory.createMediaSource(mediaItem)
-        val startPositionMs = if (payload.sourceSwitchPlaying != null) payload.lastPlayPosition else PlaybackCompletionPolicy.resumePosition(
-            payload.lastPlayPosition,
-            payload.videoDuration
-        )
+        val prepared = nextBuffer?.takeIf { it.episode === payload }
+        if (prepared == null) releaseNextBuffer()
+        openingWarmSource = prepared != null
+        val mediaSource = prepared?.claim() ?: episodeSource(payload)
+        val startPositionMs = payload.startMs
         if (payload.lastPlayPosition > 0L && payload.sourceSwitchPlaying == null) {
             if (startPositionMs == 0L) {
                 requireContext().showShortToast(getString(R.string.player_finished_restart))
@@ -611,13 +904,446 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
         }
 
-        localPlayer.setMediaSource(mediaSource, startPositionMs)
+        // A new episode or source must pass its own decoder and colour checks.
+        if (streamer != null || localPlayer.srRoute()?.requested == true)
+            apply4kMode(Tv4kMode.OFF, announce = false)
+        // Select the route before prepare(). MacSource verifies the actual input
+        // track before sending its first sample; no local first frame or extra seek.
+        val owner = pairing.current()
+        val source = if (ready != null && owner != null) {
+            @Suppress("DEPRECATION")
+            val target = macConfig.forDisplay(pairing.supportsHdr10(requireActivity().windowManager.defaultDisplay))
+            if (!target.isEnabled) ready.discardChannel()
+            if (firstMacPlayback && target.isEnabled) ready.requestPriority(playback = true)
+            firstMacPlayback = false
+            bindMac(localPlayer, payload, ready, owner, target)
+            macActive = target.isEnabled
+            macStream.playback(macActive, SystemClock.elapsedRealtime())
+            glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = target)
+            Log.i("Mac4K", "Preparing first frame 4k=${target.upscale} hdr=${target.hdr}")
+            MacSource(mediaSource, ready, target)
+        } else mediaSource
+        localPlayer.setMediaSource(source, startPositionMs)
         localPlayer.playWhenReady = payload.sourceSwitchPlaying ?: true
         localPlayer.prepare()
+        watchMac(localPlayer, payload)
+    }
+
+    private fun episodeSource(payload: EpisodeUrlAndHistory) =
+        episodeMediaSource(okHttpClient, payload.videoUrl, payload.headers, bufferControl)
+
+    private fun releaseNextBuffer() {
+        nextBuffer?.release()
+        nextBuffer = null
+        viewModel.clearNext()
+    }
+
+    private suspend fun maybePrepareNext() {
+        val current = player ?: return
+        if (openingWarmSource) return
+        if (nextBuffer != null && (macActive || nextBuffer?.expired == true || !hasPlaybackHeadroom())) {
+            releaseNextBuffer()
+            nextAttempted = false
+        }
+        if (handledEndedEpisodeIndex >= 0 || seasonFinaleVisible ||
+            !viewModel.hasNextEpisode() || viewModel.videoUrl.value !is Resource.Success) return
+        if (current.contentDuration <= 0L || current.isCurrentMediaItemLive) return
+        val left = current.contentDuration - current.currentPosition
+        if (left > 65_000 && nextAttempted) {
+            releaseNextBuffer()
+            nextAttempted = false
+        }
+        if (nextAttempted || left !in 2_000L..60_000L || scrubbing || !current.isPlaying ||
+            macActive || current.totalBufferedDuration < minOf(10_000L, left - 500L)) return
+        if (!canWarmEpisode(requireContext())) return
+        nextAttempted = true
+        try {
+            val episode = kotlinx.coroutines.withTimeoutOrNull(8_000L) { viewModel.resolveNext() } ?: return
+            if (player !== current || !current.isPlaying || macActive ||
+                current.contentDuration - current.currentPosition !in 1L..60_000L ||
+                !canWarmEpisode(requireContext())) {
+                viewModel.clearNext()
+                nextAttempted = false
+                return
+            }
+            nextBuffer = NextEpisodeBuffer(requireContext().applicationContext, current, okHttpClient,
+                bufferControl, episode, allowNativeUhd())
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            releaseNextBuffer()
+        }
+    }
+
+    // Continue local playback throughout discovery. Only a saved TLS
+    // fingerprint can trigger a switch without a remote-control action.
+    private fun readyForAutomaticMac(local: ExoPlayer): Boolean =
+        !macSuppressed && !macDisconnectedByUser && !macConnected && menu == null &&
+            !current4kMode.isEnabled && pending4kMode == null && !scrubbing &&
+            !quickSeekController.hasPendingCommit &&
+            (local.isPlaying || macReconnect.pending && !local.playWhenReady && local.playbackState == Player.STATE_READY)
+
+    @Suppress("DEPRECATION")
+    private fun watchMac(local: ExoPlayer, episode: EpisodeUrlAndHistory) {
+        macSearch?.cancel()
+        macSearch = null
+        if (Build.VERSION.SDK_INT < 34 || !supports4kOutput() || pairing.bound(requireContext()) == null) return
+        macSearch = viewLifecycleOwner.lifecycleScope.launch {
+            val fastUntil = SystemClock.elapsedRealtime() + 8_000L
+            while (isActive && player === local && macEpisode === episode) {
+                if (pairing.bound(requireContext()) == null) { macSearch = null; break }
+                if (readyForAutomaticMac(local) && !pairing.busy && !MacStandby.busy &&
+                    macReconnect.due(SystemClock.elapsedRealtime()) &&
+                    pairing.eligible(local, requireActivity().windowManager.defaultDisplay, requireHdr = false)) {
+                    connectMac(automatic = true)
+                    kotlinx.coroutines.delay(if (macReconnect.pending) 500 else 15000)
+                } else kotlinx.coroutines.delay(if (!macConnected && SystemClock.elapsedRealtime() < fastUntil) 100 else 1500)
+            }
+        }
+    }
+
+    private fun clearMac() {
+        macSpeedBypass = false
+        macStream.resetRate()
+        pairing.cancel()
+        macGuard?.cancel()
+        macGuard = null
+        macStream.playback(false, SystemClock.elapsedRealtime())
+        macConfigJob?.cancel()
+        macConfigJob = null
+        val wasConnected = macConnected || macActive
+        macTicket?.let(MacStandby::released)
+        macTicket = null
+        macOwner = null
+        macConnected = false
+        macActive = false
+        if (wasConnected) {
+            syncVideoOutput()
+            glue?.update4kAction(current4kMode)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun macControl(): MacControl? {
+        if (Build.VERSION.SDK_INT < 34 || !supports4kOutput()) return null
+        if (macConnected) {
+            val hdrSupported = pairing.supportsHdr10(requireActivity().windowManager.defaultDisplay)
+            return MacControl.Connected(
+                processing = macActive,
+                unsupported = macIssue == MacConnectionIssue.SOURCE,
+                config = if (hdrSupported) macConfig else macConfig.copy(hdr = MacHdrLevel.OFF),
+                hdrSupported = hdrSupported,
+                onConfigChange = ::requestMacConfig,
+                disconnect = {
+                    // Respect this choice through auto-next. Keep the saved pairing for reconnection.
+                    macDisconnectedByUser = true
+                    macSuppressed = true
+                    restoreLocal()
+                },
+            )
+        }
+        if (pairing.busy) return MacControl.Connecting(pairing.code) {
+            macSuppressed = true
+            pairing.cancel()
+        }
+        return MacControl.Local(pairing.bound(requireContext()) != null, macIssue) {
+            macIssue = null
+            connectMac(automatic = false)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestMacConfig(requested: MacAssistConfig) {
+        if (Build.VERSION.SDK_INT < 34 || !macConnected) return
+        val display = requireActivity().windowManager.defaultDisplay
+        val hdrSupported = pairing.supportsHdr10(display)
+        val next = if (hdrSupported) requested else requested.copy(hdr = MacHdrLevel.OFF)
+        if (next == macConfig) return
+        macIssue = null
+        macConfig = next
+        macConfigJob?.cancel()
+        if (next == appliedMacConfig) return
+        val local = player ?: return
+        val episode = macEpisode ?: return
+        val ticket = macTicket ?: return
+        macConfigJob = viewLifecycleOwner.lifecycleScope.launch {
+            kotlinx.coroutines.delay(300)
+            // A source swap clears videoFormat while the Mac opens the next stream.
+            // Only the latest slider value survives, even if the user closes the panel.
+            val deadline = SystemClock.uptimeMillis() + 12_000L
+            while (true) {
+                if (!macConnected || player !== local || macEpisode !== episode || macTicket !== ticket) return@launch
+                val action = next.switchAction(local.playbackState, local.videoFormat != null) {
+                    pairing.eligible(local, display, requireHdr = next.hdr.isEnabled, macActive = macActive)
+                }
+                if (action == MacSwitch.APPLY) break
+                if (action != MacSwitch.WAIT || SystemClock.uptimeMillis() >= deadline) {
+                    macConfig = appliedMacConfig
+                    if (action == MacSwitch.UNSUPPORTED) macIssue = MacConnectionIssue.SOURCE
+                    return@launch
+                }
+                kotlinx.coroutines.delay(100)
+            }
+            if (next.isEnabled && !appliedMacConfig.isEnabled) ticket.requestPriority(playback = true)
+            macSpeedBypass = false
+            appliedMacConfig = next
+            MacPairingStore.saveConfig(requireContext(), next)
+            syncVideoOutput(next)
+            if (switchBufferedMac(local, episode, ticket, next)) return@launch
+            if (!next.isEnabled) {
+                if (macActive) {
+                    macActive = false
+                    glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = next)
+                    ticket.route = null
+                    local.switchMacSource(episodeSource(episode), null)
+                }
+                return@launch
+            }
+            if (current4kMode.isEnabled) apply4kMode(Tv4kMode.OFF, announce = false)
+            macActive = true
+            glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = next)
+            macStream.playback(true, SystemClock.elapsedRealtime())
+            local.switchMacSource(episodeSource(episode), ticket, next)
+        }
+    }
+
+    // Keep the pairing, saved sliders and source buffer. Only bypass the encoder while
+    // the local playback clock cannot keep up. A seek or an ordinary pause never opts out.
+    private fun bypassMacForSpeed(bypass: Boolean) {
+        val local = player ?: return
+        val ticket = macTicket ?: return
+        val episode = macEpisode ?: return
+        if (!macConnected || bypass == macSpeedBypass || !appliedMacConfig.isEnabled) return
+        val next = if (bypass) MacAssistConfig(Mac4kLevel.OFF, MacHdrLevel.OFF) else appliedMacConfig
+        macConfigJob?.cancel()
+        macSpeedBypass = bypass
+        macStream.resetRate()
+        syncVideoOutput(next)
+        Log.i("Mac4K", "Temporary speed bypass=$bypass")
+        if (!switchBufferedMac(local, episode, ticket, next)) {
+            macActive = next.isEnabled
+            macStream.playback(macActive, SystemClock.elapsedRealtime())
+            glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = next)
+            local.switchMacSource(episodeSource(episode), ticket, next)
+        }
+    }
+
+    private fun switchBufferedMac(local: ExoPlayer, episode: EpisodeUrlAndHistory,
+                                  ticket: MacTicket, next: MacAssistConfig): Boolean {
+        val route = ticket.route ?: return false
+        // Turning both sliders off may interrupt an in-flight switch. Keep the
+        // original loader and let the decoder flush select the clear track.
+        if (!local.isCurrentMediaItemSeekable || (local.playbackState != Player.STATE_READY &&
+                (next.isEnabled || local.playbackState != Player.STATE_BUFFERING))) return false
+        macActive = next.isEnabled
+        glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = next)
+        if (route.applied == next && route.requested == next) return true
+        macStream.playback(macActive, SystemClock.elapsedRealtime())
+        route.requested = next
+        // A one-millisecond offset prevents Media3 eliding a seek while paused.
+        Log.i("Mac4K", "Changing quality on buffered source")
+        local.seekPastSegment(local.currentPosition.coerceAtLeast(0L) + 1L)
+        macConfigJob = viewLifecycleOwner.lifecycleScope.launch {
+            kotlinx.coroutines.delay(500)
+            if (route.applied == next || ticket.route !== route || macTicket !== ticket ||
+                !macConnected || macEpisode !== episode || player !== local) return@launch
+            Log.i("Mac4K", "Decoder did not reset, replacing source")
+            local.switchMacSource(episodeSource(episode), ticket, next)
+        }
+        return true
+    }
+
+    private fun waitForMacSlot(issue: MacConnectionIssue) {
+        macIssue = issue
+        macReconnect.waitForSlot(SystemClock.elapsedRealtime())
+        if (issue == MacConnectionIssue.HANDED_OFF || issue == MacConnectionIssue.BUSY ||
+            issue == MacConnectionIssue.STANDBY) MacStandby.waitForRender()
+        if (issue == MacConnectionIssue.HANDED_OFF && !announcedHandoff) {
+            announcedHandoff = true
+            requireContext().showShortToast(playerText("Mac 已轉為其他電視運算，繼續播放原片"))
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun connectMac(automatic: Boolean) {
+        if (Build.VERSION.SDK_INT < 34 || macConnected || pairing.busy) return
+        val local = player
+        val episode = macEpisode
+        val display = requireActivity().windowManager.defaultDisplay
+        if (local == null || episode == null || !pairing.eligible(local, display, requireHdr = false)) {
+            if (!automatic) macIssue = MacConnectionIssue.SOURCE
+            return
+        }
+        cancelModeChange()
+        val context = requireContext().applicationContext
+        val priority = !automatic || firstMacPlayback
+        val ready = if (automatic && MacStandby.waitingForRender) null else MacStandby.take(context, pairing)
+        fun start(result: (MacTicket?, MacConnectionIssue?) -> Unit) {
+            if (ready != null) result(ready, null)
+            else {
+                if (!MacStandby.waitingForRender) MacStandby.clear()
+                pairing.connect(context, viewLifecycleOwner.lifecycleScope, automatic, priority = priority, result = result)
+            }
+        }
+        start connect@{ ticket, failure ->
+            if (player !== local || episode !== macEpisode) return@connect
+            if (failure?.isAdmissionIssue == true) {
+                firstMacPlayback = false
+                waitForMacSlot(failure)
+                return@connect
+            }
+            if (failure == MacConnectionIssue.REVOKED) {
+                macIssue = failure
+                return@connect
+            }
+            if (automatic) {
+                if (!readyForAutomaticMac(local)) {
+                    ticket?.discardChannel()
+                    return@connect
+                }
+                if (ticket == null && macReconnect.pending) noteMacInterruption()
+            } else if (menu != "quality") return@connect
+            if (ticket == null || !pairing.eligible(local, display, requireHdr = false)) {
+                if (!automatic) macIssue = failure ?: MacConnectionIssue.SOURCE
+                return@connect
+            }
+            val owner = pairing.current() ?: return@connect
+            val hdrSupported = pairing.supportsHdr10(display)
+            val targetConfig = MacPairingStore.loadConfig(requireContext()).forDisplay(hdrSupported)
+            if (MacStandby.waitingForRender) MacStandby.clear()
+            if (priority && targetConfig.isEnabled) ticket.requestPriority(playback = true)
+            firstMacPlayback = false
+            if (current4kMode.isEnabled) apply4kMode(Tv4kMode.OFF, announce = false)
+            bindMac(local, episode, ticket, owner, targetConfig)
+            if (!automatic) MacPairingStore.setLocalPreference(context, false)
+            macSuppressed = false
+            if (macSearch == null) watchMac(local, episode)
+            if (targetConfig.isEnabled) {
+                if (!switchBufferedMac(local, episode, ticket, targetConfig)) {
+                    macActive = true
+                    glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = targetConfig)
+                    macStream.playback(true, SystemClock.elapsedRealtime())
+                    local.switchMacSource(episodeSource(episode), ticket, targetConfig)
+                }
+            } else {
+                macActive = false
+                macReconnect.restored(SystemClock.elapsedRealtime())
+                glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = targetConfig)
+            }
+        }
+    }
+
+    private fun bindMac(local: ExoPlayer, episode: EpisodeUrlAndHistory, ticket: MacTicket,
+                        owner: String, targetConfig: MacAssistConfig) {
+        syncVideoOutput(targetConfig)
+        macStream.newSpeedSession()
+        macConfig = targetConfig
+        appliedMacConfig = targetConfig
+        macTicket = ticket
+        MacStandby.acquired(ticket)
+        macOwner = owner
+        macConnected = true
+        macIssue = null
+        macDisconnectedByUser = false
+        macGuard?.cancel()
+        macGuard = viewLifecycleOwner.lifecycleScope.launch {
+            launch {
+                while (isActive && macTicket === ticket && player === local) {
+                    kotlinx.coroutines.delay(1000)
+                    if (!macActive || local.playbackState == Player.STATE_IDLE || pairing.current() != owner) continue
+                    when (macStream.lease(ticket.acceptedAtMs, SystemClock.elapsedRealtime())) {
+                        MacStreamGuard.Lease.WAIT -> continue
+                        MacStreamGuard.Lease.EXPIRED -> {
+                            Log.w("Mac4K", "Renewal deadline reached")
+                            recoverMacStream()
+                            break
+                        }
+                        MacStreamGuard.Lease.RENEW -> {
+                            val renewed = ticket.renew()
+                            if (!isActive || macTicket !== ticket) break
+                            if (renewed) Log.i("Mac4K", "Stream renewed")
+                            else {
+                                Log.w("Mac4K", "Renewal interrupted, retry pending")
+                                kotlinx.coroutines.delay(3000)
+                            }
+                        }
+                    }
+                }
+            }
+            while (isActive && macTicket === ticket && player === local) {
+                kotlinx.coroutines.delay(1000)
+                val changed = pairing.current() != owner
+                val now = SystemClock.elapsedRealtime()
+                val busy = scrubbing || changed || menu != null || macConfigJob?.isActive == true
+                val watching = local.isPlaying || (local.playWhenReady && local.playbackState == Player.STATE_BUFFERING)
+                if (macSpeedBypass && !changed) {
+                    if (macStream.retryAtSpeed(now, local.playbackParameters.speed,
+                            !busy && local.isPlaying && local.isCurrentMediaItemSeekable, local.totalBufferedDuration)) {
+                        bypassMacForSpeed(false)
+                    }
+                    continue
+                }
+                if (!macActive || !watching || busy) macStream.resetRate()
+                else if (macStream.behind(now, local.currentPosition, local.playbackParameters.speed,
+                        local.videoDecoderCounters?.droppedBufferCount ?: 0, local.totalBufferedDuration)) {
+                    bypassMacForSpeed(true)
+                    continue
+                }
+                if (changed || macActive && macStream.stalled(now, ticket.lastFrameMs)) {
+                    if (!changed && ticket.hasVideo && recovery.take(PlaybackRecovery.Failure.MAC_TRANSPORT, now)) {
+                        Log.w("Mac4K", "Retrying stalled stream at current position")
+                        macStream.playback(true, now)
+                        local.switchMacSource(episodeSource(macEpisode ?: episode), ticket, appliedMacConfig)
+                        continue
+                    }
+                    Log.w("Mac4K", if (changed) "Session changed" else "Continuous buffering timeout")
+                    if (changed) restoreLocal(failed = macActive) else recoverMacStream()
+                    break
+                }
+            }
+        }
+    }
+
+    private fun noteMacInterruption() {
+        if (macReconnect.interrupted(SystemClock.elapsedRealtime())) showMacInterruption()
+    }
+
+    private fun recoverMacStream() {
+        val local = player ?: return
+        val episode = macEpisode ?: return
+        Log.i("Mac4K", "Resuming original video and refreshing Mac session")
+        noteMacInterruption()
+        restoreLocal()
+        watchMac(local, episode)
+    }
+
+    private fun showMacInterruption() {
+        if (menu == "quality") macIssue = MacConnectionIssue.INTERRUPTED
+        else requireContext().showShortToast(playerText("MacBook 協作中斷，已切回原片"))
+    }
+
+    private fun restoreLocal(failed: Boolean = false) {
+        val local = player ?: return
+        val episode = macEpisode ?: return
+        val wasActive = macActive
+        clearMac()
+        if (failed) showMacInterruption()
+        if (wasActive) {
+            local.switchMacSource(episodeSource(episode), null)
+        }
     }
 
     private fun buildPlayer(): ExoPlayer {
-        (activity as? PlaybackActivity)?.takePreviewPlayer()?.let { transfer ->
+        val preview = (activity as? PlaybackActivity)?.takePreviewPlayer()
+        if (preview != null && MacStandby.expectsChannel && !MacPairingStore.prefersLocal(requireContext()) &&
+            MacPairingStore.loadConfig(requireContext()).isEnabled) {
+            // Reuse the resolved URL, position and comments, not the already
+            // decoded SDR preview. Never attach it to the full-screen surface.
+            macPreviewSource = viewModel.anime.previewHandoffId
+            preview.player.release()
+        } else preview?.let { transfer ->
+            bufferControl = transfer.control ?: PreviewHandoffLoadControl.create(previewing = false)
+            openingWarmSource = true
             trackSelector = transfer.trackSelector
             adoptedPreviewHandoffId = viewModel.anime.previewHandoffId
             previewQualityPromotionPending = true
@@ -630,18 +1356,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 playWhenReady = true
             }
         }
-        val initialConstraint = current4kMode.trackConstraint
-        val selector = DefaultTrackSelector(requireContext()).apply {
-            setParameters(
-                buildUponParameters()
-                    .setMaxVideoSize(initialConstraint.maxWidth, initialConstraint.maxHeight)
-                    .setMaxVideoBitrate(initialConstraint.maxBitrate)
-                    .setExceedVideoConstraintsIfNecessary(false)
-            )
-        }
+        val selector = episodeSelector(requireContext(), allowNativeUhd())
+        bufferControl = PreviewHandoffLoadControl.create(previewing = false)
         trackSelector = selector
         return tvPlayerBuilder(requireContext())
-            .setLoadControl(playbackLoadControl())
+            .setLoadControl(bufferControl)
             .setTrackSelector(selector)
             .setSeekBackIncrementMs(SEEK_INCREMENT_MS)
             .setSeekForwardIncrementMs(SEEK_INCREMENT_MS)
@@ -669,6 +1388,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     action.index == PlayPauseAction.INDEX_PLAY &&
                     viewModel.videoUrl.value is Resource.Error
                 ) {
+                    failedPlaylistIndexes.clear()
                     viewModel.retryLoadEpisode()
                     true
                 } else {
@@ -685,11 +1405,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
             },
             chooseEpisode = { openMenu("episode") },
             openComments = { openMenu("comments") },
-            switchSourceFallback = ::confirmSourceFallback,
             playPreviousEpisode = viewModel::playPreviousEpisodeIfExists,
             playNextEpisode = ::advanceToNextEpisode,
             open4kModePicker = { openMenu("quality") },
-            openSpeedPicker = { openMenu("speed") }
+            openSpeedPicker = { openMenu("speed") },
+            deferSeek = { deferMacSeek() },
+            confirmSeek = { localPlayer.seekPastSegment(it) }
         ).apply {
             title = ""
             subtitle = ""
@@ -711,6 +1432,24 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun destroyPlayer() {
+        macOpening?.cancel()
+        macOpening = null
+        macPreviewSource = null
+        val returning = macTicket?.takeIf { macConnected && !macSuppressed && !macDisconnectedByUser }
+        val owner = macOwner
+        sourceRefresh?.cancel()
+        sourceRefresh = null
+        flushAndHideQuickSeek()
+        pendingWakeDirectionKey = null
+        releaseNextBuffer()
+        openingWarmSource = false
+        nextAttempted = false
+        clearMac()
+        macSearch?.cancel()
+        macSearch = null
+        macEpisode = null
+        cancelModeChange()
+        closeStreamer()
         srCheck?.cancel()
         srCheck = null
         announceSr = false
@@ -723,6 +1462,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
             it.release()
         }
         player = null
+        if (returning != null && owner != null && context != null)
+            MacStandby.recycle(requireContext(), pairing, owner, returning)
+        if (scrubbing) resetSeekChrome()
         scrubbing = false
         adoptedPreviewHandoffId = null
         previewQualityPromotionPending = false
@@ -733,7 +1475,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
         drops.reset()
     }
 
+    override fun showControlsOverlay(runAnimation: Boolean) {
+        // Leanback also asks to show the transport when buffering or regaining focus.
+        if (menu != "quality") super.showControlsOverlay(runAnimation)
+    }
+
     private fun openMenu(name: String) {
+        if (menu != null) return
+        pendingQualityBack = false
+        flushAndHideQuickSeek()
+        glue?.resetProgressSeek()
         applyCenterKeyAction(centerKeyController.cancel())
         cancelControlsAutoHide()
         // A menu shortcut and a pointer click need not focus the clicked chip.
@@ -759,7 +1510,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun clearComments() {
         commentJob?.cancel()
         commentJob = null
-        hasEpisodeComments = false
+        episodeCommentsEmpty = false
         overlay?.submit(emptyList())
     }
 
@@ -776,7 +1527,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             catch (_: Exception) { null }
             if (!isActive || !isAdded || index != viewModel.playIndex ||
                 line != viewModel.currentPlaylistIndex() || !TvOptions.comments) return@launch
-            hasEpisodeComments = !data.isNullOrEmpty()
+            episodeCommentsEmpty = data?.isEmpty() == true
             overlay?.submit(data.orEmpty())
             overlay?.setPlaying(player?.isPlaying == true)
             if (notify && data.isNullOrEmpty()) requireContext().showShortToast(
@@ -787,20 +1538,150 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun planFor(local: ExoPlayer, mode: Tv4kMode): Tv4kEffectPlan {
         // Use the decoder format, not post-effect VideoSize, to avoid an upscale/bypass loop.
         val input = local.videoFormat
-        if (mode == Tv4kMode.QUALITY && local.srRoute() != null) return Tv4kMode.OFF.effectPlan
+        if (SrSupport.streamer || mode == Tv4kMode.QUALITY && local.srRoute() != null)
+            return Tv4kMode.OFF.effectPlan
         return mode.planFor(input?.width ?: 0, input?.height ?: 0, TvOptions.constrained,
-            androidx.media3.common.ColorInfo.isTransferHdr(input?.colorInfo))
+            input != null && SrSupport.passthroughOnly(input))
+    }
+
+    private fun cancelModeChange() {
+        modeChange?.cancel()
+        modeChange = null
+        pending4kMode = null
+    }
+
+    // A manual selection of Balanced must cancel a pending Quality retry, even if
+    // the player stepped down while the remote input was being debounced.
+    private fun alreadySelected(mode: Tv4kMode): Boolean =
+        mode == current4kMode && (mode != Tv4kMode.BALANCED || Build.VERSION.SDK_INT < 34 ||
+            streamer?.requestedMode != Tv4kMode.QUALITY)
+
+    private fun savedLocalMode(): Tv4kMode {
+        val name = MacPairingStore.store(requireContext()).getString("local_4k_preference", null)
+        return Tv4kMode.entries.firstOrNull { it.name == name } ?: Tv4kMode.OFF
+    }
+
+    private fun restoreLocalPreference() {
+        val mode = restoreLocalMode
+        restoreLocalMode = Tv4kMode.OFF
+        if (mode.isEnabled && !macConnected && !pairing.busy && !current4kMode.isEnabled &&
+            pending4kMode == null && player?.playbackParameters?.speed == 1f &&
+            (macDisconnectedByUser || MacPairingStore.prefersLocal(requireContext()) ||
+                pairing.bound(requireContext()) == null)) {
+            apply4kMode(mode, announce = false)
+        }
+    }
+
+    private fun request4kMode(mode: Tv4kMode) {
+        MacPairingStore.setLocalPreference(requireContext(), true)
+        MacPairingStore.store(requireContext()).edit().putString("local_4k_preference", mode.name).apply()
+        restoreLocalMode = Tv4kMode.OFF
+        macSuppressed = true
+        pairing.cancel()
+        if (macActive) restoreLocal()
+        cancelModeChange()
+        if (alreadySelected(mode)) return
+        pending4kMode = mode
+        modeChange = viewLifecycleOwner.lifecycleScope.launch {
+            // If returning from Mac 4K or still loading an episode, wait briefly for the local video
+            // track format to settle instead of rejecting 4K prematurely while buffering.
+            if (mode.isEnabled) {
+                val deadline = SystemClock.uptimeMillis() + 6_000L
+                while (SystemClock.uptimeMillis() < deadline) {
+                    val p = player ?: break
+                    val state = p.playbackState
+                    if (p.videoFormat != null || state == Player.STATE_IDLE || state == Player.STATE_ENDED) break
+                    kotlinx.coroutines.delay(120)
+                }
+            }
+            modeChange = null
+            pending4kMode = null
+            if (!alreadySelected(mode)) apply4kMode(mode)
+        }
+    }
+
+    private fun closeStreamer() {
+        if (Build.VERSION.SDK_INT >= 34) streamer?.close()
+        streamer = null
+    }
+
+    @androidx.annotation.RequiresApi(34)
+    private fun applyStreamerMode(local: ExoPlayer, mode: Tv4kMode, announce: Boolean): Tv4kMode {
+        if (streamer != null && current4kMode == mode && (!announce || alreadySelected(mode))) return mode
+        closeStreamer()
+        drops.reset()
+        fun select(actual: Tv4kMode) {
+            current4kMode = actual
+            glue?.update4kAction(actual)
+        }
+        fun toast(message: String) = requireContext().showShortToast(playerText(message))
+
+        // The direct decoder and the GL worker share the same SurfaceView. Do not
+        // install Media3 effects or reselect the audio/video tracks on a mode switch.
+        if (mode.streamerFilter == 0) {
+            select(mode)
+            if (announce) toast(getString(R.string.player_4k_mode_applied, getString(mode.labelRes)))
+            return mode
+        }
+        val video = local.videoFormat
+        val uhd = supports4kOutput()
+        val holder = surfaceView?.holder
+        if (!uhd || holder == null || video == null || !SrSupport.streamerVideo(video) ||
+            local.audioFormat?.let { !SrSupport.clear(it) } == true ||
+            local.playbackParameters.speed != 1f || local.isTunnelingEnabled || !SrSupport.resourcesAvailable(requireContext())) {
+            Log.i("AniLuma4K", "streamer gate rejected: uhd=$uhd holder=${holder != null} " +
+                "video=${video?.sampleMimeType} ${video?.width}x${video?.height}@${video?.frameRate} " +
+                "color=${video?.colorInfo} init=${video?.initializationData?.size} " +
+                "videoOk=${video != null && SrSupport.streamerVideo(video)} " +
+                "audioClear=${local.audioFormat?.let { SrSupport.clear(it) }} " +
+                "speed=${local.playbackParameters.speed} tunnel=${local.isTunnelingEnabled} " +
+                "res=${SrSupport.resourcesAvailable(requireContext())}")
+            select(Tv4kMode.OFF)
+            if (announce) toast(getString(if (uhd) R.string.player_sr_unavailable
+                else R.string.player_fast_4k_requires_4k_output))
+            return Tv4kMode.OFF
+        }
+        // Keep the enhancement icon off until a 4K frame has been submitted and
+        // the decoded timestamps confirm a supported frame rate.
+        current4kMode = mode
+        glue?.update4kAction(Tv4kMode.OFF)
+        val playback = StreamerPlayback(local, holder, mode) { actual ->
+            if (player !== local || streamer == null) return@StreamerPlayback
+            val previous = current4kMode
+            if (actual == Tv4kMode.OFF) closeStreamer()
+            select(actual)
+            // The slider already shows the applied level. A concurrent system toast forces
+            // the animated overlay back through GPU composition during the mode change.
+            if (actual != Tv4kMode.OFF && menu == "quality") return@StreamerPlayback
+            when {
+                actual == Tv4kMode.OFF -> toast(getString(R.string.player_sr_fallback))
+                actual == Tv4kMode.QUALITY && previous == Tv4kMode.BALANCED ->
+                    toast(getString(R.string.player_4k_mode_applied, getString(actual.labelRes)))
+                actual != previous -> toast(getString(R.string.player_4k_mode_downgraded, getString(actual.labelRes)))
+                announce -> toast(getString(R.string.player_sr_ready))
+            }
+        }
+        streamer = playback
+        try {
+            playback.start()
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Could not start the UHD output", error)
+            closeStreamer()
+            select(Tv4kMode.OFF)
+            if (announce) toast(getString(R.string.player_sr_unavailable))
+        }
+        return current4kMode
     }
 
     private fun apply4kMode(mode: Tv4kMode, announce: Boolean = true): Tv4kMode {
         val localPlayer = player ?: return current4kMode
+        if (Build.VERSION.SDK_INT >= 34 && SrSupport.streamer)
+            return applyStreamerMode(localPlayer, mode, announce)
         val supports4kOutput = supports4kOutput()
         val route = localPlayer.srRoute()
         val input = localPlayer.videoFormat
-        val direct = input != null && (input.width >= 3840 || input.height >= 2160 ||
-            ColorInfo.isTransferHdr(input.colorInfo))
-        val trySr = route != null && mode == Tv4kMode.QUALITY && supports4kOutput && !direct
-        val useSr = trySr && input != null && SrSupport.video(input) &&
+        val trySr = route != null && mode == Tv4kMode.QUALITY && supports4kOutput
+        val useSr = trySr && input != null && route?.canStart(input) == true &&
             SrSupport.audio(localPlayer.audioFormat) && localPlayer.playbackParameters.speed == 1f &&
             SrSupport.resourcesAvailable(requireContext())
         val effectiveMode = when {
@@ -830,6 +1711,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 appliedPlan = plan
             }
             current4kMode = effectiveMode
+            syncVideoOutput()
             drops.reset()
             val switchPath = (route?.requested == true) != useSr
             if (switchPath || previousMode.trackConstraint != effectiveMode.trackConstraint) {
@@ -878,6 +1760,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             Log.w(TAG, "Unable to apply TV quality mode $mode", error)
             if (!appliedPlan.bypass) runCatching { localPlayer.setVideoEffects(emptyList()) }
             current4kMode = Tv4kMode.OFF
+            syncVideoOutput()
             appliedPlan = Tv4kMode.OFF.effectPlan
             drops.reset()
             route?.fallback = null
@@ -899,18 +1782,29 @@ class AnimePlayerFragment : VideoSupportFragment() {
         )
     }
 
-    private fun supports4kOutput(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
-        @Suppress("DEPRECATION")
-        val mode = requireActivity().windowManager.defaultDisplay.mode
-        val longEdge = maxOf(mode.physicalWidth, mode.physicalHeight)
-        val shortEdge = minOf(mode.physicalWidth, mode.physicalHeight)
-        return longEdge >= FAST_4K_WIDTH && shortEdge >= FAST_4K_HEIGHT
+    private val videoOutput = TvVideoOutput()
+
+    @Suppress("DEPRECATION")
+    private fun outputPlan() = tvVideoOutput(requireContext(), requireActivity().windowManager.defaultDisplay)
+
+    private fun supports4kOutput() = outputPlan().supported
+
+    private fun syncVideoOutput(activeMac: MacAssistConfig? = appliedMacConfig.takeIf { macActive && !macSpeedBypass }) {
+        if (!isAdded || view == null || streamer != null) return
+        if (!requestsUhdOutput(current4kMode, activeMac)) {
+            videoOutput.release()
+            return
+        }
+        videoOutput.apply(requireActivity().window, surfaceView?.holder, outputPlan())
     }
 
     private fun isLowRamDevice(): Boolean =
         (requireContext().getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
             ?.isLowRamDevice == true
+
+    // Keep the normal HD preference, but do not discard the only available track
+    // when a native UHD or HDR source exceeds that preference.
+    private fun allowNativeUhd() = supports4kOutput()
 
     // TrackSelector reselects adaptive streams in place. Seeking here also
     // resets the skip/next-episode state and can trigger a second decoder flush.
@@ -921,7 +1815,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 .setTunnelingEnabled(tunnel)
                 .setMaxVideoSize(constraint.maxWidth, constraint.maxHeight)
                 .setMaxVideoBitrate(constraint.maxBitrate)
-                .setExceedVideoConstraintsIfNecessary(false)
+                .setExceedVideoConstraintsIfNecessary(allowNativeUhd())
         )
     }
 
@@ -929,60 +1823,56 @@ class AnimePlayerFragment : VideoSupportFragment() {
         errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
             errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
 
-    private fun showPlaybackFailure(message: String) {
-        val episodeLabel = viewModel.currentEpisodeLabel()
-        if (fallbackEpisodeLabel != episodeLabel) {
-            fallbackEpisodeLabel = episodeLabel
+    private fun trackFallbackEpisode(label: String) {
+        val key = PlaybackSourceFallbackPolicy.episodeKey(label)
+        if (fallbackEpisodeLabel != key) {
+            fallbackEpisodeLabel = key
             failedPlaylistIndexes.clear()
         }
+    }
+
+    private fun showPlaybackFailure(message: String) {
+        trackFallbackEpisode(viewModel.currentEpisodeLabel())
         failedPlaylistIndexes += viewModel.currentPlaylistIndex()
         val fallback = viewModel.sourceFallbackCandidates(failedPlaylistIndexes).firstOrNull()
-        pendingSourceFallback = fallback
-        glue?.showSourceFallbackAction(fallback != null)
-        playerHeaderEpisode?.text = playerText(fallback?.let {
-            getString(
-                R.string.player_source_fallback_hint,
-                it.sourceName.ifBlank { getString(R.string.player_switch_source) }
-            )
-        } ?: getString(R.string.player_retry_hint))
+        if (fallback != null && switchSource(fallback, manual = false)) return
+        playerHeaderEpisode?.text = playerText(getString(R.string.player_retry_hint))
         showPlayerHeader()
         glue?.host?.showControlsOverlay(true)
-        requireContext().showLongToast(
-            getString(R.string.player_load_error_template, message)
-        )
+        requireContext().showLongToast(getString(R.string.player_load_error_template, message))
     }
 
-    private fun confirmSourceFallback() {
-        pendingSourceFallback?.let { switchSource(it, manual = false) }
-    }
-
-    private fun switchSource(fallback: PlaybackSourceFallback, manual: Boolean) {
-        val current = player ?: return
-        if (viewModel.sourceFallbackCandidates().none {
-            it.playlistIndex == fallback.playlistIndex && it.episodeIndex == fallback.episodeIndex
-        }) return
-        val resumePositionMs = current.currentPosition.coerceAtLeast(0L)
-        val resumePlaying = !manual || current.playWhenReady || current.playerError != null
+    private fun switchSource(fallback: PlaybackSourceFallback, manual: Boolean): Boolean {
+        val line = viewModel.anime.playlists.getOrNull(fallback.playlistIndex) ?: return false
+        val target = line.episodeList.getOrNull(fallback.episodeIndex) ?: return false
+        val key = PlaybackSourceFallbackPolicy.episodeKey(viewModel.currentEpisodeLabel())
+        val sameEpisode = key.isNotEmpty() && key == PlaybackSourceFallbackPolicy.episodeKey(target.episode)
+        if (!manual && !sameEpisode) return false
+        val current = player
+        val position = if (sameEpisode) current?.currentPosition?.coerceAtLeast(0L) ?: 0L else null
+        val resumePlaying = !manual || !sameEpisode || current?.playWhenReady != false || current.playerError != null
         if (manual) failedPlaylistIndexes.clear()
         snapshotPlaybackPosition()
-        current.pause()
+        current?.pause()
         clearSkipState()
-        pendingSourceFallback = null
-        glue?.showSourceFallbackAction(false)
-        if (viewModel.switchToSourceFallback(fallback, resumePositionMs, resumePlaying)) {
-            progressBarManager.show()
-            playerHeaderEpisode?.text = playerText(getString(R.string.player_loading_episode))
-            showPlayerHeader()
-        }
+        if (!viewModel.switchToSourceFallback(fallback, position, resumePlaying)) return false
+        progressBarManager.show()
+        playerHeaderEpisode?.text = playerText(getString(R.string.player_loading_episode))
+        showPlayerHeader()
+        return true
     }
 
     override fun setPlaybackSeekUiClient(client: PlaybackSeekUi.Client?) {
+        if (scrubbing) resetSeekChrome()
         scrubbing = false
         if (client == null) return super.setPlaybackSeekUiClient(null)
         super.setPlaybackSeekUiClient(object : PlaybackSeekUi.Client() {
             override fun isSeekEnabled() = client.isSeekEnabled
             override fun getPlaybackSeekDataProvider() = client.playbackSeekDataProvider
-            override fun onSeekPositionChanged(pos: Long) = client.onSeekPositionChanged(pos)
+            override fun onSeekPositionChanged(pos: Long) {
+                if (glue?.isSuppressingNativeSeekUpdate == true) return
+                client.onSeekPositionChanged(pos)
+            }
 
             override fun onSeekStarted() {
                 scrubbing = true
@@ -991,20 +1881,49 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
 
             override fun onSeekFinished(cancelled: Boolean) {
-                scrubbing = false
                 client.onSeekFinished(cancelled)
+                glue?.finishSmoothProgressSeek(cancelled)
+                scrubbing = false
+                animateSeekChrome(hide = false)
                 scheduleControlsAutoHide()
             }
         })
     }
 
     fun handlePlaybackKeyEvent(event: KeyEvent): Boolean {
+        if (menu == "quality") {
+            // The Streamer draws the panel in the player window. Never let Leanback
+            // turn an unhandled panel key into a seek, a wake-up or an activity exit.
+            if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                    val back = qualityBack
+                    if (back != null) back() else pendingQualityBack = true
+                }
+                return true
+            }
+            if (event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_CENTER ||
+                isCenterKey(event.keyCode) || event.keyCode == KeyEvent.KEYCODE_MENU ||
+                event.keyCode == KeyEvent.KEYCODE_TAB || event.keyCode == KeyEvent.KEYCODE_SPACE) {
+                val panel = activity?.findViewById<ComposeView>(R.id.player_menu)
+                if (panel != null && panel.hasFocus()) panel.dispatchKeyEvent(event)
+                return true
+            }
+            return false
+        }
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            centerKeyController.onBackKey(event.action == KeyEvent.ACTION_DOWN, event.repeatCount)?.let {
+                applyCenterKeyAction(it)
+                return true
+            }
+        }
+        if (menu != null) return false
         // Leanback temporarily removes both button rows during a seek. The progress
         // bar must finish/cancel it before Back or a skip prompt can take the key.
         val bar = playbackProgress
         if (scrubbing && bar != null && menu == null && !seasonFinaleVisible) {
             val down = event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
             if (event.keyCode == KeyEvent.KEYCODE_BACK || isCenterKey(event.keyCode) || down) {
+                if (event.action == KeyEvent.ACTION_DOWN) glue?.freezeProgressSeek()
                 bar.dispatchKeyEvent(if (event.keyCode == KeyEvent.KEYCODE_BACK) event
                     else KeyEvent(event.action, KeyEvent.KEYCODE_DPAD_CENTER))
                 if (down && event.action == KeyEvent.ACTION_UP && !scrubbing) {
@@ -1022,36 +1941,80 @@ class AnimePlayerFragment : VideoSupportFragment() {
             // Everything else belongs to the sheet's own focus targets.
             return false
         }
+        if (pendingWakeDirectionKey != null) {
+            if (event.keyCode == pendingWakeDirectionKey) {
+                if (event.action == KeyEvent.ACTION_UP) pendingWakeDirectionKey = null
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_DOWN) pendingWakeDirectionKey = null
+        }
         if (isCenterKey(event.keyCode) && centerKeyController.isActive) return handleCenterKey(event)
+
+        val primaryFocused = skipSegmentButton?.hasFocus() == true
+        val continueFocused = continueOutroButton?.hasFocus() == true
+        val controlsVisible = areTransportControlsVisible()
+        val isLeftRight = event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+        val isUpDown = event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+
+        // When player UI is hidden (and no skip prompt owns focus), Left/Right silently seeks ±5s
+        // without waking controls or the header; rapid taps accumulate cleanly.
+        if (!controlsVisible && !scrubbing && !primaryFocused && !continueFocused && isLeftRight) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                cancelAutoNextForRemoteInteraction()
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && !centerKeyController.isLocked) {
+                view?.removeCallbacks(centerLongPressRunnable)
+                applyCenterKeyAction(centerKeyController.cancel())
+            }
+            handleSilentQuickSeekKey(event)
+            return true
+        }
+
         if (handleTransientSkipPromptKey(event)) return true
+
+        if (!controlsVisible && !scrubbing && !primaryFocused && !continueFocused && isUpDown) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                pendingWakeDirectionKey = event.keyCode
+                wakePlayerControls()
+            }
+            return true
+        }
+
         updateControlsAutoHideFor(event)
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             cancelAutoNextForRemoteInteraction()
             refreshTransientSkipAutoHideForRemoteInteraction()
-            if (!isCenterKey(event.keyCode)) showPlayerHeader()
+            if (!scrubbing && !(isLeftRight && bar?.hasFocus() == true) &&
+                !isCenterKey(event.keyCode) && event.keyCode != KeyEvent.KEYCODE_BACK) showPlayerHeader()
         }
 
-        val primaryFocused = skipSegmentButton?.hasFocus() == true
-        val continueFocused = continueOutroButton?.hasFocus() == true
         if (handleSkipFocusDirection(event, primaryFocused, continueFocused)) return true
         if (primaryFocused || continueFocused) {
             return handleSkipActionKey(event, continueFocused)
         }
 
+        val wasScrubbing = scrubbing
+        if (glue?.prepareProgressSeekKeyEvent(
+                event, bar as? androidx.leanback.widget.SeekBar, scrubbing, controlsVisible
+            ) == true
+        ) {
+            // Leanback hides its button children synchronously after onSeekStarted.
+            // Restore them before drawing this frame and move just their shared row.
+            if (!wasScrubbing && scrubbing) animateSeekChrome(hide = true)
+            flushAndHideQuickSeek()
+            return true
+        }
+
         if (isCenterKey(event.keyCode)) {
-            return when (
-                PlaybackCenterKeyRoutingPolicy.route(
-                    controlsOverlayVisible = areTransportControlsVisible()
-                )
-            ) {
-                CenterKeyRoute.GLOBAL_PLAYBACK -> handleCenterKey(event)
-                CenterKeyRoute.FOCUSED_CONTROL -> {
-                    // Let Android dispatch OK to the focused action or progress bar.
-                    view?.removeCallbacks(centerLongPressRunnable)
-                    applyCenterKeyAction(centerKeyController.cancel())
-                    false
-                }
+            // Defer the focused action until release, so a hold never clicks it as well.
+            val chip = activity?.currentFocus as? ControlChip
+            pendingCenterAction = when (PlaybackCenterKeyRoutingPolicy.route(
+                controlsOverlayVisible = areTransportControlsVisible(), actionFocused = chip != null
+            )) {
+                CenterKeyRoute.GLOBAL_PLAYBACK -> null
+                CenterKeyRoute.FOCUSED_CONTROL -> chip
             }
+            return handleCenterKey(event)
         }
 
         if (event.action == KeyEvent.ACTION_DOWN && !centerKeyController.isLocked) {
@@ -1065,9 +2028,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val keyKind = when {
             isCenterKey(event.keyCode) -> PlaybackSkipPromptKeyKind.CONFIRM
             event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
-                event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
-                event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
-                event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> {
                 PlaybackSkipPromptKeyKind.DIRECTION
             }
             else -> return false
@@ -1077,7 +2038,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 keyId = event.keyCode,
                 keyKind = keyKind,
                 promptState = skipUiState.promptState(),
-                playerControlsVisible = areTransportControlsVisible(),
+                playerControlsVisible = areTransportControlsVisible() &&
+                    !(event.keyCode == KeyEvent.KEYCODE_DPAD_UP && playbackProgress?.hasFocus() == true),
                 repeatCount = event.repeatCount
             )
             KeyEvent.ACTION_UP -> skipPromptKeyController.onKeyUp(event.keyCode)
@@ -1087,15 +2049,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             PlaybackSkipPromptKeyAction.PASS_THROUGH -> false
             PlaybackSkipPromptKeyAction.CONSUME -> true
             PlaybackSkipPromptKeyAction.REVEAL_PROMPT -> {
-                wakeTransientSkipForRemoteInteraction()
-                true
-            }
-            PlaybackSkipPromptKeyAction.SHOW_PLAYER_CONTROLS -> {
-                skipUiState.onPlayerControlsShown()
-                glue?.host?.showControlsOverlay(true)
-                showPlayerHeader()
-                scheduleControlsAutoHide()
-                scheduleTransientSkipAutoHide()
+                wakePlayerControls()
                 true
             }
             PlaybackSkipPromptKeyAction.ACTIVATE_SKIP -> {
@@ -1133,7 +2087,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 view?.post(centerLongPressRunnable)
             }
             KeyEvent.ACTION_UP -> {
-                applyCenterKeyAction(centerKeyController.onKeyUp(event.eventTime))
+                applyCenterKeyAction(if (event.isCanceled) centerKeyController.cancel()
+                    else centerKeyController.onKeyUp(event.eventTime))
+                pendingCenterAction = null
                 view?.removeCallbacks(centerLongPressRunnable)
                 if (centerKeyController.isActive && !centerKeyController.isLocked) view?.post(centerLongPressRunnable)
             }
@@ -1146,40 +2102,131 @@ class AnimePlayerFragment : VideoSupportFragment() {
         when (action) {
             CenterKeyAction.NONE -> Unit
             CenterKeyAction.SHORT_PRESS -> {
+                if (!areTransportControlsVisible() && skipUiState.promptState() == PlaybackSkipPromptState.HIDDEN) {
+                    wakePlayerControls()
+                    return
+                }
+                flushAndHideQuickSeek()
+                scheduleControlsAutoHide()
+                val chip = pendingCenterAction
+                if (chip != null) {
+                    if (chip.isAttachedToWindow && chip.hasFocus()) chip.performClick()
+                    return
+                }
                 if (localPlayer.isPlaying) localPlayer.pause() else localPlayer.play()
                 glue?.host?.showControlsOverlay(true)
                 scheduleControlsAutoHide()
                 showPlayerHeader()
             }
             CenterKeyAction.START_BOOST -> {
+                flushAndHideQuickSeek()
+                pendingCenterAction = null
                 speedBeforeBoost = localPlayer.playbackParameters.speed
                 wasPlayingBeforeBoost = localPlayer.isPlaying
                 if (!wasPlayingBeforeBoost) localPlayer.play()
                 localPlayer.setPlaybackSpeed(TEMPORARY_BOOST_SPEED)
                 hidePlayerChromeForBoost()
-                showSpeedBoostIndicator()
+                speedBoostIndicator?.showBoost(playbackProgress)
+                updateBoostProgress(localPlayer, SystemClock.uptimeMillis())
             }
             CenterKeyAction.LOCK_BOOST -> {
-                speedBoostIndicator?.updateCharge(1f, true)
+                speedBoostIndicator?.lockBoost()
             }
             CenterKeyAction.STOP_BOOST -> {
                 localPlayer.setPlaybackSpeed(speedBeforeBoost.coerceAtLeast(0.1f))
                 if (!wasPlayingBeforeBoost) localPlayer.pause()
-                hideSpeedBoostIndicator()
+                speedBoostIndicator?.hideBoost()
                 view?.removeCallbacks(centerLongPressRunnable)
             }
         }
     }
 
-    private fun showSpeedBoostIndicator() {
-        speedBoostIndicator?.showBoost()
+    private fun deferMacSeek() = macActive || (macReconnect.pending && !macSuppressed)
+
+    private fun handleSilentQuickSeekKey(event: KeyEvent) {
+        val direction = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> -1
+            KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+            else -> return
+        }
+        val localPlayer = player ?: return
+        val duration = localPlayer.contentDuration.takeIf { it > 0L }
+            ?: localPlayer.duration.takeIf { it > 0L }
+            ?: return
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                val step = quickSeekController.onKeyDown(
+                    direction = direction,
+                    repeatCount = event.repeatCount,
+                    currentPositionMs = localPlayer.currentPosition.coerceAtLeast(0L),
+                    durationMs = duration,
+                    nowMs = SystemClock.uptimeMillis(),
+                    coalesceFirst = deferMacSeek()
+                ) ?: return
+                quickSeekOverlay?.showStep(step.direction, step.displayedDeltaSec)
+                view?.removeCallbacks(quickSeekCommitRunnable)
+                if (step.commitImmediately) {
+                    commitQuickSeekPosition(step.targetPositionMs)
+                } else {
+                    step.debounceCommitDelayMs?.let { delayMs ->
+                        view?.postDelayed(quickSeekCommitRunnable, delayMs)
+                    }
+                }
+            }
+            KeyEvent.ACTION_UP -> {
+                val flushTarget = quickSeekController.onKeyUp(direction) ?: return
+                view?.removeCallbacks(quickSeekCommitRunnable)
+                commitQuickSeekPosition(flushTarget)
+            }
+        }
     }
 
-    private fun hideSpeedBoostIndicator() {
-        speedBoostIndicator?.hideBoost()
+    private fun commitQuickSeekPosition(targetMs: Long) {
+        val localPlayer = player ?: return
+        val duration = localPlayer.contentDuration.takeIf { it > 0L }
+            ?: localPlayer.duration.takeIf { it > 0L }
+            ?: 0L
+        val clamped = if (duration > 0L) targetMs.coerceIn(0L, duration) else targetMs.coerceAtLeast(0L)
+        localPlayer.seekTo(clamped)
+        glue?.syncQuickSeekPosition(clamped)
+        if (duration > 0L) viewModel.onPlayPositionChange(clamped, duration)
+    }
+
+    private fun resetQuickSeekWithoutCommit() {
+        view?.removeCallbacks(quickSeekCommitRunnable)
+        quickSeekController.reset()
+        quickSeekOverlay?.hideNow()
+    }
+
+    private fun flushAndHideQuickSeek() {
+        view?.removeCallbacks(quickSeekCommitRunnable)
+        quickSeekController.consumePendingCommit()?.let(::commitQuickSeekPosition)
+        quickSeekController.reset()
+        quickSeekOverlay?.hideNow()
+    }
+
+    private fun focusPlaybackProgress() {
+        if (playbackProgress == null) bindPlaybackFocusTargets()
+        val bar = playbackProgress ?: return
+        val request = Runnable {
+            if (!areTransportControlsVisible() || menu != null || seasonFinaleVisible || scrubbing ||
+                skipSegmentActions?.hasFocus() == true) return@Runnable
+            if (bar.isAttachedToWindow && bar.isFocusable) bar.requestFocus()
+        }
+        if (bar.isAttachedToWindow && bar.isFocusable) bar.requestFocus()
+        bar.post(request)
+    }
+
+    private fun updateBoostProgress(current: ExoPlayer, now: Long) {
+        speedBoostIndicator?.updateCharge(
+            centerKeyController.charge(now), current.currentPosition,
+            current.contentDuration.takeIf { it > 0L } ?: current.duration
+        )
     }
 
     private fun hidePlayerChromeForBoost() {
+        cancelControlsAutoHide()
+        if (areSkipActionsShown()) hideSkipUi(allowPlayerControlsRestore = false)
         glue?.host?.hideControlsOverlay(false)
         hidePlayerHeaderNow()
     }
@@ -1193,7 +2240,50 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
     }
 
+    private fun animateSeekChrome(hide: Boolean) {
+        val row = view?.findViewById<ViewGroup>(R.id.transport_actions) ?: return
+        if (hide) {
+            row.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            for (id in intArrayOf(LeanbackR.id.controls_dock, LeanbackR.id.secondary_controls_dock)) {
+                row.findViewById<ViewGroup>(id)?.getChildAt(0)?.visibility = View.VISIBLE
+            }
+        } else {
+            row.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        }
+        val duration = if (TvOptions.simpleMotion) 0L else if (hide) 190L else 240L
+        val easing = if (hide) AccelerateInterpolator() else EmphasizedDecelerateInterpolator
+        fun slide(part: View, offset: Float) {
+            part.animate().cancel()
+            if (!hide && part.visibility != View.VISIBLE) {
+                part.translationY = offset
+                part.alpha = 0f
+                part.visibility = View.VISIBLE
+            }
+            part.animate().translationY(if (hide) offset else 0f)
+                .alpha(if (hide) 0f else 1f)
+                .setInterpolator(easing).setDuration(duration).start()
+        }
+        val density = resources.displayMetrics.density
+        slide(row, row.height + 32f * density)
+        playerHeader?.let { header ->
+            header.removeCallbacks(hideHeaderRunnable)
+            slide(header, -header.height - 36f * density)
+            if (!hide) header.postDelayed(hideHeaderRunnable, PLAYER_HEADER_VISIBLE_MS)
+        }
+    }
+
+    private fun resetSeekChrome() {
+        view?.findViewById<ViewGroup>(R.id.transport_actions)?.apply {
+            animate().cancel()
+            translationY = 0f
+            alpha = 1f
+            descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        }
+        hidePlayerHeaderNow()
+    }
+
     private fun showPlayerHeader() {
+        if (scrubbing || menu == "quality") return
         val header = playerHeader ?: return
         header.removeCallbacks(hideHeaderRunnable)
         header.let { chrome ->
@@ -1256,16 +2346,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val zone = when {
             primaryFocused -> PlaybackSkipFocusZone.PRIMARY_ACTION
             continueFocused -> PlaybackSkipFocusZone.SECONDARY_ACTION
+            playbackProgress?.hasFocus() == true -> PlaybackSkipFocusZone.PROGRESS
             isTransportControlFocused() -> PlaybackSkipFocusZone.TRANSPORT
             else -> return false
         }
         val actionsVisible = areSkipActionsShown()
-        if (
-            zone == PlaybackSkipFocusZone.TRANSPORT &&
-            (!actionsVisible || direction != PlaybackSkipDirection.UP)
-        ) {
-            return false
-        }
+        if (zone == PlaybackSkipFocusZone.TRANSPORT && direction != PlaybackSkipDirection.UP) return false
+        if (zone == PlaybackSkipFocusZone.PROGRESS &&
+            (!actionsVisible || direction != PlaybackSkipDirection.UP)) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (
                 PlaybackSkipFocusPolicy.action(
@@ -1283,7 +2371,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     skipSegmentButton?.requestFocus()
                 }
                 PlaybackSkipFocusAction.ENTER_SECONDARY -> continueOutroButton?.requestFocus()
-                PlaybackSkipFocusAction.RETURN_TO_TRANSPORT -> restoreTransportFocus()
+                PlaybackSkipFocusAction.ENTER_PROGRESS -> {
+                    // One press moves exactly one row, even if the skip chip has auto-focused.
+                    pendingWakeDirectionKey = event.keyCode
+                    releaseSkipFocus()
+                    if (!areTransportControlsVisible()) glue?.host?.showControlsOverlay(true)
+                    focusPlaybackProgress()
+                    scheduleControlsAutoHide()
+                }
                 PlaybackSkipFocusAction.RETURN_TO_PRIMARY_CONTROLS -> {
                     restoreTransportFocus(preferPrimaryControls = true)
                 }
@@ -1376,19 +2471,23 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
     }
 
-    private fun wakeTransientSkipForRemoteInteraction() {
-        if (!skipUiState.revealTransientAction()) return
-        renderSkipSegment(player?.currentPosition?.coerceAtLeast(0L) ?: 0L)
-        scheduleTransientSkipAutoHide()
+    private fun wakePlayerControls() {
+        cancelAutoNextForRemoteInteraction()
+        flushAndHideQuickSeek()
+        glue?.host?.showControlsOverlay(true)
+        showPlayerHeader()
+        scheduleControlsAutoHide()
+        val position = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        if (skipUiState.promptState() != PlaybackSkipPromptState.INACTIVE &&
+            activeSkipAt(position)?.advancesEpisode == false) {
+            renderSkipSegment(position, wake = true)
+        } else {
+            focusPlaybackProgress()
+        }
     }
 
     private fun refreshTransientSkipAutoHideForRemoteInteraction() {
-        when (skipUiState.promptState()) {
-            PlaybackSkipPromptState.VISIBLE,
-            PlaybackSkipPromptState.REVEALED -> scheduleTransientSkipAutoHide()
-            PlaybackSkipPromptState.INACTIVE,
-            PlaybackSkipPromptState.HIDDEN -> Unit
-        }
+        if (skipUiState.promptState() == PlaybackSkipPromptState.VISIBLE) scheduleTransientSkipAutoHide()
     }
 
     private fun scheduleTransientSkipAutoHide() {
@@ -1421,7 +2520,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     override fun onDestroyView() {
+        view?.viewTreeObserver?.removeOnGlobalFocusChangeListener(progressFocusListener)
         view?.removeCallbacks(centerLongPressRunnable)
+        view?.removeCallbacks(quickSeekCommitRunnable)
+        quickSeekController.reset()
+        quickSeekOverlay?.hideNow()
+        quickSeekOverlay = null
+        pendingWakeDirectionKey = null
         clearSkipState()
         cancelControlsAutoHide()
         applyCenterKeyAction(centerKeyController.cancel())
@@ -1451,7 +2556,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
         super.onDestroyView()
     }
 
-    private fun renderSkipSegment(positionMs: Long) {
+    private fun activeSkipAt(positionMs: Long) = PlaybackSkipPolicy.activeSkip(
+        viewModel.playbackSegments.value, positionMs, viewModel.hasNextEpisode(),
+        player?.contentDuration?.coerceAtLeast(0L) ?: 0L,
+        introEnabled = TvOptions.introPrompt, outroEnabled = TvOptions.outroPrompt
+    )
+
+    private fun renderSkipSegment(positionMs: Long, wake: Boolean = false) {
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
             scrubbing || handledEndedEpisodeIndex >= 0 || seasonFinaleVisible) return
         val button = skipSegmentButton ?: return
@@ -1472,7 +2583,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
         }
         if (
-            !nearEndAutoAdvanceSuppressed &&
+            TvOptions.outroPrompt && !nearEndAutoAdvanceSuppressed &&
             PlaybackSkipPolicy.shouldAutoAdvanceAtEnd(
                 positionMs,
                 durationMs,
@@ -1482,21 +2593,17 @@ class AnimePlayerFragment : VideoSupportFragment() {
             advanceToNextEpisode()
             return
         }
-        val active = PlaybackSkipPolicy.activeSkip(
-            viewModel.playbackSegments.value,
-            positionMs,
-            viewModel.hasNextEpisode(),
-            durationMs
-        )
+        val active = activeSkipAt(positionMs)
         if (active == null) {
             scheduleSkipUiExit()
             return
         }
         cancelScheduledSkipUiExit()
-        val decision = skipUiState.update(active)
+        val appearing = !areSkipActionsShown()
+        val decision = skipUiState.update(active, wake, appearing)
         activePlaybackSkip = decision.active
-        if (menu != null) {
-            // Keep tracking the segment behind the sheet without stealing focus or counting down.
+        if (menu != null || centerKeyController.isActive) {
+            // Keep tracking the segment without stealing focus or counting down.
             skipUiState.onRemoteInteraction()
             return
         }
@@ -1515,15 +2622,15 @@ class AnimePlayerFragment : VideoSupportFragment() {
             setSkipActionsFocusable(false)
         }
         val actions = skipSegmentActions ?: return
-        if (!areSkipActionsShown()) revealSkipActions(actions, button)
-        if (decision.shouldRequestInitialFocus && !centerKeyController.isActive) {
-            lastTransportFocus = requireActivity().currentFocus
+        if (appearing) revealSkipActions(actions, button)
+        if (decision.shouldRequestInitialFocus) {
+            lastTransportFocus = if (wake) playbackProgress else requireActivity().currentFocus
             skipFocusWasAutomatic = true
             setSkipActionsFocusable(true)
             // The first frame of a new prompt may precede layout or a Leanback focus reset.
             button.requestFocus()
             button.postOnAnimation {
-                if (!scrubbing && skipFocusWasAutomatic && activePlaybackSkip == active && areSkipActionsShown() &&
+                if (!scrubbing && skipFocusWasAutomatic && skipUiState.sameAction(active) && areSkipActionsShown() &&
                     menu == null && !actions.hasFocus() && button.isAttachedToWindow) {
                     setSkipActionsFocusable(true)
                     if (!button.requestFocus()) {
@@ -1536,7 +2643,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         if (decision.shouldStartCountdown) {
             button.cancelCountdown()
             button.startCountdown(PlaybackSkipUiStateMachine.AUTO_NEXT_COUNTDOWN_MS) {
-                if (activePlaybackSkip == active) advanceToNextEpisode()
+                if (skipUiState.sameAction(active)) advanceToNextEpisode()
             }
             if (player?.isPlaying != true) button.pauseCountdown()
         }
@@ -1647,12 +2754,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun scheduleSkipUiExit() {
-        if (!areSkipActionsShown()) {
-            if (activePlaybackSkip == null) { skipUiState.update(null); return }
-            skipExitGrace.clear()
+        if (activePlaybackSkip == null && !areSkipActionsShown()) {
             skipUiState.update(null)
-            skipPromptKeyController.reset()
-            activePlaybackSkip = null
             return
         }
         val root = view ?: return
@@ -1715,6 +2818,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         clearSkipState()
         cancelControlsAutoHide()
         view?.removeCallbacks(centerLongPressRunnable)
+        flushAndHideQuickSeek()
         applyCenterKeyAction(centerKeyController.cancel())
         glue?.host?.hideControlsOverlay(false)
         hidePlayerHeaderNow()
@@ -1760,8 +2864,6 @@ class AnimePlayerFragment : VideoSupportFragment() {
         private const val SEEK_INCREMENT_MS = 10_000L
         private const val EPISODE_PANEL_WIDTH_DP = 420
         private const val QUALITY_PANEL_WIDTH_DP = 400
-        private const val FAST_4K_WIDTH = 3840
-        private const val FAST_4K_HEIGHT = 2160
         private const val FOUR_K_DOWNGRADE_COOLDOWN_MS = 5_000L
         private const val PLAYER_HEADER_VISIBLE_MS = 4_500L
         private const val HEADER_FADE_IN_MS = 220L

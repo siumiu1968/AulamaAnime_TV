@@ -49,16 +49,23 @@ internal fun FeedbackScreen(back: () -> Unit) {
 }
 
 @Composable
+internal fun appLinksTitle() = words("網頁版與其他 App", "網頁版同其他 App", "网页版与其他应用")
+
+@Composable
 internal fun AppLinksScreen(back: () -> Unit, nextLabel: String? = null) {
     val button = remember { FocusRequester() }
     Box(Modifier.fillMaxSize().background(Ink), contentAlignment = Alignment.Center) {
         WelcomeAurora(showStars = true, twinCodes = true)
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            PageTitle(words("網頁版與手機版，功能更豐富", "網頁版同手機版，仲有更多功能", "网页版和手机版，功能更丰富"), 28)
+            PageTitle(appLinksTitle(), 28)
             Spacer(Modifier.height(28.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(78.dp)) {
                 AppLink(words("網頁版", cn = "网页版"), "aulama.org/anime", WEB_URL)
-                AppLink(words("Android App", cn = "Android 应用"), words("下載中心", cn = "下载中心"), WEB_URL + "downloads/")
+                AppLink(
+                    words("下載中心", cn = "下载中心"),
+                    words("下載 macOS 和 Android App", "下載 macOS 同 Android App", "下载 macOS 和 Android App"),
+                    WEB_URL + "downloads/"
+                )
             }
             Spacer(Modifier.height(26.dp))
             Action(nextLabel ?: words("返回設定", cn = "返回设置"), Modifier.focusRequester(button),

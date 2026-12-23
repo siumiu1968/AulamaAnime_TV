@@ -1,6 +1,5 @@
 package com.jing.sakura.compose.screen
 
-import android.view.SoundEffectConstants
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusable
@@ -16,8 +15,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
-import com.jing.sakura.TvOptions
+import com.jing.sakura.TvAudio
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -36,18 +34,6 @@ import kotlinx.coroutines.delay
 
 internal val RailPosterWidth = 149.dp
 internal val RailPosterHeight = 212.dp
-
-@Composable
-internal fun rememberPosterSound(): (Int) -> Unit {
-    val view = LocalView.current
-    return remember(view) {
-        { direction ->
-            if (TvOptions.effects) view.playSoundEffect(
-                if (direction > 0) SoundEffectConstants.NAVIGATION_RIGHT else SoundEffectConstants.NAVIGATION_LEFT
-            )
-        }
-    }
-}
 
 /** Keep remote input on the row, but draw the highlight on the moving card itself. */
 @Composable
@@ -138,13 +124,14 @@ internal fun AnchoredRail(
 internal fun PosterRail(
     items: List<AnimeData>, width: Dp, height: Dp, modifier: Modifier = Modifier,
     unfocused: Float = .66f, preview: Boolean = false, loop: Boolean = homeRowShouldLoop(items.size),
-    entrance: PosterEntrance? = null, focus: (AnimeData) -> Unit, open: (AnimeData) -> Unit
+    entrance: PosterEntrance? = null,
+    focus: (AnimeData) -> Unit, open: (AnimeData) -> Unit
 ) {
     val dwell by TvPreviewPreferences.get(LocalContext.current).timing(PreviewTimer.Focus).collectAsState()
     AnchoredRail(items.size, 0, width, height, 13.dp, modifier, loop, { items[it].title },
         { focus(items[it]) }, { open(items[it]) },
         itemKeys = remember(items) { items.map { it.sourceId + ":" + it.id } }, entrance = entrance,
-        idleDelayMs = previewDimDelayMs(dwell), onMove = rememberPosterSound()
+        idleDelayMs = previewDimDelayMs(dwell), onMove = TvAudio::movePoster
     ) { index, distance, focused, idle, m ->
         val current = distance == 0 && focused
         val target = when {

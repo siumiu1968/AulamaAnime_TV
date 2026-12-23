@@ -43,12 +43,14 @@ class CycaniSource(
 ) : AnimationSource, ProgressiveHomePageSource {
 
     private var navCache: List<NavItem>? = null
-    private val webPlaybackResolver by lazy {
+    private val webPlaybackResolver by lazy { playbackResolver(forceRefresh = false) }
+
+    private fun playbackResolver(forceRefresh: Boolean) =
         CycaniWebPlaybackResolver(
             client = okHttpClient,
             authenticatedPlayUrlResolver = { sectionId ->
                 val repository = authRepository
-                repository?.fetchCycaniPlaybackUrl(sectionId)
+                repository?.fetchCycaniPlaybackUrl(sectionId, forceRefresh)
                     ?: if (shouldUseDirectCycaniPlayUrlFallback(repository != null)) {
                         okHttpClient.getHtml(
                             "https://aulama.org/anime/api/cycani/sections/$sectionId/play-url"
@@ -64,7 +66,6 @@ class CycaniSource(
                     ?: ""
             }
         )
-    }
 
     override val sourceId: String
         get() = SOURCE_ID
@@ -170,6 +171,30 @@ class CycaniSource(
         if (usesAuthenticatedAulamaDetail(animeId)) {
             return fetchAulamaCatalogDetailPage(animeId)
         }
+        val repository = authRepository
+        if (repository != null && (repository.session.value != null || repository.trialActive)) {
+            // Related items and older history entries still carry numeric legacy IDs, while
+            // pc.cycback.org can return 502. Prefer the backend catalog route that maps them.
+            return try {
+                fetchAulamaCatalogDetailPage(animeId)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (backendError: Exception) {
+                try {
+                    fetchWebDetailPage(animeId)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    try {
+                        fetchLegacyDetailPage(animeId)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        throw backendError
+                    }
+                }
+            }
+        }
         return try {
             fetchWebDetailPage(animeId)
         } catch (error: CancellationException) {
@@ -190,7 +215,7 @@ class CycaniSource(
             ?: throw IllegalStateException("暫時未能載入動畫詳情")
         val mainPlayLists = detail.cycaniPlayLists.mapIndexed { index, line ->
             AnimePlayList(
-                name = if (index == 0) "主線路A" else "主線路A（${localizeText(line.name)}）",
+                name = if (index == 0) "cyc線路" else "cyc線路（${localizeText(line.name)}）",
                 episodeList = line.episodes.map { episode ->
                     AnimePlayListEpisode(
                         episode = localizeText(episode.label),
@@ -319,7 +344,7 @@ class CycaniSource(
         }
         val mainPlayList = detail.playLists.first().let { playList ->
             AnimePlayList(
-                name = "主線路A",
+                name = "cyc線路",
                 episodeList = playList.sections.map { section ->
                     AnimePlayListEpisode(
                         episode = localizeText(section.title),
@@ -584,6 +609,13 @@ class CycaniSource(
     override suspend fun fetchVideoUrl(
         animeId: String,
         episodeId: String
+    ): Resource<AnimationSource.VideoUrlResult> = resolveVideoUrl(episodeId, webPlaybackResolver)
+
+    internal suspend fun refreshVideoUrl(episodeId: String) =
+        resolveVideoUrl(episodeId, playbackResolver(forceRefresh = true))
+
+    private suspend fun resolveVideoUrl(
+        episodeId: String, resolver: CycaniWebPlaybackResolver
     ): Resource<AnimationSource.VideoUrlResult> {
         return try {
             val payload = decodeEpisodePayload(episodeId)
@@ -592,7 +624,7 @@ class CycaniSource(
                     animeId = payload.externalAnimeId,
                     provider = payload.externalProvider,
                     episodeIndex = payload.externalEpisodeIndex
-                ) ?: throw RuntimeException(trad("此後備線路暫時未能提供本集"))
+                ) ?: throw RuntimeException(trad("此線路暫時未能提供本集"))
                 return Resource.Success(
                     AnimationSource.VideoUrlResult(
                         url = externalSource.url,
@@ -600,7 +632,8 @@ class CycaniSource(
                         headers = CycaniWebPlaybackPolicy.playbackHeaders(
                             externalSource.url,
                             isCycaniWebSource = false
-                        )
+                        ),
+                        fallbackUrls = externalSource.fallbackUrls
                     )
                 )
             }
@@ -613,11 +646,11 @@ class CycaniSource(
                 )
             ) {
                 CycaniPlaybackResolutionPath.WEB_SECTION -> payload.copy(
-                    url = webPlaybackResolver.resolveSection(payload.webSectionId),
+                    url = resolver.resolveSection(payload.webSectionId),
                     needParse = false
                 ) to true
                 CycaniPlaybackResolutionPath.WEB_MATCH -> payload.copy(
-                    url = webPlaybackResolver.resolve(requireNotNull(webRequest)),
+                    url = resolver.resolve(requireNotNull(webRequest)),
                     needParse = false
                 ) to true
                 CycaniPlaybackResolutionPath.DIRECT -> payload to false
@@ -1031,7 +1064,7 @@ class CycaniSource(
     internal fun danmakuRoute(episodeId: String): Pair<String, String?> {
         val payload = runCatching { decodeEpisodePayload(episodeId) }.getOrNull()
         val provider = payload?.externalProvider?.takeIf {
-            it in setOf("girigiri_cht", "girigiri_chs", "sakura", "age")
+            it in com.jing.sakura.auth.PlaybackProviderParser.EXTERNAL_PROVIDERS
         } ?: SOURCE_ID
         return provider to payload?.webSectionId?.takeIf { provider == SOURCE_ID && it.matches(Regex("[0-9]{1,16}")) }
     }
@@ -1092,7 +1125,7 @@ class CycaniSource(
             value.startsWith("CYC_", ignoreCase = true) ||
             value.startsWith("CYC-", ignoreCase = true)
         ) {
-            "主線路"
+            "cyc線路"
         } else {
             value
         }

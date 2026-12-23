@@ -83,27 +83,12 @@ fun rememberArtworkAccent(
     imageUrl: String, enabled: Boolean = true, animate: Boolean = true, posterWidthPx: Int = 320
 ): Color {
     val context = LocalContext.current
-    val fallback = remember(imageUrl) { ArtworkAccentCache.peek(imageUrl) ?: fallbackArtworkAccent(imageUrl) }
+    val fallback = remember(imageUrl) { initialArtworkAccent(imageUrl) }
     var accent by remember(imageUrl) { mutableStateOf(fallback) }
 
     LaunchedEffect(imageUrl, enabled, posterWidthPx) {
         if (!enabled || imageUrl.isBlank()) return@LaunchedEffect
-        withContext(Dispatchers.IO) {
-            ArtworkAccentCache.get(context, imageUrl)
-        }?.let {
-            accent = it
-            return@LaunchedEffect
-        }
-
-        // Reuse the card's on-disk image. The small palette must not replace the display bitmap.
-        val request = posterImageRequest(context, imageUrl, posterWidthPx).newBuilder()
-            .allowHardware(false)
-            .memoryCachePolicy(CachePolicy.DISABLED)
-            .size(72, 72)
-            .build()
-        val result = runCatching { context.imageLoader.execute(request) }.getOrNull()
-        val drawable = (result as? SuccessResult)?.drawable ?: return@LaunchedEffect
-        cacheArtworkAccent(context, imageUrl, drawable.toBitmap())?.let { accent = it }
+        loadArtworkAccent(context, imageUrl, posterWidthPx)?.let { accent = it }
     }
 
     if (!animate) return accent
@@ -112,6 +97,22 @@ fun rememberArtworkAccent(
         animationSpec = tween(durationMillis = 240),
         label = "artwork-accent"
     ).value
+}
+
+internal fun initialArtworkAccent(url: String) = ArtworkAccentCache.peek(url) ?: fallbackArtworkAccent(url)
+
+internal suspend fun loadArtworkAccent(context: Context, imageUrl: String, posterWidthPx: Int = 320): Color? {
+    if (imageUrl.isBlank()) return null
+    withContext(Dispatchers.IO) { ArtworkAccentCache.get(context, imageUrl) }?.let { return it }
+    // Reuse the card's on-disk image. The small palette must not replace the display bitmap.
+    val request = posterImageRequest(context, imageUrl, posterWidthPx).newBuilder()
+        .allowHardware(false)
+        .memoryCachePolicy(CachePolicy.DISABLED)
+        .size(72, 72)
+        .build()
+    val result = runCatching { context.imageLoader.execute(request) }.getOrNull()
+    val drawable = (result as? SuccessResult)?.drawable ?: return null
+    return cacheArtworkAccent(context, imageUrl, drawable.toBitmap())
 }
 
 internal suspend fun cacheArtworkAccent(context: Context, url: String, bitmap: Bitmap): Color? {

@@ -1,6 +1,8 @@
 package com.jing.sakura.player
 
 import android.app.ActivityOptions
+import androidx.activity.result.ActivityResultLauncher
+import androidx.core.app.ActivityOptionsCompat
 import android.graphics.Bitmap
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -16,7 +18,14 @@ import android.view.KeyEvent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import coil.imageLoader
+import com.jing.sakura.compose.screen.PlayerReturnOverlay
+import com.jing.sakura.compose.screen.showCastNotice
+import com.jing.sakura.compose.screen.returnBackdrop
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.jing.sakura.R
 import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.common.posterImageRequest
@@ -36,7 +45,7 @@ internal enum class PlayerWindowMotion(val enter: Int, val openBehind: Int, val 
         }
 
         fun forLaunch(context: Context, arg: NavigateToPlayerArg) = select(
-            arg.previewHandoffId,
+            arg.previewHandoffId.takeUnless { arg.detailWarm },
             TvOptions.simpleMotion || TvOptions.constrained ||
                 Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f ||
                 Settings.Global.getFloat(context.contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) == 0f
@@ -51,6 +60,8 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     private var previewSnapshot: ImageView? = null
     private var previewBitmap: Bitmap? = null
     private var windowMotion = PlayerWindowMotion.None
+    private var returningToDetail = false
+    private var detailBackdrop: Bitmap? = null
     private var launchCover: ImageView? = null
     private val coverTimeout = Runnable { fadeLaunchCover() }
 
@@ -90,8 +101,20 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
                 overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, windowMotion.enter, windowMotion.openBehind)
                 overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, windowMotion.closeBehind, windowMotion.exit)
             }
-            if (savedInstanceState == null && windowMotion == PlayerWindowMotion.Episode) {
-                showCachedCover(arg.coverUrl)
+            if (windowMotion == PlayerWindowMotion.Episode) {
+                val cover = cachedCover(arg.coverUrl)
+                if (savedInstanceState == null && cover != null) showCachedCover(cover)
+                if (cover != null && intent.getBooleanExtra(RETURN_TO_DETAIL, false)) {
+                    // The detail poster may leave the shared cache during a long episode.
+                    lifecycleScope.launch {
+                        detailBackdrop = withContext(Dispatchers.Default) { returnBackdrop(cover) }
+                    }
+                }
+            }
+            if (savedInstanceState == null && arg.castSender != null) {
+                findViewById<FrameLayout>(R.id.playback_root).showCastNotice(
+                    arg.castSender, arg.animeName, arg.playlist.getOrNull(arg.playIndex)?.episode.orEmpty()
+                )
             }
             previewTransfer = PreviewPlaybackHandoff.claim(arg)
             previewTransfer?.snapshot?.let { bitmap ->
@@ -111,6 +134,42 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
         }
     }
 
+    override fun finish() {
+        if (returningToDetail) return
+        if (windowMotion != PlayerWindowMotion.Episode || !intent.getBooleanExtra(RETURN_TO_DETAIL, false) ||
+            !hasWindowFocus() || isFinishing || isDestroyed || isChangingConfigurations) {
+            super.finish()
+            return
+        }
+        returningToDetail = true
+        val player = supportFragmentManager.findFragmentByTag(TAG_PLAYER) as? AnimePlayerFragment
+        player?.pauseForSleep()
+        val root = findViewById<FrameLayout>(R.id.playback_root)
+        PlayerReturn.capture(player?.surfaceView, root) { frame ->
+            if (isDestroyed || isFinishing) return@capture
+            if (frame == null || !hasWindowFocus()) {
+                finishReturn()
+                return@capture
+            }
+            // Releasing the decoder and resuming Detail can both block the UI thread.
+            windowMotion = PlayerWindowMotion.None
+            if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+            root.addView(PlayerReturnOverlay(this, frame, detailBackdrop, ::finishReturn),
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+    }
+
+    private fun finishReturn() {
+        if (isDestroyed || isFinishing) return
+        setResult(RESULT_OK)
+        super.finish()
+    }
+
+    override fun onStop() {
+        if (returningToDetail) finishReturn()
+        super.onStop()
+    }
+
     // On Android 14+ a legacy finish override would supersede the registered close animation.
     @Suppress("DEPRECATION")
     override fun applyFinishTransition() {
@@ -128,12 +187,15 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
                 ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
 
-    private fun showCachedCover(url: String) {
-        if (url.isBlank()) return
-        val cache = imageLoader.memoryCache ?: return
+    private fun cachedCover(url: String): Bitmap? {
+        if (url.isBlank()) return null
+        val cache = imageLoader.memoryCache ?: return null
         // Match the detail art and rail keys. Never submit a second request or recycle Coil's bitmap.
-        val bitmap = posterImageRequest(this, url, 1100, 1580).memoryCacheKey?.let { cache[it]?.bitmap }
-            ?: posterImageRequest(this, url).memoryCacheKey?.let { cache[it]?.bitmap } ?: return
+        return posterImageRequest(this, url, 1100, 1580).memoryCacheKey?.let { cache[it]?.bitmap }
+            ?: posterImageRequest(this, url).memoryCacheKey?.let { cache[it]?.bitmap }
+    }
+
+    private fun showCachedCover(bitmap: Bitmap) {
         launchCover = showPlayerImage(bitmap, ImageView.ScaleType.CENTER_CROP).apply {
             setColorFilter(0x8C000000.toInt())
             // Failed loads may never deliver a first frame. Keep the controls accessible.
@@ -192,6 +254,7 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     // ComponentActivity override carries a library restriction on its own declaration.
     @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (returningToDetail) return true
         if (event.action == KeyEvent.ACTION_DOWN) com.jing.sakura.TvSession.interact()
         val playerFragment = supportFragmentManager.findFragmentByTag(TAG_PLAYER)
             as? AnimePlayerFragment
@@ -201,6 +264,13 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
 
     companion object {
         private const val TAG_PLAYER = "leanback_player"
+        private const val RETURN_TO_DETAIL = "return_to_detail"
+
+        internal fun startFromDetail(context: Context, arg: NavigateToPlayerArg, launcher: ActivityResultLauncher<Intent>) {
+            val motion = PlayerWindowMotion.forLaunch(context, arg)
+            launcher.launch(createIntent(context, arg).putExtra(RETURN_TO_DETAIL, true),
+                ActivityOptionsCompat.makeCustomAnimation(context, motion.enter, motion.openBehind))
+        }
 
         fun startActivity(context: Context, arg: NavigateToPlayerArg) {
             val motion = PlayerWindowMotion.forLaunch(context, arg)

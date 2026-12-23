@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -83,8 +84,10 @@ internal const val LoadingLogoWidth = 246
         TvLanguage.Traditional -> standard
     }
 
-@Composable internal fun motion(time: Int = 170) =
-    if (TvOptions.simpleMotion || rememberReducedMotion()) 0 else time
+@Composable internal fun motion(time: Int = 170): Int {
+    val systemReduced = rememberReducedMotion()
+    return if (TvOptions.simpleMotion || systemReduced) 0 else time
+}
 
 @Composable internal fun interactive(): Boolean {
     val awake by TvSession.awake.collectAsState()
@@ -116,7 +119,9 @@ private val PageAurora = Brush.horizontalGradient(
 }
 
 @Composable internal fun Heading(value: String, size: Int = 26, modifier: Modifier = Modifier, scroll: Boolean = false, color: Color = Color.White, velocity: Dp = 24.dp) {
-    val animate = scroll && motion() > 0 && interactive()
+    val motionMs = motion()
+    val isInteractive = interactive()
+    val animate = scroll && motionMs > 0 && isInteractive
     val style = LocalTextStyle.current.copy(fontSize = size.sp, fontWeight = FontWeight.Black, lineHeight = (size * 1.25).sp)
     if (animate) AutoMarqueeText(localizedText(value), modifier, color, style, velocity = velocity)
     else Text(localizedText(value), modifier, color = color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -154,16 +159,24 @@ internal val InPanel = staticCompositionLocalOf { false }
     selected: Boolean = false, compact: Boolean = false, onFocus: () -> Unit = {},
     opacity: Float = 1f, labelModifier: Modifier = Modifier, idleColor: Color? = null,
     showCheck: Boolean = false, iconModifier: Modifier = Modifier, destructive: Boolean = false,
-    selectedColor: Color = Rose, onClick: () -> Unit
+    selectedColor: Color = Rose,
+    styleLabel: ((text: String, onLightBackground: Boolean) -> AnnotatedString)? = null,
+    onClick: () -> Unit
 ) {
     var focus by remember { mutableStateOf(false) }
     val track = if (compact) LocalPillTrack.current else null
+    val settingsTrack = if (track == null) LocalSettingsFocusTrack.current else null
     val large = track?.large == true
     val progress by animateFloatAsState(if (focus && track == null) 1f else 0f,
-        tween(motion(140), easing = LinearOutSlowInEasing), label = "focus")
+        tween(motion(145), easing = FastOutSlowInEasing), label = "focus")
     val shape = RoundedCornerShape(50)
     val coral = Color(0xffff8585)
-    val fg = when {
+    val idleFg = when {
+        destructive -> coral
+        selected -> selectedColor
+        else -> Color.White
+    }
+    val fg = if (settingsTrack != null) lerp(idleFg, Ink, progress) else when {
         progress > .46f -> Ink
         destructive -> coral
         selected -> selectedColor
@@ -175,34 +188,57 @@ internal val InPanel = staticCompositionLocalOf { false }
         InPanel.current -> Color.White.copy(.09f)
         else -> Color(0xe62c2c32)
     }
-    val scaleOnFocus = track == null && (!compact || !InPanel.current)
+    val scaleOnFocus = track == null && settingsTrack == null && (!compact || !InPanel.current)
     val origin = LocalCardOrigin.current
     val button = remember { CardOrigin() }
-    Row(modifier.onGloballyPositioned { button.bounds = it.boundsInWindow() }.trackPill(track) {
-        focus = it
-        if (focus) onFocus()
+    val trackedModifier = if (settingsTrack != null) {
+        modifier.onGloballyPositioned { button.bounds = it.boundsInWindow() }
+            .onFocusChanged {
+                focus = it.isFocused
+                if (focus) {
+                    if (destructive) {
+                        settingsTrack.active?.gradient = PillGradient(coral, coral)
+                    }
+                    onFocus()
+                }
+            }
+    } else {
+        modifier.onGloballyPositioned { button.bounds = it.boundsInWindow() }.trackPill(track) {
+            focus = it
+            if (focus) onFocus()
+        }
     }
+    val bgColor = if (settingsTrack != null) {
+        idle.copy(alpha = idle.alpha * (1f - progress))
+    } else {
+        lerp(idle, if (destructive) coral else Color.White, progress)
+    }
+    Row(trackedModifier
         .graphicsLayer {
             // Fade the whole pill in its scaled layer so the ends stay inside the fade bounds.
             alpha = opacity
             scaleX = if (scaleOnFocus) 1f + .035f * progress else 1f
             scaleY = scaleX
         }
-        .background(lerp(idle, if (destructive) coral else Color.White, progress), shape)
+        .background(bgColor, shape)
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { origin?.activate(button.bounds); onClick() }
         .height(if (compact && !large) 34.dp else 40.dp)
         .padding(horizontal = if (large) 15.dp else if (compact) 12.dp else 17.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         if (icon != null) Icon(icon, null, iconModifier.size(if (large) 22.dp else 19.dp).padding(end = 2.dp), tint = fg)
         if (icon != null) Spacer(Modifier.width(5.dp))
+        val translated = localizedText(label)
+        val text = remember(translated, styleLabel, styleLabel != null && fg == Ink) {
+            styleLabel?.invoke(translated, fg == Ink) ?: AnnotatedString(translated)
+        }
         if (showCheck) {
             Box(Modifier.fillMaxWidth().semantics { this.selected = selected }, contentAlignment = Alignment.Center) {
                 if (selected) Icon(Icons.Rounded.Check, null, Modifier.align(Alignment.CenterStart).size(19.dp), tint = fg)
-                Text(localizedText(label), labelModifier.padding(horizontal = 22.dp), color = fg, fontSize = 15.sp,
+                Text(text, labelModifier.padding(horizontal = 22.dp), color = fg, fontSize = 15.sp,
                     fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else {
-            Text(localizedText(label), labelModifier, color = fg, fontSize = if (large) 17.sp else if (compact) 14.sp else 15.sp,
+            Text(text, labelModifier, color = fg, fontSize = if (large) 17.sp else if (compact) 14.sp else 15.sp,
                 fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -363,7 +399,9 @@ internal fun ArtworkTitle(
     val ink = remember(accent, measured, large, size) { artworkBrush(accent, measured.toFloat() * size / large) }
     // Android applies the title shader to the inherited drop shadow as well.
     val titleStyle = style.copy(brush = ink, shadow = Shadow.None, fontSize = size.sp, lineHeight = (size * 1.25).sp)
-    if (moving && motion() > 0 && interactive()) {
+    val motionMs = motion()
+    val isInteractive = interactive()
+    if (moving && motionMs > 0 && isInteractive) {
         AutoMarqueeText(text, modifier.fillMaxWidth(), Color.Unspecified, titleStyle, velocity = velocity)
     } else Text(text, modifier.fillMaxWidth(), style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
@@ -396,13 +434,18 @@ internal fun ArtworkTitle(
 
 @Composable internal fun artworkColor(url: String, animate: Boolean = true): Color {
     val base = com.jing.sakura.compose.common.rememberArtworkAccent(url, interactive(), animate)
-    return if (base.luminance() < .29f) androidx.compose.ui.graphics.lerp(base,Color.White,.30f) else base
+    return readableArtworkAccent(base)
 }
+
+internal fun readableArtworkAccent(base: Color) =
+    if (base.luminance() < .29f) androidx.compose.ui.graphics.lerp(base, Color.White, .30f) else base
 
 internal const val AURORA_PERIOD_MS = 13_800
 
 @Composable internal fun Aurora(initialMillis: Int = 0) {
-    val moving = interactive() && motion() > 0
+    val isInteractive = interactive()
+    val motionMs = motion()
+    val moving = isInteractive && motionMs > 0
     val phase = remember { Animatable(0f) }
     LaunchedEffect(moving) {
         if (moving) {
@@ -436,7 +479,7 @@ internal const val AURORA_PERIOD_MS = 13_800
     }
 }
 
-@Composable internal fun Panel(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun Panel(title: String, close: () -> Unit, width: Dp = 310.dp, content: @Composable ColumnScope.() -> Unit) {
     TvDialog(close) {
         ClearVideoDim()
         Box(Modifier.fillMaxSize().background(Color.Black.copy(.12f)).focusProperties { canFocus = false }.clickable(remember { MutableInteractionSource() }, null, onClick = close))
@@ -445,7 +488,7 @@ internal const val AURORA_PERIOD_MS = 13_800
             false
         }, contentAlignment = Alignment.CenterEnd) {
             Column(Modifier.padding(end = 24.dp, top = 18.dp, bottom = 18.dp)
-                .width(310.dp).cardOpening().floatingPanel().padding(horizontal = 19.dp, vertical = 20.dp)
+                .width(width).cardOpening().floatingPanel().padding(horizontal = 19.dp, vertical = 20.dp)
                 .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Heading(title, 21, Modifier.padding(start = 7.dp))
                 Spacer(Modifier.height(2.dp))

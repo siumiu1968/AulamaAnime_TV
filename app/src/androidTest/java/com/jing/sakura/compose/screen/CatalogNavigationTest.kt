@@ -75,6 +75,44 @@ class CatalogNavigationTest {
         }
     }
 
+    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+    @Test fun discoverHoldsColumnAcrossScrollingAndShortLastRow() {
+        val list = (1..42).map { AnimeData("$it", "", "Cover $it", sourceId = "test") }
+        val end = androidx.paging.LoadState.NotLoading(true)
+        val items = flowOf(PagingData.from(list, androidx.paging.LoadStates(
+            androidx.paging.LoadState.NotLoading(false), end, end)))
+        val header = DiscoverFilter()
+        compose.setContent {
+            Box(Modifier.fillMaxSize()) {
+                CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberDiscoverScroll()) {
+                    CatalogGrid(items.collectAsLazyPagingItems(), header = header) {}
+                }
+                Action("Filter", Modifier.focusRequester(header.button)) {}
+            }
+        }
+        compose.waitUntil(5000) { compose.onAllNodesWithText("Cover 4").fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { header.firstRow[3].requestFocus() }
+        fun move(key: Key, hold: Boolean = false) {
+            compose.onRoot().performKeyInput {
+                if (hold) {
+                    keyDown(key)
+                    advanceEventTime(830)
+                    keyUp(key)
+                } else pressKey(key)
+            }
+            compose.waitForIdle()
+            assertEquals(3, header.column)
+        }
+        move(Key.DirectionDown, true)
+        repeat(9) { move(Key.DirectionDown) }
+        compose.onNodeWithText("Cover 42").assertIsFocused()
+        move(Key.DirectionUp)
+        compose.onNodeWithText("Cover 39").assertIsFocused()
+        move(Key.DirectionUp, true)
+        repeat(8) { move(Key.DirectionUp) }
+        compose.onNodeWithText("Filter").assertIsFocused()
+    }
+
     @Test fun fiveAcrossAndDownKeepsTheColumn() {
         val items = flowOf(PagingData.from(covers))
         compose.setContent {

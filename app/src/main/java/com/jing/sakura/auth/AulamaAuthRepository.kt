@@ -524,6 +524,20 @@ class AulamaAuthRepository(
         return viewingBody(url)?.let(PlaybackSegmentsParser::parse)
     }
 
+    internal suspend fun fetchDetailRevision(animeId: String): String? {
+        if (animeId.isBlank()) return null
+        val url = API_BASE.toHttpUrl().newBuilder()
+            .addPathSegment("detail-revision")
+            .addPathSegment(animeId)
+            .build()
+        val body = viewingBody(url) ?: return null
+        return runCatching {
+            val root = JsonParser.parseString(body).asJsonObject
+            if (root.get("ok")?.asBoolean != true) return null
+            root.get("revision")?.takeUnless { it.isJsonNull }?.asString?.trim()?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
     internal suspend fun fetchPlaybackProviders(animeId: String): List<AulamaPlaybackProvider>? {
         if (animeId.isBlank()) return null
         val url = API_BASE.toHttpUrl().newBuilder()
@@ -542,7 +556,7 @@ class AulamaAuthRepository(
         val normalizedProvider = provider.trim().lowercase()
         if (
             animeId.isBlank() ||
-            normalizedProvider !in setOf("girigiri_cht", "girigiri_chs", "sakura", "age") ||
+            normalizedProvider !in PlaybackProviderParser.EXTERNAL_PROVIDERS ||
             episodeIndex !in 0..4_999
         ) {
             return null
@@ -561,7 +575,7 @@ class AulamaAuthRepository(
      * Resolves the playback URL for both signed-in and guest sessions. Video
      * bytes are fetched directly by the TV player from the returned CDN URL.
      */
-    suspend fun fetchCycaniPlaybackUrl(sectionId: String): CycaniPlaybackUrl? {
+    suspend fun fetchCycaniPlaybackUrl(sectionId: String, forceRefresh: Boolean = false): CycaniPlaybackUrl? {
         if (!sectionId.matches(Regex("\\d{1,12}"))) return null
         val session = _session.value
         repeat(CycaniPlaybackUrlRetryPolicy.MAX_ATTEMPTS) { attemptIndex ->
@@ -571,7 +585,7 @@ class AulamaAuthRepository(
                 .addPathSegment(sectionId)
                 .addPathSegment("play-url")
                 .apply {
-                    if (CycaniPlaybackUrlRetryPolicy.shouldForceRefresh(attemptIndex)) {
+                    if (forceRefresh || CycaniPlaybackUrlRetryPolicy.shouldForceRefresh(attemptIndex)) {
                         addQueryParameter("refresh", "1")
                     }
                 }
@@ -769,6 +783,23 @@ class AulamaAuthRepository(
             .build()
         val request = authenticatedRequest(url.toString(), session).delete().build()
         return executeSearchHistoryMutation(request)
+    }
+
+    internal suspend fun assistKey(session: AuthSession, challenge: ByteArray): ByteArray {
+        require(challenge.size == 32 && currentSession()?.accessToken == session.accessToken)
+        val body = JsonObject().apply {
+            addProperty("challenge", challenge.joinToString("") { "%02x".format(it.toInt() and 255) })
+        }.toString().toRequestBody(JSON_MEDIA_TYPE)
+        val request = authenticatedRequest("$API_BASE/device/assist-proof",session).post(body).build()
+        return executeResponseOnIo(request) { response, json ->
+            if (response.code == 401) clearSessionFor(request)
+            if (response.code == 403) recordRegionBlock(response,json)
+            check(response.isSuccessful && currentSession()?.accessToken == session.accessToken)
+            val result = JsonParser.parseString(json).asJsonObject
+            val key = result.get("key").asString
+            check(result.get("ok").asBoolean && key.matches(Regex("[0-9a-f]{64}")))
+            key.toByteArray(Charsets.US_ASCII)
+        }
     }
 
     suspend fun sendRemoteHeartbeat(): Boolean {

@@ -194,9 +194,9 @@ class DetailExpansionTest {
         compose.runOnIdle { assertTrue(changes.isEmpty()) }
     }
 
-    @Test fun checkedLineKeepsItsFullNameAndCountAndRestoresFocus() {
-        val options = listOf("主線路A", "主線路B（簡中）", "後備A", "後備B").map { name ->
-            AnimePlayList(name, List(15) { AnimePlayListEpisode("$it", "$name-$it") })
+    private fun showLines(counts: List<Int>) {
+        val options = listOf("主線路A", "主線路B（簡中）", "後備A", "後備B", "後備C").zip(counts) { name, count ->
+            AnimePlayList(name, List(count) { AnimePlayListEpisode("$it", "$name-$it") })
         }
         compose.setContent {
             CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
@@ -211,10 +211,53 @@ class DetailExpansionTest {
             }
         }
         compose.onNodeWithText("線路").performClick()
+    }
+
+    @Test fun countColorsCompareAvailableLinesAndAdaptToFocus() {
+        showLines(listOf(6, 12, 9, 12, 0))
+        fun countColor(label: String): Color {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(label).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val text = layouts.single().layoutInput.text
+            val span = text.spanStyles.single()
+            assertEquals(label.substringAfter("   "), text.text.substring(span.start, span.end))
+            return span.item.color
+        }
+        assertEquals(Color(0xffff8585), countColor("主線路A   6 集"))
+        assertEquals(Color(0xffffd264), countColor("後備A   9 集"))
+        assertEquals(Color(0xff087044), countColor("主線路B（簡中）   12 集"))
+        assertEquals(Color(0xff69edaa), countColor("後備B   12 集"))
+        compose.onNodeWithText("後備C", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("主線路B（簡中）   12 集").performKeyInput { pressKey(Key.DirectionLeft) }
+        assertEquals(Color(0xffb52635), countColor("主線路A   6 集"))
+        assertEquals(Color(0xff69edaa), countColor("主線路B（簡中）   12 集"))
+    }
+
+    @Test fun emptyLinesLeaveNoGapsAndOkUsesTheOriginalPlaylistIndex() {
+        showLines(listOf(0, 12, 0, 8, 9))
+        compose.onNodeWithText("暫不可用", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("主線路A", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("後備A", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("主線路B（簡中）   12 集").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNodeWithText("後備B   8 集").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText("後備C   9 集").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("線路").assertIsFocused()
+        compose.runOnIdle { assertEquals(listOf(4), changes) }
+    }
+
+    @Test fun unavailableSelectionFallsBackToTheOnlyPlayableLine() {
+        showLines(listOf(0, 0, 8))
+        compose.onNodeWithText("後備A   8 集").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals(listOf(2), changes) }
+    }
+
+    @Test fun checkedLineKeepsItsFullNameAndCountAndRestoresFocus() {
+        showLines(List(4) { 15 })
         val checked = compose.onNodeWithText("主線路B（簡中）   15 集").assertIsFocused()
         val layouts = mutableListOf<TextLayoutResult>()
         checked.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val layout = layouts.single()
+        assertEquals(Color(0xff087044), layout.layoutInput.text.spanStyles.single().item.color)
         assertEquals(1, layout.lineCount)
         assertFalse(layout.isLineEllipsized(0))
         assertEquals(layout.layoutInput.text.length, layout.getLineEnd(0, visibleEnd = true))

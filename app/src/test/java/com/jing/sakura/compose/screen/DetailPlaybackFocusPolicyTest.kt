@@ -17,16 +17,10 @@ class DetailPlaybackFocusPolicyTest {
     }
 
     @Test
-    fun lineAvailabilityExplainsWhyAChoiceIsDisabled() {
-        assertEquals(
-            "可用 · 1 集",
-            playbackLineAvailabilityText(
-                AnimePlayList("主線路", listOf(AnimePlayListEpisode("第1集", "1")))
-            )
-        )
-        assertEquals(
-            "不可用 · 未有可播放集數",
-            playbackLineAvailabilityText(AnimePlayList("後備", emptyList()))
-        )
+    fun unavailableLinesAreOmittedWithoutRenumberingPlayback() {
+        val empty = AnimePlayList("後備", emptyList())
+        val main = AnimePlayList("主線路", listOf(AnimePlayListEpisode("第1集", "1")))
+        assertEquals(listOf(IndexedValue(1, main)), playableLines(listOf(empty, main, empty)))
+        assertEquals(emptyList<IndexedValue<AnimePlayList>>(), playableLines(listOf(empty, empty)))
     }
 }

@@ -1,6 +1,7 @@
 package com.jing.sakura.compose.screen
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.os.Build
 import android.view.SurfaceHolder
@@ -11,18 +12,53 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.jing.sakura.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+internal const val OPENING_HOME_MOVIE_MS = 5_500
+private const val OPENING_PREPARE_DRAW_DELAY_MS = 2_500L
 
 @Composable
 internal fun SurfaceOpening(
     active: Boolean, ready: Boolean, onPrepare: (Boolean) -> Unit, done: () -> Unit, onFailure: () -> Unit
 ) {
-    // The home cut includes the entire move. Keep the same decoder and surface
-    // until the wordmark is at its final size and position in the navigation.
-    OpeningMovie(active, R.raw.tv_opening_home, onStarted = { onPrepare(false) }, onFailure = onFailure) {
-        ComposedOpening(active, ready, { onPrepare(true) }, animate = true,
-            initialMillis = DOCK_END, done = done)
+    var started by remember { mutableStateOf(false) }
+    var drawPrepared by remember { mutableStateOf(false) }
+    val prepare by rememberUpdatedState(onPrepare)
+    val resources = LocalContext.current.resources
+    var still by remember { mutableStateOf<WordmarkTrace?>(null) }
+    LaunchedEffect(started) {
+        if (started) still = withContext(Dispatchers.Default) {
+            AuroraLight.warmUp()
+            val bitmap = BitmapFactory.decodeResource(resources, R.drawable.aulama_anime_wordmark)
+            bitmap.prepareToDraw()
+            WordmarkTrace(bitmap)
+        }
+    }
+    LaunchedEffect(active, started, drawPrepared) {
+        if (!active || !started || drawPrepared) return@LaunchedEffect
+        delay(OPENING_PREPARE_DRAW_DELAY_MS)
+        drawPrepared = true
+        prepare(true)
+    }
+    // The aurora and glide stay on the same video clock until the logo is docked.
+    OpeningMovie(active, R.raw.tv_opening_home, onStarted = {
+        started = true
+        prepare(false)
+    }, onFailure = onFailure) { uncovered ->
+        var readyLatched by remember { mutableStateOf(false) }
+        if (ready) readyLatched = true
+        ComposedOpening(active, readyLatched && uncovered, {
+            if (!drawPrepared) {
+                drawPrepared = true
+                prepare(true)
+            }
+        }, animate = true, initialMillis = DOCK_END, auroraMillis = OPENING_HOME_MOVIE_MS,
+            still = still, done = done)
     }
 }
 
@@ -30,14 +66,14 @@ internal fun SurfaceOpening(
 @Composable
 internal fun OpeningMovie(
     active: Boolean, @RawRes movie: Int = R.raw.tv_opening,
-    onStarted: () -> Unit = {}, onFailure: () -> Unit, content: @Composable () -> Unit
+    onStarted: () -> Unit = {}, onFailure: () -> Unit, content: @Composable (uncovered: Boolean) -> Unit
 ) {
     var finished by remember { mutableStateOf(false) }
     var handedOff by remember { mutableStateOf(false) }
     val started by rememberUpdatedState(onStarted)
     val failed by rememberUpdatedState(onFailure)
     if (finished) {
-        content()
+        content(handedOff)
         LaunchedEffect(active) {
             if (!active) return@LaunchedEffect
             withFrameNanos { }

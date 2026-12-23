@@ -27,12 +27,26 @@ internal class TvUpdateFiles(context: Context) {
     private val directory get() = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
     private val pendingId get() = preferences.getLong("pending_download_id", -1L)
 
+    // Some release channels reuse versionCode. Record the installed package timestamp
+    // before the download so that a replacement can be distinguished from a cancelled install.
+    private fun installTime(): Long = runCatching {
+        @Suppress("DEPRECATION")
+        app.packageManager.getPackageInfo(app.packageName, 0).lastUpdateTime
+    }.getOrDefault(0L)
+
+    private fun sameInstallation(): Boolean {
+        if (preferences.getInt("downloader_version_code", -1) != BuildConfig.VERSION_CODE) return false
+        val before = preferences.getLong("downloader_install_time", 0L)
+        if (before == 0L) return true
+        val current = installTime()
+        return current == 0L || before == current
+    }
+
     // The installer may kill the process without returning a result. Treat a changed
     // installed build as the receipt, never the fact that the installer was opened.
     fun prune() = synchronized(lock) {
         val name = preferences.getString("pending_download_name", null)
-        val sameBuild = preferences.getInt("downloader_version_code", -1) == BuildConfig.VERSION_CODE
-        if (sameBuild && pendingId >= 0L && name != null && updateApkName.matches(name)) {
+        if (sameInstallation() && pendingId >= 0L && name != null && updateApkName.matches(name)) {
             pruneUpdateFiles(directory, name)
         } else {
             discard()
@@ -41,7 +55,7 @@ internal class TvUpdateFiles(context: Context) {
 
     fun find(update: TvUpdate): Long? = synchronized(lock) {
         pendingId.takeIf { id ->
-            id >= 0L && preferences.getInt("downloader_version_code", -1) == BuildConfig.VERSION_CODE &&
+            id >= 0L && sameInstallation() &&
                 preferences.getString("pending_download_sha256", null).equals(update.sha256, ignoreCase = true) &&
                 preferences.getString("pending_download_name", null) == updateFileName(update.version)
         }
@@ -57,6 +71,7 @@ internal class TvUpdateFiles(context: Context) {
             .putString("pending_download_name", name)
             .putString("pending_download_sha256", update.sha256)
             .putInt("downloader_version_code", BuildConfig.VERSION_CODE)
+            .putLong("downloader_install_time", installTime())
             .apply()
         id
     }
@@ -66,7 +81,8 @@ internal class TvUpdateFiles(context: Context) {
         if (expectedId >= 0L) {
             runCatching { (app.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager)?.remove(expectedId) }
             preferences.edit().remove("pending_download_id").remove("pending_download_name")
-                .remove("pending_download_sha256").remove("downloader_version_code").apply()
+                .remove("pending_download_sha256").remove("downloader_version_code")
+                .remove("downloader_install_time").apply()
         }
         pruneUpdateFiles(directory, null)
     }

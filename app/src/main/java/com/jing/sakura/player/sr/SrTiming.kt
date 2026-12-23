@@ -62,6 +62,8 @@ internal class SrTiming {
 
 /** Validate timestamps as well as metadata. HLS streams often omit FRAME-RATE. */
 internal class SrCadence {
+    var verified = false
+        private set
     private var base = 0L
     private var last = Long.MIN_VALUE
     private var intervals = 0
@@ -69,6 +71,7 @@ internal class SrCadence {
     fun accept(timeUs: Long): Boolean {
         if (last != Long.MIN_VALUE && timeUs <= last) return false
         if (last == Long.MIN_VALUE || timeUs - last > 100_000) {
+            verified = false
             base = timeUs
             intervals = 0
         } else {
@@ -79,6 +82,41 @@ internal class SrCadence {
         val average = (timeUs - base) / intervals
         intervals = 0
         base = timeUs
-        return average in 41_350L..42_000L
+        verified = average in 41_350L..42_000L
+        return verified
+    }
+}
+
+/**
+ * Resilient cadence tracker for Google TV Streamer's hardware MediaCodec -> GL path.
+ * Supports 12–60fps and VFR anime (e.g. 24fps + 30fps OP/ED CGI) without dropping out of 4K.
+ */
+internal class StreamerCadence(initialPeriodNs: Long = 41_708_333L) {
+    var verified = false
+        private set
+    @Volatile var periodNs = initialPeriodNs.coerceIn(16_000_000L, 84_000_000L)
+        private set
+    private var last = Long.MIN_VALUE
+    private var base = 0L
+    private var intervals = 0
+
+    fun accept(timeUs: Long) {
+        if (last == Long.MIN_VALUE || timeUs <= last || timeUs - last > 120_000L) {
+            base = timeUs
+            intervals = 0
+            last = timeUs
+            return
+        }
+        intervals++
+        last = timeUs
+        if (intervals >= 5) {
+            val avgUs = (timeUs - base) / intervals
+            if (avgUs in 15_000L..85_000L) {
+                verified = true
+                periodNs = (avgUs * 1_000L).coerceIn(16_000_000L, 84_000_000L)
+            }
+            base = timeUs
+            intervals = 0
+        }
     }
 }

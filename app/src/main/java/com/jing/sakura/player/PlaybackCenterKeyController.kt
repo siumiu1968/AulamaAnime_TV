@@ -14,8 +14,8 @@ internal enum class CenterKeyRoute {
 }
 
 internal object PlaybackCenterKeyRoutingPolicy {
-    fun route(controlsOverlayVisible: Boolean): CenterKeyRoute =
-        if (controlsOverlayVisible) {
+    fun route(controlsOverlayVisible: Boolean, actionFocused: Boolean): CenterKeyRoute =
+        if (controlsOverlayVisible && actionFocused) {
             CenterKeyRoute.FOCUSED_CONTROL
         } else {
             CenterKeyRoute.GLOBAL_PLAYBACK
@@ -29,15 +29,30 @@ internal class PlaybackCenterKeyController(
     private var downAtMs: Long? = null
     private var releasedAtMs: Long? = null
     private var boosting = false
+    private var consumeBackUp = false
+    val isBoosting: Boolean get() = boosting
     var isLocked = false
         private set
     private var unlockOnRelease = false
     val isActive: Boolean get() = downAtMs != null || boosting
 
     fun charge(nowMs: Long): Float = if (isLocked) 1f else
-        downAtMs?.let { ((nowMs - it).toFloat() / LOCK_THRESHOLD_MS).coerceIn(0f, 1f) } ?: 0f
+        downAtMs?.let {
+            val held = (releasedAtMs ?: nowMs) - it
+            ((held - longPressThresholdMs).toFloat() / (LOCK_THRESHOLD_MS - longPressThresholdMs).coerceAtLeast(1L))
+                .coerceIn(0f, 1f)
+        } ?: 0f
+
+    // Back is a pair. Letting its UP reach Leanback after restoring speed would close the player.
+    fun onBackKey(down: Boolean, repeatCount: Int = 0): CenterKeyAction? {
+        if (down && repeatCount == 0) consumeBackUp = boosting
+        if (!consumeBackUp && !boosting) return null
+        if (!down) consumeBackUp = false
+        return if (boosting) cancel() else CenterKeyAction.NONE
+    }
 
     fun onKeyDown(eventTimeMs: Long, repeatCount: Int): CenterKeyAction {
+        if (repeatCount > 0 && downAtMs == null) return CenterKeyAction.NONE
         releasedAtMs = null
         if (isLocked) {
             if (downAtMs == null && repeatCount == 0) unlockOnRelease = true
@@ -63,7 +78,13 @@ internal class PlaybackCenterKeyController(
     }
 
     fun onKeyUp(eventTimeMs: Long): CenterKeyAction {
-        if (downAtMs == null) return CenterKeyAction.NONE
+        val startedAt = downAtMs ?: return CenterKeyAction.NONE
+        // A release exactly at 3 s can arrive before the next display frame.
+        if (boosting && !isLocked && releasedAtMs == null && eventTimeMs - startedAt >= LOCK_THRESHOLD_MS) {
+            isLocked = true
+            downAtMs = null
+            return CenterKeyAction.LOCK_BOOST
+        }
         if (isLocked) {
             downAtMs = null
             return if (unlockOnRelease) cancel() else CenterKeyAction.NONE

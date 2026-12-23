@@ -9,7 +9,7 @@ class PlaybackCenterKeyControllerTest {
         assertEquals(
             CenterKeyRoute.FOCUSED_CONTROL,
             PlaybackCenterKeyRoutingPolicy.route(
-                controlsOverlayVisible = true
+                controlsOverlayVisible = true, actionFocused = true
             )
         )
     }
@@ -19,7 +19,7 @@ class PlaybackCenterKeyControllerTest {
         assertEquals(
             CenterKeyRoute.GLOBAL_PLAYBACK,
             PlaybackCenterKeyRoutingPolicy.route(
-                controlsOverlayVisible = false
+                controlsOverlayVisible = false, actionFocused = true
             )
         )
     }
@@ -91,5 +91,36 @@ class PlaybackCenterKeyControllerTest {
         c.onKeyUp(2900)
         assertEquals(CenterKeyAction.NONE, c.onLongPressTimeout(3000))
         assertEquals(CenterKeyAction.STOP_BOOST, c.onReleaseTimeout(3120))
+    }
+
+    @Test fun visibleProgressBarStillAcceptsPlaybackGesture() {
+        assertEquals(CenterKeyRoute.GLOBAL_PLAYBACK, PlaybackCenterKeyRoutingPolicy.route(true, false))
+    }
+
+    @Test fun releaseAtThreeSecondsLocksBeforeNextFrameAndConsumesOneBackPress() {
+        val c = PlaybackCenterKeyController()
+        c.onKeyDown(100, 0)
+        assertEquals(CenterKeyAction.START_BOOST, c.onLongPressTimeout(600))
+        assertEquals(0f, c.charge(600), .001f)
+        assertEquals(.5f, c.charge(1850), .001f)
+        assertEquals(CenterKeyAction.LOCK_BOOST, c.onKeyUp(3100))
+        assertEquals(1f, c.charge(3120), .001f)
+        assertEquals(CenterKeyAction.STOP_BOOST, c.onBackKey(true))
+        assertEquals(CenterKeyAction.NONE, c.onBackKey(true, 1))
+        assertEquals(CenterKeyAction.NONE, c.onBackKey(false))
+        assertEquals(false, c.isActive)
+        assertEquals(null, c.onBackKey(true))
+        assertEquals(null, c.onBackKey(false))
+    }
+
+    @Test fun backWhileStillHoldingDoesNotRestartOrClick() {
+        val c = PlaybackCenterKeyController()
+        c.onKeyDown(0, 0)
+        c.onLongPressTimeout(500)
+        assertEquals(CenterKeyAction.STOP_BOOST, c.onBackKey(true))
+        assertEquals(CenterKeyAction.NONE, c.onKeyDown(1100, 4))
+        assertEquals(CenterKeyAction.NONE, c.onBackKey(false))
+        assertEquals(CenterKeyAction.NONE, c.onKeyUp(1300))
+        assertEquals(false, c.isActive)
     }
 }

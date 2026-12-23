@@ -1,6 +1,9 @@
 package com.jing.sakura.home
 
+import com.jing.sakura.TvOptions
 import com.jing.sakura.history.toPreviewHistory
+import com.jing.sakura.history.toVideoHistoryEntity
+import com.jing.sakura.history.latestPerShow
 import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -442,7 +445,7 @@ class HomeViewModel(
     ): PreviewEpisodeSelection {
         val id = animeIdentity(animeId)
         val local = videoHistoryDao.queryLatestForPreview(authRepository.session.value.historyKey, id, "cycani:$id", sourceId)
-        return previewEpisode(detail, remoteHeroPreviewHistory[previewRequestKey(animeId, sourceId)], local)
+        return previewEpisode(detail, remoteHeroPreviewHistory[previewRequestKey(animeId, sourceId)], local, TvOptions.playbackLine)
             ?: throw PreviewPreparationException("未有可播放集數")
     }
 
@@ -499,8 +502,9 @@ class HomeViewModel(
                     remoteHistory = payload.historyItems,
                     localHistory = localHistory
                 )
+                val latest = payload.historyItems.map { it.toVideoHistoryEntity() }.latestPerShow()
                 val upNext = buildHomeUpNext(
-                    inProgress = payload.continueWatching,
+                    inProgress = payload.continueWatching.filter { it.sourceId + ":" + it.id in latest },
                     favorites = favorites,
                     lastWatchedAt = lastWatchedLookup(payload.historyItems, localHistory)
                 )
@@ -522,9 +526,10 @@ class HomeViewModel(
                 catch (_: Exception) { emptyList() }
             nextNoticeCheck = clock + 300_000L
         }
-        return pending.firstOrNull {
-            (it.until == 0L || it.until > System.currentTimeMillis()) && !_sp.getBoolean("notice." + it.id,false)
-        }
+        return nextPendingNotice()
+    }
+    internal fun nextPendingNotice(): TvNotice? = pending.firstOrNull {
+        (it.until == 0L || it.until > System.currentTimeMillis()) && !_sp.getBoolean("notice." + it.id,false)
     }
     internal fun dismissNotice(n: TvNotice) { _sp.edit().putBoolean("notice." + n.id,true).apply() }
 

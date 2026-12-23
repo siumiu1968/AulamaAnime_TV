@@ -4,12 +4,6 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.flow.first
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -25,9 +19,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded._4k
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -70,6 +65,7 @@ import com.jing.sakura.compose.theme.animeDisplayFontFamily
 import com.jing.sakura.home.SupportAudience
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 // Keeps a single playing track across the welcome, support and device pairing screens.
 @Composable
@@ -93,63 +89,39 @@ internal fun SetupSoundtrack(enabled: Boolean, active: Boolean) {
 }
 
 @Composable
-internal fun FirstLaunchSetup(
-    audience: SupportAudience, enteredApp: Boolean, pendingLinks: Boolean,
-    onShowLinks: () -> Unit, onExit: () -> Unit, onDismiss: () -> Unit
-) {
+internal fun FirstLaunchSetup(audience: SupportAudience, onExit: () -> Unit, onDismiss: () -> Unit) {
     val languages = TvLanguagePreferences.get(LocalContext.current)
     val upgrade = audience == SupportAudience.Upgrade
-    var links by rememberSaveable(audience) { mutableStateOf(upgrade && pendingLinks) }
-    var choosing by rememberSaveable(audience) { mutableStateOf(if (upgrade) !links else !languages.hasSelection) }
+    var choosing by rememberSaveable(audience) { mutableStateOf(upgrade || !languages.hasSelection) }
     var introduced by rememberSaveable(audience) { mutableStateOf(!choosing) }
     BackHandler {
         if (choosing) onExit() else {
             TvAudio.effect()
-            if (links) links = false else choosing = true
+            choosing = true
         }
     }
-    val duration = motion(315)
-    AnimatedContent(links, transitionSpec = {
-        val direction = if (targetState) 1 else -1
-        (fadeIn(tween(duration)) + slideInHorizontally(tween(duration)) { it / 5 * direction })
-            .togetherWith(fadeOut(tween(duration)) + slideOutHorizontally(tween(duration)) { -it / 8 * direction })
-    }, label = "setup links") { showingLinks ->
-        if (showingLinks) {
-            FitWelcomeType(1.12f) {
-                AppLinksScreen(back = {
-                    if (links) {
-                        TvAudio.effect()
-                        onDismiss()
-                    }
-                }, nextLabel = if (enteredApp) words("進入首頁", "入首頁", "进入首页") else words("繼續"))
+    // Keep the introduction mounted through selection and the pull into the support page.
+    val animate = motion() > 0 && !TvOptions.constrained
+    val useMovie = remember { choosing && !introduced && animate }
+    var fallback by remember { mutableStateOf(false) }
+    val pages: @Composable (Int) -> Unit = { initialMillis ->
+        FirstLaunchPages(choosing, audience, onDismiss = {
+            if (!choosing) {
+                TvAudio.effect(R.raw.tv_star)
+                onDismiss()
             }
-        } else {
-            // Keep this branch mounted through selection and the pull into the next page.
-            val useMovie = remember { choosing && !introduced && duration > 0 && !TvOptions.constrained }
-            var fallback by remember { mutableStateOf(false) }
-            val pages: @Composable (Int) -> Unit = { initialMillis ->
-                FirstLaunchPages(choosing, audience, onDismiss = {
-                    if (!choosing && !links) {
-                        TvAudio.effect(R.raw.tv_star)
-                        if (upgrade) {
-                            onShowLinks()
-                            links = true
-                        } else onDismiss()
-                    }
-                }, skipIntro = introduced && choosing, initialMillis = initialMillis) { choice ->
-                    if (choosing) {
-                        TvAudio.effect(R.raw.tv_language)
-                        if (!upgrade) languages.setLanguage(choice)
-                        introduced = true
-                        choosing = false
-                    }
-                }
+        }, skipIntro = introduced && choosing, initialMillis = initialMillis) { choice ->
+            if (choosing) {
+                TvAudio.effect(R.raw.tv_language)
+                if (!upgrade) languages.setLanguage(choice)
+                introduced = true
+                choosing = false
             }
-            if (useMovie && !fallback) {
-                OpeningMovie(interactive(), onFailure = { fallback = true }) { pages(WordmarkTrace.DURATION) }
-            } else pages(0)
         }
     }
+    if (useMovie && !fallback) {
+        OpeningMovie(interactive(), onFailure = { fallback = true }) { pages(WordmarkTrace.DURATION) }
+    } else pages(0)
 }
 
 internal const val DOCK_START = WordmarkTrace.DURATION + 120
@@ -274,19 +246,20 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
 private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () -> Float, next: () -> Unit) {
     val focus = remember { FocusRequester() }
     val items = listOf(
-        Triple(Icons.Rounded.AutoAwesome, Color(0xff6cecff), words("全新介面設計", "全新介面設計", "全新界面设计")),
-        Triple(Icons.Rounded.Speed, Color(0xffc8adff), words("動畫更流暢", "動畫更順暢", "动画更流畅")),
-        Triple(Icons.Rounded.ChatBubbleOutline, Color(0xffff9bc8), words("新增彈幕功能", "加入彈幕功能", "新增弹幕功能"))
+        Triple(Icons.Rounded._4k, Color(0xffffd080), words("4K 畫質增強", cn = "4K 画质增强")),
+        Triple(Icons.Rounded.ChatBubbleOutline, Color(0xffff9bc8), words("新增彈幕功能", "加入彈幕功能", "新增弹幕功能")),
+        Triple(Icons.Rounded.ViewCarousel, Color(0xff6cecff), words("更流暢的介面", "更流暢嘅介面", "更流畅的界面")),
+        Triple(Icons.Rounded.PlayCircle, Color(0xffc8adff), words("全新優化的播放器", "全新優化嘅播放器", "全新优化的播放器"))
     )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         items.forEachIndexed { index, (image, tint, text) ->
             Row(Modifier.graphicsLayer {
-                val p = FastOutSlowInEasing.transform(progress(time(), CHOICES_START + 65 * index, 300))
+                val p = FastOutSlowInEasing.transform(progress(time(), CHOICES_START + 40 * index, 300))
                 alpha = p
                 translationY = (1f - p) * 9.dp.toPx()
             }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(image, null, Modifier.size(23.dp), tint = tint)
-                Heading(text, 19)
+                FitWelcomeType(1.12f) { Heading(text, 19) }
             }
         }
         Spacer(Modifier.height(2.dp))
@@ -299,7 +272,7 @@ private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () ->
 private const val DOCK_DURATION = 680
 // The final video frame and the first frame on the home screen share this pose.
 internal const val DOCK_END = DOCK_START + DOCK_DURATION
-private const val HOME_REVEAL_DURATION = 160
+internal const val HOME_REVEAL_DURATION = 360
 internal const val OPENING_END = DOCK_END + HOME_REVEAL_DURATION
 
 internal fun openingLightAlpha(time: Float) =
@@ -331,9 +304,11 @@ internal fun WelcomeAurora(time: () -> Float = { INTRO_MS.toFloat() }, showStars
 }
 
 @Composable
-private fun IntroArtwork(time: () -> Float, home: Boolean = false) {
+private fun IntroArtwork(time: () -> Float, home: Boolean = false, still: WordmarkTrace? = null) {
     val context = LocalContext.current
-    val trace = remember { WordmarkTrace(BitmapFactory.decodeResource(context.resources, R.drawable.aulama_anime_wordmark)) }
+    val trace = still ?: remember {
+        WordmarkTrace(BitmapFactory.decodeResource(context.resources, R.drawable.aulama_anime_wordmark))
+    }
     Box(Modifier.fillMaxSize().drawBehind {
         trace.drawOpening(drawContext.canvas.nativeCanvas, time(), density, size.width, size.height, home)
     })
@@ -449,6 +424,27 @@ internal fun FitWelcomeType(limit: Float, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalDensity provides fitted, content = content)
 }
 
+/** The home movie hands off at the docked logo. Leave the real home tree drawing
+ * underneath it, but never let a stalled cover or catalogue keep input locked. */
+@Composable
+internal fun homeRevealReady(active: Boolean, drawing: Boolean, ready: Boolean, coldStart: Boolean): Boolean {
+    if (!drawing) return false
+    val hold = coldStart && motion() > 0
+    var settled by remember(hold) { mutableStateOf(!hold) }
+    var expired by remember(hold) { mutableStateOf(false) }
+    LaunchedEffect(active, hold) {
+        if (!active) return@LaunchedEffect
+        if (hold) {
+            withFrameNanos { }
+            delay(2_000L)
+            settled = true
+        }
+        delay(2_000L)
+        expired = true
+    }
+    return active && settled && (ready || expired)
+}
+
 @Composable
 internal fun ReturnOpening(active: Boolean, ready: Boolean, onPrepare: (draw: Boolean) -> Unit, done: () -> Unit) {
     val animate = motion() > 0
@@ -464,7 +460,8 @@ internal fun ReturnOpening(active: Boolean, ready: Boolean, onPrepare: (draw: Bo
 
 @Composable
 internal fun ComposedOpening(
-    active: Boolean, ready: Boolean, onPrepare: () -> Unit, animate: Boolean, initialMillis: Int = 0, done: () -> Unit
+    active: Boolean, ready: Boolean, onPrepare: () -> Unit, animate: Boolean, initialMillis: Int = 0,
+    auroraMillis: Int = initialMillis, still: WordmarkTrace? = null, done: () -> Unit
 ) {
     val end = if (animate) OPENING_END else 600
     // A slow home request holds the last pose without replaying the move.
@@ -487,8 +484,8 @@ internal fun ComposedOpening(
     Box(Modifier.fillMaxSize().graphicsLayer {
         alpha = if (animate) openingLightAlpha(time()) else 1f
     }.background(Ink)) {
-        Aurora(initialMillis)
+        Aurora(auroraMillis)
     }
-    if (animate) IntroArtwork(time, home = true)
+    if (animate) IntroArtwork(time, home = true, still = still)
     else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Logo(LoadingLogoWidth) }
 }

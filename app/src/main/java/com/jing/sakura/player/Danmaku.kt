@@ -38,11 +38,27 @@ internal fun localizeDanmaku(text: String, language: TvLanguage): String {
         var i = 0
         while (i < traditional.length) {
             val c = traditional[i]
+            // Some feeds arrive pre-converted. Correct the check-in phrase only, never a
+            // standalone 籤 or 纖 (e.g. 抽籤到我, 光纖到戶).
+            if (c in "籤籖纖" && isCheckIn(traditional, i)) {
+                append('簽')
+                i++
+                continue
+            }
             val match = variants[c]?.firstOrNull { traditional.startsWith(it.first, i) }
             append(match?.second ?: c)
             i += match?.first?.length ?: 1
         }
     }
+}
+
+private val checkInSuffix = Regex("""[ \u3000]*(?:個[ \u3000]*)?到""")
+
+private fun isCheckIn(text: String, index: Int): Boolean {
+    if (!checkInSuffix.matchesAt(text, index + 1)) return false
+    val previous = text.getOrNull(index - 1) ?: return true
+    return previous !in '\u3400'..'\u9fff' || previous in "來我先也再補首集話年天日月號點分秒到" ||
+        text.startsWith("打卡", index - 2) || text.startsWith("個到", index + 1)
 }
 
 private val hongKong by lazy { regionalVariants("HK") }

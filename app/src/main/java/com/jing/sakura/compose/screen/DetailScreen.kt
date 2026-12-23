@@ -2,6 +2,8 @@
 package com.jing.sakura.compose.screen
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -46,6 +48,7 @@ import com.jing.sakura.compose.common.rememberReducedMotion
 import com.jing.sakura.data.*
 import com.jing.sakura.detail.DetailActivity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 import com.jing.sakura.detail.DetailPageViewModel
 import com.jing.sakura.detail.relatedAnimeKey
@@ -53,9 +56,16 @@ import com.jing.sakura.extend.showShortToast
 import com.jing.sakura.auth.favoriteEpisodeNumber
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.player.PlaybackActivity
+import com.jing.sakura.player.PlaybackCompletionPolicy
+import com.jing.sakura.player.DetailEpisodeWarmup
+import com.jing.sakura.SakuraApplication
+import okhttp3.OkHttpClient
+import org.koin.compose.koinInject
+import org.koin.core.qualifier.qualifier
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun DetailScreen(
     viewModel: DetailPageViewModel, initialTitle: String = "", initialImageUrl: String = "",
@@ -63,6 +73,12 @@ fun DetailScreen(
     initialResumeEpisode: String = "", initialTitleTop: Float = -1f, fromFeatured: Boolean = false
 ) {
     val context = LocalContext.current
+    var returnCount by remember { mutableIntStateOf(0) }
+    val playerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            returnCount++
+        }
+    }
     val state by viewModel.detailPageData.collectAsState()
     val history = viewModel.latestProgress.collectAsState().value.getOrNull()
     val fav by viewModel.favoriteUiState.collectAsState()
@@ -98,10 +114,25 @@ fun DetailScreen(
         }
         return
     }
-    val entrance = remember(data.animeId) { Animatable(0f) }
-    val durationMs = motion(500)
+    val returning = returnCount > 0
+    val durationMs = motion(if (returning) 460 else 500)
+    val entrance = remember(data.animeId, returnCount) { mutableFloatStateOf(if (durationMs == 0) 1f else 0f) }
     LaunchedEffect(entrance) {
-        entrance.animateTo(1f, tween(durationMs, easing = LinearEasing))
+        if (durationMs == 0) return@LaunchedEffect
+        if (!returning) {
+            animate(0f, 1f, animationSpec = tween(durationMs, easing = LinearEasing)) { p, _ ->
+                entrance.floatValue = p
+            }
+            return@LaunchedEffect
+        }
+        // A slow decoder teardown must not spend the whole entrance off-screen.
+        var previous = withFrameNanos { it }
+        while (entrance.floatValue < 1f) {
+            val now = withFrameNanos { it }
+            val stepMs = ((now - previous) / 1_000_000f).coerceIn(0f, 32f)
+            entrance.floatValue = (entrance.floatValue + stepMs / durationMs).coerceAtMost(1f)
+            previous = now
+        }
     }
     fun Modifier.arrive(row: Int) = graphicsLayer {
         val p = LinearOutSlowInEasing.transform(((entrance.value - .39f - row * .09f) / .34f).coerceIn(0f, 1f))
@@ -111,19 +142,78 @@ fun DetailScreen(
     }
     val lines = data.playLists
     var chosen by remember(data.animeId) { mutableIntStateOf(-1) }
-    val line = chosen.takeIf { it in lines.indices } ?: lines.indexOfFirst { p ->
-        p.episodeList.any { it.episodeId == history?.episodeId }
-    }.takeIf { it >= 0 } ?: data.defaultPlayListIndex.takeIf { lines.getOrNull(it)?.episodeList?.isNotEmpty() == true }
+    val selectedLine = chosen.takeIf { lines.getOrNull(it)?.episodeList?.isNotEmpty() == true }
+    val preference = TvOptions.playbackLine
+    val savedLine = remember(lines, history?.episodeId) {
+        history?.let { record ->
+            lines.indexOfFirst { line -> line.episodeList.any { it.episodeId == record.episodeId } }.takeIf { it >= 0 }
+        }
+    }
+    val preferred = remember(lines, selectedLine, preference, history, initialResumeEpisode) {
+        val saved = savedLine?.let { lines[it].episodeList.first { ep -> ep.episodeId == history?.episodeId } }
+        val label = history?.lastEpisodeName?.takeIf { it.isNotBlank() } ?: initialResumeEpisode
+        val target = saved ?: label.takeIf { it.isNotBlank() }?.let { AnimePlayListEpisode(it, "") }
+        if (selectedLine != null) null else preference.pick(lines, target)
+    }
+    val line = selectedLine ?: preferred?.playlistIndex
+        ?: savedLine
+        ?: data.defaultPlayListIndex.takeIf { lines.getOrNull(it)?.episodeList?.isNotEmpty() == true }
         ?: lines.indexOfFirst { it.episodeList.isNotEmpty() }.coerceAtLeast(0)
     val episodes = lines.getOrNull(line)?.episodeList.orEmpty()
     val resume = episodes.indexOfFirst { it.episodeId == history?.episodeId }.takeIf { it >= 0 }
+        ?: preferred?.episodeIndex
         ?: episodes.indexOfFirst { it.episode == initialResumeEpisode && it.episode.isNotBlank() }.takeIf { it >= 0 }
         ?: data.lastPlayEpisodePosition.takeIf { it.first == line && it.second in episodes.indices }?.second ?: 0
+    val mediaClient = koinInject<OkHttpClient>(qualifier(SakuraApplication.KoinOkHttpClient.MEDIA))
+    val warmup = remember(viewModel, data.animeId) { DetailEpisodeWarmup(context.applicationContext, mediaClient) }
+    var playFocused by remember { mutableStateOf(false) }
+    var railFocused by remember { mutableStateOf(false) }
+    var tile by remember(line, reverse) { mutableIntStateOf(-1) }
+    var gridTile by remember(showEpisodes, line) { mutableIntStateOf(-1) }
+    val candidate = when {
+        !active || expansion.active || related != null -> -1
+        showEpisodes -> gridTile
+        playFocused -> resume
+        railFocused -> tile
+        else -> -1
+    }
+    val target = episodes.getOrNull(candidate)
+    val crossLineStart = history?.takeIf {
+        preferred != null && (savedLine != null || it.lastEpisodeName.isNotBlank()) &&
+            preferred.episodeIndex == resume && episodes.getOrNull(resume)?.episodeId != it.episodeId
+    }?.let { PlaybackCompletionPolicy.resumePosition(it.lastPlayTime, it.videoDuration) }
+    LaunchedEffect(warmup, line, target, crossLineStart) {
+        if (target != null) warmup.watch(line) {
+            val resolved = viewModel.resolveForWarmup(data.animeId, target)
+            if (candidate == resume && crossLineStart != null) resolved?.copy(lastPlayPosition = crossLineStart)
+            else resolved
+        }
+    }
     fun play(index: Int) {
-        if (index in episodes.indices) PlaybackActivity.startActivity(context, NavigateToPlayerArg(
-            data.animeName, data.animeId, data.imageUrl, index, episodes, viewModel.sourceId,
-            playlists = lines, playlistIndex = line
-        ))
+        if (index !in episodes.indices) return
+        val arg = NavigateToPlayerArg(data.animeName, data.animeId, data.imageUrl.ifBlank { initialImageUrl },
+            index, episodes, viewModel.sourceId,
+            resumePositionMs = crossLineStart?.takeIf { index == resume } ?: NavigateToPlayerArg.NO_REMOTE_RESUME_POSITION,
+            playlists = lines, playlistIndex = line)
+        val ticket = if (viewModel.samePlaybackOwner()) warmup.take(arg) else arg
+        try {
+            PlaybackActivity.startFromDetail(context, ticket, playerLauncher)
+        } catch (error: RuntimeException) {
+            PlaybackActivity.discardPreviewContinuation(ticket)
+            throw error
+        }
+    }
+    // Key only the drawing clocks: the rail cursors, focus and chosen source survive a return.
+    val episodeEntrance = remember(entrance) {
+        if (durationMs == 0 || episodes.isEmpty()) null else PosterEntrance(
+            minOf(10, episodes.size), delayMs = if (returning) 0 else 240, stepMs = 41, duration = 260
+        )
+    }
+    LaunchedEffect(episodeEntrance) {
+        if (episodeEntrance == null) return@LaunchedEffect
+        if (returning) snapshotFlow { entrance.floatValue }.first { it >= .46f }
+        episodeEntrance.play()
+        episodeEntrance.finish()
     }
     val recommendations = data.otherAnimeList
     val rail = remember { FocusRequester() }
@@ -165,14 +255,15 @@ fun DetailScreen(
             translationY = -rel.value * 195.dp.toPx()
             alpha = 1f - rel.value
         }) {
-            DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance.asState(), expansion = expansion)
+            DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance, expansion = expansion)
             Row(Modifier.padding(start = Margin).arrive(0).belowExpansion(expansion).graphicsLayer {
                 alpha = actionOpacity.value
             }.onFocusChanged { actionsFocused = it.hasFocus }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (episodes.isNotEmpty()) {
-                    val playing = history?.episodeId == episodes[resume].episodeId
+                    val playing = crossLineStart != null || history?.episodeId == episodes[resume].episodeId
                     val label = (if (playing) words("繼續觀看","繼續睇") else words("播放")) + "  " + episodes[resume].episode
-                    Action(label, Modifier.widthIn(max = 215.dp).focusRequester(focus), Icons.Rounded.PlayArrow) { play(resume) }
+                    Action(label, Modifier.widthIn(max = 215.dp).focusRequester(focus)
+                        .onFocusChanged { playFocused = it.isFocused }, Icons.Rounded.PlayArrow) { play(resume) }
                 }
                 FavoriteAction(fav, if (episodes.isEmpty()) Modifier.focusRequester(focus) else Modifier) {
                     viewModel.toggleFavorite(data)
@@ -182,12 +273,11 @@ fun DetailScreen(
             Spacer(Modifier.height(19.dp))
             SlidingRow(Modifier.padding(start = Margin).arrive(1).belowExpansion(expansion)
                 .then(if (episodes.isEmpty()) revealRelated else Modifier).focusGroup(), verticalAlignment = Alignment.CenterVertically) {
-                if (lines.isNotEmpty()) Action(lines[line].name, Modifier.focusRequester(expansion.line).focusProperties {
-                    up = focus
-                    if (episodes.isNotEmpty()) down = rail
-                },
-                    Icons.Rounded.ExpandMore, compact = true) { expansion.show(DetailPane.Lines) }
                 if (episodes.isNotEmpty()) {
+                    Action(lines[line].name, Modifier.focusRequester(expansion.line).focusProperties {
+                        up = focus
+                        down = rail
+                    }, Icons.Rounded.ExpandMore, compact = true) { expansion.show(DetailPane.Lines) }
                     Action(if (reverse) words("倒序") else words("正序"), icon = Icons.Rounded.SwapVert, compact = true) { reverse = !reverse }
                     Action(words("全部集數") + "  ${episodes.size}", compact = true) { showEpisodes = true }
                 } else Caption(words("暫無可播放集數","未有得播"))
@@ -206,8 +296,9 @@ fun DetailScreen(
                         .focusProperties { up = expansion.line }
                     else Modifier.focusProperties { canFocus = false }
                     AnchoredRail(episodes.size, if (reversed) 0 else resume, 102.dp, 44.dp, 9.dp,
-                        destination.then(revealRelated), false, { episodes[index(it)].episode }, {},
-                        { play(index(it)) }) { i, distance, focused, idle, m ->
+                        destination.then(revealRelated).onFocusChanged { if (reversed == reverse) railFocused = it.isFocused },
+                        false, { episodes[index(it)].episode }, { tile = index(it) },
+                        { play(index(it)) }, entrance = episodeEntrance?.takeUnless { it.finished }) { i, distance, focused, idle, m ->
                         val idx = index(i)
                         val ep = episodes[idx]
                         val current = focused && distance == 0
@@ -238,7 +329,9 @@ fun DetailScreen(
                 .graphicsLayer { alpha = rel.value; translationY = 18.dp.toPx() * (1f - rel.value) })
         if (recommendations.isNotEmpty()) {
             val rowVisible by remember(entrance) { derivedStateOf { entrance.value >= .66f } }
-            val posterEntrance = rememberPosterEntrance(minOf(6, recommendations.size), rowVisible)
+            val posterEntrance = key(returnCount) {
+                rememberPosterEntrance(minOf(6, recommendations.size), rowVisible)
+            }
             Column(Modifier.align(Alignment.BottomStart).arrive(3).belowExpansion(expansion).graphicsLayer {
                 translationY = (1f - rel.value) * (size.height - 78.dp.toPx())
             }.padding(bottom = 20.dp)) {
@@ -275,7 +368,7 @@ fun DetailScreen(
                 items(episodes.size) { i ->
                     val idx = if (reverse) episodes.lastIndex-i else i
                     Action(episodes[idx].episode, if (idx == resume) Modifier.focusRequester(panelFocus) else Modifier,
-                        selected = idx == resume) { close(); play(idx) }
+                        selected = idx == resume, onFocus = { gridTile = idx }) { play(idx); close() }
                     if (idx == resume) TakeFocus(panelFocus)
                 }
             }
@@ -379,7 +472,9 @@ internal fun DetailHeading(title: String, meta: String, description: String, acc
         meta.split('·', '、', '，', '|').map { it.substringAfter('：').trim() }
             .filter { it.isNotBlank() }.distinct()
     }
-    val flowing = lines > 4 && motion() > 0 && interactive()
+    val motionMs = motion()
+    val isInteractive = interactive()
+    val flowing = lines > 4 && motionMs > 0 && isInteractive
     val reading = expansion?.reading == true
     var compactTop by remember { mutableIntStateOf(0) }
     var compactText by remember { mutableIntStateOf(0) }
@@ -464,6 +559,5 @@ internal fun DetailHeading(title: String, meta: String, description: String, acc
     }
 }
 
-internal fun playbackLineAvailabilityText(playlist: AnimePlayList): String =
-    if (playlist.episodeList.isEmpty()) "不可用 · 未有可播放集數"
-    else "可用 · ${playlist.episodeList.size} 集"
+internal fun playableLines(playlists: List<AnimePlayList>) =
+    playlists.withIndex().filter { it.value.episodeList.isNotEmpty() }

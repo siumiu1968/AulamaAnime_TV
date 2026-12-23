@@ -17,6 +17,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.jing.sakura.BuildConfig
 import org.junit.Assert.*
@@ -77,6 +78,9 @@ class SrPipelineTest {
         assertTrue(SrSupport.video(video))
         assertTrue(SrSupport.video(video.buildUpon().setFrameRate(-1f).build()))
         assertFalse(SrSupport.video(video.buildUpon().setFrameRate(30f).build()))
+        val encrypted = video.buildUpon().setCryptoType(C.CRYPTO_TYPE_FRAMEWORK).build()
+        assertFalse(SrSupport.video(encrypted))
+        assertTrue(SrSupport.passthroughOnly(encrypted))
         assertFalse(SrSupport.video(video.buildUpon().setHeight(2160).setWidth(3840).build()))
         assertFalse(SrSupport.video(video.buildUpon().setSampleMimeType(MimeTypes.VIDEO_H265).build()))
         assertFalse(SrSupport.video(video.buildUpon().setColorInfo(
@@ -87,6 +91,35 @@ class SrPipelineTest {
         assertTrue(SrSupport.audio(audio))
         assertFalse(SrSupport.audio(audio.buildUpon().setSampleRate(44100).build()))
         assertFalse(SrSupport.audio(audio.buildUpon().setChannelCount(6).build()))
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 24)
+    fun hdrMetadataAloneDoesNotIdentifyTheTransferFunction() {
+        val sdr = ColorInfo.Builder().setColorSpace(C.COLOR_SPACE_BT709)
+            .setColorRange(C.COLOR_RANGE_LIMITED).setColorTransfer(C.COLOR_TRANSFER_SDR)
+            .setHdrStaticInfo(ByteArray(25)).build()
+        val input = Format.Builder().setColorInfo(sdr).build()
+        val decoder = MediaFormat.createVideoFormat(MimeTypes.VIDEO_H264, 1920, 1080).apply {
+            setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+            setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+            setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+            setByteBuffer(MediaFormat.KEY_HDR_STATIC_INFO, ByteBuffer.allocate(25))
+        }
+        assertFalse(SrSupport.passthroughOnly(input))
+        assertTrue(SrSupport.confirmed709(input, decoder))
+        assertFalse(SrSupport.confirmed709(Format.Builder().build(), null))
+        for (transfer in listOf(C.COLOR_TRANSFER_HLG, C.COLOR_TRANSFER_ST2084)) {
+            val hdr = input.buildUpon().setColorInfo(ColorInfo.Builder()
+                .setColorSpace(C.COLOR_SPACE_BT2020).setColorTransfer(transfer).build()).build()
+            assertTrue(SrSupport.passthroughOnly(hdr))
+            assertFalse(SrSupport.confirmed709(hdr, decoder))
+            decoder.setInteger(MediaFormat.KEY_COLOR_TRANSFER, transfer)
+            assertFalse(SrSupport.confirmed709(input, decoder))
+            decoder.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+        }
+        decoder.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
+        assertFalse(SrSupport.confirmed709(input, decoder))
     }
 
     @Test

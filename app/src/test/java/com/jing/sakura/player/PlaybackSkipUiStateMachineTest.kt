@@ -68,15 +68,22 @@ class PlaybackSkipUiStateMachineTest {
     }
 
     @Test
-    fun seekIntoIntroShowsActionWithoutTakingTransportFocus() {
-        val state = PlaybackSkipUiStateMachine()
-        state.onSeek()
-
-        val decision = state.update(intro)
-
-        assertTrue(decision.isVisible)
-        assertFalse(decision.shouldRequestInitialFocus)
-        assertFalse(decision.shouldStartCountdown)
+    fun firstVisibleIntroAndSkipOutroTakeFocusOnceAfterSeekOrDeferredRendering() {
+        for (action in listOf(intro, skipOutro)) {
+            val state = PlaybackSkipUiStateMachine()
+            state.onSeek()
+            val arrival = state.update(action)
+            assertTrue(arrival.shouldRequestInitialFocus)
+            assertFalse(arrival.shouldStartCountdown)
+            val shown = state.update(action, appearing = true)
+            assertTrue(shown.shouldRequestInitialFocus)
+            assertTrue(shown.shouldScheduleAutoHide)
+            assertFalse(state.update(action).shouldRequestInitialFocus)
+            assertFalse(state.update(action).shouldScheduleAutoHide)
+            assertTrue(state.onTransientActionTimeout())
+            assertFalse(state.update(action, appearing = true).shouldRequestInitialFocus)
+            assertTrue(state.update(action, wake = true, appearing = true).shouldRequestInitialFocus)
+        }
     }
 
     @Test
@@ -102,18 +109,26 @@ class PlaybackSkipUiStateMachineTest {
     }
 
     @Test
-    fun continuePlaybackHidesChoiceUntilSeekReentersOutro() {
+    fun continuingDismissesBothActionsImmediatelyAndOnlyRearmsBeforeTheCredits() {
         val state = PlaybackSkipUiStateMachine()
         state.update(outro)
-        state.onContinuePlayback()
+        state.onContinuePlayback(80_000L)
+        assertEquals(PlaybackSkipPromptState.INACTIVE, state.promptState())
+        assertFalse(state.update(outro, wake = true).isVisible)
+        for (position in listOf(87_000L, 82_000L, 80_000L, 90_001L, 86_500L)) {
+            state.onSeek(position)
+            state.update(null)
+            assertFalse(state.update(outro, wake = true).isVisible)
+            assertFalse(state.update(skipOutro).isVisible)
+        }
 
-        assertFalse(state.update(outro).isVisible)
-
-        state.onSeek()
-        val decision = state.update(outro)
-        assertTrue(decision.isVisible)
-        assertFalse(decision.shouldRequestInitialFocus)
-        assertFalse(decision.shouldStartCountdown)
+        state.onSeek(79_999L)
+        state.update(null)
+        val reentry = state.update(outro)
+        assertTrue(reentry.isVisible)
+        assertTrue(reentry.shouldRequestInitialFocus)
+        assertTrue(reentry.shouldStartCountdown)
+        assertFalse(state.update(outro).shouldStartCountdown)
     }
 
     @Test
@@ -131,12 +146,12 @@ class PlaybackSkipUiStateMachineTest {
             assertFalse(repeated.isVisible)
             assertFalse(repeated.shouldRequestInitialFocus)
             assertFalse(repeated.shouldScheduleAutoHide)
-            assertFalse(state.revealTransientAction())
+            assertFalse(state.update(action, wake = true).isVisible)
 
             state.onSeek(action.targetMs - 1_000)
             val replay = state.update(action)
             assertTrue(replay.isVisible)
-            assertFalse(replay.shouldRequestInitialFocus)
+            assertTrue(replay.shouldRequestInitialFocus)
         }
     }
 
@@ -157,7 +172,7 @@ class PlaybackSkipUiStateMachineTest {
         for (continuePlaying in listOf(true, false)) {
             val state = PlaybackSkipUiStateMachine()
             state.update(outro)
-            if (continuePlaying) state.onContinuePlayback() else state.onActionTaken()
+            if (continuePlaying) state.onContinuePlayback(80_000L) else state.onActionTaken()
             state.update(null)
             for (action in listOf(outro, skipOutro, outro)) {
                 val late = state.update(action)
@@ -171,21 +186,41 @@ class PlaybackSkipUiStateMachineTest {
     }
 
     @Test
-    fun introTransitionsFromVisibleToHiddenToRevealedBeforeControlsShow() {
+    fun timedOutPromptsStayHiddenUntilWakeEvenAfterMissingTicksAndTimingCorrections() {
+        for (action in listOf(intro, skipOutro)) {
+            val state = PlaybackSkipUiStateMachine()
+            state.update(action)
+            assertTrue(state.onTransientActionTimeout())
+            state.update(null)
+            val revised = action.copy(targetMs = action.targetMs + 500L)
+            assertFalse(state.update(revised).isVisible)
+            assertEquals(PlaybackSkipPromptState.HIDDEN, state.promptState())
+            val awake = state.update(revised, wake = true)
+            assertTrue(awake.isVisible)
+            assertTrue(awake.shouldRequestInitialFocus)
+            assertTrue(awake.shouldScheduleAutoHide)
+            assertFalse(state.update(action).shouldScheduleAutoHide)
+            assertTrue(state.onTransientActionTimeout())
+            assertFalse(state.update(action).isVisible)
+            state.reset()
+            assertTrue(state.update(action).isVisible)
+        }
+    }
+
+    @Test
+    fun revisedEndTimesDoNotRestartOrRearmCancelledNextEpisodeCountdown() {
         val state = PlaybackSkipUiStateMachine()
-        state.update(intro)
-
-        assertEquals(PlaybackSkipPromptState.VISIBLE, state.promptState())
-        assertTrue(state.onTransientActionTimeout())
-        assertEquals(PlaybackSkipPromptState.HIDDEN, state.promptState())
-        assertFalse(state.update(intro).isVisible)
-        assertTrue(state.revealTransientAction())
-        assertEquals(PlaybackSkipPromptState.REVEALED, state.promptState())
-        assertTrue(state.update(intro).isVisible)
-
-        state.onPlayerControlsShown()
-
-        assertEquals(PlaybackSkipPromptState.VISIBLE, state.promptState())
+        assertTrue(state.update(outro).shouldStartCountdown)
+        for (i in 1L..10L) {
+            val revised = outro.copy(targetMs = outro.targetMs + i * 100)
+            assertTrue(state.sameAction(revised))
+            val decision = state.update(revised)
+            assertEquals(revised, decision.active)
+            assertFalse(decision.shouldStartCountdown)
+            assertFalse(decision.shouldRequestInitialFocus)
+            if (i == 5L) assertTrue(state.onRemoteInteraction())
+        }
+        assertFalse(state.onRemoteInteraction())
     }
 
     @Test
@@ -195,12 +230,12 @@ class PlaybackSkipUiStateMachineTest {
 
         assertEquals(PlaybackSkipPromptState.INACTIVE, state.promptState())
         assertFalse(state.onTransientActionTimeout())
-        assertFalse(state.revealTransientAction())
+        assertFalse(state.update(outro, wake = true).shouldRequestInitialFocus)
         assertTrue(state.update(outro).isVisible)
     }
 
     @Test
-    fun hiddenPromptConsumesFirstDirectionToRevealAndSecondDirectionShowsControls() {
+    fun hiddenPromptWakesWithFirstDirectionAndLetsTheNextOneNavigate() {
         val controller = PlaybackSkipPromptKeyController()
 
         assertEquals(
@@ -218,18 +253,9 @@ class PlaybackSkipUiStateMachineTest {
             controller.onKeyUp(DIRECTION_KEY)
         )
         assertEquals(
-            PlaybackSkipPromptKeyAction.SHOW_PLAYER_CONTROLS,
-            controller.onKeyDown(
-                keyId = DIRECTION_KEY,
-                keyKind = PlaybackSkipPromptKeyKind.DIRECTION,
-                promptState = PlaybackSkipPromptState.REVEALED,
-                playerControlsVisible = false,
-                repeatCount = 0
-            )
-        )
-        assertEquals(
-            PlaybackSkipPromptKeyAction.CONSUME,
-            controller.onKeyUp(DIRECTION_KEY)
+            PlaybackSkipPromptKeyAction.PASS_THROUGH,
+            controller.onKeyDown(DIRECTION_KEY, PlaybackSkipPromptKeyKind.DIRECTION,
+                PlaybackSkipPromptState.VISIBLE, playerControlsVisible = true, repeatCount = 0)
         )
     }
 
@@ -246,23 +272,12 @@ class PlaybackSkipUiStateMachineTest {
     }
 
     @Test
-    fun hiddenPromptConfirmRevealsOnDownAndSkipsOnUp() {
+    fun hiddenPromptLeavesOkForShortWakeOrLongBoostWithoutSkippingOnRelease() {
         val controller = PlaybackSkipPromptKeyController()
-
-        assertEquals(
-            PlaybackSkipPromptKeyAction.REVEAL_PROMPT,
-            controller.onKeyDown(
-                keyId = CONFIRM_KEY,
-                keyKind = PlaybackSkipPromptKeyKind.CONFIRM,
-                promptState = PlaybackSkipPromptState.HIDDEN,
-                playerControlsVisible = false,
-                repeatCount = 0
-            )
-        )
-        assertEquals(
-            PlaybackSkipPromptKeyAction.ACTIVATE_SKIP,
-            controller.onKeyUp(CONFIRM_KEY)
-        )
+        assertEquals(PlaybackSkipPromptKeyAction.PASS_THROUGH,
+            controller.onKeyDown(CONFIRM_KEY, PlaybackSkipPromptKeyKind.CONFIRM,
+                PlaybackSkipPromptState.HIDDEN, playerControlsVisible = false, repeatCount = 0))
+        assertEquals(PlaybackSkipPromptKeyAction.PASS_THROUGH, controller.onKeyUp(CONFIRM_KEY))
     }
 
     @Test

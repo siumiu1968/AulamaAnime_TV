@@ -2,6 +2,7 @@ package com.jing.sakura.player
 
 import android.app.Activity
 import android.content.Context
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import androidx.core.content.ContextCompat
@@ -9,6 +10,7 @@ import androidx.leanback.media.PlaybackTransportControlGlue
 import androidx.leanback.media.PlayerAdapter
 import androidx.leanback.widget.PlaybackRowPresenter
 import androidx.leanback.widget.PlaybackTransportRowPresenter
+import androidx.leanback.widget.SeekBar
 import androidx.leanback.widget.Action
 import androidx.leanback.widget.ArrayObjectAdapter
 import androidx.leanback.widget.PlaybackControlsRow.FastForwardAction
@@ -17,6 +19,8 @@ import androidx.leanback.widget.PlaybackControlsRow.RewindAction
 import androidx.leanback.widget.PlaybackControlsRow.SkipNextAction
 import androidx.leanback.widget.PlaybackControlsRow.SkipPreviousAction
 import com.jing.sakura.R
+import com.jing.sakura.TvOptions
+import kotlin.math.roundToInt
 
 /** Official Leanback transport controls with only episode-specific extensions. */
 internal class ProgressTransportControlGlue<T : PlayerAdapter>(
@@ -27,11 +31,12 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     private val updateProgress: () -> Unit,
     private val openComments: () -> Unit,
     private val chooseEpisode: () -> Unit,
-    private val switchSourceFallback: () -> Unit,
     private val playPreviousEpisode: () -> Unit,
     private val playNextEpisode: () -> Unit,
     private val open4kModePicker: () -> Unit,
-    private val openSpeedPicker: () -> Unit
+    private val openSpeedPicker: () -> Unit,
+    private val deferSeek: () -> Boolean = { false },
+    private val confirmSeek: (Long) -> Unit = { impl.seekTo(it) }
 ) : PlaybackTransportControlGlue<T>(context, impl) {
 
     private val appContext = context
@@ -51,7 +56,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         ACTION_FAST_4K,
         context.getString(Tv4kMode.OFF.labelRes),
         null,
-        ContextCompat.getDrawable(context, R.drawable.ic_player_4k_off)
+        ContextCompat.getDrawable(context, R.drawable.ic_player_display)
     )
     private val commentsAction = Action(
         17L, "彈幕", null, ContextCompat.getDrawable(context, R.drawable.ic_danmaku)
@@ -60,13 +65,6 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         13L, "播放速度 · 1×", null,
         ContextCompat.getDrawable(context, R.drawable.ic_player_speed)
     )
-    private val sourceFallbackAction = Action(
-        ACTION_SOURCE_FALLBACK,
-        context.getString(R.string.player_switch_source),
-        null,
-        ContextCompat.getDrawable(context, R.drawable.play_list)
-    )
-
     override fun onCreatePrimaryActions(primaryActionsAdapter: ArrayObjectAdapter) {
         super.onCreatePrimaryActions(primaryActionsAdapter)
         primaryActionsAdapter.add(0, previousAction)
@@ -84,7 +82,28 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         secondaryActionsAdapter.add(fast4kAction)
     }
 
+    private val smoothScrubber = PlaybackSmoothScrubber()
+    private var deferred = false
     private var transportPresenter: PlaybackTransportRowPresenter? = null
+    private var attachedSeekBar: SeekBar? = null
+    private var smoothFrameScheduled = false
+    var isSuppressingNativeSeekUpdate: Boolean = false
+        private set
+
+    private val smoothFrameTick = object : Runnable {
+        override fun run() {
+            smoothFrameScheduled = false
+            val bar = attachedSeekBar ?: return
+            val duration = playerAdapter.duration
+            if (duration <= 0L) return
+            if (!bar.isAttachedToWindow) {
+                resetProgressSeek()
+                return
+            }
+            val output = smoothScrubber.onFrame(SystemClock.uptimeMillis()) ?: return
+            applySmoothScrubOutput(bar, duration, output)
+        }
+    }
 
     override fun onCreateRowPresenter(): PlaybackRowPresenter = super.onCreateRowPresenter().also {
         transportPresenter = it as? PlaybackTransportRowPresenter
@@ -92,10 +111,143 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     }
 
     private fun updateSeekIncrement() {
-        transportPresenter?.defaultSeekIncrement = PlaybackSeekPolicy.fraction(playerAdapter.duration)
+        val duration = playerAdapter.duration
+        transportPresenter?.defaultSeekIncrement = PlaybackSeekPolicy.fraction(
+            duration, PlaybackSeekPolicy.incrementMs(duration)
+        )
+    }
+
+    fun resetProgressSeek() {
+        stopSmoothFrameLoop()
+        deferred = false
+        smoothScrubber.reset()
+        updateSeekIncrement()
+    }
+
+    fun freezeProgressSeek() {
+        stopSmoothFrameLoop()
+        smoothScrubber.freezeSelection()
+    }
+
+    fun finishSmoothProgressSeek(cancelled: Boolean) {
+        stopSmoothFrameLoop()
+        val finalSeek = smoothScrubber.finishAndConsumeFinalSeek(cancelled, deferred)
+        deferred = false
+        updateSeekIncrement()
+        if (finalSeek != null) {
+            confirmSeek(finalSeek)
+            controlsRow?.currentPosition = finalSeek
+        }
+    }
+
+    private fun stopSmoothFrameLoop() {
+        attachedSeekBar?.removeCallbacks(smoothFrameTick)
+        smoothFrameScheduled = false
+    }
+
+    private fun scheduleSmoothFrameLoop(bar: SeekBar) {
+        attachedSeekBar = bar
+        if (smoothFrameScheduled) return
+        smoothFrameScheduled = true
+        bar.postOnAnimation(smoothFrameTick)
+    }
+
+    private fun applySmoothScrubOutput(
+        bar: SeekBar,
+        duration: Long,
+        output: PlaybackSmoothScrubber.FrameOutput
+    ) {
+        val max = bar.max.takeIf { it > 0 } ?: Int.MAX_VALUE
+        val progress = ((output.visualPositionMs.toDouble() / duration.toDouble()) * max)
+            .roundToInt()
+            .coerceIn(0, max)
+        bar.progress = progress
+        controlsRow?.currentPosition = output.visualPositionMs
+        // Mac seeks reopen a network decoder. Scrubbing only moves the cursor until OK.
+        if (!deferred) output.commitSeekMs?.let { playerAdapter.seekTo(it) }
+        if (output.keepAnimating) {
+            scheduleSmoothFrameLoop(bar)
+        } else {
+            stopSmoothFrameLoop()
+        }
+    }
+
+    /**
+     * Smooth 60fps D-pad scrubbing on Leanback's SeekBar. Enters Leanback's native seek mode on the
+     * first press with zero jump, then drives visual progress at display vsync while throttling
+     * underlying decoder seeks and committing the exact position on release/confirm.
+     */
+    fun syncQuickSeekPosition(positionMs: Long) {
+        controlsRow?.currentPosition = positionMs
+    }
+
+    fun prepareProgressSeekKeyEvent(
+        event: KeyEvent,
+        seekBar: SeekBar?,
+        scrubbing: Boolean,
+        controlsVisible: Boolean = host?.isControlsOverlayVisible == true
+    ): Boolean {
+        val direction = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> -1
+            KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+            else -> 0
+        }
+        val duration = playerAdapter.duration
+        if (direction == 0) return false
+        val inProgress = scrubbing && smoothScrubber.isActive
+        if (!inProgress && (!controlsVisible || seekBar?.hasFocus() != true ||
+                !isSeekEnabled || seekProvider != null)) return false
+        // Never let a transient focus or duration loss dispatch pulses a second time to
+        // Leanback's step-based seek handler while the smooth preview owns this gesture.
+        if (seekBar == null || duration <= 0L) return inProgress
+        if (event.isCanceled && event.action != KeyEvent.ACTION_UP) return inProgress
+        attachedSeekBar = seekBar
+        val nowMs = SystemClock.uptimeMillis()
+        if (event.action == KeyEvent.ACTION_UP) {
+            val output = smoothScrubber.onKeyUp(direction, event.deviceId, event.eventTime, nowMs)
+            if (output != null) applySmoothScrubOutput(seekBar, duration, output)
+            return true
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+
+        if (!smoothScrubber.isActive) deferred = deferSeek()
+        if (!scrubbing) {
+            // Enter Leanback's native seek mode (hiding rows & saving cancel position) without
+            // jumping the SeekBar or issuing a premature seek.
+            val presenter = transportPresenter
+            presenter?.defaultSeekIncrement = 0f
+            isSuppressingNativeSeekUpdate = true
+            try {
+                seekBar.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, event.keyCode))
+            } finally {
+                isSuppressingNativeSeekUpdate = false
+                updateSeekIncrement()
+            }
+        }
+
+        val currentPos = if (smoothScrubber.isActive) {
+            smoothScrubber.currentVisualPositionMs
+        } else {
+            (controlsRow?.currentPosition?.takeIf { it >= 0L } ?: playerAdapter.currentPosition)
+                .coerceIn(0L, duration)
+        }
+        val output = smoothScrubber.onKeyDown(
+            direction = direction,
+            downTimeMs = event.downTime,
+            eventTimeMs = event.eventTime,
+            repeatCount = event.repeatCount,
+            currentPositionMs = currentPos,
+            durationMs = duration,
+            nowMs = nowMs,
+            deviceId = event.deviceId,
+            simpleMotion = TvOptions.simpleMotion
+        )
+        applySmoothScrubOutput(seekBar, duration, output)
+        return true
     }
 
     override fun onUpdateProgress() {
+        if (smoothScrubber.isActive) return
         updateSeekIncrement()
         super.onUpdateProgress()
         updateProgress()
@@ -108,7 +260,6 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
             fastForwardAction -> seekBy(PlaybackSeekPolicy.incrementMs(playerAdapter.duration))
             nextAction -> playNextEpisode()
             episodeListAction -> chooseEpisode()
-            sourceFallbackAction -> switchSourceFallback()
             fast4kAction -> open4kModePicker()
             commentsAction -> openComments()
             speedAction -> openSpeedPicker()
@@ -138,13 +289,10 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
 
         if (!host.isControlsOverlayVisible) {
             when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) host.showControlsOverlay(true)
-                    return super.onKey(view, keyCode, event)
-                }
+                KeyEvent.KEYCODE_DPAD_LEFT,
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) host.showControlsOverlay(true)
-                    return super.onKey(view, keyCode, event)
+                    // Silent ±5s quick-seek is handled by AnimePlayerFragment without waking UI.
+                    return true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER,
                 KeyEvent.KEYCODE_ENTER,
@@ -178,11 +326,18 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         }
     }
 
-    fun update4kAction(mode: Tv4kMode) {
-        fast4kAction.label1 = appContext.getString(mode.labelRes)
+    fun update4kAction(
+        mode: Tv4kMode,
+        mac: Boolean = false,
+        macConfig: com.jing.sakura.player.mac.MacAssistConfig? = null,
+    ) {
+        val label = if (mac && macConfig != null) QualityPill.mac(macConfig).caption
+            else appContext.getString(mode.labelRes)
+        if (fast4kAction.label1 == label) return
+        fast4kAction.label1 = label
         fast4kAction.icon = ContextCompat.getDrawable(
             appContext,
-            if (mode.isEnabled) R.drawable.ic_player_4k_on else R.drawable.ic_player_4k_off
+            if (mac) R.drawable.ic_player_laptop else R.drawable.ic_player_display
         )
         secondaryActionsAdapter?.let { adapter ->
             val index = adapter.indexOf(fast4kAction)
@@ -190,16 +345,8 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         }
     }
 
-    fun showSourceFallbackAction(visible: Boolean) {
-        val adapter = secondaryActionsAdapter ?: return
-        val index = adapter.indexOf(sourceFallbackAction)
-        if (visible && index < 0) adapter.add(sourceFallbackAction)
-        if (!visible && index >= 0) adapter.remove(sourceFallbackAction)
-    }
-
     companion object {
         private const val ACTION_EPISODE_LIST = 10L
         private const val ACTION_FAST_4K = 11L
-        private const val ACTION_SOURCE_FALLBACK = 12L
     }
 }
