@@ -30,18 +30,35 @@ internal class SrRoute(
     val requested get() = fallback != null
     @Volatile var selected = false
     @Volatile var running = false
+    @Volatile private var confirmedInput: Format? = null
     var output: Surface? = null
     var startUs = 0L
 
     private val decoder by lazy {
         if (android.os.Build.VERSION.SDK_INT < 34) null else runCatching {
             MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.firstOrNull {
-                !it.isEncoder && it.name == CODEC && it.isHardwareAccelerated && MJPEG in it.supportedTypes
+                !it.isEncoder && it.name == CODEC && it.isHardwareAccelerated && MJPEG in it.supportedTypes &&
+                    it.getCapabilitiesForType(MJPEG).run {
+                        isFeatureSupported(FEATURE_TunneledPlayback) &&
+                            !isFeatureRequired(android.media.MediaCodecInfo.CodecCapabilities.FEATURE_SecurePlayback) &&
+                            videoCapabilities?.areSizeAndRateSupported(3840, 2160, 24.0) == true
+                    }
             }
         }.getOrNull()
     }
 
     fun canTunnel(format: Format): Boolean = SrSupport.video(format) && decoder != null
+
+    // Probe the ordinary AVC decoder, never the JPEG decoder's output. The latter
+    // describes a different colour conversion. An adaptive switch invalidates this
+    // evidence unless the parameter sets still match.
+    @RequiresApi(34)
+    fun observeAvc(format: Format, decoded: MediaFormat?) {
+        confirmedInput = format.takeIf { SrSupport.video(it) && SrSupport.confirmed709(it, decoded) }
+    }
+
+    fun canStart(format: Format): Boolean =
+        confirmedInput?.initializationDataEquals(format) == true && canTunnel(format)
 
     // The request identity prevents a queued signal from disabling a later session.
     fun requestFallback(): Boolean {
@@ -56,13 +73,15 @@ internal class SrRoute(
         }
         val surface = configuration.surface
         check(surface != null && surface === output && surface.isValid) { "No direct video surface" }
-        check(configuration.crypto == null && SrSupport.video(configuration.format) &&
+        check(configuration.crypto == null && canStart(configuration.format) &&
             SrSupport.resourcesAvailable(context)) { "Unsupported 4K input" }
         val capabilities = checkNotNull(decoder).getCapabilitiesForType(MJPEG)
         val target = MediaFormat.createVideoFormat(MJPEG, 3840, 2160).apply {
             setFeatureEnabled(FEATURE_TunneledPlayback, true)
             setInteger(MediaFormat.KEY_AUDIO_SESSION_ID, original.getInteger(MediaFormat.KEY_AUDIO_SESSION_ID))
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, SrPipeline.MAX_PACKET)
+            // hybrid.glsl already maps limited BT.709 into full-range JPEG samples.
+            // Let the JPEG decoder perform its normal conversion back to RGB.
             val rate = configuration.format.frameRate
             if (rate > 0) setFloat(MediaFormat.KEY_FRAME_RATE, rate)
         }

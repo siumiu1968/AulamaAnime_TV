@@ -13,7 +13,8 @@ internal data class PreparedPreviewSource(
     val url: String,
     val headers: Map<String, String>,
     val positionMs: Long,
-    val durationMs: Long
+    val durationMs: Long,
+    val danmakuTrack: String? = null
 )
 
 @UnstableApi
@@ -21,7 +22,8 @@ internal data class PreviewPlaybackTransfer(
     val player: ExoPlayer,
     val trackSelector: DefaultTrackSelector,
     val source: PreparedPreviewSource,
-    val snapshot: Bitmap?
+    val snapshot: Bitmap?,
+    val control: PreviewHandoffLoadControl? = null
 )
 
 /** One short-lived owner between the Compose preview and the Leanback activity. */
@@ -35,7 +37,6 @@ internal object PreviewPlaybackHandoff {
         val episodeId: String,
         val source: PreparedPreviewSource,
         var transfer: PreviewPlaybackTransfer?,
-        val promoteBuffer: () -> Unit,
         val detachPreview: () -> Unit
     )
     private val entries = mutableMapOf<String, Entry>()
@@ -47,16 +48,19 @@ internal object PreviewPlaybackHandoff {
         player: ExoPlayer,
         trackSelector: DefaultTrackSelector,
         snapshot: Bitmap?,
-        promoteBuffer: () -> Unit = {},
+        control: PreviewHandoffLoadControl? = null,
+        preparedEpisode: EpisodeUrlAndHistory? = null,
         detachPreview: () -> Unit
     ): NavigateToPlayerArg {
         check(Looper.myLooper() == Looper.getMainLooper())
         val token = UUID.randomUUID().toString()
-        val source = PreparedPreviewSource(url, headers.toMap(), player.currentPosition.coerceAtLeast(0L),
-            player.contentDuration.coerceAtLeast(0L))
+        val source = PreparedPreviewSource(url, headers.toMap(),
+            preparedEpisode?.startMs ?: player.currentPosition.coerceAtLeast(0L),
+            player.contentDuration.takeIf { it > 0 } ?: preparedEpisode?.videoDuration ?: 0L,
+            preparedEpisode?.danmakuTrack)
         synchronized(entries) {
             entries[token] = Entry(arg.animeId, arg.sourceId, initialEpisodeId(arg), source,
-                PreviewPlaybackTransfer(player, trackSelector, source, snapshot), promoteBuffer, detachPreview)
+                PreviewPlaybackTransfer(player, trackSelector, source, snapshot, control), detachPreview)
         }
         handler.postDelayed({ expire(token) }, TIMEOUT_MS)
         return arg.copy(resumePositionMs = source.positionMs, previewHandoffId = token)
@@ -92,7 +96,7 @@ internal object PreviewPlaybackHandoff {
             dispose(entry)
             return null
         }
-        entry.promoteBuffer()
+        transfer.control?.promote()
         entry.detachPreview()
         return transfer
     }

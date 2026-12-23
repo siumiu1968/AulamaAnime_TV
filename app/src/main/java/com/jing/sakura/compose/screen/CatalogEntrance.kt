@@ -42,11 +42,11 @@ private val RevealCurve = CubicBezierEasing(.2f, .6f, .35f, 1f)
 /** One clock per batch. The next grid row follows the first without shortening its steps. */
 internal class PosterEntrance(
     visibleCount: Int, private val columns: Int = visibleCount.coerceAtLeast(1),
-    private val previousSlots: List<Int> = emptyList()
+    private val previousSlots: List<Int> = emptyList(),
+    private val delayMs: Int = 64, private val stepMs: Int = 82, private val duration: Int = 400
 ) {
     private val last = (visibleCount - 1).coerceAtLeast(0)
-    private val duration = 400
-    private fun start(index: Int) = index % columns * 82 + index / columns * 140
+    private fun start(index: Int) = index % columns * stepMs + index / columns * 140
     private val elapsed = Animatable(0f)
 
     var finished by mutableStateOf(false)
@@ -55,7 +55,7 @@ internal class PosterEntrance(
     suspend fun play() {
         // Let the page start fading in before the first cover moves.
         val total = duration + maxOf(start(last), start(minOf(last, columns - 1)))
-        elapsed.animateTo(total.toFloat(), tween(total, delayMillis = 64, easing = LinearEasing))
+        elapsed.animateTo(total.toFloat(), tween(total, delayMillis = delayMs, easing = LinearEasing))
     }
 
     fun finish() { finished = true }
@@ -74,11 +74,11 @@ internal fun rememberPosterEntrance(
     count: Int, visible: Boolean = true, columns: Int = count.coerceAtLeast(1), previousSlots: List<Int> = emptyList()
 ): PosterEntrance? {
     var shown by rememberSaveable { mutableStateOf(false) }
-    if (shown || motion() == 0) return null
+    val reduced = motion() == 0
     val entrance = remember { PosterEntrance(count, columns, previousSlots) }
-    if (entrance.finished) return null
-    LaunchedEffect(entrance, visible) {
-        if (visible) {
+    val active = !shown && !reduced && !entrance.finished
+    LaunchedEffect(entrance, visible, active) {
+        if (active && visible) {
             try {
                 entrance.play()
             } finally {
@@ -86,7 +86,7 @@ internal fun rememberPosterEntrance(
             }
         }
     }
-    return entrance
+    return if (active) entrance else null
 }
 
 internal fun Modifier.enterPoster(entrance: PosterEntrance?, index: Int, stride: Dp = 0.dp): Modifier =

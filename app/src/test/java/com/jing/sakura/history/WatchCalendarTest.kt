@@ -27,4 +27,16 @@ class WatchCalendarTest {
         assertEquals(first, grouped.getValue(days.yesterday).latestPerShow()["tv:7"])
         assertEquals(latest, grouped.getValue(days.today).latestPerShow()["tv:7"])
     }
+
+    @Test fun catalogueAndLegacyCardsShareLatestProgressWithoutMergingDifferentShows() {
+        val old = VideoHistoryEntity("a", "tv", "Film", "35", "Movie", 100, 40, 100,
+            coverUrl = "poster.jpg", episodeCount = 1)
+        val newer = old.copy(animeId = "cw:29", episodeId = "b", updateTime = 200, lastPlayTime = 20)
+        assertEquals(mapOf("tv:cw:29" to newer), listOf(old, newer).latestPerShow())
+        assertEquals(listOf(newer), listOf(old.copy(animeId = "cycani:35"), newer).latestPerShow().values.toList())
+        assertEquals(2, listOf(old, newer.copy(coverUrl = "")).latestPerShow().size)
+        assertEquals(2, listOf(old, newer.copy(episodeCount = 12)).latestPerShow().size)
+        assertEquals(2, listOf(old, newer.copy(sourceId = "other")).latestPerShow().size)
+        assertEquals(3, listOf(old, newer, old.copy(animeId = "36")).latestPerShow().size)
+    }
 }

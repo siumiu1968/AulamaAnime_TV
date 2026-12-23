@@ -10,5 +10,6 @@ data class EpisodeUrlAndHistory(
     val episode: AnimePlayListEpisode,
     val previewHandoffId: String? = null,
     val sourceSwitchPlaying: Boolean? = null,
-    val danmakuTrack: String? = null
+    val danmakuTrack: String? = null,
+    val fallbackUrls: List<String> = emptyList()
 )

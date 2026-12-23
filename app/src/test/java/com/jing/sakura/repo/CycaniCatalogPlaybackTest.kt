@@ -91,7 +91,7 @@ class CycaniCatalogPlaybackTest {
         assertEquals("cw:3939", detail.animeId)
         assertEquals(0, detail.defaultPlayListIndex)
         val main = detail.playLists.first()
-        assertEquals("主線路A", main.name)
+        assertEquals("cyc線路", main.name)
         assertTrue(main.defaultPlayList)
         assertEquals(listOf("第01集", "第02集", "第03集"), main.episodeList.map { it.episode })
         val payloads = main.episodeList.map { decodePayload(it.episodeId) }
@@ -163,6 +163,49 @@ class CycaniCatalogPlaybackTest {
         assertTrue(result is Resource.Success)
         assertEquals("https://media.example/legacy-01.mp4", checkNotNull(result.getOrNull()).url)
         assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun xifanLineResolvesFallbackUrlsAndDetailRevisionUsesCanonicalEndpoint() = runBlocking {
+        val repository = AulamaAuthRepository(client, SignedInStorage())
+        val localSource = CycaniSource(client, repository)
+        enqueue(
+            """{"ok":true,"item":{
+              "id":"cw:3958","title":"測試新番","year":"2026","summary":"簡介","poster":"https://img.example/a.jpg",
+              "episodes":[{"id":"1","webVideoId":"3958","webSectionId":"1","webSourceCode":"cychub","label":"第01集","sourceLine":"CYC_Main"}],
+              "playLists":[{"code":"cychub","name":"CYC_Main","count":1},{"code":"xifan","name":"xf線路","count":2}],
+              "providerEpisodeCounts":{"cycani":1,"girigiri_cht":1,"xifan":2}
+            }}"""
+        )
+        enqueue(
+            """{"ok":true,"provider":"xifan","directUrl":"https://xf1.example/1.mp4","fallbackUrls":["https://xf2.example/1.mp4","https://xf3.example/1.m3u8"]}"""
+        )
+        enqueue("""{"ok":true,"animeId":"cw:3958","revision":"facts-providers-v1:art-1:rev-2"}""")
+
+        val detail = localSource.fetchDetailPage("cw:3958")
+        assertEquals(listOf("cyc線路", "gg線路（繁中）", "xf線路"), detail.playLists.map { it.name })
+        val xifanVideo = checkNotNull(localSource.fetchVideoUrl("cw:3958", detail.playLists[2].episodeList[1].episodeId).getOrNull())
+        assertEquals("https://xf1.example/1.mp4", xifanVideo.url)
+        assertEquals(listOf("https://xf2.example/1.mp4", "https://xf3.example/1.m3u8"), xifanVideo.fallbackUrls)
+        assertFalse(xifanVideo.headers.containsKey("Referer"))
+        assertEquals("facts-providers-v1:art-1:rev-2", repository.fetchDetailRevision("cw:3958"))
+
+        takeRequest()
+        val providerRequest = takeRequest()
+        assertEquals("xifan", providerRequest.requestUrl?.queryParameter("provider"))
+        assertEquals("1", providerRequest.requestUrl?.queryParameter("episodeIndex"))
+        val revRequest = takeRequest()
+        assertEquals(listOf("anime", "api", "detail-revision", "cw:3958"), revRequest.requestUrl?.pathSegments)
+    }
+
+    @Test
+    fun numericRelatedIdUsesBackendCatalogBeforeDeadLegacyEndpoint() = runBlocking {
+        enqueue(currentDetail("cw:3124"))
+        val detail = source.fetchDetailPage("3552")
+        assertEquals("3552", detail.animeId)
+        assertEquals("cyc線路", detail.playLists.first().name)
+        assertEquals(1, server.requestCount)
+        assertEquals(listOf("anime", "api", "detail", "3552"), takeRequest().requestUrl?.pathSegments)
     }
 
     private fun assertCatalogAndSectionRequests(animeId: String, sectionId: String) {

@@ -1,5 +1,6 @@
 package com.jing.sakura.history
 
+import com.jing.sakura.home.animeIdentity
 import com.jing.sakura.room.VideoHistoryEntity
 import java.util.Calendar
 import java.util.TimeZone
@@ -31,5 +32,21 @@ internal class WatchCalendar(now: Long, zone: TimeZone = TimeZone.getDefault()) 
 
 internal data class WatchMonth(val key: Int, val offset: Int, val days: Int)
 
-internal fun List<VideoHistoryEntity>.latestPerShow() =
-    distinctBy { it.sourceId to it.animeId }.associateBy { it.sourceId + ":" + it.animeId }
+// Match one unambiguous catalogue/legacy pair only. Preserve the winner's real key
+// so that its episode and timestamp still select the correct resume record.
+internal fun List<VideoHistoryEntity>.latestPerShow(): Map<String, VideoHistoryEntity> {
+    val latest = sortedByDescending { it.updateTime }.distinctBy { it.sourceId to animeIdentity(it.animeId) }
+    val aliases = latest.filter { it.animeName.isNotBlank() && it.coverUrl.isNotBlank() }
+        .groupBy { Triple(it.sourceId, it.animeName.trim(), it.coverUrl) }
+        .values.mapNotNullTo(hashSetOf()) { matches ->
+            if (matches.size != 2) return@mapNotNullTo null
+            val (first, second) = matches
+            val ids = matches.map { animeIdentity(it.animeId) }
+            if (ids.none { it.toLongOrNull() != null } ||
+                ids.none { it.startsWith("cw:") && it.drop(3).toLongOrNull() != null }) return@mapNotNullTo null
+            if (first.episodeCount > 0 && second.episodeCount > 0 && first.episodeCount != second.episodeCount)
+                return@mapNotNullTo null
+            second
+        }
+    return latest.filterNot { it in aliases }.associateBy { it.sourceId + ":" + it.animeId }
+}

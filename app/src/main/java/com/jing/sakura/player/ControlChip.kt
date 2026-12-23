@@ -2,7 +2,9 @@ package com.jing.sakura.player
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Rect
+import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
 import android.view.ViewGroup
@@ -22,6 +24,8 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
     private val shape = GradientDrawable().apply { cornerRadius = 32f * resources.displayMetrics.density }
     private var caption: TextView? = null
     private var image: ImageView? = null
+    private var transport = false
+    private var quality: QualityPill? = null
 
     override fun onFinishInflate() {
         super.onFinishInflate()
@@ -38,7 +42,8 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         super.onAttachedToWindow()
         // Leanback uses its secondary layout in both transport rows.
         val dock = (parent as? android.view.View)?.parent as? android.view.View
-        if (dock?.id == androidx.leanback.R.id.controls_dock) {
+        transport = dock?.id == androidx.leanback.R.id.controls_dock
+        if (transport) {
             caption?.visibility = GONE
             val density = resources.displayMetrics.density
             val diameter = (40f*density).toInt()
@@ -50,6 +55,8 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             }
             image?.let { it.layoutParams = it.layoutParams.apply { width = (23f*density).toInt(); height = width } }
         }
+        sizeQualityPill()
+        paintState()
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -67,15 +74,48 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
 
     override fun setContentDescription(description: CharSequence?) {
         val full = description?.toString().orEmpty()
-        val short = when {
+        val previousQuality = quality
+        quality = QualityPill.fromDescription(full)
+        val short = quality?.caption ?: when {
             full.startsWith("播放速度") -> full.substringAfterLast(" ")
-            full.startsWith("畫質") || full.startsWith("4K") -> "畫質"
             full == "選擇集數" -> "集數"
             full == "切換線路" -> "線路"
             else -> full
         }
         caption?.text = ChineseText.convert(short, language)
+        sizeQualityPill()
+        if (quality != previousQuality) paintState()
         super.setContentDescription(ChineseText.convert(full, language))
+    }
+
+    private fun sizeQualityPill() {
+        val kind = quality ?: return
+        val row = parent as? ViewGroup ?: return
+        val index = row.indexOfChild(this)
+        if (index < 1 || transport) return
+        val label = caption ?: return
+        val density = resources.displayMetrics.density
+        val mac = kind.assisted || kind == QualityPill.MAC_IDLE
+        // Keep the same width during HDR changes. Leanback spaces button centres,
+        // so a wider child needs half its extra width on each neighbouring gap.
+        val longest = if (mac) QualityPill.MAC_BOTH.caption else "畫質"
+        val wanted = kotlin.math.ceil(label.paint.measureText(longest) + 46f * density).toInt()
+        val previous = row.getChildAt(index - 1)
+        val extra = ((wanted - previous.layoutParams.width) / 2).coerceAtLeast(0) +
+            if (mac) (5f * density).toInt() else 0
+        fun setGap(child: android.view.View, gap: Int) {
+            val params = child.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+            if (params.marginEnd != gap) {
+                params.marginEnd = gap
+                child.requestLayout()
+            }
+        }
+        if (layoutParams.width != wanted) {
+            layoutParams.width = wanted
+            requestLayout()
+        }
+        setGap(previous, extra)
+        setGap(this, if (index + 1 < row.childCount) extra else 0)
     }
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, rect: Rect?) {
@@ -89,9 +129,50 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
     }
 
     private fun paintState() {
-        val fg = if (isFocused) 0xff11121a.toInt() else Color.WHITE
-        shape.setColor(if (isFocused) Color.WHITE else 0x70232630)
-        image?.setColorFilter(fg)
-        caption?.setTextColor(fg)
+        val focused = isFocused
+        val ink = 0xff11121a.toInt()
+        val enhanced = when (quality) {
+            null, QualityPill.OFF, QualityPill.MAC_IDLE -> false
+            else -> true
+        }
+        // Keep the circular controls legible even over a white video frame.
+        shape.setColor(when {
+            focused -> Color.WHITE
+            transport -> 0xad11131d.toInt()
+            else -> 0x70232630
+        })
+        image?.setColorFilter(when {
+            focused -> ink
+            transport -> 0xffe9ecf3.toInt()
+            else -> Color.WHITE
+        })
+        caption?.apply {
+            setTextColor(if (focused) ink else Color.WHITE)
+            // Bind to the glyphs, not the fixed-width pill. Leanback can reuse this view
+            // for a shorter caption before the next layout pass.
+            paint.shader = if (enhanced && !focused && text.isNotEmpty()) {
+                LinearGradient(0f, 0f, paint.measureText(text, 0, text.length), 0f,
+                    qualityColors, null, Shader.TileMode.CLAMP)
+            } else null
+            if (focused || transport) setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            else setShadowLayer(3f, 0f, 1f, 0xa0000000.toInt())
+        }
+    }
+    private companion object {
+        val qualityColors = intArrayOf(
+            0xff5ef5ef.toInt(), 0xff86caff.toInt(), 0xffccabff.toInt(),
+            0xffff91cf.toInt(), 0xffffd88b.toInt()
+        )
+    }
+}
+
+// Leanback measures its row before changing the gaps between button centres.
+// Anchor the actual last button, even on the frame a long Mac caption shrinks.
+class SecondaryControlsDock(context: Context, attrs: AttributeSet) : FrameLayout(context, attrs) {
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        val row = getChildAt(0) as? ViewGroup ?: return
+        val last = row.getChildAt(row.childCount - 1) ?: return
+        row.offsetLeftAndRight(width - paddingRight - row.left - last.right)
     }
 }

@@ -1,6 +1,7 @@
 package com.jing.sakura.player
 
 import android.content.Context
+import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
 import android.view.Surface
@@ -13,6 +14,9 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RendererCapabilities
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
@@ -20,6 +24,7 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener
 import com.jing.sakura.player.sr.SrCodec
 import com.jing.sakura.player.sr.SrRoute
 import com.jing.sakura.player.sr.SrSupport
+import com.jing.sakura.player.sr.StreamerRenderer
 
 @UnstableApi
 private interface SrHost { val sr: SrRoute? }
@@ -53,12 +58,36 @@ internal fun Format.needsAvcWorkaround(): Boolean {
 }
 
 @UnstableApi
-internal class RealtekRenderers(context: Context) : DefaultRenderersFactory(context) {
+internal class TvRenderers(context: Context) : DefaultRenderersFactory(context) {
+    override fun buildAudioSink(
+        context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean
+    ): AudioSink? {
+        if (!SrSupport.target && !SrSupport.streamer)
+            return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+        // Leave the clock, passthrough and audio thread with Media3. The original 250 ms
+        // PCM minimum was too small for sustained UHD playback on the two TV boxes.
+        // Limit queued 1x audio without cutting the UHD floor. Keep speed changes
+        // in Media3 so PCM can be joined at the actual rate boundary.
+        val buffers = DefaultAudioTrackBufferSizeProvider.Builder().setMinPcmBufferDurationUs(500_000)
+        if (SrSupport.streamer) buffers.setMaxPcmBufferDurationUs(500_000)
+        return DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams && !SrSupport.streamer)
+            .apply { if (SrSupport.streamer) setAudioProcessorChain(SpeedTransitionChain()) }
+            .setAudioTrackBufferSizeProvider(buffers.build())
+            .build()
+    }
+
     override fun buildVideoRenderers(
         context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector,
         enableDecoderFallback: Boolean, eventHandler: Handler, eventListener: VideoRendererEventListener,
         allowedVideoJoiningTimeMs: Long, out: ArrayList<Renderer>
     ) {
+        if (Build.VERSION.SDK_INT >= 34 && SrSupport.streamer) {
+            out.add(StreamerRenderer(context.applicationContext, codecAdapterFactory, mediaCodecSelector,
+                allowedVideoJoiningTimeMs, enableDecoderFallback, eventHandler, eventListener))
+            return
+        }
         val route = if (SrSupport.target) SrRoute(context.applicationContext, codecAdapterFactory) else null
         out.add(object : MediaCodecVideoRenderer(
             context, route ?: codecAdapterFactory, mediaCodecSelector, allowedVideoJoiningTimeMs,
@@ -69,6 +98,12 @@ internal class RealtekRenderers(context: Context) : DefaultRenderersFactory(cont
             override fun handleMessage(messageType: Int, message: Any?) {
                 if (messageType == Renderer.MSG_SET_VIDEO_OUTPUT) route?.output = message as? Surface
                 super.handleMessage(messageType, message)
+            }
+
+            override fun onOutputFormatChanged(format: Format, mediaFormat: MediaFormat?) {
+                if (Build.VERSION.SDK_INT >= 34 && route != null && codec !is SrCodec)
+                    route.observeAvc(format, mediaFormat)
+                super.onOutputFormatChanged(format, mediaFormat)
             }
 
             override fun render(positionUs: Long, elapsedRealtimeUs: Long) {

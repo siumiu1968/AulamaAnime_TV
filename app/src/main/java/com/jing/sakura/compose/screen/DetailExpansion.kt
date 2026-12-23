@@ -22,6 +22,8 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.dp
 import com.jing.sakura.compose.common.AulamaMotion
 import com.jing.sakura.data.AnimePlayList
@@ -111,7 +113,7 @@ internal fun DetailExpansionContent(
             val target = when {
                 pane == DetailPane.Synopsis && state.truncated -> state.synopsis
                 pane == DetailPane.Stars && rating.available -> state.stars
-                pane == DetailPane.Lines && lines.isNotEmpty() -> state.line
+                pane == DetailPane.Lines && lines.any { it.episodeList.isNotEmpty() } -> state.line
                 else -> fallback
             }
             target.requestFocus()
@@ -150,18 +152,41 @@ internal fun DetailExpansionContent(
     }
 }
 
+internal fun episodeCountLabel(text: String, count: Int, range: IntRange, light: Boolean) =
+    buildAnnotatedString {
+        append(text)
+        addStyle(SpanStyle(color = episodeCountColor(count, range, light)), text.length - "$count 集".length, text.length)
+    }
+
+internal fun episodeCountColor(count: Int, range: IntRange, onLightBackground: Boolean): Color {
+    val green = if (onLightBackground) Color(0xff087044) else Color(0xff69edaa)
+    if (count == range.last) return green
+    val red = if (onLightBackground) Color(0xffb52635) else Color(0xffff8585)
+    val amber = if (onLightBackground) Color(0xff895000) else Color(0xffffd264)
+    val fraction = (count - range.first).toFloat() / (range.last - range.first)
+    return if (fraction <= .5f) lerp(red, amber, fraction * 2)
+    else lerp(amber, green, fraction * 2 - 1)
+}
+
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
 private fun DetailLines(
-    state: DetailExpansion, lines: List<AnimePlayList>, current: Int, accent: Color,
+    state: DetailExpansion, playlists: List<AnimePlayList>, current: Int, accent: Color,
     initial: FocusRequester, choose: (Int) -> Unit
 ) {
-    val targets = remember(lines.size, current) {
-        List(lines.size) { if (it == current) initial else FocusRequester() }
-    }
+    // Navigation uses adjacent visible cells. Playback still uses the original playlist index.
+    val lines = remember(playlists) { playableLines(playlists) }
     if (lines.isEmpty()) {
         LaunchedEffect(Unit) { state.close() }
         return
+    }
+    val focused = lines.indexOfFirst { it.index == current }.coerceAtLeast(0)
+    val targets = remember(lines.size, focused) {
+        List(lines.size) { if (it == focused) initial else FocusRequester() }
+    }
+    val countRange = remember(lines) {
+        val counts = lines.map { it.value.episodeList.size }
+        counts.min()..counts.max()
     }
     Column(Modifier.padding(end = Margin, bottom = 18.dp).graphicsLayer {
         val t = state.amount.value
@@ -174,10 +199,9 @@ private fun DetailLines(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (index in start..minOf(start + 1, lines.lastIndex)) {
-                    val item = lines[index]
-                    val selected = index == current
-                    val available = item.episodeList.isNotEmpty()
-                    val info = if (available) "${item.episodeList.size} 集" else words("暫不可用")
+                    val (playlistIndex, item) = lines[index]
+                    val selected = playlistIndex == current
+                    val info = "${item.episodeList.size} 集"
                     val destination = targets[index]
                     Action(item.name + "   " + info, Modifier
                         .focusRequester(destination).focusProperties {
@@ -187,7 +211,6 @@ private fun DetailLines(
                             down = if (start + 2 < lines.size) targets[minOf(index + 2, lines.lastIndex)] else FocusRequester.Cancel
                         }.semantics {
                             this.selected = selected
-                            if (!available) disabled()
                         }.graphicsLayer {
                             val delay = .07f * minOf(index, 4)
                             val t = ((state.amount.value - delay) / (1f - delay)).coerceIn(0f, 1f)
@@ -196,9 +219,12 @@ private fun DetailLines(
                         }, if (selected) Icons.Rounded.Check else null, selected = selected,
                         // Reserve the checkmark's width even before the user selects the line.
                         labelModifier = if (selected) Modifier else Modifier.padding(horizontal = 12.dp),
-                        selectedColor = accent, opacity = if (available) 1f else .58f) {
-                        if (state.open && available) {
-                            choose(index)
+                        styleLabel = { text, light ->
+                            episodeCountLabel(text, item.episodeList.size, countRange, light)
+                        },
+                        selectedColor = accent) {
+                        if (state.open) {
+                            choose(playlistIndex)
                             state.close()
                         }
                     }

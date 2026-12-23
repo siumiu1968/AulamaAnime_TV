@@ -43,6 +43,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 import com.jing.sakura.timeline.TimelineViewModel
+import com.jing.sakura.timeline.initialBrowseDay
 
 @Composable fun TimelineScreen(viewModel: TimelineViewModel) {
     val state by viewModel.timelines.collectAsState()
@@ -55,7 +56,7 @@ import com.jing.sakura.timeline.TimelineViewModel
     val context = LocalContext.current
     val synopses by viewModel.synopses.collectAsState()
     val preview by viewModel.previewState.collectAsState()
-    var day by remember(days) { mutableIntStateOf(days.current.coerceIn(days.timeline.indices)) }
+    var day by remember(days) { mutableIntStateOf(days.initialBrowseDay) }
     val list = days.timeline[day].second
     val top = interactive()
     val tabs = remember(days) { days.timeline.map { FocusRequester() } }
@@ -92,6 +93,10 @@ import com.jing.sakura.timeline.TimelineViewModel
             PageTitle(words("時間表"), modifier = Modifier.padding(end = 12.dp))
             days.timeline.forEachIndexed { i,pair ->
                 Action(pair.first, Modifier.weight(1f).focusRequester(tabs[i]).focusProperties {
+                    if (tabs.size > 1) {
+                        if (i == 0) left = tabs.last()
+                        if (i == tabs.lastIndex) right = tabs.first()
+                    }
                     if (list.isNotEmpty()) down = first
                 }, selected = rail && i == day, compact = true, onFocus = { day = i; rail = false }) {
                     if (list.isNotEmpty()) first.requestFocus()
@@ -107,6 +112,6 @@ import com.jing.sakura.timeline.TimelineViewModel
                     preview = playingPreview, focus = { rail = true; item = it }) { DetailActivity.startActivity(context, it, viewModel.sourceId) }
             }
         }
-        TakeFocus(tabs[day],days.current)
+        TakeFocus(tabs[days.initialBrowseDay], tabs)
     }
 }

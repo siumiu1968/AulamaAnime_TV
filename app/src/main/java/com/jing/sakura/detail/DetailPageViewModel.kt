@@ -1,5 +1,6 @@
 package com.jing.sakura.detail
 
+import com.jing.sakura.TvOptions
 import android.util.Log
 import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
@@ -15,9 +16,13 @@ import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.data.Resource
 import com.jing.sakura.home.HeroPreviewSpec
 import com.jing.sakura.home.HeroPreviewState
+import com.jing.sakura.home.previewEpisode
+import com.jing.sakura.home.previewSpec
 import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.player.NavigateToPlayerArg
+import com.jing.sakura.player.resolveEpisode
 import com.jing.sakura.player.PlaybackCompletionPolicy
+import com.jing.sakura.repo.CycaniSource
 import com.jing.sakura.repo.selectNonJapaneseSynopsis
 import com.jing.sakura.repo.shouldFetchSynopsisEnrichment
 import com.jing.sakura.repo.WebPageRepository
@@ -34,7 +39,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Collections
+
+private const val DETAIL_REVISION_TIMEOUT_MS = 2_500L
 
 class DetailPageViewModel constructor(
     private val animeId: String,
@@ -137,6 +145,17 @@ class DetailPageViewModel constructor(
                             ?.takeIf { it.catalogItem != null }
                     }
                 }
+                val revisionJob = if (sourceId == CycaniSource.SOURCE_ID &&
+                    (authRepository.session.value != null || authRepository.trialActive)
+                ) {
+                    async {
+                        withTimeoutOrNull(DETAIL_REVISION_TIMEOUT_MS) {
+                            runCatching { authRepository.fetchDetailRevision(animeId) }
+                                .onFailure { if (it is CancellationException) throw it }
+                                .getOrNull()
+                        }
+                    }
+                } else null
                 val freshSourceData = if (needsCoreRefresh) repository.fetchDetailPage(animeId, sourceId)
                     else checkNotNull(cached).detail
                 val coreCheckedAt = if (needsCoreRefresh) System.currentTimeMillis() else checkNotNull(cached).savedAt
@@ -146,7 +165,7 @@ class DetailPageViewModel constructor(
                 ) else merged.withCardPoster(initialImageUrl)
                 val localHistory = localHistoryJob.await()
                 if (needsCoreRefresh || sourceData.imageUrl != cached?.detail?.imageUrl) {
-                    detailCache.put(sourceId, sourceData, cached?.enrichedAt ?: 0L, coreCheckedAt)
+                    detailCache.put(sourceId, sourceData, cached?.enrichedAt ?: 0L, coreCheckedAt, cached?.revision)
                 }
                 if (visibleData == null) {
                     // Let the first artwork loading screen settle; cached visits skip it entirely.
@@ -162,6 +181,11 @@ class DetailPageViewModel constructor(
                 // Watch state is independent of the slower public recommendation enrichment.
                 val history = applyCloudHistory(sourceData, cloudHistoryJob.await())
                 val cloudDetail = cloudDetailJob.await()
+                val enrichedAt = if (cloudDetail != null && cloudDetail.related.isNotEmpty()) {
+                    System.currentTimeMillis()
+                } else {
+                    cached?.enrichedAt ?: 0L
+                }
                 val data = if (cloudDetail == null) sourceData else sourceData.copy(
                     imageUrl = preferredPosterUrl(sourceData.imageUrl, cloudDetail.catalogItem?.imageUrl.orEmpty()),
                     otherAnimeList = mergeRelatedAnime(
@@ -172,14 +196,35 @@ class DetailPageViewModel constructor(
                     )
                 )
                 if (cloudDetail != null) {
-                    val enrichedAt = if (cloudDetail.related.isNotEmpty()) System.currentTimeMillis()
-                        else cached?.enrichedAt ?: 0L
-                    detailCache.put(sourceId, data, enrichedAt, coreCheckedAt)
+                    detailCache.put(sourceId, data, enrichedAt, coreCheckedAt, cached?.revision)
                 }
                 visibleData = data
                 _detailPageData.emit(Resource.Success(data.copy(
                     lastPlayEpisodePosition = data.positionFor(history?.episodeId)
                 )))
+                val remoteRevision = revisionJob?.await()
+                if (!remoteRevision.isNullOrBlank()) {
+                    if (needsCoreRefresh) {
+                        detailCache.put(sourceId, data, enrichedAt, coreCheckedAt, remoteRevision)
+                    } else if (cached?.isStaleRevision(remoteRevision) == true) {
+                        val refreshedCore = runCatching { repository.fetchDetailPage(animeId, sourceId) }
+                            .onFailure { if (it is CancellationException) throw it }
+                            .getOrNull()
+                        if (refreshedCore != null) {
+                            val refreshedAt = System.currentTimeMillis()
+                            val refreshed = refreshedCore.copy(
+                                imageUrl = preferredPosterUrl(refreshedCore.imageUrl, data.imageUrl),
+                                otherAnimeList = mergeRelatedAnime(data.otherAnimeList, refreshedCore.otherAnimeList, sourceId)
+                            )
+                            detailCache.put(sourceId, refreshed, enrichedAt, refreshedAt, remoteRevision)
+                            visibleData = refreshed
+                            _detailPageData.emit(Resource.Success(refreshed.copy(
+                                lastPlayEpisodePosition = refreshed.positionFor(history?.episodeId)
+                            )))
+                            refreshEpisodeProgress()
+                        }
+                    }
+                }
             } catch (ex: Exception) {
                 if (ex is CancellationException) {
                     throw ex
@@ -218,6 +263,13 @@ class DetailPageViewModel constructor(
             }
         }
     }
+
+    @MainThread
+    internal fun samePlaybackOwner() = authRepository.session.value.historyKey == historyOwner
+
+    internal suspend fun resolveForWarmup(id: String, episode: com.jing.sakura.data.AnimePlayListEpisode) =
+        if (samePlaybackOwner()) repository.resolveEpisode(videoHistoryDao, historyOwner, sourceId, id, episode)
+            .getOrNull()?.takeIf { samePlaybackOwner() } else null
 
     @MainThread
     fun prepareRelatedPreview(anime: AnimeData) {
@@ -294,44 +346,15 @@ class DetailPageViewModel constructor(
         generation: Long
     ): HeroPreviewSpec = withContext(Dispatchers.IO) {
         val detail = repository.fetchDetailPage(anime.id, relatedSourceId)
-        val playlist = detail.playLists
-            .getOrNull(detail.defaultPlayListIndex)
-            ?.takeIf { it.episodeList.isNotEmpty() }
-            ?: detail.playLists.firstOrNull {
-                it.defaultPlayList && it.episodeList.isNotEmpty()
-            }
-            ?: detail.playLists.firstOrNull { it.episodeList.isNotEmpty() }
+        val selection = previewEpisode(detail, null, null, TvOptions.playbackLine)
             ?: throw RelatedPreviewPreparationException("未有可播放集數")
-        val playlistIndex = detail.playLists.indexOf(playlist)
-        val episode = playlist.episodeList.first()
-        val response = repository.fetchVideoUrl(
-            episodeId = episode.episodeId,
-            sourceId = relatedSourceId,
-            animeId = anime.id
-        )
-        val video = when (response) {
-            is Resource.Success -> response.data
-            is Resource.Error -> throw RelatedPreviewPreparationException(response.message)
-            is Resource.Loading -> throw RelatedPreviewPreparationException("預覽影片尚未準備好")
+        try {
+            repository.previewSpec(anime, detail, selection, requestKey, generation, sourceId = relatedSourceId)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            throw RelatedPreviewPreparationException(error.message ?: "預覽影片尚未準備好")
         }
-        val playerArg = NavigateToPlayerArg(
-            animeName = detail.animeName.ifBlank { anime.title },
-            animeId = anime.id,
-            coverUrl = preferredPosterUrl(detail.imageUrl, anime.imageUrl),
-            playIndex = 0,
-            playlist = playlist.episodeList,
-            sourceId = relatedSourceId,
-            playlists = detail.playLists,
-            playlistIndex = playlistIndex
-        )
-        HeroPreviewSpec(
-            key = "$requestKey:${episode.episodeId}:$generation",
-            url = video.url,
-            headers = video.headers,
-            startPositionMs = 0L,
-            posterUrl = playerArg.coverUrl,
-            navigateToPlayerArg = playerArg
-        )
     }
 
     fun fetchHistory() {

@@ -38,7 +38,8 @@ object RemotePlaybackCommandParser {
             animeId = animeId,
             sourceId = sourceId,
             episodeIndex = episodeIndex,
-            currentTimeSeconds = currentTimeSeconds
+            currentTimeSeconds = currentTimeSeconds,
+            senderKind = command.string("senderKind").takeIf { it in setOf("macos", "android", "mobile", "web") }
         )
     }
 

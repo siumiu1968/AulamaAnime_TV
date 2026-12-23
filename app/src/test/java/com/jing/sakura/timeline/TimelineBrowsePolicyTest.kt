@@ -9,6 +9,27 @@ import org.junit.Test
 
 class TimelineBrowsePolicyTest {
     @Test
+    fun openingSelectsYesterdayWithoutChangingWhichDayIsToday() {
+        val week = List(7) { "day-$it" to listOf(anime("$it")) }
+        for (today in week.indices) {
+            val data = UpdateTimeLine(today, week)
+            val yesterday = listOf(6, 0, 1, 2, 3, 4, 5)[today]
+            assertEquals(yesterday, data.initialBrowseDay)
+            assertEquals(yesterday, data.copy(fromCache = true).initialBrowseDay)
+            assertEquals("$yesterday", timelinePrefetchAnime(data, data.initialBrowseDay).first().id)
+            assertEquals(today, data.current)
+        }
+    }
+
+    @Test
+    fun yesterdayDoesNotSkipAnEmptyDayOrFailWithAnEmptySchedule() {
+        val week = List(7) { "day-$it" to emptyList<AnimeData>() }
+        assertEquals(6, UpdateTimeLine(0, week).initialBrowseDay)
+        assertEquals(0, UpdateTimeLine(0, week.take(1)).initialBrowseDay)
+        assertEquals(0, UpdateTimeLine(0, emptyList()).initialBrowseDay)
+    }
+
+    @Test
     fun carouselKeepsALargeLoopAroundTheSelectedItem() {
         val start = timelineInitialVirtualIndex(itemCount = 7)
 

@@ -32,6 +32,10 @@ internal fun timelineMoveVirtualIndex(
     return (currentIndex + delta).coerceIn(1, virtualCount - 2)
 }
 
+// Keep current as today's index for labels. Only the initial selection is yesterday.
+internal val UpdateTimeLine.initialBrowseDay: Int
+    get() = if (timeline.isEmpty()) 0 else (current - 1).floorMod(timeline.size)
+
 internal fun timelinePrefetchDayIndices(selectedDayIndex: Int, dayCount: Int): List<Int> {
     if (dayCount <= 0) return emptyList()
     val selected = selectedDayIndex.coerceIn(0, dayCount - 1)

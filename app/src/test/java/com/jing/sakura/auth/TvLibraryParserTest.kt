@@ -255,8 +255,8 @@ class TvLibraryParserTest {
                       "girigiri_cht": 2
                     },
                     "playLists": [
-                      {"code":"girigiri_cht","name":"主線路B（繁中）","count":2},
-                      {"code":"girigiri_chs","name":"主線路B（簡中）","count":1}
+                      {"code":"girigiri_cht","name":"gg線路（繁中）","count":2},
+                      {"code":"girigiri_chs","name":"gg線路（簡中）","count":1}
                     ],
                     "info": {"area":"日本","director":"測試導演"}
                   }
@@ -279,6 +279,7 @@ class TvLibraryParserTest {
         val payload = TvLibraryParser.parseAnimeDetail(
             """{"item":{
                 "providerEpisodeCounts":{"cycani":13,"girigiri_chs":15},
+                "playLists":[{"code":"xifan","name":"xf線路","count":11}],
                 "playbackProviders":[
                     {"id":"sakura","available":true,"episodeCount":12},
                     {"id":"age","available":true,"episodeCount":13},
@@ -287,7 +288,7 @@ class TvLibraryParserTest {
                 "providerEpisodeLabels":{"sakura":["1","2"]}
             }}"""
         )
-        assertEquals(mapOf("cycani" to 13, "girigiri_chs" to 15, "sakura" to 12, "age" to 13),
+        assertEquals(mapOf("cycani" to 13, "girigiri_chs" to 15, "xifan" to 11, "sakura" to 12, "age" to 13),
             payload.providerEpisodeCounts)
         assertTrue(payload.providerEpisodeLabels.isEmpty())
     }
@@ -426,7 +427,7 @@ class TvLibraryParserTest {
                   "id":"gg:GV27102","title":"只有後備線路的動畫",
                   "episodes":[{"label":"第01集"},{"label":"第02集"}],
                   "providerEpisodeCounts":{"girigiri_cht":2},
-                  "playLists":[{"code":"girigiri_cht","name":"主線路B（繁中）","count":2}]
+                  "playLists":[{"code":"girigiri_cht","name":"gg線路（繁中）","count":2}]
                 }}
             """.trimIndent()
         )

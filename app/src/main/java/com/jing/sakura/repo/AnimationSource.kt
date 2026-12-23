@@ -43,7 +43,8 @@ interface AnimationSource {
     data class VideoUrlResult(
         val url: String,
         val headers: Map<String, String> = emptyMap(),
-        val danmakuTrack: String? = null
+        val danmakuTrack: String? = null,
+        val fallbackUrls: List<String> = emptyList()
     )
 }
 

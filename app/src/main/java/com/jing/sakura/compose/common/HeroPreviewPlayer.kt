@@ -16,6 +16,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -26,14 +27,10 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -49,6 +46,10 @@ import com.jing.sakura.player.PreviewContinuationClock
 import com.jing.sakura.player.PreviewPlaybackHandoff
 import com.jing.sakura.player.PreviewHandoffLoadControl
 import com.jing.sakura.player.tvPlayerBuilder
+import com.jing.sakura.player.episodeMediaSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.koin.androidx.compose.get
 import org.koin.core.qualifier.qualifier
@@ -75,8 +76,12 @@ fun HeroPreviewPlayer(
     val currentOnEnded by rememberUpdatedState(onEnded)
     val currentOnContinuePlayback by rememberUpdatedState(onContinuePlayback)
     val currentVolume by rememberUpdatedState(volume)
+    var activeSpec by remember(spec.key) { mutableStateOf(spec) }
     var showPoster by remember { mutableStateOf(true) }
     var displayedKey by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val currentActiveSpec by rememberUpdatedState(activeSpec)
+    val currentOuterKey by rememberUpdatedState(spec.key)
     val controller = remember(context, okHttpClient) {
         HeroPreviewController(
             context = context.applicationContext,
@@ -87,7 +92,18 @@ fun HeroPreviewPlayer(
             },
             onError = { message ->
                 showPoster = true
-                currentOnError(message)
+                val failed = currentActiveSpec
+                val resolver = failed.fallbackResolver
+                val outerKey = currentOuterKey
+                if (resolver != null) {
+                    scope.launch {
+                        val next = withContext(Dispatchers.IO) { runCatching { resolver() }.getOrNull() }
+                        if (currentOuterKey != outerKey || currentActiveSpec.key != failed.key) return@launch
+                        if (next != null) activeSpec = next else currentOnError(message)
+                    }
+                } else {
+                    currentOnError(message)
+                }
             },
             onEnded = {
                 showPoster = true
@@ -116,13 +132,13 @@ fun HeroPreviewPlayer(
         }
     }
 
-    LaunchedEffect(spec.key, playbackEnabled) {
-        if (displayedKey != spec.key) {
-            displayedKey = spec.key
+    LaunchedEffect(activeSpec.key, playbackEnabled) {
+        if (displayedKey != activeSpec.key) {
+            displayedKey = activeSpec.key
             showPoster = true
         }
         controller.setPlaybackEnabled(playbackEnabled)
-        controller.load(spec)
+        controller.load(activeSpec)
     }
 
     val autoEnterMs by TvPreviewPreferences.get(context).timing(PreviewTimer.AutoEnter).collectAsState()
@@ -141,9 +157,9 @@ fun HeroPreviewPlayer(
             update = {},
             modifier = Modifier.fillMaxSize()
         )
-        if (showPoster && spec.posterUrl.isNotBlank()) {
+        if (showPoster && activeSpec.posterUrl.isNotBlank()) {
             AsyncImage(
-                model = rememberPosterImageRequest(spec.posterUrl, if (TvOptions.constrained) 720 else 1100, 1580),
+                model = rememberPosterImageRequest(activeSpec.posterUrl, if (TvOptions.constrained) 720 else 1100, 1580),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -172,6 +188,8 @@ internal class HeroPreviewController(
     private var firstFrameRendered = false
     private var firstFrameDispatched = false
     private var playbackRetryCount = 0
+    private var activeUrlIndex = 0
+    private var activeUrl = ""
     private var loadGeneration = 0L
     private var volume = 0f
     private var playbackEnabled = true
@@ -222,6 +240,14 @@ internal class HeroPreviewController(
             handler.removeCallbacks(continuationTicker)
             val failedKey = loadedKey
             val retrySpec = pendingSpec
+            if (retrySpec != null && failedKey == retrySpec.key && activeUrlIndex < retrySpec.fallbackUrls.size) {
+                activeUrlIndex += 1
+                loadedKey = null
+                firstFrameRendered = false
+                firstFrameDispatched = false
+                loadIfNeeded(retrySpec, resetRetryCount = true, resetUrlIndex = false)
+                return
+            }
             if (shouldRetryPreviewLoad(
                     failedKey = failedKey,
                     currentKey = retrySpec?.key,
@@ -235,7 +261,7 @@ internal class HeroPreviewController(
                 val retryGeneration = loadGeneration
                 playerView?.postDelayed({
                     if (started && loadGeneration == retryGeneration && pendingSpec?.key == failedKey) {
-                        retrySpec?.let { loadIfNeeded(it, resetRetryCount = false) }
+                        retrySpec?.let { loadIfNeeded(it, resetRetryCount = false, resetUrlIndex = false) }
                     }
                 }, PLAYBACK_RETRY_DELAY_MS)
                 return
@@ -312,6 +338,8 @@ internal class HeroPreviewController(
         firstFrameRendered = false
         firstFrameDispatched = false
         playbackRetryCount = 0
+        activeUrlIndex = 0
+        activeUrl = ""
         loadGeneration += 1
         val currentPlayer = player
         player = null
@@ -353,7 +381,11 @@ internal class HeroPreviewController(
             .also { player = it }
     }
 
-    private fun loadIfNeeded(spec: HeroPreviewSpec, resetRetryCount: Boolean = true) {
+    private fun loadIfNeeded(
+        spec: HeroPreviewSpec,
+        resetRetryCount: Boolean = true,
+        resetUrlIndex: Boolean = true
+    ) {
         if (loadedKey == spec.key) return
         loadedKey = spec.key
         handedOff = false
@@ -361,26 +393,16 @@ internal class HeroPreviewController(
         handler.removeCallbacks(continuationTicker)
         firstFrameRendered = false
         firstFrameDispatched = false
+        if (resetUrlIndex) activeUrlIndex = 0
         if (resetRetryCount) {
             playbackRetryCount = 0
             loadGeneration += 1
         }
-        val dataSourceFactory = OkHttpDataSource.Factory { request ->
-            okHttpClient.newCall(request)
-        }.apply {
-            setDefaultRequestProperties(spec.headers)
-        }
-        val mediaItem = MediaItem.Builder()
-            .setUri(spec.url)
-            .apply {
-                if (spec.url.contains("m3u8", ignoreCase = true)) {
-                    setMimeType(MimeTypes.APPLICATION_M3U8)
-                }
-            }
-            .build()
+        val url = if (activeUrlIndex == 0) spec.url else spec.fallbackUrls.getOrElse(activeUrlIndex - 1) { spec.url }
+        activeUrl = url
         ensurePlayer().apply {
-            setMediaSource(DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(mediaItem))
-            seekTo(spec.startPositionMs.coerceAtLeast(0L))
+            setMediaSource(episodeMediaSource(okHttpClient, url, spec.headers,
+                checkNotNull(this@HeroPreviewController.loadControl)), spec.startPositionMs.coerceAtLeast(0L))
             prepare()
             playWhenReady = playbackEnabled
         }
@@ -414,8 +436,8 @@ internal class HeroPreviewController(
             }
         }.getOrNull()
         val continuationLoadControl = loadControl
-        val arg = PreviewPlaybackHandoff.register(spec.navigateToPlayerArg, spec.url, spec.headers,
-            current, selector, snapshot, promoteBuffer = { continuationLoadControl?.promote() }) { previewView?.player = null }
+        val arg = PreviewPlaybackHandoff.register(spec.navigateToPlayerArg, activeUrl.ifBlank { spec.url }, spec.headers,
+            current, selector, snapshot, control = continuationLoadControl) { previewView?.player = null }
         player = null
         trackSelector = null
         loadControl = null

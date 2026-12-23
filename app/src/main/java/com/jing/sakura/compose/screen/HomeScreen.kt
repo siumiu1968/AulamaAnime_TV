@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
@@ -35,11 +36,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import coil.compose.AsyncImage
 import com.jing.sakura.R
+import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
 import com.jing.sakura.TvSession
 import com.jing.sakura.compose.common.AulamaAccountAvatar
@@ -65,6 +68,27 @@ import androidx.compose.foundation.gestures.Orientation
 internal const val HomeLogoWidth = 128
 internal val HomeToolSize = 44.dp
 internal val HomeShelfHeight = 268.dp
+
+// One clock for the first home reveal. The logo has already arrived and stays put.
+internal enum class HomeLayer(val startMs: Int, val offsetDp: Float) {
+    Navigation(0, -6f), Feature(50, 7f), Title(100, 10f), Metadata(165, 9f),
+    Synopsis(225, 9f), Actions(300, 11f), Shelf(380, 14f);
+
+    fun amount(time: Float): Float = LinearOutSlowInEasing.transform(progress(time, startMs, DURATION))
+
+    companion object { const val DURATION = 340 }
+}
+
+private fun Modifier.enterHome(clock: (() -> Float)?, layer: HomeLayer): Modifier =
+    if (clock == null) this else graphicsLayer {
+        // Text and icons can fade directly. Keep overlapping controls and covers grouped.
+        if (layer != HomeLayer.Actions && layer != HomeLayer.Shelf) {
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+        }
+        val visible = layer.amount(clock())
+        alpha = visible
+        translationY = layer.offsetDp.dp.toPx() * (1f - visible)
+    }
 
 @Composable
 private fun HeroTextContrast(overMascot: Boolean, content: @Composable () -> Unit) {
@@ -114,15 +138,32 @@ private fun Modifier.shelfEdges(state: LazyListState, stride: Int) = graphicsLay
 // Keep the marks in the text gutter even as the shelf below moves. Long archives
 // show a window around the current month, with faded ends where more rows follow.
 @Composable
-private fun ShelfPosition(state: LazyListState, stride: Int, count: Int, home: Boolean, preview: Boolean) {
+private fun ShelfPosition(
+    state: LazyListState, stride: Int, count: Int, home: Boolean, preview: Boolean, shown: Boolean
+) {
     if (count < 2) return
+    val visible = minOf(7, count)
+    // One reversible sweep. Only the marks redraw as focus moves to or from the hero.
+    val slideMs = 150
+    val staggerMs = 24
+    val totalMs = slideMs + (visible - 1) * staggerMs
+    val animate = home && motion() > 0
+    val progress = animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = if (animate) tween(totalMs, easing = LinearEasing) else snap(),
+        label = "home shelf marks"
+    )
+    val visibleNow by remember(progress, animate, shown) {
+        derivedStateOf { if (animate) progress.value > 0f else shown }
+    }
+    if (!visibleNow) return
+    val sweep = if (animate) progress else null
     val current by remember(state, stride, count) {
         derivedStateOf {
             (state.firstVisibleItemIndex + if (state.firstVisibleItemScrollOffset * 2 >= stride) 1 else 0)
                 .coerceIn(0, count - 1)
         }
     }
-    val visible = minOf(7, count)
     val start = (current - visible / 2).coerceIn(0, count - visible)
     val label = words("第${current + 1}層，共${count}層", cn = "第${current + 1}层，共${count}层")
     val duration = motion(155)
@@ -137,8 +178,13 @@ private fun ShelfPosition(state: LazyListState, stride: Int, count: Int, home: B
             Canvas(Modifier.size(19.dp, 20.dp)) {
                 val length = (8f + 10f * amount).dp.toPx()
                 val stroke = (2f + 1.5f * amount).dp.toPx()
+                val left = if (sweep == null) 0f else {
+                    val t = ((sweep.value * totalMs - slot * staggerMs) / slideMs).coerceIn(0f, 1f)
+                    if (t == 0f) return@Canvas
+                    (LinearOutSlowInEasing.transform(t) - 1f) * (14.dp.toPx() + size.width)
+                }
                 drawLine(lerp(Color.White.copy(if (more) .24f else .5f), Color(0xff139aff), amount),
-                    Offset(stroke / 2, center.y), Offset(length - stroke / 2, center.y), stroke, StrokeCap.Round)
+                    Offset(left + stroke / 2, center.y), Offset(left + length - stroke / 2, center.y), stroke, StrokeCap.Round)
             }
         }
     }
@@ -163,7 +209,7 @@ private fun ShelfPosition(state: LazyListState, stride: Int, count: Int, home: B
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = offset - heading
         }
     }
-    if (ready && !showFirst) ShelfPosition(state, stride, rows.size, home, previewActive)
+    if (ready) ShelfPosition(state, stride, rows.size, home, previewActive, shown = !showFirst)
     LaunchedEffect(showFirst) {
         if (showFirst && state.canScrollBackward) {
             if (reduced) state.scrollToItem(0) else state.animateScrollToItem(0)
@@ -184,20 +230,22 @@ private fun ShelfPosition(state: LazyListState, stride: Int, count: Int, home: B
                         Heading(row.name, 18, Modifier.padding(start = Margin).height(26.dp)
                             .graphicsLayer { alpha = if (previewActive) .38f else 1f })
                     }
-                    val visible by remember(state, index, stride) {
-                        derivedStateOf {
-                            state.layoutInfo.visibleItemsInfo.any {
-                                it.index == index && it.offset < state.layoutInfo.viewportEndOffset - stride / 8
+                    val entrance = if (home) null else {
+                        val visible by remember(state, index, stride) {
+                            derivedStateOf {
+                                state.layoutInfo.visibleItemsInfo.any {
+                                    it.index == index && it.offset < state.layoutInfo.viewportEndOffset - stride / 8
+                                }
                             }
                         }
-                    }
-                    val previousSlots = remember(previousRows, row) {
-                        val old = previousRows?.firstOrNull { it.name == row.name }?.value?.take(6)
-                        if (old == null) emptyList() else row.value.take(6).map { item ->
-                            old.indexOfFirst { it.sourceId == item.sourceId && it.id == item.id }
+                        val previousSlots = remember(previousRows, row) {
+                            val old = previousRows?.firstOrNull { it.name == row.name }?.value?.take(6)
+                            if (old == null) emptyList() else row.value.take(6).map { item ->
+                                old.indexOfFirst { it.sourceId == item.sourceId && it.id == item.id }
+                            }
                         }
+                        rememberPosterEntrance(minOf(6, row.value.size), ready && visible, previousSlots = previousSlots)
                     }
-                    val entrance = rememberPosterEntrance(minOf(6, row.value.size), ready && visible, previousSlots = previousSlots)
                     PosterRail(row.value, RailPosterWidth, RailPosterHeight,
                         Modifier.focusProperties { if (index == 0) this.up = up },
                         unfocused = if (home) .15f else .70f, preview = previewActive, entrance = entrance,
@@ -214,6 +262,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
 @Composable fun HomeScreen(
     viewModel: HomeViewModel, account: AulamaAccount?, isCheckingForUpdate: Boolean,
     onCheckForUpdate: () -> Unit, onLogin: () -> Unit, onLogout: () -> Unit, onReload: () -> Unit,
+    onExit: () -> Unit = {},
+    onLeaveHome: () -> Unit,
     overlaysAllowed: Boolean = true, opening: Boolean = false, drawHome: Boolean = true,
     onReadyChanged: (Boolean) -> Unit = {}
 ) {
@@ -243,14 +293,28 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     val root = remember { FocusRequester() }
     val rail = remember { FocusRequester() }
     val heroButton = remember { FocusRequester() }
+    val searchButtonFocus = remember { FocusRequester() }
     var settings by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    val searchButton = remember { CardOrigin() }
+    val overlayOpen = settings || searching
+    var restoreSearchFocus by remember { mutableStateOf(false) }
+    val searchToolLit = searching || restoreSearchFocus
+    LaunchedEffect(searching, restoreSearchFocus) {
+        if (!searching && restoreSearchFocus) {
+            runCatching { searchButtonFocus.requestFocus() }
+            withFrameNanos { }
+            withFrameNanos { }
+            restoreSearchFocus = false
+        }
+    }
     var selected by remember(viewModel.currentSourceId) { mutableStateOf<AnimeData?>(null) }
-    var browsing by remember { mutableStateOf(false) }
+    var homeFocused by remember { mutableStateOf(false) }
     var hero by remember(viewModel.currentSourceId) { mutableStateOf<HomeHero?>(null) }
     val top = interactive()
     var notice by remember { mutableStateOf<TvNotice?>(null) }
-    LaunchedEffect(top, settings, overlaysAllowed) {
-        if (!top || settings || !overlaysAllowed) return@LaunchedEffect
+    LaunchedEffect(top, overlayOpen, overlaysAllowed) {
+        if (!top || overlayOpen || !overlaysAllowed) return@LaunchedEffect
         delay(1500)
         while (true) {
             notice = viewModel.nextNotice()
@@ -261,15 +325,15 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     val position = featuredIndex.coerceIn(0,featured.lastIndex.coerceAtLeast(0))
     var direction by remember { mutableIntStateOf(1) }
     var manual by remember { mutableStateOf(false) }
-    val sound = rememberPosterSound()
     fun rotate(delta: Int, byUser: Boolean = true) {
         direction = delta
         manual = byUser
         val next = nextHeroIndex(position, delta, featured.size)
-        if (byUser && next != position) sound(delta)
+        if (byUser && next != position) TvAudio.movePoster(delta)
         featuredIndex = next
     }
-    val rotateOn = top && !settings && notice == null && overlaysAllowed && selected == null && featured.size > 1 && motion() > 0
+    val motionEnabled = motion() > 0
+    val rotateOn = top && !overlayOpen && notice == null && overlaysAllowed && selected == null && featured.size > 1 && motionEnabled
     LaunchedEffect(position, rotateOn, featured.size, manual) {
         if (rotateOn) {
             if (manual) delay(HERO_MANUAL_RESUME_DELAY_MS)
@@ -291,7 +355,9 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     val displayed = hero ?: target
     val item = displayed?.item
     val ready = item != null || state is Resource.Error
-    LaunchedEffect(ready) { onReadyChanged(ready) }
+    var heroArtReady by remember(item?.imageUrl) { mutableStateOf(item?.imageUrl.isNullOrBlank()) }
+    val destinationReady = ready && (!opening || heroArtReady || state is Resource.Error)
+    LaunchedEffect(destinationReady) { onReadyChanged(destinationReady) }
     LaunchedEffect(top) { if (top) viewModel.refreshSyncedContent() }
     LaunchedEffect(target, top) {
         if (!top || target == null) return@LaunchedEffect
@@ -300,29 +366,74 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
         viewModel.loadHeroDescription(target.item)
     }
     val previews by TvPreviewPreferences.get(context).previewEnabled.collectAsState()
-    val canPreview = previews && top && !settings && overlaysAllowed && notice == null && selected != null
+    val canPreview = previews && top && !overlayOpen && overlaysAllowed && notice == null && selected != null
     val armed = PreviewRequest(selected?.takeIf { canPreview }, { viewModel.prepareHeroPreview(it) }, viewModel::cancelHeroPreview)
-    BackHandler(browsing && !settings) { selected = null; root.requestFocus() }
+    val handleHomeBack = top && !overlayOpen && overlaysAllowed && notice == null
+    var exitUntil by remember(handleHomeBack, homeFocused) { mutableLongStateOf(0L) }
+    LaunchedEffect(exitUntil) {
+        if (exitUntil > 0L) {
+            delay((exitUntil - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
+            exitUntil = 0L
+        }
+    }
+    BackHandler(handleHomeBack) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!homeFocused && ready) {
+            selected = null
+            root.requestFocus()
+        } else if (now < exitUntil) {
+            exitUntil = 0L
+            onLeaveHome()
+        } else {
+            exitUntil = now + 2_500L
+        }
+    }
     val density = LocalDensity.current
     var titleTop by remember { mutableFloatStateOf(-1f) }
+    var titleWidth by remember { mutableFloatStateOf(-1f) }
     fun detail(anime: AnimeData) = DetailActivity.startActivity(
         context, anime.copy(description = resolveHeroDescription(anime.description, descriptions[homeDescriptionKey(anime)])),
-        titleTop = titleTop, featured = expanded
+        titleTop = titleTop, featured = expanded, titleWidth = titleWidth
     )
     var heroFocused by remember { mutableStateOf(false) }
     var input by remember { mutableIntStateOf(0) }
-    val visit = if (top && drawHome && !opening && overlaysAllowed && !settings && notice == null && item != null) {
+    var entering by remember { mutableStateOf(opening && motionEnabled) }
+    val carouselReady = drawHome && !opening && !entering
+    val visit = if (top && carouselReady && overlaysAllowed && !overlayOpen && notice == null && item != null) {
         rememberHomeVisit(heroFocused && expanded, input)
     } else null
-    // Lay out the shelves behind the opening, but leave the shared GPU free
-    // for the pen until the complete wordmark is stationary.
+    val arrival = if (entering) {
+        val elapsed = remember { mutableFloatStateOf(0f) }
+        LaunchedEffect(top, opening, ready, motionEnabled) {
+            if (!top || opening || !ready) return@LaunchedEffect
+            if (motionEnabled) {
+                var last = withFrameNanos { it }
+                while (elapsed.floatValue < HomeLayer.Shelf.startMs + HomeLayer.DURATION) {
+                    withFrameNanos { now ->
+                        // A slow first layout must not swallow two or more layers in one frame.
+                        elapsed.floatValue += ((now - last) / 1_000_000f).coerceIn(0f, 40f)
+                        last = now
+                    }
+                }
+            }
+            entering = false
+        }
+        remember { { elapsed.floatValue } }
+    } else null
+    // Prepare the visible cover first. Neighbours and carousel animations can
+    // wait until the opening no longer covers the screen.
     Box(Modifier.fillMaxSize().onPreviewKeyEvent {
-        if (heroFocused && it.type == KeyEventType.KeyDown) input++
+        if (it.type == KeyEventType.KeyDown) {
+            if (it.key != Key.Back) exitUntil = 0L
+            entering = false
+            if (heroFocused) input++
+        }
         false
     }.pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.changes.any { it.pressed }) entering = false
                 if (heroFocused && event.changes.any { it.pressed || it.position != it.previousPosition }) input++
             }
         }
@@ -331,12 +442,16 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             mutableStateOf(artworkCopyWidth(960.dp, 532.dp))
         }
         val reveal = if (item != null) CinematicArt(item.imageUrl, Modifier.fillMaxSize(),
-            preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true, nearby = nearby) { copyWidth = it } else null
+            preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true,
+            nearby = if (carouselReady) nearby else emptyList()) {
+            copyWidth = it
+            heroArtReady = true
+        } else null
         if (item != null && reveal != null) {
             val active by remember(reveal) { derivedStateOf { reveal.value > .02f } }
             val expansion by animateFloatAsState(if (expanded) 1f else 0f,
                 tween(motion(235),easing=FastOutSlowInEasing), label="feature")
-            val accent = artworkColor(item.imageUrl, animate = drawHome)
+            val accent = artworkColor(item.imageUrl, animate = carouselReady)
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - expansion) * (1f - reveal.value) }.background(
                 Brush.verticalGradient(.44f to Color.Transparent,.59f to Ink.copy(.55f), .79f to Ink)))
             // Keep the greeting outside the carousel so title changes do not restart it.
@@ -345,8 +460,10 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             if (visit != null) Box(Modifier.zIndex(if (posing) 1f else 0f)) { HomeTraveller(visit) }
             val current = if (visit?.compact == true) displayed.copy(compact = true) else displayed
             // Bind hidden artwork at its final colour and position before the logo docks.
-            val slide = if (drawHome) motion(if (TvOptions.constrained) 180 else 280) else 0
-            val exit = if (drawHome) motion(165) else 0
+            val slideDuration = motion(if (TvOptions.constrained) 180 else 280)
+            val exitDuration = motion(165)
+            val slide = if (carouselReady) slideDuration else 0
+            val exit = if (carouselReady) exitDuration else 0
             Column(Modifier.zIndex(if (posing) 2f else 0f).padding(start = Margin, top = 75.dp).width(516.dp)
                 .graphicsLayer {
                     translationX = (visit?.copyShift ?: 0f).dp.toPx()
@@ -376,31 +493,32 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                     val width = if (frame.compact) minOf(span.value, 288.dp) else span.value
                     HeroTextContrast(frame.featured) {
                         Column(Modifier.width(516.dp)) {
-                            Row(Modifier.height(25.dp).graphicsLayer { alpha = expansion }, verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.height(25.dp).enterHome(arrival, HomeLayer.Feature).graphicsLayer { alpha = expansion }, verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(21.dp, 3.dp).background(tint, RoundedCornerShape(50)))
                                 Spacer(Modifier.width(9.dp))
                                 Caption(words("精選推介", cn = "精选推荐"), color = tint, size = 15)
                             }
                             Spacer(Modifier.height(9.dp))
-                            Box(Modifier.width(width).height(44.dp), contentAlignment = Alignment.CenterStart) {
-                                ArtworkTitle(shown.title, width, tint, Modifier.onGloballyPositioned {
-                                    if (frame == current) titleTop = it.boundsInWindow().top / density.density
-                                }, large = if (frame.featured) 35 else 31, moving = !opening && frame == current,
-                                    velocity = if (frame.featured) 30.dp else 24.dp)
-                            }
+                            HomeArtworkTitle(shown.title, width, tint, frame.featured,
+                                Modifier.width(width).enterHome(arrival, HomeLayer.Title).onGloballyPositioned {
+                                    if (frame == current) {
+                                        titleTop = it.boundsInWindow().top / density.density
+                                        titleWidth = width.value
+                                    }
+                                }, moving = carouselReady && frame == current)
                             Spacer(Modifier.height(10.dp))
-                            Row(Modifier.height(23.dp), horizontalArrangement = Arrangement.spacedBy(17.dp)) {
+                            Row(Modifier.height(23.dp).enterHome(arrival, HomeLayer.Metadata), horizontalArrangement = Arrangement.spacedBy(17.dp)) {
                                 meta.forEachIndexed { i, value -> EpisodeCaption(value, color = if (i == 0) tint else Color.White) }
                                 if (shown.rating.isNotBlank()) Caption("★  " + shown.rating, color = Color(0xfff6cb65))
                             }
                             Spacer(Modifier.height(11.dp))
                             Caption(info.ifBlank { shown.tags }.replace('\n',' '), Modifier.height(68.dp).width(width)
-                                .graphicsLayer { alpha = 1f - reveal.value }, 3, 15)
+                                .enterHome(arrival, HomeLayer.Synopsis).graphicsLayer { alpha = 1f - reveal.value }, 3, 15)
                         }
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Row(Modifier.graphicsLayer {
+                Row(Modifier.enterHome(arrival, HomeLayer.Actions).graphicsLayer {
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                     // The shelf travels 88 dp farther than this row. Let its heading clear
                     // the button before fading it in, also when a key reverses the motion.
@@ -427,15 +545,15 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                             }
                             else -> false
                         }
-                    },Icons.Rounded.PlayArrow,onFocus = { selected = null; browsing = true }) { detail(feature ?: item) }
+                    },Icons.Rounded.PlayArrow,onFocus = { selected = null }) { detail(feature ?: item) }
                     Spacer(Modifier.width(6.dp))
                     if (drawHome) FeatureDots(featured.size, position, accent)
                 }
             }
             Shelves(rows, Modifier.fillMaxWidth().padding(top = 540.dp - HomeShelfHeight).height(HomeShelfHeight)
-                .graphicsLayer { translationY=expansion*128.dp.toPx() }, rail,heroButton,
-                { selected=it; browsing=true }, active, home = true, showFirst = expanded,
-                ready = drawHome && !opening, open = ::detail)
+                .enterHome(arrival, HomeLayer.Shelf).graphicsLayer { translationY=expansion*128.dp.toPx() }, rail,heroButton,
+                { selected = it }, active, home = true, showFirst = expanded,
+                ready = carouselReady, open = ::detail)
         } else if (!opening) {
             // Keep a path to Settings and the support address even if the catalogue is offline.
             ProgressScreen(state is Resource.Error, Modifier.focusRequester(heroButton).focusProperties {
@@ -447,10 +565,10 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             alpha = 1f - .72f * (reveal?.value ?: 0f)
         }.padding(horizontal = Margin).height(68.dp),
             branded = true, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (opening) Spacer(Modifier.width(HomeLogoWidth.dp)) else Logo(HomeLogoWidth)
-            val navigation = Modifier.focusProperties { down = heroButton }
-            NavDestination(words("首頁"), Icons.Rounded.Home, navigation.focusRequester(root),
-                current = true, onFocus = { browsing = false }) {
+            Box(Modifier.graphicsLayer { alpha = if (opening) 0f else 1f }) { Logo(HomeLogoWidth) }
+            val navigation = Modifier.enterHome(arrival, HomeLayer.Navigation).focusProperties { down = heroButton }
+            NavDestination(words("首頁"), Icons.Rounded.Home, navigation.focusRequester(root)
+                .onFocusChanged { homeFocused = it.isFocused }, current = true) {
                 selected = null
                 heroButton.requestFocus()
             }
@@ -468,36 +586,136 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             }
             Spacer(Modifier.weight(1f))
             val toolsOpacity by animateFloatAsState(if (settings) 0f else 1f, tween(motion(155)), label = "avatar")
-            val searchButton = remember { CardOrigin() }
-            val animateSearch = motion() > 0
             HomeTools(account, navigation.graphicsLayer {
                 compositingStrategy = CompositingStrategy.ModulateAlpha
                 alpha = toolsOpacity
             },
                 searchOrigin = searchButton,
-                onSearch = { SearchActivity.startActivity(context, viewModel.currentSourceId,
-                    searchButton.bounds.takeIf { animateSearch }) },
+                searchFocus = searchButtonFocus,
+                searchActive = searchToolLit,
+                searchHidden = searching,
+                onSearch = { searching = true },
                 onSettings = { settings = true })
         }
-        if (item != null && !opening) TakeFocus(heroButton)
-    }
-    if (top && overlaysAllowed && !settings) notice?.let { n ->
-        val focus = remember { FocusRequester() }
-        val close = { viewModel.dismissNotice(n); notice = null }
-        val scroll = rememberScrollState()
-        val scope = rememberCoroutineScope()
-        val step = with(LocalDensity.current) { 120.dp.toPx() }
-        val key: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = { e ->
-            val sign = when(e.key) { Key.DirectionDown -> 1; Key.DirectionUp -> -1; else -> 0 }
-            if (sign != 0 && e.type == KeyEventType.KeyDown) scope.launch { scroll.scrollTo((scroll.value+sign*step).toInt()) }
-            sign != 0
+        androidx.compose.animation.AnimatedVisibility(
+            visible = exitUntil > 0L,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp),
+            enter = fadeIn(tween(motion(120))), exit = fadeOut(tween(motion(140)))
+        ) {
+            Text(words("再按一次返回鍵即可退出", "再撳一次返回掣就退出", "再按一次返回键即可退出"),
+                Modifier.background(Color(0xee191922), RoundedCornerShape(50))
+                    .padding(horizontal = 22.dp, vertical = 11.dp)
+                    .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
+                color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
-        Panel(words("公告"),close) {
-            Caption(n.title,lines = 3,size = 21,color = Color.White)
-            Caption(n.body,Modifier.heightIn(max=245.dp).verticalScroll(scroll), lines = Int.MAX_VALUE,size=16)
-            Spacer(Modifier.height(14.dp))
-            Action(words("知道了","知道喇"),Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent(key), onClick = close)
-            TakeFocus(focus)
+        // Focus the action while it is still covered so the navigation pill never flashes.
+        if (item != null && drawHome) TakeFocus(heroButton)
+        if (searching && overlaysAllowed) {
+            SearchOverlay(
+                sourceId = viewModel.currentSourceId,
+                accountKey = account?.email.orEmpty(),
+                origin = searchButton.bounds,
+                onClose = {
+                    restoreSearchFocus = true
+                    searching = false
+                }
+            )
+        }
+    }
+    if (top && overlaysAllowed && !overlayOpen) notice?.let { n ->
+        key(n.id) {
+            val focus = remember { FocusRequester() }
+            val close = {
+                viewModel.dismissNotice(n)
+                notice = viewModel.nextPendingNotice()
+            }
+            val scroll = rememberScrollState()
+            val scope = rememberCoroutineScope()
+            val step = with(LocalDensity.current) { 112.dp.toPx() }
+            val scrollMs = motion(140)
+            val key: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = { e ->
+                val sign = when (e.key) {
+                    Key.DirectionDown, Key.PageDown -> 1
+                    Key.DirectionUp, Key.PageUp -> -1
+                    else -> 0
+                }
+                if (sign != 0 && e.type == KeyEventType.KeyDown && scroll.maxValue > 0) {
+                    val target = (scroll.value + sign * step).toInt().coerceIn(0, scroll.maxValue)
+                    scope.launch { scroll.animateScrollTo(target, tween(scrollMs)) }
+                }
+                sign != 0
+            }
+            Panel(words("公告"), close, width = 368.dp) {
+                Caption(n.title, lines = 3, size = 21, color = Color.White)
+                val scrollable = scroll.maxValue > 0
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 216.dp)
+                        .drawWithContent {
+                            drawContent()
+                            if (scroll.maxValue > 0) {
+                                val fade = 26.dp.toPx()
+                                if (scroll.canScrollBackward) {
+                                    drawRect(
+                                        Brush.verticalGradient(listOf(Color(0xe60e101a), Color.Transparent), 0f, fade),
+                                        size = Size(size.width, fade)
+                                    )
+                                }
+                                if (scroll.canScrollForward) {
+                                    drawRect(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Transparent, Color(0xe60e101a)),
+                                            size.height - fade,
+                                            size.height
+                                        ),
+                                        topLeft = Offset(0f, size.height - fade),
+                                        size = Size(size.width, fade)
+                                    )
+                                }
+                                val barW = 3.dp.toPx()
+                                val barX = size.width - barW
+                                val trackH = size.height
+                                val thumbH = (trackH * (trackH / (trackH + scroll.maxValue))).coerceIn(28.dp.toPx(), trackH)
+                                val frac = scroll.value.toFloat() / scroll.maxValue.toFloat()
+                                val thumbY = (trackH - thumbH) * frac
+                                drawRoundRect(
+                                    Color.White.copy(.14f),
+                                    topLeft = Offset(barX, 0f),
+                                    size = Size(barW, trackH),
+                                    cornerRadius = CornerRadius(barW / 2f)
+                                )
+                                drawRoundRect(
+                                    Color.White.copy(.62f),
+                                    topLeft = Offset(barX, thumbY),
+                                    size = Size(barW, thumbH),
+                                    cornerRadius = CornerRadius(barW / 2f)
+                                )
+                            }
+                        }
+                ) {
+                    Caption(
+                        n.body,
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(scroll)
+                            .padding(end = if (scrollable) 12.dp else 0.dp),
+                        lines = Int.MAX_VALUE,
+                        size = 16
+                    )
+                }
+                if (scrollable) {
+                    Caption(
+                        if (scroll.canScrollForward) words("按上下鍵捲動閱讀全文", "撳上下鍵捲動睇晒全文", "按上下键滚动阅读全文")
+                        else words("已捲動至底部", "已經拉到最底", "已滚动至底部"),
+                        size = 13,
+                        color = Fog.copy(.82f)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Action(words("知道了", "知道喇"), Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent(key), onClick = close)
+                TakeFocus(focus)
+            }
         }
     }
     if (settings && overlaysAllowed) {
@@ -505,18 +723,29 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
         val index = sources.indexOfFirst { it.sourceId == viewModel.currentSourceId }.coerceAtLeast(0)
         Preferences(account, isCheckingForUpdate, onCheckForUpdate, { settings = false }, onLogin, onLogout,
             refresh = onReload,
+            exit = onExit,
             source = if (sources.size > 1) sources[index].name else null,
             nextSource = { viewModel.changeSource(sources[(index + 1) % sources.size].sourceId) })
     }
 }
 
 @Composable internal fun HomeTools(
-    account: AulamaAccount?, modifier: Modifier = Modifier, searchOrigin: CardOrigin? = null, onSearch: () -> Unit, onSettings: () -> Unit
+    account: AulamaAccount?, modifier: Modifier = Modifier, searchOrigin: CardOrigin? = null,
+    searchFocus: FocusRequester? = null, searchActive: Boolean = false, searchHidden: Boolean = false,
+    onSearch: () -> Unit, onSettings: () -> Unit
 ) {
-    HomeTool(words("搜尋"), modifier.onGloballyPositioned { searchOrigin?.bounds = it.boundsInWindow() }, onSearch) { tint ->
+    HomeTool(
+        words("搜尋"),
+        modifier
+            .then(if (searchFocus != null) Modifier.focusRequester(searchFocus) else Modifier)
+            .onGloballyPositioned { searchOrigin?.bounds = it.boundsInWindow() },
+        forceFocused = searchActive,
+        hidden = searchHidden,
+        onClick = onSearch
+    ) { tint ->
         Icon(Icons.Rounded.Search, null, Modifier.size(25.dp), tint = tint)
     }
-    HomeTool(words("設定"), modifier, onSettings) { tint ->
+    HomeTool(words("設定"), modifier, onClick = onSettings) { tint ->
         if (account == null) {
             Icon(Icons.Rounded.Person, null, Modifier.size(25.dp), tint = tint)
         } else {
@@ -526,13 +755,19 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
 }
 
 @Composable private fun HomeTool(
-    label: String, modifier: Modifier, onClick: () -> Unit, content: @Composable (Color) -> Unit
+    label: String, modifier: Modifier, forceFocused: Boolean = false, hidden: Boolean = false,
+    onClick: () -> Unit, content: @Composable (Color) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val amount by animateFloatAsState(if (focused) 1f else 0f, tween(motion(130)), label = "tool focus")
+    val lit = focused || forceFocused
+    val amount by animateFloatAsState(if (lit) 1f else 0f, tween(motion(130)), label = "tool focus")
     Box(modifier.size(HomeToolSize)
         .onFocusChanged { focused = it.isFocused }
-        .graphicsLayer { scaleX = 1f + .08f * amount; scaleY = scaleX }
+        .graphicsLayer {
+            alpha = if (hidden) 0f else 1f
+            scaleX = 1f + .08f * amount
+            scaleY = scaleX
+        }
         .clip(CircleShape)
         .background(lerp(Color.Black.copy(.32f), Color.White, amount))
         .border(1.dp, Ink.copy(.5f * amount), CircleShape)

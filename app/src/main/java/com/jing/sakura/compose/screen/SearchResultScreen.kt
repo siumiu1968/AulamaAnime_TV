@@ -30,6 +30,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.jing.sakura.R
+import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
 import com.jing.sakura.TvSession
 import com.jing.sakura.compose.common.LocalTvLanguage
@@ -90,8 +91,11 @@ import androidx.paging.compose.*
         val gap = 15.dp
         val cardHeight = (maxWidth - Margin * 2 - gap * (CatalogColumns - 1)) / CatalogColumns / .71f
         val state = rememberLazyGridState()
-        val sound = rememberPosterSound()
-        var moveFrom by remember { mutableIntStateOf(-1) }
+        // Track actual focus transfers. Some remotes deliver key-up before the grid settles.
+        var focusedPoster by remember(state) { mutableIntStateOf(-1) }
+        val mounted = remember(state) { mutableMapOf<Int, FocusRequester>() }
+        val scope = rememberCoroutineScope()
+        var moving by remember(state) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
         val firstVisible by remember(state) {
             derivedStateOf { state.layoutInfo.visibleItemsInfo.isNotEmpty() }
         }
@@ -99,30 +103,68 @@ import androidx.paging.compose.*
         val start = remember(state, entrance, firstVisible) { state.firstVisibleItemIndex }
         val top = if (header != null) DiscoverHeaderHeight else 0.dp
         val grid = if (header != null) Modifier.discoverHeaderFade(state, header) else Modifier
-        LazyVerticalGrid(GridCells.Fixed(CatalogColumns), grid.fillMaxSize(), state = state,
+        LazyVerticalGrid(GridCells.Fixed(CatalogColumns), grid.fillMaxSize()
+            .onFocusChanged { if (!it.hasFocus) focusedPoster = -1 }, state = state,
             contentPadding = PaddingValues(start = Margin, end = Margin, top = top + 12.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
             items(data.itemCount) { i ->
                 data[i]?.let { item ->
-                    val m = when {
-                        header != null && i < CatalogColumns -> Modifier.focusRequester(header.firstRow[i])
-                        i == 0 -> Modifier.focusRequester(first)
-                        else -> Modifier
+                    val requester = when {
+                        header != null && i < CatalogColumns -> header.firstRow[i]
+                        header != null -> remember(i) { FocusRequester() }
+                        i == 0 -> first
+                        else -> null
+                    }
+                    val m = if (requester != null) Modifier.focusRequester(requester) else Modifier
+                    if (header != null && requester != null) {
+                        DisposableEffect(i, requester) {
+                            mounted[i] = requester
+                            onDispose { mounted.remove(i) }
+                        }
                     }
                     Poster(item, m.height(cardHeight).enterPoster(entrance, i - start)
                         .focusProperties { if (i < CatalogColumns && header != null) up = header.button }
                         .onPreviewKeyEvent { event ->
-                            val down = event.type == KeyEventType.KeyDown
-                            if (down) entrance?.finish()
-                            moveFrom = if (down && (event.key == Key.DirectionLeft || event.key == Key.DirectionRight)) i else -1
-                            false
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            entrance?.finish()
+                            if (header == null) return@onPreviewKeyEvent false
+                            val step = when (event.key) {
+                                Key.DirectionDown -> 1
+                                Key.DirectionUp -> -1
+                                else -> {
+                                    moving?.cancel()
+                                    return@onPreviewKeyEvent false
+                                }
+                            }
+                            if (moving?.isActive == true) return@onPreviewKeyEvent true
+                            val rowStart = (i / CatalogColumns + step) * CatalogColumns
+                            if (rowStart < 0) return@onPreviewKeyEvent false // filter button
+                            val last = data.itemCount - 1
+                            if (rowStart + header.column > last && !data.loadState.append.endOfPaginationReached) {
+                                if (data.loadState.append is LoadState.Error) return@onPreviewKeyEvent false
+                                if (last >= 0) data[last] // request the next page without sliding sideways
+                                return@onPreviewKeyEvent true
+                            }
+                            if (rowStart > last) return@onPreviewKeyEvent true
+                            val target = minOf(rowStart + header.column, last)
+                            // Keep a logical column while the focused card scales and the grid scrolls.
+                            val next = mounted[target]
+                            if (next != null) next.requestFocus()
+                            else moving = scope.launch {
+                                withFrameNanos { }
+                                if (focusedPoster != i || target >= data.itemCount) return@launch
+                                if (mounted[target] == null) state.scrollToItem(target)
+                                if (focusedPoster == i) mounted[target]?.requestFocus()
+                            }
+                            true
                         },
                         onFocus = {
-                            val previous = moveFrom
-                            moveFrom = -1
-                            if (previous >= 0 && previous / CatalogColumns == i / CatalogColumns && previous != i)
-                                sound(i - previous)
-                            if (i < CatalogColumns && header != null) header.column = i
+                            val previous = focusedPoster
+                            focusedPoster = i
+                            if (previous >= 0 && previous != i)
+                                TvAudio.movePoster(i - previous)
+                            if (header != null && (previous < 0 || previous / CatalogColumns == i / CatalogColumns))
+                                header.column = i % CatalogColumns
                         },
                         badge = if (item.id in saved) words("已收藏") else item.newEpisodeBadge,
                         onLongClick = hold?.let { { it(item) } }) { open(item) }

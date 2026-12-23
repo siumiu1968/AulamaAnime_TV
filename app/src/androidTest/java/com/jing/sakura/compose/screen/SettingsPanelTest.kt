@@ -18,6 +18,7 @@ import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvPreviewPreferences
 import com.jing.sakura.home.PreviewTimer
+import com.jing.sakura.player.PlaybackLinePreference
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -27,6 +28,26 @@ import org.junit.Test
 @OptIn(ExperimentalTestApi::class)
 class SettingsPanelTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun pictureNoticeAllowsContinueAndDelaysOnlyTheOptOut() {
+        val choices = mutableListOf<Boolean>()
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                PictureNotice { choices.add(it) }
+            }
+        }
+        compose.mainClock.advanceTimeBy(350)
+        compose.onNodeWithText("播放教學", substring = true).assertExists()
+        compose.onNodeWithText("連接 MacBook", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("不再顯示", substring = true).assertHasNoClickAction()
+        compose.onNodeWithText("繼續").performClick()
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNodeWithText("不再顯示", substring = true).assertHasNoClickAction()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("不再顯示").performClick()
+        compose.runOnIdle { assertEquals(listOf(false, true), choices) }
+    }
 
     @Test fun reloadRespectsTheViewersSoundChoiceAndDoesNotChangePreviewMute() {
         val effects = TvOptions.effects
@@ -97,6 +118,54 @@ class SettingsPanelTest {
         }
     }
 
+    @Test fun playbackChoicesWorkWithPreviewsOffAndKeepTheirValuesOnReopen() {
+        val prefs = TvPreviewPreferences.get(InstrumentationRegistry.getInstrumentation().targetContext)
+        val preview = prefs.previewEnabled.value
+        val line = TvOptions.playbackLine
+        val intro = TvOptions.introPrompt
+        val outro = TvOptions.outroPrompt
+        try {
+            prefs.setPreviewEnabled(false)
+            TvOptions.playbackLine = PlaybackLinePreference.AUTO
+            TvOptions.introPrompt = true
+            TvOptions.outroPrompt = true
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                    Preferences(null, false, {}, {}, {}, {}, {}, null, {})
+                }
+            }
+            val group = compose.onNodeWithText("預覽與播放")
+            val picker = compose.onNodeWithText("預設線路")
+            val opening = compose.onNodeWithText("跳過片頭提示")
+            val ending = compose.onNodeWithText("跳過片尾提示")
+            group.performTouchInput { click() }
+            compose.onNodeWithText("自動播放預覽").assertIsOff().performKeyInput { pressKey(Key.DirectionDown) }
+            picker.assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+            picker.assertIsFocused().assertTextContains("後備 B")
+            picker.performKeyInput { pressKey(Key.DirectionRight) }
+            picker.assertTextContains("自動").performKeyInput { pressKey(Key.DirectionRight) }
+            picker.assertTextContains("cyc線路").performKeyInput { pressKey(Key.DirectionDown) }
+            opening.assertIsFocused().assertIsOn().performKeyInput { pressKey(Key.DirectionCenter) }
+            opening.assertIsOff()
+            ending.assertIsOn().performTouchInput { click() }
+            ending.assertIsOff()
+            compose.onNodeWithText("返回設定").performTouchInput { click() }
+            group.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            picker.assertTextContains("cyc線路")
+            opening.assertIsOff()
+            ending.assertIsOff()
+            compose.onNodeWithText("自動播放預覽").performKeyInput { pressKey(Key.Tab) }
+            picker.assertIsFocused()
+        } finally {
+            compose.runOnIdle {
+                TvOptions.playbackLine = line
+                TvOptions.introPrompt = intro
+                TvOptions.outroPrompt = outro
+                prefs.setPreviewEnabled(preview)
+            }
+        }
+    }
+
     @Test fun timeControlsHandleLeftRightWithoutClosingThePanelAndKeepTheirOwnValues() {
         val prefs = TvPreviewPreferences.get(InstrumentationRegistry.getInstrumentation().targetContext)
         val enabled = prefs.previewEnabled.value
@@ -157,7 +226,7 @@ class SettingsPanelTest {
             TvOptions.comments = true
             compose.setContent {
                 CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Simplified) {
-                    CommentControls(allowed.value, {}, hasEpisodeComments = hasComments.value) {}
+                    CommentControls(allowed.value, {}, episodeCommentsEmpty = !hasComments.value) {}
                 }
             }
             val preview = compose.onNodeWithContentDescription("弹幕预览")
@@ -265,7 +334,7 @@ class SettingsPanelTest {
             TvOptions.lanes = 5
             compose.setContent {
                 CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Simplified) {
-                    CommentControls(true, {}) {}
+                    CommentControls(true, {}, episodeCommentsEmpty = true) {}
                 }
             }
             compose.onNodeWithText("显示弹幕").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
@@ -354,7 +423,7 @@ class SettingsPanelTest {
             TvOptions.opacity = 40
             compose.setContent {
                 CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
-                    CommentControls(true, {}, showControls = { atClose = TvOptions.opacity }) {}
+                    CommentControls(true, {}, episodeCommentsEmpty = true, showControls = { atClose = TvOptions.opacity }) {}
                 }
             }
             compose.onNodeWithText("顯示彈幕").performKeyInput { repeat(2) { pressKey(Key.DirectionDown) } }
@@ -374,6 +443,32 @@ class SettingsPanelTest {
             compose.mainClock.autoAdvance = true
             compose.runOnIdle { TvOptions.opacity = original }
         }
+    }
+
+    @Test fun guideLivesInSystemAndReturnsToItsOwnRow() {
+        compose.setContent {
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Traditional) {
+                Preferences(null, false, {}, {}, {}, {}, {}, null, {})
+            }
+        }
+        val guide = compose.onNodeWithText("播放教學")
+        guide.assertDoesNotExist()
+        compose.onNodeWithText("系統與更新").performTouchInput { click() }
+        guide.performKeyInput { repeat(5) { pressKey(Key.DirectionDown) } }
+        guide.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        val next = compose.onNodeWithText("下一步")
+        next.performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("連接 Mac 增強畫質").assertIsDisplayed()
+        val download = compose.onNodeWithText("掃碼下載")
+        download.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("下載中心").assertIsDisplayed()
+        compose.onNodeWithText("返回設定").assertIsFocused().performKeyInput { pressKey(Key.Back) }
+        download.assertIsFocused().performKeyInput { pressKey(Key.Back) }
+        next.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNodeWithText("跳過教學").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        guide.assertIsFocused()
+        compose.onNodeWithText("返回設定").performTouchInput { click() }
+        guide.assertDoesNotExist()
     }
 
     @Test fun changingGroupsAndReopeningStarRestoresFocus() {
@@ -399,7 +494,7 @@ class SettingsPanelTest {
         compose.onNodeWithText("背景音樂", substring = true).assertDoesNotExist()
         back.performTouchInput { click() }
         sound.assertIsFocused()
-        for (label in listOf("預覽同播放", "彈幕", "系統同更新", "回報問題", "網頁版同 Android App", "帳戶")) {
+        for (label in listOf("預覽同播放", "彈幕", "系統同更新", "回報問題", "網頁版同其他 App", "帳戶")) {
             val group = compose.onNodeWithText(label)
             group.performTouchInput { click() }
             if (label == "回報問題") {
@@ -407,8 +502,8 @@ class SettingsPanelTest {
                 compose.onNodeWithText("用手機掃碼寫電郵").assertIsDisplayed()
                 back.assertIsFocused()
             }
-            if (label == "網頁版同 Android App") {
-                compose.onNodeWithText("網頁版同手機版，仲有更多功能").assertIsDisplayed()
+            if (label == "網頁版同其他 App") {
+                compose.onNodeWithText("下載 macOS 同 Android App").assertIsDisplayed()
                 compose.onNodeWithText("網頁版").assertIsDisplayed()
                 compose.onNodeWithText("下載中心").assertIsDisplayed()
             }
@@ -437,7 +532,7 @@ class SettingsPanelTest {
             compose.runOnIdle { visible.value = true }
             star.assertDoesNotExist()
             compose.onNodeWithText("回報問題").assertIsDisplayed()
-            compose.onNodeWithText("網頁版與 Android App").assertIsDisplayed()
+            compose.onNodeWithText("網頁版與其他 App").assertIsDisplayed()
         } finally {
             compose.runOnIdle { TvOptions.hideStarEntry = original }
         }

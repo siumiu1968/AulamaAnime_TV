@@ -21,10 +21,15 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Install native toolchain for TV video
+      - name: Select native toolchain for TV video
         run: |
-          sdkmanager "ndk;27.3.13750724"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+          version=27.3.13750724
+          ndk="$ANDROID_HOME/ndk/$version"
+          if [[ ! -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$version"
+          fi
+          test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
       - name: Restore upgrade-compatible signing key
         env:
           TV_SIGNING_KEY_BASE64: ${{ secrets.TV_SIGNING_KEY_BASE64 }}
@@ -79,8 +84,7 @@ jobs:
             adb install -r -t app/build/outputs/apk/debug/app-debug.apk
             adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w -r -e class com.jing.sakura.compose.screen.RegionBlockedFocusTest,com.jing.sakura.player.PlayerProgressAlignmentTest com.codex.ciyuanbox.tv.test/androidx.test.runner.AndroidJUnitRunner | tee app/build/release-startup-smoke/focus-tests.log
-            grep -q 'OK (4 tests)' app/build/release-startup-smoke/focus-tests.log
-            adb pull /sdcard/Android/data/com.codex.ciyuanbox.tv/files/region-admin-actions.png app/build/release-startup-smoke/region-admin-actions.png
+            grep -Fq 'OK (6 tests)' app/build/release-startup-smoke/focus-tests.log
             adb uninstall com.codex.ciyuanbox.tv
             python3 scripts/smoke_release_apk.py "$SMOKE_APK"
       - name: Upload Android TV startup evidence

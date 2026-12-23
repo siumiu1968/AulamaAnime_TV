@@ -1,6 +1,9 @@
 package com.jing.sakura.player
 
 import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.drawable.GradientDrawable
 import android.graphics.Rect
 import android.graphics.RectF
 import android.view.ContextThemeWrapper
@@ -21,6 +24,7 @@ import androidx.leanback.widget.SeekBar
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -97,6 +101,16 @@ class PlayerProgressAlignmentTest {
                 fun bar(dockId: Int) = host.findViewById<ViewGroup>(dockId).findViewById<ViewGroup>(R.id.control_bar)
                 val first = bar(R.id.controls_dock).getChildAt(0) as ControlChip
                 val last = bar(R.id.secondary_controls_dock).getChildAt(3) as ControlChip
+                for (index in 0..3) {
+                    val chip = bar(R.id.secondary_controls_dock).getChildAt(index) as ControlChip
+                    val caption = chip.findViewById<TextView>(R.id.transport_caption)
+                    assertTrue(chip.requestFocus())
+                    assertEquals(0f, caption.shadowRadius, 0f)
+                    assertEquals(0xff11121a.toInt(), caption.currentTextColor)
+                    assertTrue(first.requestFocus())
+                    assertTrue(caption.shadowRadius > 0f)
+                    assertEquals(android.graphics.Color.WHITE, caption.currentTextColor)
+                }
                 val seek = host.findViewById<SeekBar>(R.id.playback_progress)
                 val track = SeekBar::class.java.getDeclaredField("mBackgroundRect")
                     .apply { isAccessible = true }.get(seek) as RectF
@@ -111,6 +125,31 @@ class PlayerProgressAlignmentTest {
                     }
                     assertEquals(seekLeft + track.left, bounds(first).left, 0.01f)
                     assertEquals(seekLeft + track.right, bounds(last).right, 0.01f)
+                }
+                val label = last.findViewById<TextView>(R.id.transport_caption)
+                val neutral = last.background as GradientDrawable
+                for ((mode, enhanced) in listOf(
+                    "4K・畫質" to true, "畫質・省資源" to true,
+                    "Mac 4K" to true, "Mac HDR" to true, "Mac 4K HDR" to true,
+                    "Mac 已連接" to false, "畫質・關閉" to false,
+                    "Mac 4K" to true, "選擇集數" to false,
+                )) {
+                    last.contentDescription = mode
+                    fun checkCaption() {
+                        assertEquals(mode, Color.WHITE, label.currentTextColor)
+                        if (enhanced) assertTrue(mode, label.paint.shader is LinearGradient)
+                        else assertTrue(mode, label.paint.shader == null)
+                    }
+                    checkCaption()
+                    assertTrue(last.background === neutral)
+                    assertTrue(last.requestFocus())
+                    assertEquals(0xff11121a.toInt(), label.currentTextColor)
+                    assertTrue(mode, label.paint.shader == null)
+                    assertEquals(0f, label.shadowRadius, 0f)
+                    if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(Color.WHITE, neutral.color?.defaultColor)
+                    assertTrue(first.requestFocus())
+                    checkCaption()
+                    if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(0x70232630, neutral.color?.defaultColor)
                 }
                 presenter.onUnbindViewHolder(holder)
             }

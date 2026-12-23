@@ -56,7 +56,8 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
                         initialEpisodeInfo = intent.getStringExtra(EXTRA_EPISODE_INFO).orEmpty(),
                         initialResumeEpisode = intent.getStringExtra(EXTRA_RESUME_EPISODE).orEmpty(),
                         initialTitleTop = intent.getFloatExtra(EXTRA_TITLE_TOP, -1f),
-                        fromFeatured = intent.getBooleanExtra(EXTRA_FEATURED, false)
+                        fromFeatured = intent.getBooleanExtra(EXTRA_FEATURED, false),
+                        initialTitleWidth = intent.getFloatExtra(EXTRA_TITLE_WIDTH, -1f)
                     )
                 }
             }
@@ -66,6 +67,7 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
     companion object {
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_TITLE_TOP = "title_top"
+        private const val EXTRA_TITLE_WIDTH = "title_width"
         private const val EXTRA_FEATURED = "from_featured"
         private const val EXTRA_IMAGE_URL = "image_url"
         private const val EXTRA_DESCRIPTION = "description"
@@ -79,7 +81,8 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
             sourceId: String = anime.sourceId,
             resumeEpisode: String = "",
             titleTop: Float = -1f,
-            featured: Boolean = false
+            featured: Boolean = false,
+            titleWidth: Float = -1f
         ) {
             startActivity(
                 context = context,
@@ -92,7 +95,8 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
                 episodeInfo = anime.currentEpisode,
                 resumeEpisode = resumeEpisode,
                 titleTop = titleTop,
-                featured = featured
+                featured = featured,
+                titleWidth = titleWidth
             )
         }
 
@@ -107,13 +111,15 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
             episodeInfo: String = "",
             resumeEpisode: String = "",
             titleTop: Float = -1f,
-            featured: Boolean = false
+            featured: Boolean = false,
+            titleWidth: Float = -1f
         ) {
             Intent(context, DetailActivity::class.java).apply {
                 putExtra("id", animeId)
                 putExtra("source", sourceId)
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_TITLE_TOP, titleTop)
+                putExtra(EXTRA_TITLE_WIDTH, titleWidth)
                 putExtra(EXTRA_FEATURED, featured)
                 putExtra(EXTRA_IMAGE_URL, imageUrl)
                 putExtra(EXTRA_DESCRIPTION, description)
