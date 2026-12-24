@@ -524,7 +524,7 @@ class CycaniSource(
     }
 
     override suspend fun searchAnimation(keyword: String, page: Int): AnimePageData {
-        val query = com.jing.sakura.data.EnglishCatalog.current.searchName(keyword)
+        val query = keyword
         val websiteSearch = try {
             authRepository?.fetchAnimeSearchPage(query, page)
         } catch (error: CancellationException) {

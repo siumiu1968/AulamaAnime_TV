@@ -78,6 +78,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         quality = QualityPill.fromDescription(full)
         val short = quality?.caption ?: when {
             full.startsWith("播放速度") -> full.substringAfterLast(" ")
+            language == TvLanguage.English && full in listOf("選擇集數", "Episodes") -> "Eps"
             full == "選擇集數" -> "集數"
             full == "切換線路" -> "線路"
             else -> full

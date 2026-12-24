@@ -249,9 +249,9 @@ private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () ->
     val focus = remember { FocusRequester() }
     val items = listOf(
         Triple(Icons.Rounded._4k, Color(0xffffd080), words("4K 畫質增強", cn = "4K 画质增强", en = "4K upscaling")),
-        Triple(Icons.Rounded.ChatBubbleOutline, Color(0xffff9bc8), words("新增彈幕功能", "加入彈幕功能", "新增弹幕功能", en = "On-screen comments")),
-        Triple(Icons.Rounded.ViewCarousel, Color(0xff6cecff), words("更流暢的介面", "更流暢嘅介面", "更流畅的界面", en = "Smoother navigation")),
-        Triple(Icons.Rounded.PlayCircle, Color(0xffc8adff), words("全新優化的播放器", "全新優化嘅播放器", "全新优化的播放器", en = "Redesigned player"))
+        Triple(Icons.Rounded.ChatBubbleOutline, Color(0xffff9bc8), words("新增彈幕功能", "加入彈幕功能", "新增弹幕功能", en = "Subs & dubs")),
+        Triple(Icons.Rounded.ViewCarousel, Color(0xff6cecff), words("更流暢的介面", "更流暢嘅介面", "更流畅的界面", en = "Smoother UI")),
+        Triple(Icons.Rounded.PlayCircle, Color(0xffc8adff), words("全新優化的播放器", "全新優化嘅播放器", "全新优化的播放器", en = "New player"))
     )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         items.forEachIndexed { index, (image, tint, text) ->

@@ -288,7 +288,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
         (rec.take(3)+updates.take(2)+movies.take(2)+pool).distinctBy { it.id }.take(count)
     }
     val rows = remember(pool, synced, picks, rec, updates, movies, catalog) {
-        homeShelves(picks, rec, updates, movies, synced, catalog, pool)
+        if (page?.sourceId == com.jing.sakura.repo.EnglishSource.ID) synced + catalog
+        else homeShelves(picks, rec, updates, movies, synced, catalog, pool)
     }
     val root = remember { FocusRequester() }
     val rail = remember { FocusRequester() }

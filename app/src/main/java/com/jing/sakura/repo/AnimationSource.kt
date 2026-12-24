@@ -44,7 +44,9 @@ interface AnimationSource {
         val url: String,
         val headers: Map<String, String> = emptyMap(),
         val danmakuTrack: String? = null,
-        val fallbackUrls: List<String> = emptyList()
+        val fallbackUrls: List<String> = emptyList(),
+        val englishCaptions: String? = null,
+        val englishSegments: com.jing.sakura.auth.PlaybackSegments? = null
     )
 }
 

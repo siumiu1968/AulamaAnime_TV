@@ -16,6 +16,8 @@ data class HeroPreviewSpec(
     val posterUrl: String,
     val navigateToPlayerArg: NavigateToPlayerArg,
     val fallbackUrls: List<String> = emptyList(),
+    val englishCaptions: String? = null,
+    val englishSegments: com.jing.sakura.auth.PlaybackSegments? = null,
     val fallbackResolver: (suspend () -> HeroPreviewSpec?)? = null
 )
 
@@ -135,6 +137,8 @@ private suspend fun WebPageRepository.resolvePreviewCandidate(
             posterUrl = playerArg.coverUrl,
             navigateToPlayerArg = playerArg,
             fallbackUrls = video.fallbackUrls,
+            englishCaptions = video.englishCaptions,
+            englishSegments = video.englishSegments,
             fallbackResolver = nextResolver
         )
     }

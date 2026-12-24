@@ -402,7 +402,7 @@ internal class HeroPreviewController(
         activeUrl = url
         ensurePlayer().apply {
             setMediaSource(episodeMediaSource(okHttpClient, url, spec.headers,
-                checkNotNull(this@HeroPreviewController.loadControl)), spec.startPositionMs.coerceAtLeast(0L))
+                checkNotNull(this@HeroPreviewController.loadControl), spec.englishCaptions), spec.startPositionMs.coerceAtLeast(0L))
             prepare()
             playWhenReady = playbackEnabled
         }
@@ -437,7 +437,8 @@ internal class HeroPreviewController(
         }.getOrNull()
         val continuationLoadControl = loadControl
         val arg = PreviewPlaybackHandoff.register(spec.navigateToPlayerArg, activeUrl.ifBlank { spec.url }, spec.headers,
-            current, selector, snapshot, control = continuationLoadControl) { previewView?.player = null }
+            current, selector, snapshot, control = continuationLoadControl, englishCaptions = spec.englishCaptions,
+            englishSegments = spec.englishSegments) { previewView?.player = null }
         player = null
         trackSelector = null
         loadControl = null

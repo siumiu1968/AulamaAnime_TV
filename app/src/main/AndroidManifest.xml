@@ -41,10 +41,6 @@
             </intent-filter>
         </activity>
         <activity
-            android:name=".player.EnglishPlaybackActivity"
-            android:exported="false"
-            android:theme="@style/Theme.SakuraContent" />
-        <activity
             android:name=".search.SearchActivity"
             android:exported="false"
             android:theme="@style/Theme.SakuraContent" />

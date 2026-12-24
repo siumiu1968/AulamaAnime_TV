@@ -1,39 +1,19 @@
 package com.jing.sakura.player
 
-import com.jing.sakura.data.AnimePlayList
-import com.jing.sakura.data.AnimePlayListEpisode
-import com.jing.sakura.data.EnglishEntry
+// Episode IDs contain only the two public media identifiers and a season-relative
+// episode number. Never persist temporary media URLs in history or the detail cache.
+internal data class EnglishEpisode(val aniId: Int, val malId: Int, val number: Int, val dub: Boolean = false) {
+    val showId get() = "en:$aniId:$malId"
+    val id get() = (if (dub) "en1d:" else "en1:") + "$aniId:$malId:$number"
+    private val audio get() = if (dub) "dub" else "sub"
+    fun manifest(server: String): String =
+        "https://api.aniflow.cc/meu8/mal/$malId/$number/$audio?server=$server"
+    val captions get() = "https://vipstreams.pk/api/anime/hls?id=$aniId&ep=$number&type=sub"
+}
 
-// The embed takes a season-specific ID and a regular episode number. Never infer either
-// from a translated title, a playlist position, a movie or a special.
-internal class EnglishStream private constructor(
-    private val path: String,
-    val line: AnimePlayList
-) {
-    fun url(episode: AnimePlayListEpisode): String? {
-        if (episode !in line.episodeList) return null
-        val number = episodeNumber(episode.episode) ?: return null
-        return "https://megaplay.buzz/stream/$path/$number/sub"
-    }
-
-    companion object {
-        private val regular = Regex("""(?:第\s*([0-9]{1,4})\s*[集話话]|(?:ep(?:isode)?\.?\s*)?([0-9]{1,4}))""", RegexOption.IGNORE_CASE)
-        private fun episodeNumber(label: String): Int? = regular.matchEntire(label.trim())?.let {
-            it.groupValues[1].ifEmpty { it.groupValues[2] }.toIntOrNull()?.takeIf { n -> n > 0 }
-        }
-
-        fun match(entry: EnglishEntry?, lists: List<AnimePlayList>): EnglishStream? {
-            entry ?: return null
-            val path = entry.malId?.takeIf { it > 0 }?.let { "mal/$it" }
-                ?: entry.aniId?.takeIf { it > 0 }?.let { "ani/$it" } ?: return null
-            for (list in lists) {
-                val numbered = list.episodeList.mapNotNull { ep -> episodeNumber(ep.episode)?.let { it to ep } }
-                if (numbered.isEmpty() || numbered.size > (entry.episodes ?: Int.MAX_VALUE)) continue
-                if (numbered.map { it.first }.sorted() != (1..numbered.size).toList()) continue
-                val episodes = numbered.sortedBy { it.first }.map { it.second }
-                return EnglishStream(path, AnimePlayList("English subs · Beta", episodes))
-            }
-            return null
-        }
+internal object EnglishStream {
+    private val key = Regex("""en1d?:([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):([1-9][0-9]{0,3})""")
+    fun decode(id: String): EnglishEpisode? = key.matchEntire(id)?.destructured?.let { (ani, mal, ep) ->
+        EnglishEpisode(ani.toInt(), mal.toInt(), ep.toInt(), id.startsWith("en1d:"))
     }
 }

@@ -136,7 +136,7 @@ class DetailPageViewModel constructor(
                     }
                 }
                 val cloudDetailJob = async {
-                    if ((authRepository.session.value == null && !authRepository.trialActive) ||
+                    if (sourceId == com.jing.sakura.repo.EnglishSource.ID || (authRepository.session.value == null && !authRepository.trialActive) ||
                         cached?.needsEnrichment(System.currentTimeMillis()) == false
                     ) {
                         null

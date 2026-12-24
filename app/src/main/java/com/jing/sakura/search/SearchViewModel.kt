@@ -29,7 +29,8 @@ class SearchViewModel(
 ) : ViewModel() {
 
     private val accountKey = authRepository.session.value?.account?.email.orEmpty()
-    private val cacheKey = searchHistoryCacheKey(accountKey)
+    private val english = sourceId == com.jing.sakura.repo.EnglishSource.ID
+    private val cacheKey = searchHistoryCacheKey(accountKey) + if (english) ":en" else ""
     private val mutationVersion = AtomicLong(0L)
     private val flushMutex = Mutex()
 
@@ -42,7 +43,7 @@ class SearchViewModel(
     init { refreshHistory() }
 
     fun refreshHistory() {
-        if (accountKey.isBlank() || refreshJob?.isActive == true) return
+        if (english || accountKey.isBlank() || refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch(Dispatchers.IO) {
             if (authRepository.session.value?.account?.email != accountKey) return@launch
             val observedVersion = mutationVersion.get()
@@ -109,13 +110,13 @@ class SearchViewModel(
         keyword: String = "",
         updatedAtEpochMs: Long
     ) {
-        if (accountKey.isBlank()) return
+        if (english || accountKey.isBlank()) return
         syncQueue.enqueue(accountKey, type, keyword, updatedAtEpochMs)
         SearchHistorySyncScheduler.enqueue(SakuraApplication.context)
     }
 
     private suspend fun flushPendingMutations(): List<SearchHistorySyncItem>? {
-        if (accountKey.isBlank()) return null
+        if (english || accountKey.isBlank()) return null
         return flushMutex.withLock {
             var latestItems: List<SearchHistorySyncItem>? = null
             for (mutation in syncQueue.pendingForAccount(accountKey)) {

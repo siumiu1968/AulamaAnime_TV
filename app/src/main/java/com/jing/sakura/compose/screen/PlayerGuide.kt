@@ -1,6 +1,8 @@
 package com.jing.sakura.compose.screen
 
 import androidx.activity.compose.BackHandler
+import com.jing.sakura.compose.common.LocalTvLanguage
+import com.jing.sakura.compose.common.TvLanguage
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.LinearEasing
@@ -208,7 +210,7 @@ private fun GuidePreview(pairing: Boolean, playing: Boolean) {
             .guideLandscape(sunHeight = if (pairing) .46f else .54f).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
             if (pairing) MacPreview() else {
                 BoostDemo(playing)
-                CommentDemo(playing)
+                if (LocalTvLanguage.current != TvLanguage.English) CommentDemo(playing)
             }
         }
         if (pairing) {
@@ -216,6 +218,10 @@ private fun GuidePreview(pairing: Boolean, playing: Boolean) {
                 "用 Mac 幫支援嘅電視即時升頻至 4K，\n亦可以單獨開啟 HDR 增強。",
                 "让 Mac 为兼容的电视实时提升画质至 4K，\n也可以单独开启 HDR 增强。", en = "Use your Mac for 4K upscaling on supported TVs.\nHDR also works on its own."),
                 color = Fog, textAlign = TextAlign.Center, fontSize = 15.sp, lineHeight = 23.sp)
+        } else if (LocalTvLanguage.current == TvLanguage.English) {
+            GuideStep("Subtitles and audio",
+                "On the episode screen, choose English subs for Japanese audio or English dub for English audio. Availability varies by episode.",
+                "English subs", "English dub")
         } else {
             GuideStep(words("開啟彈幕", "開彈幕", "开启弹幕", en = "On-screen comments"),
                 words("在控制列選「彈幕」，開啟「顯示彈幕」，\n就能看到其他觀眾的留言。\n可調整字體大小、不透明度和行數。",

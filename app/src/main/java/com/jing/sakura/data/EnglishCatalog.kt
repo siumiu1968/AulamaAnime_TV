@@ -24,6 +24,10 @@ internal data class EnglishEntry(
 )
 
 internal class EnglishCatalog private constructor(private val items: Map<String, EnglishEntry>) {
+    private val byProviderIds = items.values.filter { it.aniId != null && it.malId != null }
+        .associateBy { it.aniId to it.malId }
+    fun matched(ani: Int, mal: Int): EnglishEntry? = byProviderIds[ani to mal]
+
     private fun key(text: String) = text.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
     private val aliases = buildMap<String, String> {
         for (entry in items.values) {
@@ -46,7 +50,31 @@ internal class EnglishCatalog private constructor(private val items: Map<String,
         expected != null && it.year != null && expected != it.year
     }
 
+    // A name can identify multiple seasons. Only an exact catalogue ID can enable playback.
+    private val byOriginal = items.values.filter { !it.original.isNullOrBlank() }.groupBy { it.original }
+
+    fun display(id: String, year: String = "", title: String = "", summary: String = ""): EnglishEntry {
+        // A native English provider has already named the season. Preserve its spelling verbatim.
+        if (id.isEmpty()) return EnglishEntry(
+            title = title.ifBlank { "Title unavailable" },
+            summary = summary.takeIf { it.isNotBlank() && !cjk.containsMatchIn(it) } ?: "No English synopsis available."
+        )
+        val entry = lookup(id, year)
+        val alternative = if (entry == null && id !in items && cjk.containsMatchIn(title)) {
+            byOriginal[title]?.filter { year.isBlank() || it.year == year.toIntOrNull() }
+                ?.distinctBy { it.year to it.title }?.singleOrNull()
+        } else null
+        val localized = entry ?: alternative
+        fun String?.usable() = this?.takeIf { it.isNotBlank() && !cjk.containsMatchIn(it) }
+        return (entry ?: EnglishEntry()).copy(
+            title = localized?.title?.takeUnless { it == id }.usable() ?: localized?.alias.usable() ?: title.usable()
+                ?: "Title unavailable",
+            summary = localized?.summary.usable() ?: summary.usable() ?: "No English synopsis available."
+        )
+    }
+
     companion object {
+        private val cjk = Regex("[゠-ヿぁ-ゟ㐀-鿿豈-﫿]")
         val empty = EnglishCatalog(emptyMap())
         @Volatile private var loaded: EnglishCatalog? = null
         val current get() = loaded ?: empty

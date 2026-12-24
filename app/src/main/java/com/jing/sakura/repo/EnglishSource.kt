@@ -1,0 +1,181 @@
+package com.jing.sakura.repo
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.jing.sakura.data.*
+import com.jing.sakura.player.EnglishEpisode
+import com.jing.sakura.player.EnglishStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.jsoup.Jsoup
+import java.io.IOException
+import java.util.Calendar
+
+/** English metadata, episode numbering and streams share a verified AniList/MAL pair. */
+internal class EnglishSource : AnimationSource {
+    override val sourceId = ID
+    override val name = "English"
+    override val pageSize = 24
+    override fun supportSearch() = true
+    override fun supportSearchByCategory() = true
+    override fun supportTimeline() = true
+
+    private suspend fun query(document: String, variables: JsonObject = JsonObject()) = withContext(Dispatchers.IO) {
+        val body = JsonObject().apply { addProperty("query", document); add("variables", variables) }
+        val request = Request.Builder().url("https://graphql.anilist.co")
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        EnglishProvider.client.newCall(request).execute().use { result ->
+            if (!result.isSuccessful) throw IOException("English catalog unavailable (${result.code})")
+            val json = result.body?.charStream()?.let { JsonParser.parseReader(it) }
+            json?.asJsonObject?.obj("data") ?: throw IOException("English catalog unavailable")
+        }
+    }
+
+    override suspend fun fetchHomePageData(): HomePageData {
+        val data = query("""{
+            hot:Page(perPage:16){media($FILTER,sort:TRENDING_DESC){$FIELDS}}
+            popular:Page(perPage:16){media($FILTER,sort:POPULARITY_DESC){$FIELDS}}
+            films:Page(perPage:16){media($FILTER,format:MOVIE,sort:TRENDING_DESC){$FIELDS}}
+        }""")
+        val rows = listOf("hot" to "Trending", "popular" to "Popular", "films" to "Movies").mapNotNull { (key, title) ->
+            val items = data.obj(key)?.objects("media").orEmpty().mapNotNull(::card)
+            if (items.isEmpty()) null else NamedValue(title, items)
+        }
+        if (rows.isEmpty()) throw IOException("No titles available")
+        return HomePageData(ID, rows)
+    }
+
+    override suspend fun fetchDetailPage(animeId: String): AnimeDetailPageData {
+        val id = pair(animeId)?.first ?: throw IOException("Unknown English title")
+        val media = query("""query(${'$'}id:Int!){Media(id:${'$'}id,type:ANIME,isAdult:false){
+            $FIELDS airingSchedule(notYetAired:false,perPage:1){pageInfo{total}} relations{nodes{type isAdult $FIELDS}}
+        }}""", JsonObject().apply { addProperty("id", id) }).obj("Media") ?: throw IOException("Title unavailable")
+        return detail(media, animeId)
+    }
+
+    override suspend fun fetchVideoUrl(animeId: String, episodeId: String): Resource<AnimationSource.VideoUrlResult> {
+        val episode = EnglishStream.decode(episodeId)
+        if (episode == null || episode.showId != animeId) return Resource.Error("Unknown English episode")
+        return EnglishProvider.resolve(episode)
+    }
+
+    override suspend fun searchAnimation(keyword: String, page: Int) = browse(page, keyword.trim(), "", "")
+
+    override suspend fun getVideoCategories(): List<VideoCategoryGroup> {
+        fun group(name: String, key: String, options: List<String>) = VideoCategoryGroup.NormalCategoryGroup(
+            name, key, "", listOf(VideoCategory("All", "")) + options.map { VideoCategory(it, it) })
+        return listOf(group("Format", "format", listOf("TV", "Movie", "OVA", "ONA", "Special")),
+            group("Genre", "genre", listOf("Action", "Adventure", "Comedy", "Drama", "Fantasy", "Horror",
+                "Mystery", "Romance", "Sci-Fi", "Slice of Life", "Sports", "Thriller")))
+    }
+
+    override suspend fun queryByCategory(categories: List<NamedValue<String>>, page: Int): AnimePageData {
+        val choices = categories.associate { it.name to it.value }
+        return browse(page, "", choices["genre"].orEmpty(), choices["format"].orEmpty())
+    }
+
+    private suspend fun browse(page: Int, search: String, genre: String, format: String): AnimePageData {
+        val args = JsonObject().apply {
+            addProperty("page", page)
+            if (search.isNotBlank()) addProperty("q", search)
+            if (genre.isNotBlank()) addProperty("genre", genre)
+            if (format.isNotBlank()) addProperty("format", format.uppercase())
+        }
+        val order = if (search.isBlank()) "POPULARITY_DESC" else "SEARCH_MATCH"
+        val list = query("""query(${'$'}page:Int!,${'$'}q:String,${'$'}genre:String,${'$'}format:MediaFormat){
+          Page(page:${'$'}page,perPage:$pageSize){pageInfo{hasNextPage}
+            media($FILTER,search:${'$'}q,genre:${'$'}genre,format:${'$'}format,sort:$order){$FIELDS}}
+        }""", args).obj("Page") ?: throw IOException("Search unavailable")
+        return AnimePageData(page, list.obj("pageInfo")?.text("hasNextPage") == "true",
+            list.objects("media").mapNotNull(::card))
+    }
+
+    override suspend fun fetchUpdateTimeline(): UpdateTimeLine {
+        val day = Calendar.getInstance()
+        val today = (day.get(Calendar.DAY_OF_WEEK) + 5) % 7
+        day.add(Calendar.DATE, -today)
+        day.set(Calendar.HOUR_OF_DAY, 0)
+        day.set(Calendar.MINUTE, 0)
+        day.set(Calendar.SECOND, 0)
+        day.set(Calendar.MILLISECOND, 0)
+        val times = List(8) { (day.timeInMillis / 1000).also { day.add(Calendar.DATE, 1) } }
+        val slots = List(7) { mutableListOf<AnimeData>() }
+        for (page in 1..6) {
+            val list = query("""{Page(page:$page,perPage:50){pageInfo{hasNextPage}
+                airingSchedules(airingAt_greater:${times.first()-1},airingAt_lesser:${times.last()},sort:TIME){
+                  airingAt episode media{isAdult $FIELDS}}}}""").obj("Page") ?: break
+            for (entry in list.objects("airingSchedules")) {
+                val time = entry.text("airingAt").toLongOrNull() ?: continue
+                val slot = times.indexOfLast { it <= time }
+                if (slot !in slots.indices) continue
+                val anime = entry.obj("media")?.let(::card) ?: continue
+                val local = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(time * 1000))
+                slots[slot].add(anime.copy(currentEpisode = "Ep " + entry.text("episode") + " · " + local))
+            }
+            if (list.obj("pageInfo")?.text("hasNextPage") != "true") break
+        }
+        return UpdateTimeLine(today, listOf("Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday")
+            .mapIndexed { index, name -> name to slots[index].distinctBy { it.id } })
+    }
+
+    companion object {
+        const val ID = "english"
+        private const val FILTER = "type:ANIME,isAdult:false,status_in:[FINISHED,RELEASING]"
+        private const val FIELDS = """id idMal title{english romaji} coverImage{large} description(asHtml:false)
+            status format seasonYear startDate{year} averageScore episodes nextAiringEpisode{episode} genres"""
+        private val idPattern = Regex("""en:([1-9][0-9]{0,8}):([1-9][0-9]{0,8})""")
+        fun pair(id: String) = idPattern.matchEntire(id)?.destructured?.let { (ani, mal) -> ani.toInt() to mal.toInt() }
+
+        private fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
+        private fun JsonObject.text(key: String) = get(key)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+        private fun JsonObject.objects(key: String) = get(key)?.takeIf { it.isJsonArray }?.asJsonArray
+            ?.mapNotNull { it.takeIf { node -> node.isJsonObject }?.asJsonObject }.orEmpty()
+
+        internal fun released(media: JsonObject): Int {
+            val total = media.text("episodes").toIntOrNull()?.takeIf { it in 1..9999 }
+            val count = when (media.text("status")) {
+                "FINISHED" -> total ?: if (media.text("format") == "MOVIE") 1 else 0
+                "RELEASING" -> media.obj("nextAiringEpisode")?.text("episode")?.toIntOrNull()?.minus(1)
+                    ?: media.obj("airingSchedule")?.obj("pageInfo")?.text("total")?.toIntOrNull() ?: 0
+                else -> 0
+            }
+            return count.coerceIn(0, total ?: 9999)
+        }
+
+        internal fun card(media: JsonObject): AnimeData? {
+            if (media.text("isAdult") == "true" || media.text("type") !in listOf("", "ANIME") ||
+                media.text("status") !in listOf("FINISHED", "RELEASING")) return null
+            val id = "en:" + media.text("id") + ":" + media.text("idMal")
+            val ids = pair(id) ?: return null
+            val names = media.obj("title") ?: return null
+            val translated = EnglishCatalog.current.matched(ids.first, ids.second)
+            val name = names.text("english").ifBlank { names.text("romaji") }
+            if (name.isBlank()) return null
+            val summary = Jsoup.parse(media.text("description")).text().ifBlank { translated?.summary.orEmpty() }
+            val available = released(media)
+            return AnimeData(id, "", name, if (available > 0) "Ep $available" else "",
+                imageUrl = media.obj("coverImage")?.text("large").orEmpty(), description = summary,
+                tags = media.get("genres")?.takeIf { it.isJsonArray }?.asJsonArray?.take(3)
+                    ?.joinToString(", ") { it.asString }.orEmpty(),
+                sourceId = ID, year = media.text("seasonYear").ifBlank { media.obj("startDate")?.text("year").orEmpty() },
+                rating = media.text("averageScore").toIntOrNull()?.let { (it / 10.0).toString() }.orEmpty())
+        }
+
+        internal fun detail(media: JsonObject, expected: String): AnimeDetailPageData {
+            val item = card(media)?.takeIf { it.id == expected } ?: throw IOException("English title mismatch")
+            val (ani, mal) = requireNotNull(pair(item.id))
+            val count = released(media)
+            fun line(label: String, dub: Boolean) = AnimePlayList(label, (1..count).map { n ->
+                AnimePlayListEpisode("Ep $n", EnglishEpisode(ani, mal, n, dub).id)
+            }, defaultPlayList = !dub)
+            val lines = if (count == 0) emptyList() else listOf(line("English subs", false), line("English dub", true))
+            return AnimeDetailPageData(item.id, item.title, item.description, item.imageUrl, playLists = lines,
+                infoList = listOf(item.year, media.text("format"), item.tags).filter { it.isNotBlank() },
+                otherAnimeList = media.obj("relations")?.objects("nodes").orEmpty().mapNotNull(::card)
+                    .filterNot { it.id == item.id }.distinctBy { it.id })
+        }
+    }
+}

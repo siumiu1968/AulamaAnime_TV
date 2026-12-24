@@ -346,6 +346,10 @@ internal fun Preferences(
                                             ) { next ->
                                                 TvAudio.effect()
                                                 languages.setLanguage(next)
+                                                if ((lang == TvLanguage.English) != (next == TvLanguage.English)) {
+                                                    refresh()
+                                                    close()
+                                                }
                                             }
                                             SettingSwitch(words("介面音效", cn = "界面音效", en = "Sound effects"), TvOptions.effects, row(2), playSound = false) {
                                                 TvOptions.effects = it
@@ -372,7 +376,7 @@ internal fun Preferences(
                                             }
                                             Spacer(appearRow(6).padding(horizontal = 14.dp, vertical = 3.dp)
                                                 .height(1.dp).background(Color.White.copy(alpha = .18f)))
-                                            ChoiceSetting(
+                                            if (LocalTvLanguage.current != TvLanguage.English) ChoiceSetting(
                                                 words("預設線路", cn = "默认线路", en = "Default source"), PlaybackLinePreference.entries,
                                                 TvOptions.playbackLine, row(6),
                                                 optionLabel = { localizedText(it.shortLabel) }

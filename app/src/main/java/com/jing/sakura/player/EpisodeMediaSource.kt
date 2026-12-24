@@ -2,6 +2,8 @@ package com.jing.sakura.player
 
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import com.jing.sakura.repo.EnglishProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.UriUtil
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -30,10 +32,24 @@ import okhttp3.Response
 @UnstableApi
 internal fun episodeMediaSource(
     client: OkHttpClient, url: String, headers: Map<String, String>,
-    control: PreviewHandoffLoadControl, enabled: () -> Boolean = { true }
+    control: PreviewHandoffLoadControl, englishCaptions: String? = null, enabled: () -> Boolean = { true }
 ): MediaSource {
     fun allowAhead() = control.playingFullEpisode && enabled() && !TvOptions.constrained && hasPlaybackHeadroom()
     fun http(transport: OkHttpClient) = OkHttpDataSource.Factory(transport).setDefaultRequestProperties(headers)
+    if (englishCaptions != null || url.startsWith("https://api.aniflow.cc/meu8/")) {
+        // The provider endpoint redirects to a playlist and has no .m3u8 suffix.
+        val captions = englishCaptions?.let {
+            MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(it))
+                .setLanguage("en").setLabel("English").setMimeType(MimeTypes.TEXT_VTT)
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
+        }
+        val englishItem = MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8)
+            .setSubtitleConfigurations(listOfNotNull(captions)).build()
+        return DefaultMediaSourceFactory(OkHttpDataSource.Factory(EnglishProvider.client))
+            // Give the player's alternate server a chance before waiting through repeated HLS timeouts.
+            .setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(0))
+            .createMediaSource(englishItem)
+    }
     val item = MediaItem.fromUri(url)
     val lookahead = if (url.contains("m3u8", true))
         HlsLookahead(client) { allowAhead() && control.bufferedMs < 12_000 } else null

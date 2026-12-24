@@ -56,7 +56,7 @@ internal fun SeasonFinaleSheet(
             Column(Modifier.fillMaxSize().padding(horizontal = 45.dp),
                 verticalArrangement = Arrangement.spacedBy(15.dp, Alignment.CenterVertically)) {
                 Caption(words("已看完", en = "Finished"), color = accent)
-                ArtworkTitle(content.title, 414.dp, accent, Modifier.width(414.dp), large = 31, small = 24)
+                ArtworkTitle(content.catalogItem?.englishEntry()?.title ?: content.title, 414.dp, accent, Modifier.width(414.dp), large = 31, small = 24)
                 when (current) {
                     SeasonFinaleStage.Rating -> {
                         val later = remember { FocusRequester() }

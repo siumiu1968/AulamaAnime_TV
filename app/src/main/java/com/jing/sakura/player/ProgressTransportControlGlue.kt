@@ -29,7 +29,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     impl: T,
     private val onPlayPauseAction: (PlayPauseAction) -> Boolean = { false },
     private val updateProgress: () -> Unit,
-    private val openComments: () -> Unit,
+    private val openComments: (() -> Unit)?,
     private val chooseEpisode: () -> Unit,
     private val playPreviousEpisode: () -> Unit,
     private val playNextEpisode: () -> Unit,
@@ -77,7 +77,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         super.onCreateSecondaryActions(secondaryActionsAdapter)
         this.secondaryActionsAdapter = secondaryActionsAdapter
         secondaryActionsAdapter.add(episodeListAction)
-        secondaryActionsAdapter.add(commentsAction)
+        if (openComments != null) secondaryActionsAdapter.add(commentsAction)
         secondaryActionsAdapter.add(speedAction)
         secondaryActionsAdapter.add(fast4kAction)
     }
@@ -261,7 +261,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
             nextAction -> playNextEpisode()
             episodeListAction -> chooseEpisode()
             fast4kAction -> open4kModePicker()
-            commentsAction -> openComments()
+            commentsAction -> openComments?.invoke()
             speedAction -> openSpeedPicker()
             is PlayPauseAction -> if (!onPlayPauseAction(action)) {
                 super.onActionClicked(action)

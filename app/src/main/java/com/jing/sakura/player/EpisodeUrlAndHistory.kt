@@ -11,5 +11,7 @@ data class EpisodeUrlAndHistory(
     val previewHandoffId: String? = null,
     val sourceSwitchPlaying: Boolean? = null,
     val danmakuTrack: String? = null,
-    val fallbackUrls: List<String> = emptyList()
+    val fallbackUrls: List<String> = emptyList(),
+    val englishCaptions: String? = null,
+    val englishSegments: com.jing.sakura.auth.PlaybackSegments? = null
 )

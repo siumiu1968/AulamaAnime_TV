@@ -176,6 +176,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var focusBindAttempts = 0
     private var playerHeader: View? = null
     private var playerHeaderTitle: PlayerTitleView? = null
+    private var englishSubtitles: androidx.media3.ui.SubtitleView? = null
     private var playerHeaderEpisode: TextView? = null
     private var overlay: DanmakuView? = null
     private var episodeCommentsEmpty by androidx.compose.runtime.mutableStateOf(false)
@@ -282,6 +283,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private val playerListener = object : Player.Listener {
+        override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+            englishSubtitles?.setCues(cueGroup.cues)
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             macStream.playback(macActive && playbackState == Player.STATE_BUFFERING, SystemClock.elapsedRealtime())
             Log.d(TAG, "playbackState=${playbackStateName(playbackState)}")
@@ -572,6 +577,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         continueOutroButton?.typeface = roundedFont
         setSkipActionsFocusable(false)
         playerHeader = requireActivity().findViewById(R.id.player_header)
+        englishSubtitles = requireActivity().findViewById(R.id.player_english_subtitles)
         playerHeaderTitle = requireActivity().findViewById(R.id.player_header_title)
         playerHeaderEpisode = requireActivity().findViewById(R.id.player_header_episode)
         playerHeaderTitle?.typeface = roundedFont
@@ -833,6 +839,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
         handledEndedEpisodeIndex = -1
         nearEndAutoAdvanceSuppressed = false
         clearSkipState()
+        EnglishStream.decode(payload.episode.episodeId)?.let { stream ->
+            localPlayer.trackSelectionParameters = localPlayer.trackSelectionParameters.buildUpon()
+                .setPreferredAudioLanguage(if (stream.dub) "en" else "ja").build()
+        }
+        englishSubtitles?.apply {
+            setCues(emptyList())
+            visibility = if (payload.englishCaptions == null) View.GONE else View.VISIBLE
+        }
         trackFallbackEpisode(payload.episode.episode)
 
         nextAttempted = false
@@ -868,9 +882,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
         menu = null
         menuTrigger = null
         loadComments()
-        val translatedTitle = if (TvLanguagePreferences.get(requireContext()).language.value == TvLanguage.English &&
-            viewModel.anime.sourceId == com.jing.sakura.repo.CycaniSource.SOURCE_ID
-        ) com.jing.sakura.data.EnglishCatalog.current.lookup(viewModel.anime.animeId)?.title else null
+        val translatedTitle = if (TvLanguagePreferences.get(requireContext()).language.value == TvLanguage.English) {
+            com.jing.sakura.data.EnglishCatalog.current.display(
+                id = if (viewModel.anime.sourceId == com.jing.sakura.repo.CycaniSource.SOURCE_ID) viewModel.anime.animeId else "",
+                title = viewModel.anime.animeName
+            ).title
+        } else null
         playerHeaderTitle?.text = translatedTitle ?: playerText(viewModel.anime.animeName)
         playerHeaderEpisode?.text = playerText(payload.episode.episode)
         showPlayerHeader()
@@ -933,7 +950,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun episodeSource(payload: EpisodeUrlAndHistory) =
-        episodeMediaSource(okHttpClient, payload.videoUrl, payload.headers, bufferControl)
+        episodeMediaSource(okHttpClient, payload.videoUrl, payload.headers, bufferControl, payload.englishCaptions)
 
     private fun releaseNextBuffer() {
         nextBuffer?.release()
@@ -1407,7 +1424,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 renderSkipSegment(localPlayer.currentPosition.coerceAtLeast(0L))
             },
             chooseEpisode = { openMenu("episode") },
-            openComments = { openMenu("comments") },
+            openComments = if (viewModel.anime.sourceId == com.jing.sakura.repo.EnglishSource.ID) null else ({ openMenu("comments") }),
             playPreviousEpisode = viewModel::playPreviousEpisodeIfExists,
             playNextEpisode = ::advanceToNextEpisode,
             open4kModePicker = { openMenu("quality") },
@@ -2552,6 +2569,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         focusBindAttempts = 0
         playerHeader = null
         playerHeaderTitle = null
+        englishSubtitles = null
         playerHeaderEpisode = null
         speedBoostIndicator = null
         overlay?.position = { 0L }

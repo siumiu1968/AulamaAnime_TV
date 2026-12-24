@@ -48,8 +48,10 @@ class VideoPlayerViewModel(
     private val playbackAccount = authRepository.session.value
     private val historyOwner = playbackAccount.historyKey
 
-    internal val allowComments get() = authRepository.session.value != null || authRepository.trialActive
+    private val englishPlayback = anime.sourceId == com.jing.sakura.repo.EnglishSource.ID
+    internal val allowComments get() = !englishPlayback && (authRepository.session.value != null || authRepository.trialActive)
     internal suspend fun comments(index: Int, language: TvLanguage): List<Cue>? {
+        if (!allowComments) return null
         val episode = _playList.getOrNull(index) ?: return null
         val track = (_videoUrl.value as? Resource.Success)?.data
             ?.takeIf { it.episode.episodeId == episode.episodeId }?.danmakuTrack
@@ -139,14 +141,17 @@ class VideoPlayerViewModel(
             authRepository.session.value?.accessToken == owner && authRepository.session.value?.isExpired() != true &&
             authRepository.session.value.historyKey == historyOwner
         if (!stillCurrent()) return null
-        val source = repository.requireAnimationSource(anime.sourceId) as? com.jing.sakura.repo.CycaniSource
-            ?: return null
+        val source = repository.requireAnimationSource(anime.sourceId)
         val fresh = withContext(Dispatchers.IO) {
-            source.refreshVideoUrl(current.episode.episodeId).getOrNull()
+            when (source) {
+                is com.jing.sakura.repo.CycaniSource -> source.refreshVideoUrl(current.episode.episodeId).getOrNull()
+                is com.jing.sakura.repo.EnglishSource -> source.fetchVideoUrl(anime.animeId, current.episode.episodeId).getOrNull()
+                else -> null
+            }
         } ?: return null
         if (!stillCurrent()) return null
         return current.copy(videoUrl = fresh.url, headers = fresh.headers, previewHandoffId = null,
-            fallbackUrls = fresh.fallbackUrls, danmakuTrack = fresh.danmakuTrack)
+            fallbackUrls = fresh.fallbackUrls, danmakuTrack = fresh.danmakuTrack, englishCaptions = fresh.englishCaptions)
     }
 
     @Volatile
@@ -227,7 +232,9 @@ class VideoPlayerViewModel(
                         headers = preview.headers,
                         episode = episode,
                         previewHandoffId = anime.previewHandoffId,
-                        danmakuTrack = preview.danmakuTrack
+                        danmakuTrack = preview.danmakuTrack,
+                        englishCaptions = preview.englishCaptions,
+                        englishSegments = preview.englishSegments
                     ))
                     next != null -> Resource.Success(next.data)
                     else -> {
@@ -241,6 +248,9 @@ class VideoPlayerViewModel(
                 }
                 coroutineContext.ensureActive()
                 if (result is Resource.Success) pendingStart = null
+                if (englishPlayback && (TvOptions.introPrompt || TvOptions.outroPrompt)) {
+                    _playbackSegments.value = result.getOrNull()?.englishSegments
+                }
                 _videoUrl.value = result
             } catch (e: CancellationException) {
                 throw e
@@ -258,7 +268,7 @@ class VideoPlayerViewModel(
 
     private fun fetchPlaybackSegments(episode: AnimePlayListEpisode, index: Int) {
         playbackSegmentsJob?.cancel()
-        if (!TvOptions.introPrompt && !TvOptions.outroPrompt) return
+        if (englishPlayback || (!TvOptions.introPrompt && !TvOptions.outroPrompt)) return
         val episodeId = episode.episodeId
         playbackSegmentsJob = viewModelScope.launch(Dispatchers.IO) {
             var segments: PlaybackSegments? = null
@@ -306,7 +316,7 @@ class VideoPlayerViewModel(
     }
 
     private fun prepareSeasonFinale(index: Int) {
-        if (index != _playList.lastIndex || authRepository.session.value == null) return
+        if (englishPlayback || index != _playList.lastIndex || authRepository.session.value == null) return
         if (seasonFinale != null || seasonFinaleJob?.isActive == true) return
         seasonFinaleJob = viewModelScope.launch(Dispatchers.IO) {
             val detail = runCatching { authRepository.fetchTvAnimeDetail(anime.animeId) }

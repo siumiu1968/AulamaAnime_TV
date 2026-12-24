@@ -27,6 +27,12 @@
         android:importantForAccessibility="no"
         android:visibility="gone" />
 
+    <androidx.media3.ui.SubtitleView
+        android:id="@+id/player_english_subtitles"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
     <androidx.compose.ui.platform.ComposeView
         android:id="@+id/player_menu"
         android:layout_width="wrap_content"

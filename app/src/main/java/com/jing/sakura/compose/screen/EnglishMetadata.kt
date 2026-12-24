@@ -2,6 +2,8 @@ package com.jing.sakura.compose.screen
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import com.jing.sakura.compose.common.LocalTvLanguage
+import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.EnglishCatalog
 import com.jing.sakura.data.EnglishEntry
@@ -11,4 +13,6 @@ internal val LocalEnglishCatalog = compositionLocalOf { EnglishCatalog.empty }
 
 @Composable
 internal fun AnimeData.englishEntry(): EnglishEntry? =
-    if (sourceId == CycaniSource.SOURCE_ID) LocalEnglishCatalog.current.lookup(id, year) else null
+    if (LocalTvLanguage.current == TvLanguage.English)
+        LocalEnglishCatalog.current.display(if (sourceId == CycaniSource.SOURCE_ID) id else "", year, title, description)
+    else null
