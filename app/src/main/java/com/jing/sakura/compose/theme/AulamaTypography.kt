@@ -21,7 +21,7 @@ private fun TextStyle.withAnimeDisplayStyle(fontFamily: FontFamily): TextStyle =
 internal fun animeDisplayFontFamily(language: TvLanguage): FontFamily = FontFamily(
     Font(
         resId = when (language) {
-            TvLanguage.Cantonese, TvLanguage.Traditional -> R.font.resource_han_rounded_hk_heavy
+            TvLanguage.Cantonese, TvLanguage.Traditional, TvLanguage.English -> R.font.resource_han_rounded_hk_heavy
             TvLanguage.Simplified -> R.font.resource_han_rounded_cn_heavy
         },
         weight = FontWeight.Black

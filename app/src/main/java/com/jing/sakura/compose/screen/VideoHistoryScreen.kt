@@ -76,10 +76,10 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
     val history = remember(byDate, filter) {
         (filter?.let { byDate[it].orEmpty() } ?: byDate.values.flatten().sortedByDescending { it.updateTime }).latestPerShow()
     }
-    val today = words("今日", "今日", "今天")
-    val yesterday = words("昨日", "尋日", "昨天")
+    val today = words("今日", "今日", "今天", en = "Today")
+    val yesterday = words("昨日", "尋日", "昨天", en = "Yesterday")
     val dateName = when (filter) {
-        null -> words("月曆", cn = "日历")
+        null -> words("月曆", cn = "日历", en = "Calendar")
         calendar.today -> today
         calendar.yesterday -> yesterday
         else -> watchDate(checkNotNull(filter))
@@ -154,7 +154,7 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
         viewModel.loadAnimeDetail(a)
         try { kotlinx.coroutines.awaitCancellation() } finally { viewModel.cancelAnimeDetailLoad(a.sourceId+":"+a.id) }
     }
-    val title = if (favoritesOnly) words("收藏") else words("紀錄", cn = "记录")
+    val title = if (favoritesOnly) words("收藏", en = "Favorites") else words("紀錄", cn = "记录", en = "History")
     if (a == null && filter == null && !refreshing && (loading || error != null && feedback == null)) {
         if (loading) CatalogWaiting(title) else ProgressScreen(true, retry = ::refreshPage)
         return
@@ -198,7 +198,7 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                 (h != null && PlaybackCompletionPolicy.isComplete(h.lastPlayTime, h.videoDuration))
             Column(Modifier.padding(start = Margin, top = 74.dp).width(516.dp).height(188.dp),
                 verticalArrangement = Arrangement.Center) {
-                Caption(if (h != null) words("上次觀看","上次睇到") + "    " + h.lastEpisodeName else words("我的收藏","我嘅收藏"))
+                Caption(if (h != null) words("上次觀看","上次睇到", en = "Last watched") + "    " + h.lastEpisodeName else words("我的收藏","我嘅收藏", en = "My favorites"))
                 Spacer(Modifier.height(5.dp))
                 ArtworkTitle(info.title, copyWidth, accent, Modifier.width(copyWidth), large = 32)
                 val summary = info.description.ifBlank { listOf(info.year, info.tags).joinToString("  ") }
@@ -213,10 +213,10 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp),
                     modifier = Modifier.focusProperties { down = enter; up = if (favoritesOnly && !canJump) refresh else picker }.focusGroup()) {
                     val label = when {
-                        submitting -> words("載入中…")
-                        completed && record != null && record.episodeIndex + 1 < record.episodeCount -> words("播放下一集")
-                        completed -> words("播放")
-                        else -> words("繼續觀看","繼續睇")
+                        submitting -> words("載入中…", en = "Loading…")
+                        completed && record != null && record.episodeIndex + 1 < record.episodeCount -> words("播放下一集", en = "Play next")
+                        completed -> words("播放", en = "Play")
+                        else -> words("繼續觀看","繼續睇", en = "Resume")
                     }
                     if (h != null) Action(label, Modifier.focusRequester(actions), Icons.Rounded.PlayArrow) {
                         if (!submitting) {
@@ -233,12 +233,12 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                             }
                         }
                     }
-                    Action(words("詳情"), if (h == null) Modifier.focusRequester(actions) else Modifier,
+                    Action(words("詳情", en = "Details"), if (h == null) Modifier.focusRequester(actions) else Modifier,
                         Icons.Rounded.Info) { detail() }
-                    if (!favoritesOnly && guest && h != null) Action(words("移除"), icon = Icons.Rounded.Delete) { confirm = true }
+                    if (!favoritesOnly && guest && h != null) Action(words("移除", en = "Remove"), icon = Icons.Rounded.Delete) { confirm = true }
                 }
             }
-            if (confirm) ConfirmChoice(words("移除這筆觀看記錄？","移除呢筆觀看記錄？"), { confirm = false }) {
+            if (confirm) ConfirmChoice(words("移除這筆觀看記錄？","移除呢筆觀看記錄？", en = "Remove from history?"), { confirm = false }) {
                 confirm = false
                 selected = null
                 viewModel.deleteHistoryByAnimeId(a.id, a.sourceId)
@@ -253,9 +253,9 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
             }
         } else {
             val empty = when {
-                favoritesOnly -> words("尚未收藏作品", "仲未收藏作品")
-                filter != null -> words("當天沒有觀看紀錄", "嗰日冇睇過動畫")
-                else -> words("尚無觀看紀錄", "仲未睇過動畫")
+                favoritesOnly -> words("尚未收藏作品", "仲未收藏作品", en = "No favorites yet")
+                filter != null -> words("當天沒有觀看紀錄", "嗰日冇睇過動畫", en = "Nothing watched on this day")
+                else -> words("尚無觀看紀錄", "仲未睇過動畫", en = "No watch history yet")
             }
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(if (favoritesOnly) Icons.Rounded.BookmarkBorder else Icons.Rounded.History, null,
@@ -269,15 +269,15 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
             PageTitle(title)
             if (canJump) {
                 Spacer(Modifier.width(16.dp))
-                Action(words("跳至月份"), Modifier.focusRequester(picker), Icons.Rounded.CalendarMonth, compact = true) {
+                Action(words("跳至月份", en = "Go to month"), Modifier.focusRequester(picker), Icons.Rounded.CalendarMonth, compact = true) {
                     picking = true
                 }
             } else if (!favoritesOnly) {
                 Spacer(Modifier.width(16.dp))
-                Action(words("全部"), compact = true, selected = filter == null) { filter = null; selected = null }
+                Action(words("全部", en = "All"), compact = true, selected = filter == null) { filter = null; selected = null }
                 Action(today, compact = true, selected = filter == calendar.today) { filter = calendar.today; selected = null }
                 Action(yesterday, compact = true, selected = filter == calendar.yesterday) { filter = calendar.yesterday; selected = null }
-                Action(if (filter == null || filter == calendar.today || filter == calendar.yesterday) words("月曆", cn = "日历") else dateName,
+                Action(if (filter == null || filter == calendar.today || filter == calendar.yesterday) words("月曆", cn = "日历", en = "Calendar") else dateName,
                     Modifier.focusRequester(picker), Icons.Rounded.CalendarMonth, compact = true,
                     selected = filter != null && filter != calendar.today && filter != calendar.yesterday) { picking = true }
             }
@@ -306,12 +306,12 @@ internal enum class RefreshFeedback { Updated, Current, Failed }
 internal fun LibraryRefresh(
     modifier: Modifier, refreshing: Boolean, feedback: RefreshFeedback?, onClick: () -> Unit
 ) {
-    val label = words("重新整理", "重新載入", "刷新")
+    val label = words("重新整理", "重新載入", "刷新", en = "Refresh")
     val message = when {
-        refreshing -> words("更新中…")
-        feedback == RefreshFeedback.Current -> words("已是最新", "已經係最新")
-        feedback == RefreshFeedback.Updated -> words("已更新")
-        feedback == RefreshFeedback.Failed -> words("更新失敗，請重試", "更新失敗，請再試")
+        refreshing -> words("更新中…", en = "Updating…")
+        feedback == RefreshFeedback.Current -> words("已是最新", "已經係最新", en = "Up to date")
+        feedback == RefreshFeedback.Updated -> words("已更新", en = "Updated")
+        feedback == RefreshFeedback.Failed -> words("更新失敗，請重試", "更新失敗，請再試", en = "Update failed. Try again.")
         else -> null
     }
     val fade = motion(140)

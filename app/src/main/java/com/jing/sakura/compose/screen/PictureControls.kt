@@ -138,11 +138,11 @@ internal fun PictureControls(
                         val levels = if (includeSaver) Tv4kMode.entries else UpscaleLevels
                         val shown = draft ?: mode
                         val display = when (shown) {
-                            Tv4kMode.OFF -> words("關閉", cn = "关闭")
-                            Tv4kMode.RESOURCE_SAVER -> words("省電", cn = "省电")
-                            Tv4kMode.FAST -> words("快速")
-                            Tv4kMode.BALANCED -> words("平衡")
-                            Tv4kMode.QUALITY -> words("畫質", cn = "画质")
+                            Tv4kMode.OFF -> words("關閉", cn = "关闭", en = "Off")
+                            Tv4kMode.RESOURCE_SAVER -> words("省電", cn = "省电", en = "Eco")
+                            Tv4kMode.FAST -> words("快速", en = "Fast")
+                            Tv4kMode.BALANCED -> words("平衡", en = "Balanced")
+                            Tv4kMode.QUALITY -> words("畫質", cn = "画质", en = "Quality")
                         }
                         PictureRow(display, levels.indexOf(shown).coerceAtLeast(0), levels.lastIndex,
                             focus, dismiss = { finish {} }, change = { draft = levels[it] }, input = input,
@@ -154,10 +154,10 @@ internal fun PictureControls(
                     when (mac) {
                         is MacControl.Local -> Action(
                             when {
-                                issue == MacConnectionIssue.REVOKED -> words("重新配對", cn = "重新配对")
-                                issue != null -> words("重試連線", "再試一次", "重新连接")
-                                mac.paired -> words("重新連接 Mac", cn = "重新连接 Mac")
-                                else -> words("連接 MacBook", cn = "连接 MacBook")
+                                issue == MacConnectionIssue.REVOKED -> words("重新配對", cn = "重新配对", en = "Pair again")
+                                issue != null -> words("重試連線", "再試一次", "重新连接", en = "Retry")
+                                mac.paired -> words("重新連接 Mac", cn = "重新连接 Mac", en = "Reconnect Mac")
+                                else -> words("連接 MacBook", cn = "连接 MacBook", en = "Connect MacBook")
                             }, button, Icons.Rounded.LaptopMac
                         ) {
                             if (active()) {
@@ -166,7 +166,7 @@ internal fun PictureControls(
                             }
                         }
                         is MacControl.Connected -> Action(
-                            words("斷開 Mac 連線", cn = "断开 Mac 连接"), button, Icons.Rounded.LinkOff
+                            words("斷開 Mac 連線", cn = "断开 Mac 连接", en = "Disconnect Mac"), button, Icons.Rounded.LinkOff
                         ) { if (active()) mac.disconnect() }
                         else -> Unit
                     }
@@ -192,28 +192,28 @@ internal fun PictureNotice(proceed: (Boolean) -> Unit) {
         }
     }
     Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(words("4K 超解像與 HDR 增強", "4K 超解像與 HDR 增強", "4K 超分辨率与 HDR 增强"),
+        Text(words("4K 超解像與 HDR 增強", "4K 超解像與 HDR 增強", "4K 超分辨率与 HDR 增强", en = "4K upscaling and HDR"),
             color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
-        PictureNote(Icons.Rounded.Tv, words("電視本機", cn = "电视本机"), LabelFocus,
-            words("不連接 Mac，", "唔連接 Mac，", "不连接 Mac，"),
+        PictureNote(Icons.Rounded.Tv, words("電視本機", cn = "电视本机", en = "On this TV"), LabelFocus,
+            words("不連接 Mac，", "唔連接 Mac，", "不连接 Mac，", en = "No Mac needed. "),
             words("也能在支援的電視上使用 4K 升頻。效果取決於電視晶片的算力。",
                 "都可以喺支援嘅電視用 4K 升頻。效果視乎電視晶片嘅算力。",
-                "也能在支持的电视上使用 4K 超分。效果取决于电视芯片的算力。"))
-        PictureNote(Icons.Rounded.LaptopMac, words("電腦輔助運算", cn = "电脑辅助运算"), AssistedInk,
-            words("Mac 配對步驟", cn = "Mac 配对步骤"),
+                "也能在支持的电视上使用 4K 超分。效果取决于电视芯片的算力。", en = "Compatible TVs can upscale to 4K. Results depend on your TV’s processor."))
+        PictureNote(Icons.Rounded.LaptopMac, words("電腦輔助運算", cn = "电脑辅助运算", en = "Mac assistance"), AssistedInk,
+            words("Mac 配對步驟", cn = "Mac 配对步骤", en = "To pair a Mac, "),
             words("請見「設定」的「系統與更新」→「播放教學」。",
                 "可以去「設定」入面嘅「系統同更新」→「播放教學」重溫。",
-                "请在「设置」的「系统与更新」→「播放教程」中查看。"))
-        PictureNote(Icons.Rounded.Brightness6, words("HDR 增強", cn = "HDR 增强"), HdrLabelFocus,
-            words("色溫與亮度因電視而異", "色溫同亮度因電視而異", "色温和亮度因电视而异"),
+                "请在「设置」的「系统与更新」→「播放教程」中查看。", en = "see Settings → System → Player guide."))
+        PictureNote(Icons.Rounded.Brightness6, words("HDR 增強", cn = "HDR 增强", en = "HDR boost"), HdrLabelFocus,
+            words("色溫與亮度因電視而異", "色溫同亮度因電視而異", "色温和亮度因电视而异", en = "Colors and brightness vary by TV. "),
             words("，視乎面板及色調映射。若偏冷或偏暗，可調整色溫、降低 HDR 強度，或只開 4K。",
                 "，視乎面板同色調映射。偏冷或偏暗時，可以調色溫、降低 HDR 強度，或者只開 4K。",
-                "，取决于面板和色调映射。若偏冷或偏暗，可调整色温、降低 HDR 强度，或只开 4K。"))
+                "，取决于面板和色调映射。若偏冷或偏暗，可调整色温、降低 HDR 强度，或只开 4K。", en = "If the picture looks too cool or dark, adjust the warmth, reduce HDR or use 4K alone."))
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Action(words("繼續", "繼續", "继续"), Modifier.weight(1f).focusRequester(focus)) {
+            Action(words("繼續", "繼續", "继续", en = "Continue"), Modifier.weight(1f).focusRequester(focus)) {
                 if (active()) proceed(false)
             }
-            val hide = words("不再顯示", "唔再顯示", "不再显示")
+            val hide = words("不再顯示", "唔再顯示", "不再显示", en = "Don’t show again")
             val button = Modifier.weight(1.3f)
             if (remaining > 0) {
                 Box(button.height(40.dp).background(Color(0x18ffffff), RoundedCornerShape(50))
@@ -262,12 +262,12 @@ private fun ProcessingSource(mac: MacControl?) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(if (assisted) Icons.Rounded.LaptopMac else Icons.Rounded.Tv, null,
             Modifier.size(20.dp), tint = tint)
-        Text(if (assisted) words("電腦輔助運算", cn = "电脑辅助运算") else words("電視本機", cn = "电视本机"),
+        Text(if (assisted) words("電腦輔助運算", cn = "电脑辅助运算", en = "Mac assistance") else words("電視本機", cn = "电视本机", en = "On this TV"),
             Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
             color = tint, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         val status = when {
-            mac is MacControl.Connected && !assisted -> words("Mac 已連接", cn = "Mac 已连接")
-            mac is MacControl.Local && mac.paired -> words("Mac 已配對", cn = "Mac 已配对")
+            mac is MacControl.Connected && !assisted -> words("Mac 已連接", cn = "Mac 已连接", en = "Mac connected")
+            mac is MacControl.Local && mac.paired -> words("Mac 已配對", cn = "Mac 已配对", en = "Mac paired")
             else -> null
         }
         if (status != null) Text(status, color = Thumb.copy(.78f), fontSize = 13.sp)
@@ -279,21 +279,21 @@ private fun PairingStep(mac: MacControl.Connecting, action: FocusRequester) {
     val active = LocalPlayerPanelActive.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (mac.code == null) {
-            Text(words("正在連接 Mac…", "連接緊 Mac…", "正在连接 Mac…"),
+            Text(words("正在連接 Mac…", "連接緊 Mac…", "正在连接 Mac…", en = "Connecting…"),
                 Modifier.padding(top = 6.dp), fontSize = 17.sp, color = Thumb)
             Text(words("在 Mac 帳戶選單開啟\n「電視 4K 協作」",
                 "喺 Mac 帳戶選單開啟\n「電視 4K 協作」",
-                "在 Mac 账户菜单开启\n「电视 4K 协作」"),
+                "在 Mac 账户菜单开启\n「电视 4K 协作」", en = "Open TV 4K in the account\nmenu on your Mac"),
                 Modifier.padding(vertical = 12.dp), color = Thumb.copy(.82f), fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
         } else {
             Text(words("在 Mac 的「電視 4K 協作」\n輸入以下配對碼",
                 "喺 Mac 嘅「電視 4K 協作」\n輸入以下配對碼",
-                "在 Mac 的「电视 4K 协作」\n输入以下配对码"),
+                "在 Mac 的「电视 4K 协作」\n输入以下配对码", en = "Enter this code in TV 4K\non your Mac"),
                 Modifier.padding(top = 6.dp), color = Thumb, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
             Text(mac.code, Modifier.padding(vertical = 12.dp), color = Color.White,
                 fontSize = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 4.sp)
         }
-        Action(words("取消連線", cn = "取消连接"), Modifier.fillMaxWidth().focusRequester(action)) {
+        Action(words("取消連線", cn = "取消连接", en = "Cancel"), Modifier.fillMaxWidth().focusRequester(action)) {
             if (active()) mac.cancel()
         }
     }
@@ -302,24 +302,24 @@ private fun PairingStep(mac: MacControl.Connecting, action: FocusRequester) {
 @Composable
 private fun ConnectionHint(issue: MacConnectionIssue) {
     val hint = when (issue) {
-        MacConnectionIssue.SIGN_IN -> words("請先登入 Aulama ID", cn = "请先登录 Aulama ID")
+        MacConnectionIssue.SIGN_IN -> words("請先登入 Aulama ID", cn = "请先登录 Aulama ID", en = "Sign in with Aulama ID first")
         MacConnectionIssue.NOT_FOUND -> words("找不到 Mac。請連上同一網路，並開啟「電視 4K 協作」。",
             "搵唔到 Mac。請連上同一個網絡，再開啟「電視 4K 協作」。",
-            "找不到 Mac。请连接同一网络，并开启「电视 4K 协作」。")
+            "找不到 Mac。请连接同一网络，并开启「电视 4K 协作」。", en = "Mac not found. Use the same network and enable TV 4K.")
         MacConnectionIssue.ACCOUNT -> words("請確認電視與 Mac 已登入相同的 Aulama ID",
-            "請確認電視同 Mac 用緊同一個 Aulama ID", "请确认电视和 Mac 已登录同一 Aulama ID")
-        MacConnectionIssue.REVOKED -> words("Mac 已解除配對", "Mac 已經解除配對", "Mac 已解除配对")
-        MacConnectionIssue.PAIRING -> words("配對未完成，請重新連線", "未配對成功，請再試一次", "配对未完成，请重新连接")
+            "請確認電視同 Mac 用緊同一個 Aulama ID", "请确认电视和 Mac 已登录同一 Aulama ID", en = "Use the same Aulama ID on your TV and Mac.")
+        MacConnectionIssue.REVOKED -> words("Mac 已解除配對", "Mac 已經解除配對", "Mac 已解除配对", en = "Mac unpaired")
+        MacConnectionIssue.PAIRING -> words("配對未完成，請重新連線", "未配對成功，請再試一次", "配对未完成，请重新连接", en = "Pairing failed. Try again.")
         MacConnectionIssue.SOURCE -> words("目前無法使用 Mac 協作，請以正常速度播放支援的影片。",
             "暫時用唔到 Mac 協作，請用正常速度播放支援嘅影片。",
-            "目前无法使用 Mac 协作，请以正常速度播放支持的视频。")
-        MacConnectionIssue.PAIR_LIMIT -> words("Mac 配對已滿，請先移除一部電視", cn = "Mac 配对已满，请先移除一台电视")
-        MacConnectionIssue.CONNECTION_LIMIT -> words("Mac 連線已滿，稍後自動重試", cn = "Mac 连接已满，稍后自动重试")
-        MacConnectionIssue.PAUSED -> words("請在 Mac 恢復這部電視的連線", "請喺 Mac 恢復呢部電視嘅連線", "请在 Mac 恢复这台电视的连接")
-        MacConnectionIssue.STANDBY -> words("請在 Mac 允許這部電視使用算力", "請喺 Mac 允許呢部電視運算", "请在 Mac 允许这台电视使用算力")
-        MacConnectionIssue.HANDED_OFF -> words("Mac 正為其他電視運算，有空位會自動接回", cn = "Mac 正为其他电视运算，有空位会自动接回")
-        MacConnectionIssue.BUSY -> words("Mac 運算名額已滿，稍後自動重試", cn = "Mac 运算名额已满，稍后自动重试")
-        MacConnectionIssue.INTERRUPTED -> words("Mac 連線中斷，已切回電視", "Mac 斷咗線，已經切返電視", "Mac 连接中断，已切回电视")
+            "目前无法使用 Mac 协作，请以正常速度播放支持的视频。", en = "Mac assistance unavailable. Play a supported video at normal speed.")
+        MacConnectionIssue.PAIR_LIMIT -> words("Mac 配對已滿，請先移除一部電視", cn = "Mac 配对已满，请先移除一台电视", en = "Remove a TV on your Mac before pairing another.")
+        MacConnectionIssue.CONNECTION_LIMIT -> words("Mac 連線已滿，稍後自動重試", cn = "Mac 连接已满，稍后自动重试", en = "Mac connection limit reached. Retrying soon.")
+        MacConnectionIssue.PAUSED -> words("請在 Mac 恢復這部電視的連線", "請喺 Mac 恢復呢部電視嘅連線", "请在 Mac 恢复这台电视的连接", en = "Resume this TV on your Mac.")
+        MacConnectionIssue.STANDBY -> words("請在 Mac 允許這部電視使用算力", "請喺 Mac 允許呢部電視運算", "请在 Mac 允许这台电视使用算力", en = "Allow this TV to use your Mac’s processing power.")
+        MacConnectionIssue.HANDED_OFF -> words("Mac 正為其他電視運算，有空位會自動接回", cn = "Mac 正为其他电视运算，有空位会自动接回", en = "Mac is helping another TV. Reconnecting when available.")
+        MacConnectionIssue.BUSY -> words("Mac 運算名額已滿，稍後自動重試", cn = "Mac 运算名额已满，稍后自动重试", en = "Mac is busy. Retrying soon.")
+        MacConnectionIssue.INTERRUPTED -> words("Mac 連線中斷，已切回電視", "Mac 斷咗線，已經切返電視", "Mac 连接中断，已切回电视", en = "Mac disconnected. Switched to TV playback.")
     }
     Text(hint, Modifier.padding(horizontal = 18.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
         color = HdrLabelFocus, fontSize = 14.sp, lineHeight = 20.sp)
@@ -329,33 +329,33 @@ private fun ConnectionHint(issue: MacConnectionIssue) {
 private fun AssistedSliders(mac: MacControl.Connected, focus: FocusRequester, dismiss: () -> Unit) {
     val config = mac.config
     val upscale = when (config.upscale) {
-        Mac4kLevel.OFF -> words("關閉", cn = "关闭")
-        Mac4kLevel.FAST -> words("快速")
-        Mac4kLevel.BALANCED -> words("平衡")
-        Mac4kLevel.QUALITY -> words("畫質", cn = "画质")
+        Mac4kLevel.OFF -> words("關閉", cn = "关闭", en = "Off")
+        Mac4kLevel.FAST -> words("快速", en = "Fast")
+        Mac4kLevel.BALANCED -> words("平衡", en = "Balanced")
+        Mac4kLevel.QUALITY -> words("畫質", cn = "画质", en = "Quality")
     }
-    val hdr = if (!mac.hdrSupported) words("不支援", cn = "不支持") else when (config.hdr) {
-        MacHdrLevel.OFF -> words("關閉", cn = "关闭")
-        MacHdrLevel.LOW -> words("低")
-        MacHdrLevel.MEDIUM -> words("中")
-        MacHdrLevel.HIGH -> words("高")
+    val hdr = if (!mac.hdrSupported) words("不支援", cn = "不支持", en = "Unavailable") else when (config.hdr) {
+        MacHdrLevel.OFF -> words("關閉", cn = "关闭", en = "Off")
+        MacHdrLevel.LOW -> words("低", en = "Low")
+        MacHdrLevel.MEDIUM -> words("中", en = "Medium")
+        MacHdrLevel.HIGH -> words("高", en = "High")
     }
     PictureRow(upscale, config.upscale.code, Mac4kLevel.entries.lastIndex, focus, dismiss,
         change = { mac.onConfigChange(config.copy(upscale = Mac4kLevel.fromCode(it))) })
     PictureRow(hdr, if (mac.hdrSupported) config.hdr.code else 0, MacHdrLevel.entries.lastIndex,
         remember { FocusRequester() }, dismiss,
         change = { if (mac.hdrSupported) mac.onConfigChange(config.copy(hdr = MacHdrLevel.fromCode(it))) },
-        semanticLabel = words("HDR 增強", cn = "HDR 增强"), hdrStyle = true, enabled = mac.hdrSupported)
+        semanticLabel = words("HDR 增強", cn = "HDR 增强", en = "HDR boost"), hdrStyle = true, enabled = mac.hdrSupported)
     if (mac.hdrSupported && config.hdr.isEnabled) {
         val warmth = when (config.warmth) {
-            MacWarmth.ORIGINAL -> words("原色")
-            MacWarmth.MILD -> words("微暖")
-            MacWarmth.WARM -> words("暖色")
+            MacWarmth.ORIGINAL -> words("原色", en = "Neutral")
+            MacWarmth.MILD -> words("微暖", en = "Warm")
+            MacWarmth.WARM -> words("暖色", en = "Warmer")
         }
         PictureRow(warmth, config.warmth.code, MacWarmth.entries.lastIndex,
             remember { FocusRequester() }, dismiss,
             change = { mac.onConfigChange(config.copy(warmth = MacWarmth.fromCode(it))) },
-            semanticLabel = words("色溫", cn = "色温"), hdrStyle = true, warmthControl = true)
+            semanticLabel = words("色溫", cn = "色温", en = "Color temperature"), hdrStyle = true, warmthControl = true)
     }
 }
 

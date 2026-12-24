@@ -165,7 +165,7 @@ private fun ShelfPosition(
         }
     }
     val start = (current - visible / 2).coerceIn(0, count - visible)
-    val label = words("第${current + 1}層，共${count}層", cn = "第${current + 1}层，共${count}层")
+    val label = words("第${current + 1}層，共${count}層", cn = "第${current + 1}层，共${count}层", en = "Row ${current + 1} of ${count}")
     val duration = motion(155)
     val opacity by animateFloatAsState(if (preview) .38f else 1f, tween(duration), label = "shelf marks")
     Column(Modifier.padding(start = 14.dp, top = if (home) 90.dp else 73.dp)
@@ -276,7 +276,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     val synced by viewModel.syncedRows.collectAsState()
     val descriptions by viewModel.heroDescriptions.collectAsState()
     val preview by viewModel.heroPreviewState.collectAsState()
-    val picks = words("為你推介","為你推介","为你推荐")
+    val picks = words("為你推介","為你推介","为你推荐", en = "For you")
     val catalog = page?.seriesList.orEmpty()
     val pool = remember(catalog,rec,updates,movies) {
         val sets = catalog.map { it.value }.filter { it.isNotEmpty() }
@@ -496,7 +496,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                             Row(Modifier.height(25.dp).enterHome(arrival, HomeLayer.Feature).graphicsLayer { alpha = expansion }, verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(21.dp, 3.dp).background(tint, RoundedCornerShape(50)))
                                 Spacer(Modifier.width(9.dp))
-                                Caption(words("精選推介", cn = "精选推荐"), color = tint, size = 15)
+                                Caption(words("精選推介", cn = "精选推荐", en = "Featured"), color = tint, size = 15)
                             }
                             Spacer(Modifier.height(9.dp))
                             HomeArtworkTitle(shown.title, width, tint, frame.featured,
@@ -525,7 +525,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                     alpha = ((expansion - .45f) / .55f).coerceIn(0f, 1f)
                 },verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Action(words("查看詳情","睇詳情"), Modifier.focusRequester(heroButton).onFocusChanged { heroFocused = it.isFocused }.focusProperties {
+                    Action(words("查看詳情","睇詳情", en = "View details"), Modifier.focusRequester(heroButton).onFocusChanged { heroFocused = it.isFocused }.focusProperties {
                         up = root; down = rail
                     }.onPreviewKeyEvent { event ->
                         when (event.key) {
@@ -567,21 +567,21 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             branded = true, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.graphicsLayer { alpha = if (opening) 0f else 1f }) { Logo(HomeLogoWidth) }
             val navigation = Modifier.enterHome(arrival, HomeLayer.Navigation).focusProperties { down = heroButton }
-            NavDestination(words("首頁"), Icons.Rounded.Home, navigation.focusRequester(root)
+            NavDestination(words("首頁", en = "Home"), Icons.Rounded.Home, navigation.focusRequester(root)
                 .onFocusChanged { homeFocused = it.isFocused }, current = true) {
                 selected = null
                 heroButton.requestFocus()
             }
-            NavDestination(words("發現","探索"), Icons.Rounded.Explore, navigation) {
+            NavDestination(words("發現","探索", en = "Discover"), Icons.Rounded.Explore, navigation) {
                 AnimeCategoryActivity.startActivity(context, viewModel.currentSourceId)
             }
-            NavDestination(words("時間表"), Icons.Rounded.CalendarMonth, navigation) {
+            NavDestination(words("時間表", en = "Schedule"), Icons.Rounded.CalendarMonth, navigation) {
                 UpdateTimelineActivity.startActivity(context, viewModel.currentSourceId)
             }
-            NavDestination(words("紀錄", cn = "记录"), Icons.Rounded.History, navigation) {
+            NavDestination(words("紀錄", cn = "记录", en = "History"), Icons.Rounded.History, navigation) {
                 HistoryActivity.startActivity(context)
             }
-            NavDestination(words("收藏"), Icons.Rounded.Bookmark, navigation) {
+            NavDestination(words("收藏", en = "Favorites"), Icons.Rounded.Bookmark, navigation) {
                 HistoryActivity.startActivity(context, favoritesOnly = true)
             }
             Spacer(Modifier.weight(1f))
@@ -602,7 +602,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp),
             enter = fadeIn(tween(motion(120))), exit = fadeOut(tween(motion(140)))
         ) {
-            Text(words("再按一次返回鍵即可退出", "再撳一次返回掣就退出", "再按一次返回键即可退出"),
+            Text(words("再按一次返回鍵即可退出", "再撳一次返回掣就退出", "再按一次返回键即可退出", en = "Press Back again to exit"),
                 Modifier.background(Color(0xee191922), RoundedCornerShape(50))
                     .padding(horizontal = 22.dp, vertical = 11.dp)
                     .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
@@ -645,7 +645,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                 }
                 sign != 0
             }
-            Panel(words("公告"), close, width = 368.dp) {
+            Panel(words("公告", en = "News"), close, width = 368.dp) {
                 Caption(n.title, lines = 3, size = 21, color = Color.White)
                 val scrollable = scroll.maxValue > 0
                 Box(
@@ -706,14 +706,14 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                 }
                 if (scrollable) {
                     Caption(
-                        if (scroll.canScrollForward) words("按上下鍵捲動閱讀全文", "撳上下鍵捲動睇晒全文", "按上下键滚动阅读全文")
-                        else words("已捲動至底部", "已經拉到最底", "已滚动至底部"),
+                        if (scroll.canScrollForward) words("按上下鍵捲動閱讀全文", "撳上下鍵捲動睇晒全文", "按上下键滚动阅读全文", en = "Press Up or Down to scroll")
+                        else words("已捲動至底部", "已經拉到最底", "已滚动至底部", en = "End of announcement"),
                         size = 13,
                         color = Fog.copy(.82f)
                     )
                 }
                 Spacer(Modifier.height(10.dp))
-                Action(words("知道了", "知道喇"), Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent(key), onClick = close)
+                Action(words("知道了", "知道喇", en = "Got it"), Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent(key), onClick = close)
                 TakeFocus(focus)
             }
         }
@@ -735,7 +735,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     onSearch: () -> Unit, onSettings: () -> Unit
 ) {
     HomeTool(
-        words("搜尋"),
+        words("搜尋", en = "Search"),
         modifier
             .then(if (searchFocus != null) Modifier.focusRequester(searchFocus) else Modifier)
             .onGloballyPositioned { searchOrigin?.bounds = it.boundsInWindow() },
@@ -745,7 +745,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     ) { tint ->
         Icon(Icons.Rounded.Search, null, Modifier.size(25.dp), tint = tint)
     }
-    HomeTool(words("設定"), modifier, onClick = onSettings) { tint ->
+    HomeTool(words("設定", en = "Settings"), modifier, onClick = onSettings) { tint ->
         if (account == null) {
             Icon(Icons.Rounded.Person, null, Modifier.size(25.dp), tint = tint)
         } else {

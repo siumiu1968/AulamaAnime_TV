@@ -47,7 +47,8 @@ internal data class RegionBlockCopy(
 )
 
 internal fun regionBlockCopy(countryCode: String, language: TvLanguage): RegionBlockCopy {
-    val chineseTip = when (language) {
+    val connectionTip = when (language) {
+        TvLanguage.English -> "Check your network settings and try again."
         TvLanguage.Cantonese -> "如果你用緊 VPN 或代理伺服器，\n可以暫停連線，或者轉用其他地區嘅節點再試。"
         TvLanguage.Traditional -> "若您正在使用 VPN 或代理伺服器，\n請先停用，或改用其他地區的節點後再試。"
         TvLanguage.Simplified -> "如果您正在使用 VPN 或代理服务器，\n请先停用，或改用其他地区的节点后再试。"
@@ -57,7 +58,7 @@ internal fun regionBlockCopy(countryCode: String, language: TvLanguage): RegionB
             eyebrow = "接続制限 403",
             title = "この地域では\nご利用いただけません",
             message = "現在の接続地域ではサービスをご利用いただけません。\n接続先を変更して、もう一度お試しください。",
-            connectionTip = chineseTip,
+            connectionTip = connectionTip,
             retry = "再試行"
         )
     } else {
@@ -65,8 +66,12 @@ internal fun regionBlockCopy(countryCode: String, language: TvLanguage): RegionB
             eyebrow = "CONNECTION RESTRICTION 403",
             title = "This service is unavailable\nin your region",
             message = "Aulama Anime is unavailable from your current connection.\nChange your connection and try again.",
-            connectionTip = chineseTip,
-            retry = if (language == TvLanguage.Simplified) "重新尝试" else "重新嘗試"
+            connectionTip = connectionTip,
+            retry = when (language) {
+                TvLanguage.English -> "Try again"
+                TvLanguage.Simplified -> "重新尝试"
+                else -> "重新嘗試"
+            }
         )
     }
 }
@@ -109,7 +114,7 @@ fun RegionBlockedScreen(
                     Spacer(Modifier.height(10.dp))
                     Text(copy.message, color = Color(0xffd3d5e3), fontSize = 15.sp, lineHeight = 23.sp)
                     Spacer(Modifier.height(19.dp))
-                    Text(words("連線提示", cn = "连接提示"), color = Color(0xffc1b2ff),
+                    Text(words("連線提示", cn = "连接提示", en = "Connection notice"), color = Color(0xffc1b2ff),
                         fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 21.sp)
                     Text(copy.connectionTip, color = Color(0xfff1effa), fontSize = 16.sp, lineHeight = 24.sp)
                     Spacer(Modifier.height(20.dp))
@@ -131,7 +136,7 @@ fun RegionBlockedScreen(
                             }, Icons.Rounded.Refresh, iconModifier = if (!skipping) rotating else Modifier
                         ) { if (!retrying) onRetry() }
                         if (canSkip) {
-                            Action(if (retrying && skipping) "…" else words("跳過限制", cn = "跳过限制"),
+                            Action(if (retrying && skipping) "…" else words("跳過限制", cn = "跳过限制", en = "Request access"),
                                 Modifier.width(153.dp).focusRequester(other).focusProperties {
                                     up = focus
                                     left = focus
@@ -153,14 +158,14 @@ fun RegionBlockedScreen(
 @Composable
 private fun RegionFeedback(retrying: Boolean, skipping: Boolean, result: RegionAccessProbeResult?) {
     val message = when {
-        retrying && skipping -> words("正在確認帳戶權限…", "確認緊帳戶權限…")
-        retrying -> words("正在重新檢查連線…", "重新檢查緊連線…")
+        retrying && skipping -> words("正在確認帳戶權限…", "確認緊帳戶權限…", en = "Checking account permissions…")
+        retrying -> words("正在重新檢查連線…", "重新檢查緊連線…", en = "Checking connection…")
         result == RegionAccessProbeResult.Unavailable ->
-            words("暫時無法連線至伺服器，請稍後再試。", "暫時連唔到伺服器，請稍後再試。")
+            words("暫時無法連線至伺服器，請稍後再試。", "暫時連唔到伺服器，請稍後再試。", en = "Cannot reach the server. Try again later.")
         result == RegionAccessProbeResult.Blocked && skipping ->
-            words("伺服器未授權此帳戶跳過限制。", "伺服器未批准呢個帳戶跳過限制。")
+            words("伺服器未授權此帳戶跳過限制。", "伺服器未批准呢個帳戶跳過限制。", en = "This account does not have access.")
         result == RegionAccessProbeResult.Blocked ->
-            words("目前的連線地區仍未開放，請更換連線後再試。", "而家連線嘅地區仲未開放，請轉換連線再試。")
+            words("目前的連線地區仍未開放，請更換連線後再試。", "而家連線嘅地區仲未開放，請轉換連線再試。", en = "This region is unavailable. Check your connection and try again.")
         else -> ""
     }
     // Reserve the status line so that the retry target never moves under the remote.

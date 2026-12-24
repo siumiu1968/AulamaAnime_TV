@@ -45,7 +45,7 @@ internal fun FavoriteMonthPicker(
                 .clickable(remember { MutableInteractionSource() }, null, onClick = close))
             Column(Modifier.cardOpening().clip(RoundedCornerShape(27.dp)).background(Color(0xff171925)).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Heading(words("跳至月份"), 21)
+                Heading(words("跳至月份", en = "Go to month"), 21)
                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                     Column(Modifier.width(102.dp).heightIn(max = 232.dp).verticalScroll(rememberScrollState())
                         .focusGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -90,9 +90,9 @@ internal fun HistoryCalendar(dates: WatchCalendar, selected: Int?, marked: Set<I
     val focus = remember { FocusRequester() }
     val initial = selected ?: dates.today
     var month by remember { mutableStateOf(dates.month(initial / 100)) }
-    val previous = words("上個月")
-    val next = words("下個月")
-    val watched = words("有觀看紀錄", "睇過")
+    val previous = words("上個月", en = "Previous month")
+    val next = words("下個月", en = "Next month")
+    val watched = words("有觀看紀錄", "睇過", en = "Watched")
     TvDialog(close) {
         ClearVideoDim()
         Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
@@ -117,7 +117,7 @@ internal fun HistoryCalendar(dates: WatchCalendar, selected: Int?, marked: Set<I
                     }
                     Spacer(Modifier.height(12.dp))
                     Row {
-                        "一二三四五六日".forEach {
+                        words("一二三四五六日", en = "MTWTFSS").forEach {
                             Box(Modifier.size(50.dp, 30.dp), contentAlignment = Alignment.Center) {
                                 Caption(it.toString(), size = 14)
                             }
@@ -141,10 +141,10 @@ internal fun HistoryCalendar(dates: WatchCalendar, selected: Int?, marked: Set<I
                     }
                 }
                 Column(Modifier.width(138.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                    Heading(words("觀看日期"), 19, Modifier.height(43.dp))
-                    Action(words("全部"), Modifier.fillMaxWidth(), selected = selected == null) { choose(null) }
-                    Action(words("今日","今日","今天"), Modifier.fillMaxWidth(), selected = selected == dates.today) { choose(dates.today) }
-                    Action(words("昨日","尋日","昨天"), Modifier.fillMaxWidth(), selected = selected == dates.yesterday) { choose(dates.yesterday) }
+                    Heading(words("觀看日期", en = "Date watched"), 19, Modifier.height(43.dp))
+                    Action(words("全部", en = "All"), Modifier.fillMaxWidth(), selected = selected == null) { choose(null) }
+                    Action(words("今日","今日","今天", en = "Today"), Modifier.fillMaxWidth(), selected = selected == dates.today) { choose(dates.today) }
+                    Action(words("昨日","尋日","昨天", en = "Yesterday"), Modifier.fillMaxWidth(), selected = selected == dates.yesterday) { choose(dates.yesterday) }
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(7.dp).background(Rose, CircleShape))

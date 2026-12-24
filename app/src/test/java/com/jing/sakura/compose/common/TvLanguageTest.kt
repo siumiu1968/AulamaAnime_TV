@@ -11,6 +11,8 @@ class TvLanguageTest {
         assertEquals(TvLanguage.Traditional, TvLanguage.fromSystemLanguageTag("zh-TW"))
         assertEquals(TvLanguage.Cantonese, TvLanguage.fromSystemLanguageTag("zh-Hant-HK"))
         assertEquals(TvLanguage.Cantonese, TvLanguage.fromSystemLanguageTag("yue-HK"))
-        assertEquals(TvLanguage.Traditional, TvLanguage.fromSystemLanguageTag("en-US"))
+        assertEquals(TvLanguage.English, TvLanguage.fromSystemLanguageTag("en-US"))
+        assertEquals(TvLanguage.English, TvLanguage.fromSystemLanguageTag("en_GB"))
+        assertEquals(TvLanguage.Traditional, TvLanguage.fromSystemLanguageTag("ja-JP"))
     }
 }

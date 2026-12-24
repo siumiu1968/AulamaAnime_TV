@@ -564,7 +564,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val roundedFont = ResourcesCompat.getFont(
             requireContext(),
             when (TvLanguagePreferences.get(requireContext()).language.value) {
-                TvLanguage.Cantonese, TvLanguage.Traditional -> R.font.resource_han_rounded_hk_heavy
+                TvLanguage.Cantonese, TvLanguage.Traditional, TvLanguage.English -> R.font.resource_han_rounded_hk_heavy
                 TvLanguage.Simplified -> R.font.resource_han_rounded_cn_heavy
             }
         )

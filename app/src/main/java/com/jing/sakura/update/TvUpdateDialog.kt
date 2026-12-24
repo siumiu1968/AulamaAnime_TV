@@ -100,14 +100,14 @@ private fun UpdateHeader(version: String, preview: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PageTitle(words("發現新版本", cn = "发现新版本"), 25)
+                PageTitle(words("發現新版本", cn = "发现新版本", en = "Update available"), 25)
                 Heading(version, 25, Modifier.weight(1f), scroll = true)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Caption(if (preview) words("搶先版", cn = "抢先版") else words("正式版"),
+                Caption(if (preview) words("搶先版", cn = "抢先版", en = "Preview") else words("正式版", en = "Stable"),
                     size = 13, color = if (preview) Lilac else Ice)
                 Spacer(Modifier.width(1.dp).height(12.dp).background(Color.White.copy(.26f)))
-                Heading(words("目前版本", "而家版本", "当前版本") + "  " + BuildConfig.VERSION_NAME,
+                Heading(words("目前版本", "而家版本", "当前版本", en = "Current version") + "  " + BuildConfig.VERSION_NAME,
                     13, Modifier.weight(1f), scroll = true, color = Fog)
             }
         }
@@ -182,7 +182,7 @@ private fun ReleaseNotes(items: List<TvReleaseNoteItem>, scroll: ScrollState, mo
         }.verticalScroll(scroll),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
         if (items.isEmpty()) Caption(words(stringResource(R.string.update_body),
-            "新版本已經準備好，下載後就可以安裝。", "新版本已准备好，下载后即可安装。"), lines = Int.MAX_VALUE, size = 15)
+            "新版本已經準備好，下載後就可以安裝。", "新版本已准备好，下载后即可安装。", en = "A new version is ready to download and install."), lines = Int.MAX_VALUE, size = 15)
         items.forEachIndexed { index, item ->
             if (item.kind == TvReleaseNoteKind.Heading) {
                 Caption(item.text, Modifier.padding(top = if (index > 0) 7.dp else 0.dp),
@@ -218,9 +218,9 @@ private fun UpdateActions(state: TvUpdateDownloadState, onDownload: () -> Unit, 
                 ProgressPill(state, expansion, button.focusable())
             } else {
                 val (label, icon) = when (state) {
-                    is TvUpdateDownloadState.ReadyToInstall -> words("安裝更新", cn = "安装更新") to Icons.Rounded.InstallMobile
-                    is TvUpdateDownloadState.Failed -> words("重新下載", cn = "重新下载") to Icons.Rounded.Refresh
-                    else -> words("下載更新", cn = "下载更新") to Icons.Rounded.Download
+                    is TvUpdateDownloadState.ReadyToInstall -> words("安裝更新", cn = "安装更新", en = "Install update") to Icons.Rounded.InstallMobile
+                    is TvUpdateDownloadState.Failed -> words("重新下載", cn = "重新下载", en = "Download again") to Icons.Rounded.Refresh
+                    else -> words("下載更新", cn = "下载更新", en = "Download update") to Icons.Rounded.Download
                 }
                 Action(label, button.focusProperties { right = later }, icon, onClick = onDownload)
             }
@@ -228,7 +228,7 @@ private fun UpdateActions(state: TvUpdateDownloadState, onDownload: () -> Unit, 
                 // Slide the full label away instead of compressing it as the primary button grows.
                 Box(Modifier.width(164.dp * (1f - expansion))
                     .wrapContentWidth(Alignment.Start, unbounded = true).padding(start = 16.dp)) {
-                    Action(words("稍後", "遲啲再講", "稍后"), Modifier.width(148.dp).focusRequester(later)
+                    Action(words("稍後", "遲啲再講", "稍后", en = "Later"), Modifier.width(148.dp).focusRequester(later)
                         .focusProperties { canFocus = !busy; left = primary }, Icons.Rounded.AccessTime,
                         opacity = (1f - expansion * 2f).coerceAtLeast(0f),
                         onClick = { if (!busy) onLater() })
@@ -263,9 +263,9 @@ private fun ProgressPill(state: TvUpdateDownloadState, expansion: Float, modifie
     }
     val label = when {
         retry || state is TvUpdateDownloadState.PreparingInstall ->
-            words("正在驗證安裝檔", "驗證緊安裝檔", "正在验证安装包")
-        filled -> words("下載完成", "下載好喇", "下载完成")
-        else -> words("正在下載", "下載緊", "正在下载")
+            words("正在驗證安裝檔", "驗證緊安裝檔", "正在验证安装包", en = "Verifying update")
+        filled -> words("下載完成", "下載好喇", "下载完成", en = "Download complete")
+        else -> words("正在下載", "下載緊", "正在下载", en = "Downloading")
     }
     val detail = if (target == null && download != null) formatMegabytes(download.downloadedBytes)
         else (fill * 100f).roundToInt().coerceAtMost(if (filled) 100 else 99).toString() + "%"

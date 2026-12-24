@@ -54,7 +54,7 @@ import com.jing.sakura.repo.WebPageRepository
 
 @Composable fun AnimeCategoryScreen(viewModel: CategoryViewModel) {
     val categoriesResource = viewModel.categories.collectAsState().value
-    val title = words("發現", "探索")
+    val title = words("發現", "探索", en = "Discover")
     if (categoriesResource !is Resource.Success) {
         if (categoriesResource is Resource.Error) ProgressScreen(true) { viewModel.loadCategories() }
         else CatalogWaiting(title)
@@ -119,7 +119,7 @@ import com.jing.sakura.repo.WebPageRepository
             verticalAlignment = Alignment.CenterVertically) {
             PageTitle(title)
             Caption(summary, Modifier.weight(1f))
-            Action(words("篩選"), Modifier.focusRequester(filters.button).onGloballyPositioned {
+            Action(words("篩選", en = "Filter"), Modifier.focusRequester(filters.button).onGloballyPositioned {
                 filters.bounds = it.boundsInRoot()
             }.focusProperties {
                 // The grid extends under this button, so point explicitly to the first row.
@@ -134,12 +134,12 @@ import com.jing.sakura.repo.WebPageRepository
             ClearVideoDim()
             Column(Modifier.fillMaxSize().cardOpening().background(Ink.copy(.97f)).padding(vertical = 28.dp)) {
                 Row(Modifier.padding(horizontal = Margin),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Heading(words("篩選"),modifier = Modifier.weight(1f))
-                    Action(words("套用","確定"),Modifier.focusRequester(apply),Icons.Rounded.Check) {
+                    Heading(words("篩選", en = "Filter"),modifier = Modifier.weight(1f))
+                    Action(words("套用","確定", en = "Apply"),Modifier.focusRequester(apply),Icons.Rounded.Check) {
                         viewModel.applyUserSelectedCategories()
                         show = false
                     }
-                    Action(words("關閉")) { show = false }
+                    Action(words("關閉", en = "Close")) { show = false }
                 }
                 LazyColumn(Modifier.padding(top = 10.dp).fillMaxSize()) {
                     items(categoryGroups) { wrapper ->

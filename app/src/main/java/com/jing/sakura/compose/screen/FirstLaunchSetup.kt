@@ -190,13 +190,14 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
         IntroArtwork(time)
         Row(Modifier.fillMaxSize().padding(start = 78.dp, end = 218.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                val welcome = if (upgrade) words("歡迎回來", "歡迎返嚟", "欢迎回来") else when (preview) {
+                val welcome = if (upgrade) words("歡迎回來", "歡迎返嚟", "欢迎回来", en = "Welcome back") else when (preview) {
                     TvLanguage.Cantonese -> "歡迎嚟到"
                     TvLanguage.Traditional -> "歡迎使用"
                     TvLanguage.Simplified -> "欢迎使用"
+                    TvLanguage.English -> "Welcome to"
                 }
                 Column(Modifier.clearAndSetSemantics { contentDescription = "$welcome Aulama Anime TV" }) {
-                    TypedLine(welcome, 32, WELCOME_START, time,
+                    TypedLine(welcome, 32, WELCOME_START, time, step = if (preview == TvLanguage.English) 30 else 81,
                         fontFamily = previewFont,
                         from = Color(0xffdefaff), to = Color(0xffa4eaff))
                     FitWelcomeType(1.12f) {
@@ -216,12 +217,13 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                val prompt = if (upgrade) words("4.0 更新亮點", "4.0 有咩新嘢？", "4.0 更新亮点") else when (preview) {
+                val prompt = if (upgrade) words("4.0 更新亮點", "4.0 有咩新嘢？", "4.0 更新亮点", en = "New in 4.0") else when (preview) {
                     TvLanguage.Cantonese -> "請揀語言"
                     TvLanguage.Traditional -> "請選擇語言"
                     TvLanguage.Simplified -> "请选择语言"
+                    TvLanguage.English -> "Choose your language"
                 }
-                TypedLine(prompt, 23, WELCOME_START + 835, time, fontFamily = previewFont,
+                TypedLine(prompt, 23, WELCOME_START + 835, time, step = if (preview == TvLanguage.English) 19 else 81, fontFamily = previewFont,
                     from = Color(0xffc3c5eb), to = Color(0xffc3c5eb))
             }
             val panel = Modifier.width(210.dp).graphicsLayer {
@@ -246,10 +248,10 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
 private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () -> Float, next: () -> Unit) {
     val focus = remember { FocusRequester() }
     val items = listOf(
-        Triple(Icons.Rounded._4k, Color(0xffffd080), words("4K 畫質增強", cn = "4K 画质增强")),
-        Triple(Icons.Rounded.ChatBubbleOutline, Color(0xffff9bc8), words("新增彈幕功能", "加入彈幕功能", "新增弹幕功能")),
-        Triple(Icons.Rounded.ViewCarousel, Color(0xff6cecff), words("更流暢的介面", "更流暢嘅介面", "更流畅的界面")),
-        Triple(Icons.Rounded.PlayCircle, Color(0xffc8adff), words("全新優化的播放器", "全新優化嘅播放器", "全新优化的播放器"))
+        Triple(Icons.Rounded._4k, Color(0xffffd080), words("4K 畫質增強", cn = "4K 画质增强", en = "4K upscaling")),
+        Triple(Icons.Rounded.ChatBubbleOutline, Color(0xffff9bc8), words("新增彈幕功能", "加入彈幕功能", "新增弹幕功能", en = "On-screen comments")),
+        Triple(Icons.Rounded.ViewCarousel, Color(0xff6cecff), words("更流暢的介面", "更流暢嘅介面", "更流畅的界面", en = "Smoother navigation")),
+        Triple(Icons.Rounded.PlayCircle, Color(0xffc8adff), words("全新優化的播放器", "全新優化嘅播放器", "全新优化的播放器", en = "Redesigned player"))
     )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         items.forEachIndexed { index, (image, tint, text) ->
@@ -263,7 +265,7 @@ private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () ->
             }
         }
         Spacer(Modifier.height(2.dp))
-        Action(words("下一步"), Modifier.width(166.dp).focusRequester(focus).focusProperties { canFocus = choosing },
+        Action(words("下一步", en = "Next"), Modifier.width(166.dp).focusRequester(focus).focusProperties { canFocus = choosing },
             Icons.AutoMirrored.Rounded.ArrowForward, onClick = next)
     }
     if (choosing) TakeFocus(focus)
@@ -368,11 +370,7 @@ private fun LanguageChoices(
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             TvLanguage.entries.forEachIndexed { index, language ->
                 // Keep names in their native scripts, irrespective of the system locale.
-                val name = when (language) {
-                    TvLanguage.Cantonese -> "廣東話"
-                    TvLanguage.Traditional -> "繁體中文"
-                    TvLanguage.Simplified -> "简体中文"
-                }
+                val name = language.nativeName
                 val tint = lerp(Ink, Color.White, abs(position.value - index).coerceIn(0f, 1f))
                 Row(
                     Modifier.fillMaxWidth().height(rowHeight)

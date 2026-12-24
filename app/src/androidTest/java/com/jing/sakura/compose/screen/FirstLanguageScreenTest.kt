@@ -60,7 +60,7 @@ class FirstLanguageScreenTest {
     @Test fun systemLanguageSetsFocusButDoesNotRewriteTheOtherChoices() {
         val selected = mutableListOf<TvLanguage>()
         var current by mutableStateOf(TvLanguage.Traditional)
-        val names = mapOf("zh-TW" to "繁體中文", "zh-CN" to "简体中文", "zh-HK" to "廣東話")
+        val names = mapOf("zh-TW" to "繁體中文", "zh-CN" to "简体中文", "en-US" to "English", "zh-HK" to "廣東話")
         compose.setContent {
             key(current) {
                 CompositionLocalProvider(LocalTvLanguage provides current) {
@@ -73,7 +73,7 @@ class FirstLanguageScreenTest {
             compose.runOnIdle { current = language }
             compose.waitForIdle()
             names.values.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
-            compose.onNodeWithContentDescription(when (tag) { "zh-CN" -> "请选择语言"; "zh-HK" -> "請揀語言"; else -> "請選擇語言" }).assertExists()
+            compose.onNodeWithContentDescription(when (tag) { "en-US" -> "Choose your language"; "zh-CN" -> "请选择语言"; "zh-HK" -> "請揀語言"; else -> "請選擇語言" }).assertExists()
             compose.onNodeWithText(label).assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
             compose.runOnIdle { assertEquals(language, selected.last()) }
         }
@@ -290,17 +290,18 @@ class FirstLanguageScreenTest {
                 compose.runOnIdle { language = locale }
                 val highlights = when (locale) {
                     TvLanguage.Cantonese -> listOf("4K 畫質增強", "加入彈幕功能", "更流暢嘅介面", "全新優化嘅播放器")
+                    TvLanguage.English -> listOf("4K upscaling", "On-screen comments", "Smoother navigation", "Redesigned player")
                     TvLanguage.Traditional -> listOf("4K 畫質增強", "新增彈幕功能", "更流暢的介面", "全新優化的播放器")
                     TvLanguage.Simplified -> listOf("4K 画质增强", "新增弹幕功能", "更流畅的界面", "全新优化的播放器")
                 }
                 highlights.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
                 compose.onNodeWithText("2×", substring = true).assertDoesNotExist()
-                compose.onNodeWithText("下一步").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
-                compose.onNodeWithText("我知道了").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+                compose.onNodeWithText(if (locale == TvLanguage.English) "Next" else "下一步").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+                compose.onNodeWithText(if (locale == TvLanguage.English) "Got it" else "我知道了").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
                 compose.onNodeWithText("macOS", substring = true).assertDoesNotExist()
-                compose.onNodeWithText("播放器操作").assertDoesNotExist()
+                compose.onNodeWithText(if (locale == TvLanguage.English) "Player controls" else "播放器操作").assertDoesNotExist()
             }
-            compose.runOnIdle { assertEquals(3, dismissed) }
+            compose.runOnIdle { assertEquals(TvLanguage.entries.size, dismissed) }
         } finally {
             TvOptions.simpleMotion = original
         }
@@ -320,20 +321,22 @@ class FirstLanguageScreenTest {
         for (locale in TvLanguage.entries) {
             compose.runOnIdle { language = locale }
             val cn = locale == TvLanguage.Simplified
-            compose.onNodeWithText("播放器操作").assertIsDisplayed()
-            compose.onNodeWithText("下一步").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            compose.onNodeWithText(if (locale == TvLanguage.English) "Player controls" else "播放器操作").assertIsDisplayed()
+            compose.onNodeWithText(if (locale == TvLanguage.English) "Next" else "下一步").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
             val preparation = when (locale) {
                 TvLanguage.Cantonese -> "準備兩部機"
+                TvLanguage.English -> "Set up both devices"
                 TvLanguage.Traditional -> "準備兩部裝置"
                 TvLanguage.Simplified -> "准备两台设备"
             }
             compose.onNodeWithText(preparation).assertIsDisplayed()
-            compose.onNodeWithText(if (cn) "6 位数字" else "6 位數字", substring = true).assertIsDisplayed()
-            compose.onNodeWithText(if (cn) "扫码下载" else "掃碼下載").assertIsFocused().performTouchInput { click() }
-            compose.onNodeWithText(if (cn) "网页版" else "網頁版").assertIsDisplayed()
-            compose.onNodeWithText(if (cn) "下载中心" else "下載中心").assertIsDisplayed()
+            compose.onNodeWithText(if (locale == TvLanguage.English) "6 digits" else if (cn) "6 位数字" else "6 位數字", substring = true).assertIsDisplayed()
+            compose.onNodeWithText(if (locale == TvLanguage.English) "Scan to download" else if (cn) "扫码下载" else "掃碼下載").assertIsFocused().performTouchInput { click() }
+            compose.onNodeWithText(if (locale == TvLanguage.English) "Web app" else if (cn) "网页版" else "網頁版").assertIsDisplayed()
+            compose.onNodeWithText(if (locale == TvLanguage.English) "Downloads" else if (cn) "下载中心" else "下載中心").assertIsDisplayed()
             val home = when (locale) {
                 TvLanguage.Cantonese -> "入首頁"
+                TvLanguage.English -> "Go home"
                 TvLanguage.Traditional -> "進入首頁"
                 TvLanguage.Simplified -> "进入首页"
             }
@@ -341,7 +344,7 @@ class FirstLanguageScreenTest {
         }
         compose.runOnIdle {
             assertEquals(TvLanguage.entries.flatMap { listOf(GuidePage.Mac, GuidePage.Links) }, visits)
-            assertEquals(3, completed)
+            assertEquals(TvLanguage.entries.size, completed)
         }
     }
 
@@ -390,15 +393,16 @@ class FirstLanguageScreenTest {
                 val cn = locale == TvLanguage.Simplified
                 val boost = when (locale) {
                     TvLanguage.Cantonese -> "撳實 OK 加速"
+                    TvLanguage.English -> "Hold OK for 2×"
                     TvLanguage.Traditional -> "長按 OK 加速"
                     TvLanguage.Simplified -> "长按 OK 加速"
                 }
                 compose.onNodeWithText(boost).assertIsDisplayed()
-                compose.onNodeWithText("2×", substring = true).assertIsDisplayed()
-                    .assertTextContains("3 秒", substring = true)
-                compose.onNodeWithText(if (cn) "显示弹幕" else "顯示彈幕", substring = true)
-                    .assertIsDisplayed().assertTextContains("不透明度", substring = true)
-                compose.onNodeWithText("下一步").assertIsFocused()
+                compose.onNodeWithText(if (locale == TvLanguage.English) "Hold OK for half" else "2×", substring = true).assertIsDisplayed()
+                    .assertTextContains(if (locale == TvLanguage.English) "3 seconds" else "3 秒", substring = true)
+                compose.onNodeWithText(if (locale == TvLanguage.English) "Show comments" else if (cn) "显示弹幕" else "顯示彈幕", substring = true)
+                    .assertIsDisplayed().assertTextContains(if (locale == TvLanguage.English) "opacity" else "不透明度", substring = true)
+                compose.onNodeWithText(if (locale == TvLanguage.English) "Next" else "下一步").assertIsFocused()
                 compose.runOnIdle { assertEquals(false, TvOptions.comments) }
             }
         } finally {
@@ -503,11 +507,11 @@ class FirstLanguageScreenTest {
         for (locale in TvLanguage.entries) {
             compose.runOnIdle { language = locale }
             val simplified = locale == TvLanguage.Simplified
-            compose.onNodeWithContentDescription(if (simplified) "搜寻" else "搜尋").assertExists()
-            compose.onNodeWithContentDescription(if (simplified) "设定" else "設定").assertExists()
-            compose.onNodeWithText(if (simplified) "弹幕" else "彈幕").assertIsDisplayed()
-            compose.onNodeWithText(if (simplified) "显示弹幕" else "顯示彈幕").assertIsToggleable()
-            compose.onNodeWithText(if (simplified) "弹幕字体" else "彈幕字體", substring = true).assertExists()
+            compose.onNodeWithContentDescription(if (locale == TvLanguage.English) "Search" else if (simplified) "搜寻" else "搜尋").assertExists()
+            compose.onNodeWithContentDescription(if (locale == TvLanguage.English) "Settings" else if (simplified) "设定" else "設定").assertExists()
+            compose.onNodeWithText(if (locale == TvLanguage.English) "Comments" else if (simplified) "弹幕" else "彈幕").assertIsDisplayed()
+            compose.onNodeWithText(if (locale == TvLanguage.English) "Show comments" else if (simplified) "显示弹幕" else "顯示彈幕").assertIsToggleable()
+            compose.onNodeWithText(if (locale == TvLanguage.English) "Text size" else if (simplified) "弹幕字体" else "彈幕字體", substring = true).assertExists()
         }
     }
 }

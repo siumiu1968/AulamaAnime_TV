@@ -200,6 +200,7 @@ class SpeedBoostOverlay @JvmOverloads constructor(
     private fun describe() {
         val locked = lockedAt != 0L
         contentDescription = when (TvLanguagePreferences.get(context).language.value) {
+            TvLanguage.English -> if (locked) "2× locked. Press Back to unlock" else "2× · Hold 3s to lock"
             TvLanguage.Cantonese -> if (locked) "2 倍速已鎖定，撳返回解除" else "2 倍速，撳住 3 秒鎖定"
             TvLanguage.Traditional -> if (locked) "2 倍速已鎖定，按返回解除" else "2 倍速，長按 3 秒鎖定"
             TvLanguage.Simplified -> if (locked) "2 倍速已锁定，按返回解除" else "2 倍速，长按 3 秒锁定"

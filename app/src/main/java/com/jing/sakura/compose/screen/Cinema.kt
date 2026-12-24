@@ -77,11 +77,12 @@ private val CompletedGreen = Color(0xff69edaa)
 internal val Margin = 44.dp
 internal const val LoadingLogoWidth = 246
 
-@Composable internal fun words(standard: String, hk: String = standard, cn: String? = null): String =
+@Composable internal fun words(standard: String, hk: String = standard, cn: String? = null, en: String): String =
     when (LocalTvLanguage.current) {
         TvLanguage.Cantonese -> hk
         TvLanguage.Simplified -> cn ?: localizedText(standard)
         TvLanguage.Traditional -> standard
+        TvLanguage.English -> en
     }
 
 @Composable internal fun motion(time: Int = 170): Int {
@@ -482,9 +483,9 @@ internal const val AURORA_PERIOD_MS = 13_800
         if (error) {
             val focus = remember { FocusRequester() }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Heading(words("無法載入", "載入唔到"), 22)
+                Heading(words("無法載入", "載入唔到", en = "Unable to load"), 22)
                 Spacer(Modifier.height(16.dp))
-                Action(words("重新嘗試","再試一次"), retryModifier.focusRequester(focus), Icons.Rounded.Refresh, onClick = retry)
+                Action(words("重新嘗試","再試一次", en = "Try again"), retryModifier.focusRequester(focus), Icons.Rounded.Refresh, onClick = retry)
             }
             TakeFocus(focus)
         } else {

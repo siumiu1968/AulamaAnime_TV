@@ -42,9 +42,9 @@ internal fun StarFromSettings(close: () -> Unit, hide: () -> Unit) {
 internal fun StarSupportScreen(audience: SupportAudience?, onDismiss: () -> Unit, hideEntry: (() -> Unit)? = null) {
     val primary = remember { FocusRequester() }
     val label = when (audience) {
-        SupportAudience.NewInstall -> words("下一步")
-        SupportAudience.Upgrade -> words("我知道了")
-        null -> words("返回設定", cn = "返回设置")
+        SupportAudience.NewInstall -> words("下一步", en = "Next")
+        SupportAudience.Upgrade -> words("我知道了", en = "Got it")
+        null -> words("返回設定", cn = "返回设置", en = "Back to settings")
     }
     Row(
         Modifier.fillMaxSize().padding(start = 62.dp, end = 80.dp),
@@ -62,21 +62,21 @@ internal fun StarSupportScreen(audience: SupportAudience?, onDismiss: () -> Unit
             Spacer(Modifier.height(18.dp))
             FitWelcomeType(1.19f) {
                 NoteLine(words("開發這系列 App，光是 AI 訂閱費",
-                    "整呢系列 App，淨係交 AI 訂閱費，", "开发这系列应用，光是 AI 订阅费"))
-                NoteLine(words("就快讓我的錢包見底了！", "我個銀包都就嚟見底喇！", "就快把我的钱包掏空了！"))
+                    "整呢系列 App，淨係交 AI 訂閱費，", "开发这系列应用，光是 AI 订阅费", en = "The AI tools I use to build this app"))
+                NoteLine(words("就快讓我的錢包見底了！", "我個銀包都就嚟見底喇！", "就快把我的钱包掏空了！", en = "are hard on my wallet!"))
             }
             Spacer(Modifier.height(20.dp))
             Heading(words("喜歡 Aulama Anime TV？", "鍾意 Aulama Anime TV？",
-                "喜欢 Aulama Anime TV？"), 22)
+                "喜欢 Aulama Anime TV？", en = "Enjoying Aulama Anime TV?"), 22)
             Heading(words("請掃碼加星，支持我繼續開發。",
-                "掃個碼畀粒星，支持我繼續開發。", "请扫码加星，支持我继续开发。"), 20)
+                "掃個碼畀粒星，支持我繼續開發。", "请扫码加星，支持我继续开发。", en = "Scan to star us on GitHub."), 20)
             Spacer(Modifier.height(31.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Action(label, Modifier.focusRequester(primary).widthIn(min = 149.dp),
                     if (hideEntry == null) Icons.AutoMirrored.Rounded.ArrowForward else Icons.AutoMirrored.Rounded.ArrowBack,
                     onClick = onDismiss)
-                val secondary = if (hideEntry == null) words("狠心拒絕", cn = "狠心拒绝")
-                    else words("不再顯示", "唔再顯示", "不再显示")
+                val secondary = if (hideEntry == null) words("狠心拒絕", cn = "狠心拒绝", en = "No thanks")
+                    else words("不再顯示", "唔再顯示", "不再显示", en = "Don’t show again")
                 Action(secondary, Modifier.widthIn(min = 123.dp), onClick = hideEntry ?: onDismiss)
             }
         }

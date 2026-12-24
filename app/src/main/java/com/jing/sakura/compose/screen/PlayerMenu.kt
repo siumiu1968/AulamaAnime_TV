@@ -84,7 +84,7 @@ internal fun PlayerChoices(
             val isCurrent = sourcePage == selectingSource
             Column(Modifier.fillMaxWidth().focusProperties { if (!isCurrent) canFocus = false }
                 .padding(horizontal = 16.dp, vertical = 18.dp)) {
-                Heading(if (sourcePage) words("選擇線路") else title, 21, Modifier.padding(start = 10.dp))
+                Heading(if (sourcePage) words("選擇線路", en = "Choose source") else title, 21, Modifier.padding(start = 10.dp))
                 Spacer(Modifier.height(12.dp))
                 if (!sourcePage && canSwitch) {
                     Action(lines[current].value.name, Modifier.padding(horizontal = 6.dp)
@@ -138,12 +138,12 @@ internal fun PlayerChoices(
     PlayerPanel(close, showControls, previewComments = allowComments && episodeCommentsEmpty) { finish ->
         Column(Modifier.padding(horizontal = 19.dp, vertical = 20.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Heading(words("彈幕"), 21, Modifier.padding(start = 7.dp))
+            Heading(words("彈幕", en = "Comments"), 21, Modifier.padding(start = 7.dp))
             Spacer(Modifier.height(2.dp))
             if (allowComments) {
                 CommentChoices(first, changed)
-            } else Caption(words("登入 Aulama ID 即可開啟彈幕。","登入 Aulama ID 就可以睇彈幕。"), lines = 2)
-            Action(words("返回播放"), Modifier.fillMaxWidth().then(if (!allowComments) Modifier.focusRequester(first) else Modifier)) {
+            } else Caption(words("登入 Aulama ID 即可開啟彈幕。","登入 Aulama ID 就可以睇彈幕。", en = "Sign in with Aulama ID to enable comments."), lines = 2)
+            Action(words("返回播放", en = "Back to playback"), Modifier.fillMaxWidth().then(if (!allowComments) Modifier.focusRequester(first) else Modifier)) {
                 finish {}
             }
             TakeFocus(first)

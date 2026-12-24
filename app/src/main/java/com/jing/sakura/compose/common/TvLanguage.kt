@@ -14,14 +14,16 @@ import java.util.LinkedHashMap
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
-enum class TvLanguage(val storageValue: String) {
-    Cantonese("yue-HK"),
-    Traditional("zh-Hant"),
-    Simplified("zh-Hans");
+enum class TvLanguage(val storageValue: String, val nativeName: String) {
+    Cantonese("yue-HK", "廣東話"),
+    Traditional("zh-Hant", "繁體中文"),
+    Simplified("zh-Hans", "简体中文"),
+    English("en", "English");
 
     companion object {
         internal fun fromSystemLanguageTag(languageTag: String): TvLanguage {
             val locale = Locale.forLanguageTag(languageTag.replace('_', '-'))
+            if (locale.language == "en") return English
             if (locale.language == "yue" || (locale.language == "zh" && locale.country in setOf("HK", "MO") && locale.script != "Hans")) return Cantonese
             if (locale.language != "zh") return Traditional
             if (locale.script.equals("Hant", ignoreCase = true)) return Traditional
@@ -105,6 +107,7 @@ object ChineseText {
 
     fun convert(text: String, language: TvLanguage): String {
         if (text.isBlank()) return text
+        if (language == TvLanguage.English) return englishLabel(text)
         if (!_ready.value) {
             warmUpAsync()
             return text
@@ -115,6 +118,7 @@ object ChineseText {
             when (language) {
                 TvLanguage.Cantonese, TvLanguage.Traditional -> ZhConverterUtil.toTraditional(text)
                 TvLanguage.Simplified -> ZhConverterUtil.toSimple(text)
+                TvLanguage.English -> text
             }
         }.getOrElse { text }
         synchronized(cache) { cache[cacheKey] = converted }

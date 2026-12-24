@@ -50,7 +50,7 @@ import com.jing.sakura.timeline.initialBrowseDay
     val days = state.getOrNull()
     if (days == null || days.timeline.isEmpty()) {
         if (state is Resource.Error || days != null) ProgressScreen(true) { viewModel.loadData() }
-        else CatalogWaiting(words("時間表"))
+        else CatalogWaiting(words("時間表", en = "Schedule"))
         return
     }
     val context = LocalContext.current
@@ -86,11 +86,11 @@ import com.jing.sakura.timeline.initialBrowseDay
             HeroText(selected,synopses[selected.id].orEmpty().ifBlank { selected.description },
                 Modifier.padding(start = Margin, top = 75.dp).width(copyWidth).height(188.dp),
                 airing = timelineDisplayStatus(selected.currentEpisode, selected.year).substringAfter(" · "))
-        } else Caption(if (days.fromCache) words("當日沒有離線資料","呢日冇離線資料")
-            else words("當日暫無更新","呢日暫時未有更新"),Modifier.align(Alignment.Center),size = 19)
+        } else Caption(if (days.fromCache) words("當日沒有離線資料","呢日冇離線資料", en = "No offline data for this day")
+            else words("當日暫無更新","呢日暫時未有更新", en = "No updates today"),Modifier.align(Alignment.Center),size = 19)
         SlidingRow(Modifier.padding(horizontal = Margin).height(headerHeight), large = true,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PageTitle(words("時間表"), modifier = Modifier.padding(end = 12.dp))
+            PageTitle(words("時間表", en = "Schedule"), modifier = Modifier.padding(end = 12.dp))
             days.timeline.forEachIndexed { i,pair ->
                 Action(pair.first, Modifier.weight(1f).focusRequester(tabs[i]).focusProperties {
                     if (tabs.size > 1) {
@@ -105,8 +105,8 @@ import com.jing.sakura.timeline.initialBrowseDay
         }
         if (list.isNotEmpty()) key(day) {
             Column(Modifier.padding(top = 271.dp)) {
-                val label = if (day == days.current) words("今日更新") else days.timeline[day].first
-                Heading(if (days.fromCache) "$label  ·  ${words("離線資料")}" else label, 18, Modifier.padding(start = Margin))
+                val label = if (day == days.current) words("今日更新", en = "Today’s updates") else days.timeline[day].first
+                Heading(if (days.fromCache) "$label  ·  ${words("離線資料", en = "Offline")}" else label, 18, Modifier.padding(start = Margin))
                 PosterRail(list, RailPosterWidth, RailPosterHeight, Modifier.focusRequester(first).focusProperties { up = tabs[day] },
                     entrance = rememberPosterEntrance(minOf(list.size, 6)),
                     preview = playingPreview, focus = { rail = true; item = it }) { DetailActivity.startActivity(context, it, viewModel.sourceId) }

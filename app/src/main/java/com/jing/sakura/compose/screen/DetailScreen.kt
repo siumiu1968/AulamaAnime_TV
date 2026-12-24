@@ -264,7 +264,7 @@ fun DetailScreen(
             }.onFocusChanged { actionsFocused = it.hasFocus }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (episodes.isNotEmpty()) {
                     val playing = crossLineStart != null || history?.episodeId == episodes[resume].episodeId
-                    val label = (if (playing) words("繼續觀看","繼續睇") else words("播放")) + "  " + episodes[resume].episode
+                    val label = (if (playing) words("繼續觀看","繼續睇", en = "Resume") else words("播放", en = "Play")) + "  " + localizedText(episodes[resume].episode)
                     Action(label, Modifier.widthIn(max = 215.dp).focusRequester(focus)
                         .onFocusChanged { playFocused = it.isFocused }, Icons.Rounded.PlayArrow) { play(resume) }
                 }
@@ -281,9 +281,9 @@ fun DetailScreen(
                         up = focus
                         down = rail
                     }, Icons.Rounded.ExpandMore, compact = true) { expansion.show(DetailPane.Lines) }
-                    Action(if (reverse) words("倒序") else words("正序"), icon = Icons.Rounded.SwapVert, compact = true) { reverse = !reverse }
-                    Action(words("全部集數") + "  ${episodes.size}", compact = true) { showEpisodes = true }
-                } else Caption(words("暫無可播放集數","未有得播"))
+                    Action(if (reverse) words("倒序", en = "Latest first") else words("正序", en = "Oldest first"), icon = Icons.Rounded.SwapVert, compact = true) { reverse = !reverse }
+                    Action(words("全部集數", en = "All episodes") + "  ${episodes.size}", compact = true) { showEpisodes = true }
+                } else Caption(words("暫無可播放集數","未有得播", en = "No episodes available"))
             }
             Spacer(Modifier.height(5.dp))
             if (episodes.isNotEmpty()) key(line) {
@@ -343,7 +343,7 @@ fun DetailScreen(
                         if (showing) returnToEpisodes() else more.requestFocus()
                     }, verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.ExpandMore, null, Modifier.graphicsLayer { rotationZ = 180f * rel.value }, tint = accent)
-                    Heading(words("相關作品", "你可能都鍾意"), 20, Modifier.padding(start = 5.dp))
+                    Heading(words("相關作品", "你可能都鍾意", en = "Related titles"), 20, Modifier.padding(start = 5.dp))
                 }
                 PosterRail(recommendations, RailPosterWidth, RailPosterHeight, Modifier.focusRequester(more).onPreviewKeyEvent { e ->
                     if (e.key == Key.DirectionUp) {
@@ -414,7 +414,7 @@ internal fun FavoriteAction(state: FavoriteUiState, modifier: Modifier, onToggle
             pop.animateTo(1f, tween(duration, easing = LinearEasing))
         }
     }
-    Action(if (state.isFavorite) words("已收藏") else words("收藏"),
+    Action(if (state.isFavorite) words("已收藏", en = "Saved") else words("收藏", en = "Save"),
         modifier.graphicsLayer {
             val p = pop.value
             scaleX = 1f + .11f * sin(2f * PI.toFloat() * p) * (1f - p)

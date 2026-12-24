@@ -136,13 +136,13 @@ private fun accountRoleText(account: AulamaAccount): String {
     val role = account.role.trim().lowercase()
     return when {
         account.avatarTier == AvatarTier.SUPER_ADMIN || role == "super_admin" ->
-            words("超級管理員", cn = "超级管理员")
+            words("超級管理員", cn = "超级管理员", en = "Super admin")
         role == "admin" || role == "管理員" ->
-            words("管理員", cn = "管理员")
+            words("管理員", cn = "管理员", en = "Admin")
         account.avatarTier != null ->
-            words("訂閱會員", cn = "订阅会员")
+            words("訂閱會員", cn = "订阅会员", en = "Subscriber")
         else ->
-            words("一般會員", cn = "普通会员")
+            words("一般會員", cn = "普通会员", en = "Member")
     }
 }
 
@@ -247,7 +247,7 @@ internal fun AccountScreen(
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 68.dp)) {
             Column(stage(0f, slideDp = 12f)) {
-                PageTitle(words("帳戶", cn = "账号"), 32)
+                PageTitle(words("帳戶", cn = "账号", en = "Account"), 32)
                 Spacer(Modifier.height(4.dp))
                 Caption("Aulama ID", size = 14, color = Fog.copy(alpha = 0.78f))
             }
@@ -309,7 +309,7 @@ internal fun AccountScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(
-                                        account?.name ?: words("訪客模式"),
+                                        account?.name ?: words("訪客模式", en = "Guest mode"),
                                         Modifier.weight(1f, fill = false),
                                         color = Color.White,
                                         fontSize = 25.sp,
@@ -332,7 +332,7 @@ internal fun AccountScreen(
                                         localizedText(words(
                                             "登入後可跨裝置同步收藏與觀看紀錄",
                                             "登入後可以跨裝置同步收藏同觀看紀錄",
-                                            "登录后可跨设备同步收藏与观看记录"
+                                            "登录后可跨设备同步收藏与观看记录", en = "Sign in to sync your favorites and watch history across devices."
                                         )),
                                         color = Fog.copy(alpha = 0.80f),
                                         fontSize = 14.sp,
@@ -351,23 +351,23 @@ internal fun AccountScreen(
                         ) {
                             if (account != null) {
                                 AccountInfoRow(
-                                    label = words("帳號類型", cn = "账号类型"),
+                                    label = words("帳號類型", cn = "账号类型", en = "Account type"),
                                     value = accountRoleText(account),
                                     valueColor = if (account.avatarTier != null) style.badgeText else Color.White.copy(alpha = 0.90f)
                                 )
                                 AccountInfoRow(
-                                    label = words("雲端同步", cn = "云端同步"),
-                                    value = words("已開啟", cn = "已开启"),
+                                    label = words("雲端同步", cn = "云端同步", en = "Cloud sync"),
+                                    value = words("已開啟", cn = "已开启", en = "On"),
                                     valueColor = Color(0xFF5CE0B5)
                                 )
                                 AccountInfoRow(
                                     label = "Mac 4K HDR",
                                     value = when (status) {
-                                        MacPairStatus.CONNECTED -> words("已配對 · 已連線", cn = "已配对 · 已连接")
-                                        MacPairStatus.PAIRED -> words("已配對 · 未連線", cn = "已配对 · 未连接")
-                                        MacPairStatus.CHECKING -> words("正在確認…", "確認緊…", "正在确认…")
-                                        MacPairStatus.UNVERIFIED -> words("已配對，但無法連線", cn = "已配对，但无法连接")
-                                        MacPairStatus.UNPAIRED -> words("未配對", cn = "未配对")
+                                        MacPairStatus.CONNECTED -> words("已配對 · 已連線", cn = "已配对 · 已连接", en = "Paired · Connected")
+                                        MacPairStatus.PAIRED -> words("已配對 · 未連線", cn = "已配对 · 未连接", en = "Paired · Offline")
+                                        MacPairStatus.CHECKING -> words("正在確認…", "確認緊…", "正在确认…", en = "Checking…")
+                                        MacPairStatus.UNVERIFIED -> words("已配對，但無法連線", cn = "已配对，但无法连接", en = "Paired · Unreachable")
+                                        MacPairStatus.UNPAIRED -> words("未配對", cn = "未配对", en = "Not paired")
                                     },
                                     valueColor = when (status) {
                                         MacPairStatus.CONNECTED -> Color(0xFF5CE0B5)
@@ -378,17 +378,17 @@ internal fun AccountScreen(
                                 )
                             } else {
                                 val trialText = when {
-                                    trialDaysLeft == null || trialDaysLeft <= 0 -> words("已結束", cn = "已结束")
-                                    else -> words("剩餘 $trialDaysLeft 天", cn = "剩余 $trialDaysLeft 天")
+                                    trialDaysLeft == null || trialDaysLeft <= 0 -> words("已結束", cn = "已结束", en = "Expired")
+                                    else -> words("剩餘 $trialDaysLeft 天", cn = "剩余 $trialDaysLeft 天", en = "Days left: $trialDaysLeft")
                                 }
                                 AccountInfoRow(
-                                    label = words("試用期限", cn = "试用期限"),
+                                    label = words("試用期限", cn = "试用期限", en = "Trial"),
                                     value = trialText,
                                     valueColor = if ((trialDaysLeft ?: 0) > 0) Color(0xFF6EC1FF) else Color(0xFFFF8585)
                                 )
                                 AccountInfoRow(
-                                    label = words("雲端同步", cn = "云端同步"),
-                                    value = words("僅本機儲存", cn = "仅本地存储"),
+                                    label = words("雲端同步", cn = "云端同步", en = "Cloud sync"),
+                                    value = words("僅本機儲存", cn = "仅本地存储", en = "On this TV only"),
                                     valueColor = Fog.copy(alpha = 0.80f)
                                 )
                             }
@@ -402,14 +402,14 @@ internal fun AccountScreen(
                             ) {
                                 if (account != null) {
                                     Action(
-                                        words("返回設定", cn = "返回设置"),
+                                        words("返回設定", cn = "返回设置", en = "Back to settings"),
                                         Modifier.weight(1f).focusRequester(first),
                                         Icons.AutoMirrored.Rounded.ArrowBack,
                                         onClick = back
                                     )
                                     if (saved != null) {
                                         Action(
-                                            words("解除配對", cn = "解除配对"),
+                                            words("解除配對", cn = "解除配对", en = "Unpair"),
                                             Modifier.weight(1f).focusRequester(unpairFocus),
                                             Icons.Rounded.LinkOff
                                         ) {
@@ -419,7 +419,7 @@ internal fun AccountScreen(
                                         }
                                     }
                                     Action(
-                                        if (confirmLogout) words("確認登出", cn = "确认退出登录") else words("登出", cn = "退出登录"),
+                                        if (confirmLogout) words("確認登出", cn = "确认退出登录", en = "Confirm sign out") else words("登出", cn = "退出登录", en = "Sign out"),
                                         Modifier.weight(1f),
                                         Icons.Rounded.Logout,
                                         destructive = true
@@ -433,7 +433,7 @@ internal fun AccountScreen(
                                     }
                                 } else {
                                     Action(
-                                        words("登入 Aulama ID", cn = "登录 Aulama ID"),
+                                        words("登入 Aulama ID", cn = "登录 Aulama ID", en = "Sign in with Aulama ID"),
                                         Modifier.weight(1.25f).focusRequester(first),
                                         Icons.Rounded.Login
                                     ) {
@@ -441,7 +441,7 @@ internal fun AccountScreen(
                                         onLogin()
                                     }
                                     Action(
-                                        words("返回設定", cn = "返回设置"),
+                                        words("返回設定", cn = "返回设置", en = "Back to settings"),
                                         Modifier.weight(1f),
                                         Icons.AutoMirrored.Rounded.ArrowBack,
                                         onClick = back
@@ -463,13 +463,13 @@ internal fun AccountScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        val scanDesc = words("管理 Aulama ID", cn = "管理 Aulama ID")
+                        val scanDesc = words("管理 Aulama ID", cn = "管理 Aulama ID", en = "Manage Aulama ID")
                         ScanCode(ACCOUNT_MANAGE_URL, size = 186, description = "$scanDesc QR Code")
                         Spacer(Modifier.height(18.dp))
                         Heading(scanDesc, 19)
                         Spacer(Modifier.height(6.dp))
                         Caption(
-                            words("手機掃碼查看方案與裝置", "手機掃碼睇方案同裝置", "手机扫码查看方案与设备"),
+                            words("手機掃碼查看方案與裝置", "手機掃碼睇方案同裝置", "手机扫码查看方案与设备", en = "Scan for plans and devices"),
                             size = 13,
                             color = Fog.copy(alpha = 0.80f)
                         )
@@ -489,19 +489,19 @@ internal fun AccountScreen(
                 unpairFocus.requestFocus()
             }
         }
-        Panel(if (localOnly) words("只在電視移除？", "只喺電視移除？", "仅在电视上移除？")
-              else words("解除與 Mac 的配對？", "解除同 Mac 嘅配對？", "解除与 Mac 的配对？"), close, 338.dp) {
+        Panel(if (localOnly) words("只在電視移除？", "只喺電視移除？", "仅在电视上移除？", en = "Remove from this TV only?")
+              else words("解除與 Mac 的配對？", "解除同 Mac 嘅配對？", "解除与 Mac 的配对？", en = "Unpair this Mac?"), close, 338.dp) {
             Caption(if (localOnly) words("Mac 未確認解除。電視將停止自動連線，Mac 可能仍保留配對紀錄。",
-                "未收到 Mac 確認。電視唔會再自動連線，Mac 可能仲有配對紀錄。", "Mac 未确认解除。电视将停止自动连接，Mac 可能仍保留配对记录。")
+                "未收到 Mac 確認。電視唔會再自動連線，Mac 可能仲有配對紀錄。", "Mac 未确认解除。电视将停止自动连接，Mac 可能仍保留配对记录。", en = "Your Mac did not confirm. This TV will stop connecting, but the Mac may still list it.")
                 else words("電視將停止自動連線。下次使用 Mac 協作需重新配對。",
-                    "呢部電視唔會再自動連線。下次用 Mac 協作要重新配對。", "这台电视将停止自动连接。下次使用 Mac 协作时需要重新配对。"),
+                    "呢部電視唔會再自動連線。下次用 Mac 協作要重新配對。", "这台电视将停止自动连接。下次使用 Mac 协作时需要重新配对。", en = "This TV will stop connecting automatically. Pair again to use your Mac."),
                 Modifier.padding(horizontal = 7.dp, vertical = 4.dp), lines = 3)
             if (removing) {
-                Caption(words("正在解除配對…", "解除配對中…", "正在解除配对…"), Modifier.padding(7.dp))
+                Caption(words("正在解除配對…", "解除配對中…", "正在解除配对…", en = "Unpairing…"), Modifier.padding(7.dp))
             } else {
-                Action(words("取消"), Modifier.fillMaxWidth().focusRequester(cancel), onClick = close)
-                Action(if (localOnly) words("只在電視移除", "只喺電視移除", "仅在电视上移除")
-                       else words("解除配對", cn = "解除配对"), Modifier.fillMaxWidth(), destructive = true) {
+                Action(words("取消", en = "Cancel"), Modifier.fillMaxWidth().focusRequester(cancel), onClick = close)
+                Action(if (localOnly) words("只在電視移除", "只喺電視移除", "仅在电视上移除", en = "Remove from TV only")
+                       else words("解除配對", cn = "解除配对", en = "Unpair"), Modifier.fillMaxWidth(), destructive = true) {
                     if (localOnly) {
                         if (MacPairingStore.bound(app, email) == saved) MacPairingStore.forget(app, email)
                         pin = MacPairingStore.bound(app, email)

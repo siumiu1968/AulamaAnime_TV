@@ -1,0 +1,15 @@
+<resources>
+    <string name="player_episode_picker_title">Episodes</string>
+    <string name="player_4k_picker_title">Picture</string>
+    <string name="player_4k_mode_off">Off</string>
+    <string name="player_4k_mode_resource_saver">Eco</string>
+    <string name="player_4k_mode_fast">4K Fast</string>
+    <string name="player_4k_mode_balanced">4K Balanced</string>
+    <string name="player_4k_mode_quality">4K Quality</string>
+    <string name="player_sr_ready">4K upscaling on</string>
+    <string name="player_sr_unavailable">4K unavailable. Playing the original video.</string>
+    <string name="player_sr_fallback">4K upscaling paused. Playing the original video.</string>
+    <string name="player_4k_mode_applied">Switched to %1$s</string>
+    <string name="player_4k_mode_downgraded">High load. Switched to %1$s</string>
+    <string name="player_speed_boost_label">2× speed</string>
+</resources>

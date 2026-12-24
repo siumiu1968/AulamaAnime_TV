@@ -105,6 +105,14 @@ object TvSession {
 }
 
 abstract class CinemaActivity : FragmentActivity() {
+    // Keep player XML and system dialogs in the selected app language even on an English TV.
+    override fun attachBaseContext(newBase: Context) {
+        val language = com.jing.sakura.compose.common.TvLanguagePreferences.get(newBase).language.value
+        val config = android.content.res.Configuration(newBase.resources.configuration)
+        config.setLocale(java.util.Locale.forLanguageTag(language.storageValue))
+        super.attachBaseContext(newBase.createConfigurationContext(config))
+    }
+
     // Activity calls this for both keys and touch. Playback also reports keys it intercepts.
     override fun onUserInteraction() {
         super.onUserInteraction()

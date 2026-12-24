@@ -31,9 +31,9 @@ internal fun FrameLayout.showCastNotice(sender: String, title: String, episode: 
         val device = when (sender) {
             "macos" -> "Mac App"
             "android" -> "Android App"
-            "mobile" -> words("手機瀏覽器")
-            "web" -> words("網頁版")
-            else -> words("投放裝置")
+            "mobile" -> words("手機瀏覽器", en = "Mobile browser")
+            "web" -> words("網頁版", en = "Web app")
+            else -> words("投放裝置", en = "Casting device")
         }
         val duration = motion(180)
         Row(Modifier.padding(top = 25.dp).widthIn(max = 475.dp)
