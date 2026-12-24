@@ -5,7 +5,28 @@ private val episodeLabel = Regex("""(?:更新至\s*)?第\s*(\d+(?:\.\d+)?)\s*[�
 private val totalLabel = Regex("""全\s*(\d+)\s*[集話话]""")
 private val watchDateLabel = Regex("""(\d{4})年(\d{1,2})月(?:(\d{1,2})日)?""")
 private val monthNames = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+private val airTime = Regex("""(?:星期|周|週)([一二三四五六日天])\s*(\d{1,2}:\d{2})?(?:後|后)?""")
+private val days = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Sun")
 private val englishLabels = mapOf(
+    "日本" to "Japan", "中國" to "China", "中国" to "China", "美國" to "US", "美国" to "US",
+    "韓國" to "Korea", "韩国" to "Korea", "其他" to "Other", "原創" to "Original", "原创" to "Original",
+    "漫畫改" to "Manga", "漫画改" to "Manga", "小說改" to "Novel", "小说改" to "Novel",
+    "遊戲改" to "Game", "游戏改" to "Game", "輕小說改" to "Light novel", "轻小说改" to "Light novel",
+    "異世界" to "Isekai", "异世界" to "Isekai", "特攝" to "Tokusatsu", "特摄" to "Tokusatsu",
+    "熱血" to "Shonen", "热血" to "Shonen", "穿越" to "Time travel", "奇幻" to "Fantasy",
+    "戰鬥" to "Action", "战斗" to "Action", "搞笑" to "Comedy", "日常" to "Slice of life",
+    "科幻" to "Sci-fi", "治癒" to "Feel-good", "治愈" to "Feel-good", "校園" to "School", "校园" to "School",
+    "泡麵" to "Shorts", "泡面" to "Shorts", "戀愛" to "Romance", "恋爱" to "Romance",
+    "後宮" to "Harem", "后宫" to "Harem", "懸疑" to "Mystery", "悬疑" to "Mystery",
+    "冒險" to "Adventure", "冒险" to "Adventure", "音樂" to "Music", "音乐" to "Music",
+    "運動" to "Sports", "运动" to "Sports", "競技" to "Competition", "竞技" to "Competition",
+    "推理" to "Detective", "魔法" to "Magic", "偶像" to "Idols", "恐怖" to "Horror",
+    "機戰" to "Mecha", "机战" to "Mecha", "百合" to "Yuri", "劇情" to "Drama", "剧情" to "Drama",
+    "即將放送" to "Coming soon", "即将放送" to "Coming soon", "待定" to "TBA", "尚未播出" to "Upcoming",
+    "彈幕" to "Chat", "選擇集數" to "Episodes", "切換線路" to "Switch source", "繼續播放" to "Resume",
+    "集數" to "Episodes", "線路" to "Source", "畫質" to "Quality", "省電" to "Eco", "Mac 已連接" to "Mac ready",
+    "暫時未能載入" to "Unable to load", "暫時無法預覽" to "Preview unavailable",
+    "分類資源不代表全部資源" to "Partial catalog", "分类资源不代表全部资源" to "Partial catalog",
     "已完結" to "Completed", "已完结" to "Completed", "連載中" to "Airing", "更新中" to "Airing",
     "今日更新" to "Today", "最新更新" to "Latest updates", "最近更新" to "Recently updated",
     "為你推薦" to "For you", "為你推介" to "For you", "熱門推薦" to "Popular",
@@ -29,6 +50,10 @@ private val englishLabels = mapOf(
 internal fun englishLabel(text: String): String {
     englishLabels[text]?.let { return it }
     if (text.none { it in '\u3400'..'\u9fff' }) return text
+    airTime.matchEntire(text)?.let {
+        val day = days["一二三四五六日天".indexOf(it.groupValues[1])]
+        return day + it.groupValues[2].let { time -> if (time.isEmpty()) "" else " $time" }
+    }
     watchDateLabel.matchEntire(text)?.let {
         val (year, month, day) = it.destructured
         val name = monthNames.getOrNull(month.toInt() - 1) ?: return text
@@ -36,7 +61,9 @@ internal fun englishLabel(text: String): String {
     }
     if (text.endsWith("年") && text.dropLast(1).toIntOrNull() != null) return text.dropLast(1)
     if (text.endsWith("月")) text.dropLast(1).toIntOrNull()?.let { return monthNames.getOrNull(it - 1) ?: text }
-    if (" · " in text) return text.split(" · ").joinToString(" · ", transform = ::englishLabel)
+    if ('·' in text) return text.split('·').joinToString(" · ") { englishLabel(it.trim()) }
+    if ('、' in text) return text.split('、').joinToString(", ") { englishLabel(it.trim()) }
+    if ("    " in text) return text.split("    ").joinToString("    ") { englishLabel(it.trim()) }
     episodeLabel.matchEntire(text)?.let { return "Ep " + it.groupValues[1] }
     totalLabel.matchEntire(text)?.let { return it.groupValues[1] + " episodes" }
     return text

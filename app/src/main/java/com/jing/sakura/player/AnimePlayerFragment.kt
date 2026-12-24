@@ -868,7 +868,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         menu = null
         menuTrigger = null
         loadComments()
-        playerHeaderTitle?.text = playerText(viewModel.anime.animeName)
+        val translatedTitle = if (TvLanguagePreferences.get(requireContext()).language.value == TvLanguage.English &&
+            viewModel.anime.sourceId == com.jing.sakura.repo.CycaniSource.SOURCE_ID
+        ) com.jing.sakura.data.EnglishCatalog.current.lookup(viewModel.anime.animeId)?.title else null
+        playerHeaderTitle?.text = translatedTitle ?: playerText(viewModel.anime.animeName)
         playerHeaderEpisode?.text = playerText(payload.episode.episode)
         showPlayerHeader()
         glue?.title = ""

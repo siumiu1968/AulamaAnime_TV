@@ -5,6 +5,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.compose.screen.LocalEnglishCatalog
+import com.jing.sakura.data.EnglishCatalog
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -85,7 +89,18 @@ fun SakuraTheme(content: @Composable () -> Unit) {
         outlineVariant = tvDarkColors.borderVariant,
         scrim = tvDarkColors.scrim
     )
-    CompositionLocalProvider(LocalTvLanguage provides language) {
+    val catalog = if (language == TvLanguage.English) {
+        produceState(EnglishCatalog.current) {
+            value = try {
+                EnglishCatalog.load(context.applicationContext)
+            } catch (e: java.io.IOException) {
+                EnglishCatalog.empty
+            } catch (e: com.google.gson.JsonParseException) {
+                EnglishCatalog.empty
+            }
+        }.value
+    } else EnglishCatalog.empty
+    CompositionLocalProvider(LocalTvLanguage provides language, LocalEnglishCatalog provides catalog) {
         MaterialTheme(
             colorScheme = tvDarkColors,
             typography = tvTypography

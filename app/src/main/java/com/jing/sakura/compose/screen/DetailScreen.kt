@@ -56,6 +56,8 @@ import com.jing.sakura.extend.showShortToast
 import com.jing.sakura.auth.favoriteEpisodeNumber
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.player.PlaybackActivity
+import com.jing.sakura.player.EnglishStream
+import com.jing.sakura.player.EnglishPlaybackActivity
 import com.jing.sakura.player.PlaybackCompletionPolicy
 import com.jing.sakura.player.DetailEpisodeWarmup
 import com.jing.sakura.SakuraApplication
@@ -94,6 +96,8 @@ fun DetailScreen(
         }
     }
     val data = state.getOrNull()
+    val english = if (viewModel.sourceId == com.jing.sakura.repo.CycaniSource.SOURCE_ID)
+        LocalEnglishCatalog.current.lookup(viewModel.animeId) else null
     val homeWidth = initialTitleWidth.takeIf { it > 0f }?.dp
     var copyWidth by remember(initialImageUrl, homeWidth) { mutableStateOf(homeWidth ?: 362.dp) }
     val focus = remember { FocusRequester() }
@@ -111,8 +115,8 @@ fun DetailScreen(
         else Box(Modifier.fillMaxSize().background(Ink)) {
             CinematicArt(initialImageUrl, Modifier.fillMaxSize()) { copyWidth = it }
             val accent = artworkColor(initialImageUrl)
-            DetailHeading(initialTitle, listOf(initialEpisodeInfo, initialTags).filter { it.isNotBlank() }.joinToString("   ·   "),
-                initialDescription, accent, initialTitleTop, copyWidth, fromFeatured = fromFeatured, homeWidth = homeWidth)
+            DetailHeading(english?.title ?: initialTitle, listOf(initialEpisodeInfo, initialTags).filter { it.isNotBlank() }.joinToString("   ·   "),
+                english?.summary ?: initialDescription, accent, initialTitleTop, copyWidth, fromFeatured = fromFeatured, homeWidth = homeWidth)
         }
         return
     }
@@ -142,7 +146,10 @@ fun DetailScreen(
         translationY = (1f - p) * 14.dp.toPx()
         alpha = p
     }
-    val lines = data.playLists
+    val nativeLines = data.playLists
+    val stream = remember(english, nativeLines) { EnglishStream.match(english, nativeLines) }
+    // Offer the external provider explicitly. It must never enter native fallback or prefetch.
+    val lines = remember(nativeLines, stream) { if (stream == null) nativeLines else nativeLines + stream.line }
     var chosen by remember(data.animeId) { mutableIntStateOf(-1) }
     val selectedLine = chosen.takeIf { lines.getOrNull(it)?.episodeList?.isNotEmpty() == true }
     val preference = TvOptions.playbackLine
@@ -155,12 +162,13 @@ fun DetailScreen(
         val saved = savedLine?.let { lines[it].episodeList.first { ep -> ep.episodeId == history?.episodeId } }
         val label = history?.lastEpisodeName?.takeIf { it.isNotBlank() } ?: initialResumeEpisode
         val target = saved ?: label.takeIf { it.isNotBlank() }?.let { AnimePlayListEpisode(it, "") }
-        if (selectedLine != null) null else preference.pick(lines, target)
+        if (selectedLine != null) null else preference.pick(nativeLines, target)
     }
     val line = selectedLine ?: preferred?.playlistIndex
         ?: savedLine
         ?: data.defaultPlayListIndex.takeIf { lines.getOrNull(it)?.episodeList?.isNotEmpty() == true }
         ?: lines.indexOfFirst { it.episodeList.isNotEmpty() }.coerceAtLeast(0)
+    val external = stream != null && line == nativeLines.size
     val episodes = lines.getOrNull(line)?.episodeList.orEmpty()
     val resume = episodes.indexOfFirst { it.episodeId == history?.episodeId }.takeIf { it >= 0 }
         ?: preferred?.episodeIndex
@@ -185,7 +193,7 @@ fun DetailScreen(
             preferred.episodeIndex == resume && episodes.getOrNull(resume)?.episodeId != it.episodeId
     }?.let { PlaybackCompletionPolicy.resumePosition(it.lastPlayTime, it.videoDuration) }
     LaunchedEffect(warmup, line, target, crossLineStart) {
-        if (target != null) warmup.watch(line) {
+        if (!external && target != null) warmup.watch(line) {
             val resolved = viewModel.resolveForWarmup(data.animeId, target)
             if (candidate == resume && crossLineStart != null) resolved?.copy(lastPlayPosition = crossLineStart)
             else resolved
@@ -193,10 +201,15 @@ fun DetailScreen(
     }
     fun play(index: Int) {
         if (index !in episodes.indices) return
+        if (external) {
+            val url = stream?.url(episodes[index]) ?: return
+            playerLauncher.launch(EnglishPlaybackActivity.intent(context, url))
+            return
+        }
         val arg = NavigateToPlayerArg(data.animeName, data.animeId, data.imageUrl.ifBlank { initialImageUrl },
             index, episodes, viewModel.sourceId,
             resumePositionMs = crossLineStart?.takeIf { index == resume } ?: NavigateToPlayerArg.NO_REMOTE_RESUME_POSITION,
-            playlists = lines, playlistIndex = line)
+            playlists = nativeLines, playlistIndex = line)
         val ticket = if (viewModel.samePlaybackOwner()) warmup.take(arg) else arg
         try {
             PlaybackActivity.startFromDetail(context, ticket, playerLauncher)
@@ -230,7 +243,7 @@ fun DetailScreen(
     val meta = remember(data.infoList, initialEpisodeInfo) {
         data.infoList.map(String::trim).filter(String::isNotEmpty).distinct().joinToString("   ·   ").ifBlank { initialEpisodeInfo }
     }
-    val description = data.description.ifBlank { initialDescription }
+    val description = english?.summary ?: data.description.ifBlank { initialDescription }
     val pick = related
     fun returnToEpisodes() {
         related = null
@@ -257,13 +270,13 @@ fun DetailScreen(
             translationY = -rel.value * 195.dp.toPx()
             alpha = 1f - rel.value
         }) {
-            DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance,
+            DetailHeading(english?.title ?: data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance,
                 fromFeatured = fromFeatured, expansion = expansion, homeWidth = homeWidth)
             Row(Modifier.padding(start = Margin).arrive(0).belowExpansion(expansion).graphicsLayer {
                 alpha = actionOpacity.value
             }.onFocusChanged { actionsFocused = it.hasFocus }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (episodes.isNotEmpty()) {
-                    val playing = crossLineStart != null || history?.episodeId == episodes[resume].episodeId
+                    val playing = !external && (crossLineStart != null || history?.episodeId == episodes[resume].episodeId)
                     val label = (if (playing) words("繼續觀看","繼續睇", en = "Resume") else words("播放", en = "Play")) + "  " + localizedText(episodes[resume].episode)
                     Action(label, Modifier.widthIn(max = 215.dp).focusRequester(focus)
                         .onFocusChanged { playFocused = it.isFocused }, Icons.Rounded.PlayArrow) { play(resume) }
@@ -364,7 +377,7 @@ fun DetailScreen(
     if (showEpisodes) TvDialog(::close) {
         ClearVideoDim()
         Column(Modifier.fillMaxSize().cardOpening().background(Ink.copy(.97f)).padding(Margin)) {
-            Heading(data.animeName, 24, scroll = true, color = accent)
+            Heading(english?.title ?: data.animeName, 24, scroll = true, color = accent)
             Spacer(Modifier.height(18.dp))
             LazyVerticalGrid(GridCells.Fixed(7), state = androidx.compose.foundation.lazy.grid.rememberLazyGridState(if (reverse) episodes.lastIndex-resume else resume),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(6.dp)) {

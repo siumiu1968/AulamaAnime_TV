@@ -141,9 +141,10 @@ private fun PosterSlide(slide: WelcomeSlide, duration: Int) {
             }
             drawRect(Brush.verticalGradient(.58f to Color.Transparent, .85f to Ink.copy(.62f), 1f to Ink))
         }
-        val layout = welcomeTitleLayout(slide.item.title)
+        val title = slide.item.englishEntry()?.title ?: slide.item.title
+        val layout = welcomeTitleLayout(title)
         FitWelcomeType(1.1f) {
-            Text(localizedText(slide.item.title),
+            Text(localizedText(title),
                 Modifier.align(Alignment.BottomEnd).padding(end = 50.dp, bottom = 39.dp).widthIn(max = 398.dp)
                     .graphicsLayer {
                         val p = FastOutSlowInEasing.transform(((reveal.value - .22f) / .78f).coerceIn(0f, 1f))

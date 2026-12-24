@@ -45,7 +45,7 @@ import java.util.Collections
 private const val DETAIL_REVISION_TIMEOUT_MS = 2_500L
 
 class DetailPageViewModel constructor(
-    private val animeId: String,
+    val animeId: String,
     private val repository: WebPageRepository,
     private val videoHistoryDao: VideoHistoryDao,
     private val authRepository: AulamaAuthRepository,

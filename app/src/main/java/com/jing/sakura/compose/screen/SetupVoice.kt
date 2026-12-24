@@ -30,7 +30,7 @@ internal fun SetupVoice(cue: String, at: Int, time: () -> Float) {
     var playing by remember { mutableStateOf(false) }
     if (!interactive()) return
     if (playing) Box(Modifier.fillMaxSize().padding(start = 76.dp, bottom = 24.dp),
-        contentAlignment = Alignment.BottomStart) { Caption("AI 配音", size = 13) }
+        contentAlignment = Alignment.BottomStart) { Caption(words("AI 配音", en = "AI narration"), size = 13) }
     LaunchedEffect(filename) {
         if (spoken) return@LaunchedEffect
         val player = runCatching { MediaPlayer() }.getOrNull() ?: return@LaunchedEffect

@@ -287,7 +287,7 @@ internal val InPanel = staticCompositionLocalOf { false }
             (if (hasSubtitle) .41f else .55f) to Color.Transparent, .88f to Color.Black.copy(.77f), 1f to Color.Black.copy(.94f))))
         PosterRatingBadge(anime.rating, Modifier.align(Alignment.TopStart).padding(8.dp))
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 9.dp, vertical = 9.dp)) {
-            Heading(anime.title, 13, Modifier.fillMaxWidth(), focused || marquee)
+            Heading(anime.englishEntry()?.title ?: anime.title, 13, Modifier.fillMaxWidth(), focused || marquee)
             if (badge.isNotBlank()) {
                 NewEpisodeBadge(badge, Modifier.padding(top = 3.dp))
             } else if (status.isNotEmpty()) {
@@ -424,7 +424,8 @@ internal fun ArtworkTitle(
 
 @Composable internal fun HeroText(anime: AnimeData, description: String, modifier: Modifier, airing: String = "") {
     Column(modifier, verticalArrangement = Arrangement.Center) {
-        val title = anime.title
+        val english = anime.englishEntry()
+        val title = english?.title ?: anime.title
         val accent = artworkColor(anime.imageUrl)
         val meta = remember(anime, airing) {
             (buildHeroMetadata(anime.year, anime.currentEpisode, anime.tags) + airing)
@@ -444,7 +445,7 @@ internal fun ArtworkTitle(
             scale <= 1.5f -> 2
             else -> 1
         }
-        Caption(description.ifBlank { anime.tags }.replace('\n',' '), Modifier.fillMaxWidth(), lines = lines)
+        Caption((english?.summary ?: description).ifBlank { anime.tags }.replace('\n',' '), Modifier.fillMaxWidth(), lines = lines)
     }
 }
 

@@ -200,8 +200,9 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                 verticalArrangement = Arrangement.Center) {
                 Caption(if (h != null) words("上次觀看","上次睇到", en = "Last watched") + "    " + h.lastEpisodeName else words("我的收藏","我嘅收藏", en = "My favorites"))
                 Spacer(Modifier.height(5.dp))
-                ArtworkTitle(info.title, copyWidth, accent, Modifier.width(copyWidth), large = 32)
-                val summary = info.description.ifBlank { listOf(info.year, info.tags).joinToString("  ") }
+                val english = info.englishEntry()
+                ArtworkTitle(english?.title ?: info.title, copyWidth, accent, Modifier.width(copyWidth), large = 32)
+                val summary = english?.summary ?: info.description.ifBlank { listOf(info.year, info.tags).joinToString("  ") }
                 Caption(summary.replace('\n', ' '), Modifier.width(copyWidth).height(45.dp)
                     .graphicsLayer { alpha = 1f - reveal.value }, lines = 2)
                 if (h != null && h.videoDuration > 0) {

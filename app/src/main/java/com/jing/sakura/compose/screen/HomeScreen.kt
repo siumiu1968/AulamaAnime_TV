@@ -486,7 +486,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                 ) { frame ->
                     val shown = frame.item
                     val tint = if (shown == item) accent else artworkColor(shown.imageUrl)
-                    val info = resolveHeroDescription(shown.description, descriptions[homeDescriptionKey(shown)])
+                    val english = shown.englishEntry()
+                    val info = english?.summary ?: resolveHeroDescription(shown.description, descriptions[homeDescriptionKey(shown)])
                     val meta = remember(shown) { buildHeroMetadata(shown.year, shown.currentEpisode, shown.tags) }
                     val span = remember(shown.imageUrl) { mutableStateOf(copyWidth) }
                     if (frame == current) SideEffect { span.value = copyWidth }
@@ -499,7 +500,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                                 Caption(words("精選推介", cn = "精选推荐", en = "Featured"), color = tint, size = 15)
                             }
                             Spacer(Modifier.height(9.dp))
-                            HomeArtworkTitle(shown.title, width, tint, frame.featured,
+                            HomeArtworkTitle(english?.title ?: shown.title, width, tint, frame.featured,
                                 Modifier.width(width).enterHome(arrival, HomeLayer.Title).onGloballyPositioned {
                                     if (frame == current) {
                                         titleTop = it.boundsInWindow().top / density.density

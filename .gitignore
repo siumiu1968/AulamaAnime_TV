@@ -9,3 +9,6 @@ local.properties
 /captures
 .externalNativeBuild
 .cxx
+
+# Optional private English catalogue for local TV builds
+/app/src/debug/assets/english-catalog.json

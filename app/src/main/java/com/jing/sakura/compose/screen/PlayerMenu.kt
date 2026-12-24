@@ -96,7 +96,10 @@ internal fun PlayerChoices(
                     }
                     Spacer(Modifier.height(7.dp))
                 }
-                val rows = if (sourcePage) lines.map { "${it.value.name}   ${it.value.episodeList.size} 集" } else previewLabels
+                val units = words("集", en = "eps")
+                val rows = if (sourcePage) lines.map { line ->
+                    com.jing.sakura.compose.common.localizedText(line.value.name) + "   " + line.value.episodeList.size + " $units"
+                } else previewLabels
                 val active = if (sourcePage) current else selectedEpisode
                 val focusIndex = active.coerceAtLeast(0)
                 val list = rememberLazyListState((focusIndex - 2).coerceAtLeast(0))
