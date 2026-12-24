@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.imageLoader
+import coil.size.Precision
+import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.common.localizedText
 import com.jing.sakura.compose.common.posterImageRequest
@@ -38,8 +40,12 @@ internal data class WelcomeSlide(val item: AnimeData, val image: ImageBitmap, va
 
 private suspend fun loadSlide(context: Context, anime: AnimeData): WelcomeSlide? {
     val request = posterImageRequest(context, anime.imageUrl, if (TvOptions.constrained) 720 else 1100, 1580)
-        .newBuilder().allowHardware(false).build()
+        .newBuilder().allowHardware(false)
+        .apply { if (anime.sourceId == EnglishSource.ID) precision(Precision.INEXACT) }
+        .build()
     val bitmap = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap ?: return null
+    // Only the English carousel used thumbnails as full-screen art. Skip them before scaling.
+    if (anime.sourceId == EnglishSource.ID && (bitmap.width < 500 || bitmap.height < 700)) return null
     return withContext(Dispatchers.Default) {
         val width = (bitmap.width * .725f).toInt().coerceIn(320, 515)
         WelcomeSlide(anime, bitmap.asImageBitmap(), coverBlend(bitmap, IntSize(960, 540), width), width)

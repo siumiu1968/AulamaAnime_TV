@@ -48,6 +48,7 @@ class DeviceLoginLayoutPolicyTest {
 
     @Test
     fun welcomeCopyUsesNativeSimplifiedAndTraditionalPhrasing() {
+        assertEquals("What's on tonight?", welcomeCopy(TvLanguage.English).slogan)
         val simplified = welcomeCopy(TvLanguage.Simplified)
         val traditional = welcomeCopy(TvLanguage.Traditional)
 

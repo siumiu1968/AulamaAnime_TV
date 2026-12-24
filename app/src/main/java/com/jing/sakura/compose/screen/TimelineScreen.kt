@@ -23,6 +23,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -44,6 +46,9 @@ import kotlinx.coroutines.launch
 
 import com.jing.sakura.timeline.TimelineViewModel
 import com.jing.sakura.timeline.initialBrowseDay
+
+internal fun weekdayTabLabel(day: String, language: TvLanguage): String =
+    if (language == TvLanguage.English) day.take(3) else day
 
 @Composable fun TimelineScreen(viewModel: TimelineViewModel) {
     val state by viewModel.timelines.collectAsState()
@@ -92,7 +97,11 @@ import com.jing.sakura.timeline.initialBrowseDay
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PageTitle(words("時間表", en = "Schedule"), modifier = Modifier.padding(end = 12.dp))
             days.timeline.forEachIndexed { i,pair ->
-                Action(pair.first, Modifier.weight(1f).focusRequester(tabs[i]).focusProperties {
+                val fullDay = pair.first
+                val label = weekdayTabLabel(fullDay, LocalTvLanguage.current)
+                Action(label, Modifier.weight(1f).semantics {
+                    if (label != fullDay) contentDescription = fullDay
+                }.focusRequester(tabs[i]).focusProperties {
                     if (tabs.size > 1) {
                         if (i == 0) left = tabs.last()
                         if (i == tabs.lastIndex) right = tabs.first()
@@ -105,7 +114,7 @@ import com.jing.sakura.timeline.initialBrowseDay
         }
         if (list.isNotEmpty()) key(day) {
             Column(Modifier.padding(top = 271.dp)) {
-                val label = if (day == days.current) words("今日更新", en = "Today’s updates") else days.timeline[day].first
+                val label = if (day == days.current) words("今日更新", en = "Today's updates") else days.timeline[day].first
                 Heading(if (days.fromCache) "$label  ·  ${words("離線資料", en = "Offline")}" else label, 18, Modifier.padding(start = Margin))
                 PosterRail(list, RailPosterWidth, RailPosterHeight, Modifier.focusRequester(first).focusProperties { up = tabs[day] },
                     entrance = rememberPosterEntrance(minOf(list.size, 6)),

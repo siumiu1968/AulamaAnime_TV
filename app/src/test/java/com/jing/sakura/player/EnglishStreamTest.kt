@@ -26,6 +26,22 @@ class EnglishStreamTest {
         assertEquals(EnglishSource.ID, WebPageRepository.sourceFor(TvLanguage.fromSystemLanguageTag("en-GB")))
     }
 
+    @Test fun onlyAnExactSeasonCanReplaceEnglishArtwork() {
+        val poster = "https://img1.cycapp.org/pic/cover/l/13/c5/400602_ZI8Y9.jpg"
+        val index = EnglishCatalog.read("""{
+            "3388":{"aniId":154587,"malId":52991,"year":2023,"poster":"$poster"},
+            "gg:1":{"aniId":154587,"malId":52991,"year":2023,"poster":"https://invalid.example/cover"},
+            "2":{"aniId":3,"malId":4,"poster":"https://invalid.example/cover"}
+        }""".reader())
+        val item = JsonParser.parseString("""{"coverImage":{"large":"small","extraLarge":"full"}}""").asJsonObject
+        assertEquals(poster, EnglishSource.coverUrl(item, index.matched(154587,52991,"2023")))
+        assertEquals("full", EnglishSource.coverUrl(item, index.matched(154587,52991,"2024")))
+        assertEquals("full", EnglishSource.coverUrl(item, index.matched(154587,1)))
+        assertEquals("full", EnglishSource.coverUrl(item, index.matched(3,4)))
+        item.getAsJsonObject("coverImage").remove("extraLarge")
+        assertEquals("small", EnglishSource.coverUrl(item, null))
+    }
+
     @Test fun usesTheProvidersExactTitleIncludingPunctuationAndSeason() {
         val entry = JsonParser.parseString(media).asJsonObject
         val names = entry.getAsJsonObject("title")

@@ -1,9 +1,18 @@
 package com.jing.sakura.compose.screen
 
+import com.jing.sakura.compose.common.TvLanguage
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TimelineStatusPolicyTest {
+    @Test
+    fun weekdayTabsAreShortOnlyInEnglish() {
+        val week = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+        assertEquals(listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
+            week.map { weekdayTabLabel(it, TvLanguage.English) })
+        assertEquals("星期三", weekdayTabLabel("星期三", TvLanguage.Traditional))
+    }
+
     @Test
     fun marksBlankAndCompletedAliasesAsCompleted() {
         assertEquals("已完結", timelineDisplayStatus(""))

@@ -1,6 +1,7 @@
 package com.jing.sakura.repo
 
 import com.google.gson.JsonObject
+import com.jing.sakura.SakuraApplication
 import com.google.gson.JsonParser
 import com.jing.sakura.data.*
 import com.jing.sakura.player.EnglishEpisode
@@ -24,6 +25,14 @@ internal class EnglishSource : AnimationSource {
     override fun supportTimeline() = true
 
     private suspend fun query(document: String, variables: JsonObject = JsonObject()) = withContext(Dispatchers.IO) {
+        // The first home request can finish before the UI has loaded the shared poster index.
+        try {
+            EnglishCatalog.load(SakuraApplication.context)
+        } catch (_: IOException) {
+            // The provider also has full-size covers.
+        } catch (_: com.google.gson.JsonParseException) {
+            // An invalid optional index should not interrupt browsing.
+        }
         val body = JsonObject().apply { addProperty("query", document); add("variables", variables) }
         val request = Request.Builder().url("https://graphql.anilist.co")
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
@@ -124,7 +133,7 @@ internal class EnglishSource : AnimationSource {
     companion object {
         const val ID = "english"
         private const val FILTER = "type:ANIME,isAdult:false,status_in:[FINISHED,RELEASING]"
-        private const val FIELDS = """id idMal title{english romaji} coverImage{large} description(asHtml:false)
+        private const val FIELDS = """id idMal title{english romaji} coverImage{extraLarge large} description(asHtml:false)
             status format seasonYear startDate{year} averageScore episodes nextAiringEpisode{episode} genres"""
         private val idPattern = Regex("""en:([1-9][0-9]{0,8}):([1-9][0-9]{0,8})""")
         fun pair(id: String) = idPattern.matchEntire(id)?.destructured?.let { (ani, mal) -> ani.toInt() to mal.toInt() }
@@ -145,22 +154,28 @@ internal class EnglishSource : AnimationSource {
             return count.coerceIn(0, total ?: 9999)
         }
 
+        internal fun coverUrl(media: JsonObject, matched: EnglishEntry?): String {
+            val cover = media.obj("coverImage")
+            return matched?.poster ?: cover?.text("extraLarge").orEmpty().ifBlank { cover?.text("large").orEmpty() }
+        }
+
         internal fun card(media: JsonObject): AnimeData? {
             if (media.text("isAdult") == "true" || media.text("type") !in listOf("", "ANIME") ||
                 media.text("status") !in listOf("FINISHED", "RELEASING")) return null
             val id = "en:" + media.text("id") + ":" + media.text("idMal")
             val ids = pair(id) ?: return null
             val names = media.obj("title") ?: return null
-            val translated = EnglishCatalog.current.matched(ids.first, ids.second)
+            val year = media.text("seasonYear").ifBlank { media.obj("startDate")?.text("year").orEmpty() }
+            val translated = EnglishCatalog.current.matched(ids.first, ids.second, year)
             val name = names.text("english").ifBlank { names.text("romaji") }
             if (name.isBlank()) return null
             val summary = Jsoup.parse(media.text("description")).text().ifBlank { translated?.summary.orEmpty() }
             val available = released(media)
             return AnimeData(id, "", name, if (available > 0) "Ep $available" else "",
-                imageUrl = media.obj("coverImage")?.text("large").orEmpty(), description = summary,
+                imageUrl = coverUrl(media, translated), description = summary,
                 tags = media.get("genres")?.takeIf { it.isJsonArray }?.asJsonArray?.take(3)
                     ?.joinToString(", ") { it.asString }.orEmpty(),
-                sourceId = ID, year = media.text("seasonYear").ifBlank { media.obj("startDate")?.text("year").orEmpty() },
+                sourceId = ID, year = year,
                 rating = media.text("averageScore").toIntOrNull()?.let { (it / 10.0).toString() }.orEmpty())
         }
 

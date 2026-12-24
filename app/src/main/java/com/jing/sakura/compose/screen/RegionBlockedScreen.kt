@@ -48,11 +48,18 @@ internal data class RegionBlockCopy(
 
 internal fun regionBlockCopy(countryCode: String, language: TvLanguage): RegionBlockCopy {
     val connectionTip = when (language) {
-        TvLanguage.English -> "Check your network settings and try again."
+        TvLanguage.English -> "If you use a VPN or proxy, check its location.\nThen try connecting again."
         TvLanguage.Cantonese -> "如果你用緊 VPN 或代理伺服器，\n可以暫停連線，或者轉用其他地區嘅節點再試。"
         TvLanguage.Traditional -> "若您正在使用 VPN 或代理伺服器，\n請先停用，或改用其他地區的節點後再試。"
         TvLanguage.Simplified -> "如果您正在使用 VPN 或代理服务器，\n请先停用，或改用其他地区的节点后再试。"
     }
+    if (language == TvLanguage.English) return RegionBlockCopy(
+        eyebrow = "Error 403",
+        title = "Unavailable in your region",
+        message = "Aulama Anime is not available in your current location.",
+        connectionTip = connectionTip,
+        retry = "Try again"
+    )
     return if (countryCode.equals("JP", ignoreCase = true)) {
         RegionBlockCopy(
             eyebrow = "接続制限 403",
@@ -68,7 +75,6 @@ internal fun regionBlockCopy(countryCode: String, language: TvLanguage): RegionB
             message = "Aulama Anime is unavailable from your current connection.\nChange your connection and try again.",
             connectionTip = connectionTip,
             retry = when (language) {
-                TvLanguage.English -> "Try again"
                 TvLanguage.Simplified -> "重新尝试"
                 else -> "重新嘗試"
             }
@@ -137,7 +143,8 @@ fun RegionBlockedScreen(
                         ) { if (!retrying) onRetry() }
                         if (canSkip) {
                             Action(if (retrying && skipping) "…" else words("跳過限制", cn = "跳过限制", en = "Request access"),
-                                Modifier.width(153.dp).focusRequester(other).focusProperties {
+                                Modifier.width(if (LocalTvLanguage.current == TvLanguage.English) 214.dp else 153.dp)
+                                    .focusRequester(other).focusProperties {
                                     up = focus
                                     left = focus
                                     down = FocusRequester.Cancel

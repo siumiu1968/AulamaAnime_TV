@@ -1,6 +1,7 @@
 package com.jing.sakura.data
 
 import android.content.Context
+import com.jing.sakura.http.isPublicPosterUrl
 import androidx.annotation.Keep
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -20,13 +21,23 @@ internal data class EnglishEntry(
     val summary: String? = null,
     val malId: Int? = null,
     val aniId: Int? = null,
-    val episodes: Int? = null
+    val episodes: Int? = null,
+    val poster: String? = null
 )
 
 internal class EnglishCatalog private constructor(private val items: Map<String, EnglishEntry>) {
-    private val byProviderIds = items.values.filter { it.aniId != null && it.malId != null }
-        .associateBy { it.aniId to it.malId }
-    fun matched(ani: Int, mal: Int): EnglishEntry? = byProviderIds[ani to mal]
+    // Several local providers may map to one season. Prefer the original catalogue art.
+    private val byProviderIds = items.values.asSequence().filter { it.aniId != null && it.malId != null }
+        .groupBy { it.aniId to it.malId }
+    fun matched(ani: Int, mal: Int, year: String = ""): EnglishEntry? {
+        val expected = year.toIntOrNull()
+        val matches = byProviderIds[ani to mal]?.filter { expected == null || it.year == null || it.year == expected }
+            ?: return null
+        val best = matches.firstOrNull { it.poster?.let(::isPublicPosterUrl) == true }
+            ?: matches.firstOrNull { it.poster?.matches(otherCover) == true }
+        val metadata = matches.firstOrNull { !it.summary.isNullOrBlank() } ?: matches.firstOrNull()
+        return metadata?.copy(poster = best?.poster)
+    }
 
     private fun key(text: String) = text.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
     private val aliases = buildMap<String, String> {
@@ -74,6 +85,7 @@ internal class EnglishCatalog private constructor(private val items: Map<String,
     }
 
     companion object {
+        private val otherCover = Regex("""https://(?:jpg\.girigirilove\.com/upload/vod/[0-9-]+|i0\.hdslb\.com/bfs/album)/[a-zA-Z0-9_-]+\.(?:webp|jpe?g|png)""")
         private val cjk = Regex("[゠-ヿぁ-ゟ㐀-鿿豈-﫿]")
         val empty = EnglishCatalog(emptyMap())
         @Volatile private var loaded: EnglishCatalog? = null
