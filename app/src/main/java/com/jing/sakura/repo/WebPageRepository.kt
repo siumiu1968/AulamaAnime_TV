@@ -15,7 +15,7 @@ class WebPageRepository(
     private val authRepository: AulamaAuthRepository? = null,
     private val language: () -> TvLanguage = { TvLanguage.Traditional }
 ) {
-    private fun createSources() = listOf<AnimationSource>(CycaniSource(okHttpClient, authRepository), EnglishSource())
+    private fun createSources() = listOf<AnimationSource>(CycaniSource(okHttpClient, authRepository), EnglishSource(authRepository))
         .associateBy { it.sourceId }
     internal val activeSourceId get() = sourceFor(language())
     internal companion object {

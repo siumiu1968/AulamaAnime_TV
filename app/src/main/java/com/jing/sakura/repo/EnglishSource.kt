@@ -2,11 +2,13 @@ package com.jing.sakura.repo
 
 import com.google.gson.JsonObject
 import com.jing.sakura.SakuraApplication
+import com.jing.sakura.auth.AulamaAuthRepository
 import com.google.gson.JsonParser
 import com.jing.sakura.data.*
 import com.jing.sakura.player.EnglishEpisode
 import com.jing.sakura.player.EnglishStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -16,7 +18,7 @@ import java.io.IOException
 import java.util.Calendar
 
 /** English metadata, episode numbering and streams share a verified AniList/MAL pair. */
-internal class EnglishSource : AnimationSource {
+internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : AnimationSource {
     override val sourceId = ID
     override val name = "English"
     override val pageSize = 24
@@ -33,6 +35,8 @@ internal class EnglishSource : AnimationSource {
         } catch (_: com.google.gson.JsonParseException) {
             // An invalid optional index should not interrupt browsing.
         }
+        // The enclosing scope joins this lookup before converting media to cards.
+        launch { artwork.refresh(SakuraApplication.context.cacheDir, auth = auth) }
         val body = JsonObject().apply { addProperty("query", document); add("variables", variables) }
         val request = Request.Builder().url("https://graphql.anilist.co")
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
@@ -131,6 +135,7 @@ internal class EnglishSource : AnimationSource {
     }
 
     companion object {
+        internal val artwork by lazy { EnglishArtwork() }
         const val ID = "english"
         private const val FILTER = "type:ANIME,isAdult:false,status_in:[FINISHED,RELEASING]"
         private const val FIELDS = """id idMal title{english romaji} coverImage{extraLarge large} description(asHtml:false)
@@ -154,9 +159,9 @@ internal class EnglishSource : AnimationSource {
             return count.coerceIn(0, total ?: 9999)
         }
 
-        internal fun coverUrl(media: JsonObject, matched: EnglishEntry?): String {
+        internal fun coverUrl(media: JsonObject, poster: String?): String {
             val cover = media.obj("coverImage")
-            return matched?.poster ?: cover?.text("extraLarge").orEmpty().ifBlank { cover?.text("large").orEmpty() }
+            return poster ?: cover?.text("extraLarge").orEmpty().ifBlank { cover?.text("large").orEmpty() }
         }
 
         internal fun card(media: JsonObject): AnimeData? {
@@ -172,7 +177,8 @@ internal class EnglishSource : AnimationSource {
             val summary = Jsoup.parse(media.text("description")).text().ifBlank { translated?.summary.orEmpty() }
             val available = released(media)
             return AnimeData(id, "", name, if (available > 0) "Ep $available" else "",
-                imageUrl = coverUrl(media, translated), description = summary,
+                imageUrl = coverUrl(media, artwork.cover(ids.first, ids.second, year, translated?.poster)),
+                description = summary,
                 tags = media.get("genres")?.takeIf { it.isJsonArray }?.asJsonArray?.take(3)
                     ?.joinToString(", ") { it.asString }.orEmpty(),
                 sourceId = ID, year = year,

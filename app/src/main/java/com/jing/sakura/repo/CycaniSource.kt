@@ -10,6 +10,10 @@ import com.jing.sakura.auth.parseCycaniPlaybackUrlPayload
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.data.AnimePageData
+import com.jing.sakura.data.EnglishCatalog
+import com.jing.sakura.SakuraApplication
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.jing.sakura.data.AnimePlayList
 import com.jing.sakura.home.withCurrentScheduleStatus
 import com.jing.sakura.data.AnimePlayListEpisode
@@ -524,7 +528,42 @@ class CycaniSource(
     }
 
     override suspend fun searchAnimation(keyword: String, page: Int): AnimePageData {
-        val query = keyword
+        if (page != 1 || keyword.none { it in 'a'..'z' || it in 'A'..'Z' }) return searchPage(keyword, page)
+        return coroutineScope {
+            // Keep the normal search (including short names like K) and only add Chinese-source results.
+            val direct = async { searchPage(keyword, page) }
+            val titles = withContext(Dispatchers.IO) {
+                val context = SakuraApplication.context
+                EnglishSource.artwork.refresh(context.cacheDir, auth = authRepository)
+                val local = try {
+                    EnglishCatalog.load(context).searchName(keyword)
+                } catch (_: java.io.IOException) {
+                    keyword
+                } catch (_: com.google.gson.JsonParseException) {
+                    keyword
+                }
+                (EnglishSource.artwork.searchTitles(keyword) + local)
+                    .filterNot { it.equals(keyword, ignoreCase = true) }.distinct().take(3)
+            }
+            val original = direct.await()
+            fun normalized(value: String) = trad(value).lowercase().filter(Char::isLetterOrDigit)
+            val existing = original.animeList.mapTo(mutableSetOf()) { normalized(it.title) }
+            val extra = titles.filter { normalized(it) !in existing }.map { title ->
+                async {
+                    try {
+                        searchPage(title, 1).animeList.filter { normalized(it.title) == normalized(title) }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            }.awaitAll().flatten()
+            original.copy(animeList = (original.animeList + extra).distinctBy { it.id })
+        }
+    }
+
+    private suspend fun searchPage(query: String, page: Int): AnimePageData {
         val websiteSearch = try {
             authRepository?.fetchAnimeSearchPage(query, page)
         } catch (error: CancellationException) {

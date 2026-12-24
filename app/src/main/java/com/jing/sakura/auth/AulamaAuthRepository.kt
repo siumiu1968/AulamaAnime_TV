@@ -152,6 +152,12 @@ class AulamaAuthRepository(
 
     private fun currentSession() = _session.value?.takeUnless { it.isExpired() }
 
+    internal fun englishArtworkRequest(): Request {
+        val approved = currentSession()?.takeIf { it.accessToken == regionGrant?.accessToken }
+        return (approved?.let { authenticatedRequest(ENGLISH_ARTWORK_URL, it) }
+            ?: Request.Builder().url(ENGLISH_ARTWORK_URL)).get().build()
+    }
+
     // The identity service recomputes the role and checks the current site policy.
     // A cached role, an avatar badge or a browser cookie is not a TV permission.
     suspend fun canSkipRegion(): Boolean {
@@ -1077,6 +1083,7 @@ class AulamaAuthRepository(
     }
 
     companion object {
+        internal const val ENGLISH_ARTWORK_URL = "https://aulama.org/anime/tv/artwork/v1.json"
         private const val API_BASE = "https://aulama.org/anime/api"
         private const val NETWORK_ERROR_MESSAGE = "網絡連線失敗，請稍後再試"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

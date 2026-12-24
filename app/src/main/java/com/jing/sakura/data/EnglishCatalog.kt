@@ -85,6 +85,7 @@ internal class EnglishCatalog private constructor(private val items: Map<String,
     }
 
     companion object {
+        internal fun isAllowedCover(url: String) = isPublicPosterUrl(url) || otherCover.matches(url)
         private val otherCover = Regex("""https://(?:jpg\.girigirilove\.com/upload/vod/[0-9-]+|i0\.hdslb\.com/bfs/album)/[a-zA-Z0-9_-]+\.(?:webp|jpe?g|png)""")
         private val cjk = Regex("[゠-ヿぁ-ゟ㐀-鿿豈-﫿]")
         val empty = EnglishCatalog(emptyMap())

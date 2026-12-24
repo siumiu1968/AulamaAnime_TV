@@ -34,10 +34,10 @@ class EnglishStreamTest {
             "2":{"aniId":3,"malId":4,"poster":"https://invalid.example/cover"}
         }""".reader())
         val item = JsonParser.parseString("""{"coverImage":{"large":"small","extraLarge":"full"}}""").asJsonObject
-        assertEquals(poster, EnglishSource.coverUrl(item, index.matched(154587,52991,"2023")))
-        assertEquals("full", EnglishSource.coverUrl(item, index.matched(154587,52991,"2024")))
-        assertEquals("full", EnglishSource.coverUrl(item, index.matched(154587,1)))
-        assertEquals("full", EnglishSource.coverUrl(item, index.matched(3,4)))
+        assertEquals(poster, EnglishSource.coverUrl(item, index.matched(154587,52991,"2023")?.poster))
+        assertEquals("full", EnglishSource.coverUrl(item, index.matched(154587,52991,"2024")?.poster))
+        assertEquals("full", EnglishSource.coverUrl(item, index.matched(154587,1)?.poster))
+        assertEquals("full", EnglishSource.coverUrl(item, index.matched(3,4)?.poster))
         item.getAsJsonObject("coverImage").remove("extraLarge")
         assertEquals("small", EnglishSource.coverUrl(item, null))
     }

@@ -144,7 +144,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 }
                 while (true) {
                     try {
-                        val rows = if (english) com.jing.sakura.repo.EnglishSource().fetchHomePageData().seriesList.map { it.value }
+                        val rows = if (english) com.jing.sakura.repo.EnglishSource(authRepository).fetchHomePageData().seriesList.map { it.value }
                             else authRepository.fetchPublicSchedule().timeline.map { it.second }
                         val posters = welcomeBackdropAnime(rows, welcomeContentSeed(System.currentTimeMillis()))
                         if (posters.isNotEmpty()) {
