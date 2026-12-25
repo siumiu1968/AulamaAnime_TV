@@ -402,7 +402,8 @@ internal class HeroPreviewController(
         activeUrl = url
         ensurePlayer().apply {
             setMediaSource(episodeMediaSource(okHttpClient, url, spec.headers,
-                checkNotNull(this@HeroPreviewController.loadControl), spec.englishCaptions), spec.startPositionMs.coerceAtLeast(0L))
+                checkNotNull(this@HeroPreviewController.loadControl), spec.englishCaptions,
+                englishStream = spec.navigateToPlayerArg.sourceId == com.jing.sakura.repo.EnglishSource.ID), spec.startPositionMs.coerceAtLeast(0L))
             prepare()
             playWhenReady = playbackEnabled
         }

@@ -157,7 +157,7 @@ internal fun PictureControls(
                                 issue == MacConnectionIssue.REVOKED -> words("重新配對", cn = "重新配对", en = "Pair again")
                                 issue != null -> words("重試連線", "再試一次", "重新连接", en = "Retry")
                                 mac.paired -> words("重新連接 Mac", cn = "重新连接 Mac", en = "Reconnect Mac")
-                                else -> words("連接 MacBook", cn = "连接 MacBook", en = "Connect MacBook")
+                                else -> words("連接 MacBook", cn = "连接 MacBook", en = "Connect Mac")
                             }, button, Icons.Rounded.LaptopMac
                         ) {
                             if (active()) {
@@ -198,7 +198,7 @@ internal fun PictureNotice(proceed: (Boolean) -> Unit) {
             words("不連接 Mac，", "唔連接 Mac，", "不连接 Mac，", en = "No Mac needed. "),
             words("也能在支援的電視上使用 4K 升頻。效果取決於電視晶片的算力。",
                 "都可以喺支援嘅電視用 4K 升頻。效果視乎電視晶片嘅算力。",
-                "也能在支持的电视上使用 4K 超分。效果取决于电视芯片的算力。", en = "Compatible TVs can upscale to 4K. Results depend on your TV’s processor."))
+                "也能在支持的电视上使用 4K 超分。效果取决于电视芯片的算力。", en = "Compatible TVs can upscale to 4K. Results depend on your TV's processor."))
         PictureNote(Icons.Rounded.LaptopMac, words("電腦輔助運算", cn = "电脑辅助运算", en = "Mac assistance"), AssistedInk,
             words("Mac 配對步驟", cn = "Mac 配对步骤", en = "To pair a Mac, "),
             words("請見「設定」的「系統與更新」→「播放教學」。",
@@ -208,12 +208,12 @@ internal fun PictureNotice(proceed: (Boolean) -> Unit) {
             words("色溫與亮度因電視而異", "色溫同亮度因電視而異", "色温和亮度因电视而异", en = "Colors and brightness vary by TV. "),
             words("，視乎面板及色調映射。若偏冷或偏暗，可調整色溫、降低 HDR 強度，或只開 4K。",
                 "，視乎面板同色調映射。偏冷或偏暗時，可以調色溫、降低 HDR 強度，或者只開 4K。",
-                "，取决于面板和色调映射。若偏冷或偏暗，可调整色温、降低 HDR 强度，或只开 4K。", en = "If the picture looks too cool or dark, adjust the warmth, reduce HDR or use 4K alone."))
+                "，取决于面板和色调映射。若偏冷或偏暗，可调整色温、降低 HDR 强度，或只开 4K。", en = "If the picture looks too cool or dark, adjust the color temperature, lower HDR, or use 4K only."))
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Action(words("繼續", "繼續", "继续", en = "Continue"), Modifier.weight(1f).focusRequester(focus)) {
                 if (active()) proceed(false)
             }
-            val hide = words("不再顯示", "唔再顯示", "不再显示", en = "Don’t show again")
+            val hide = words("不再顯示", "唔再顯示", "不再显示", en = "Don't show again")
             val button = Modifier.weight(1.3f)
             if (remaining > 0) {
                 Box(button.height(40.dp).background(Color(0x18ffffff), RoundedCornerShape(50))
@@ -316,7 +316,7 @@ private fun ConnectionHint(issue: MacConnectionIssue) {
         MacConnectionIssue.PAIR_LIMIT -> words("Mac 配對已滿，請先移除一部電視", cn = "Mac 配对已满，请先移除一台电视", en = "Remove a TV on your Mac before pairing another.")
         MacConnectionIssue.CONNECTION_LIMIT -> words("Mac 連線已滿，稍後自動重試", cn = "Mac 连接已满，稍后自动重试", en = "Mac connection limit reached. Retrying soon.")
         MacConnectionIssue.PAUSED -> words("請在 Mac 恢復這部電視的連線", "請喺 Mac 恢復呢部電視嘅連線", "请在 Mac 恢复这台电视的连接", en = "Resume this TV on your Mac.")
-        MacConnectionIssue.STANDBY -> words("請在 Mac 允許這部電視使用算力", "請喺 Mac 允許呢部電視運算", "请在 Mac 允许这台电视使用算力", en = "Allow this TV to use your Mac’s processing power.")
+        MacConnectionIssue.STANDBY -> words("請在 Mac 允許這部電視使用算力", "請喺 Mac 允許呢部電視運算", "请在 Mac 允许这台电视使用算力", en = "Allow this TV to use your Mac's processing power.")
         MacConnectionIssue.HANDED_OFF -> words("Mac 正為其他電視運算，有空位會自動接回", cn = "Mac 正为其他电视运算，有空位会自动接回", en = "Mac is helping another TV. Reconnecting when available.")
         MacConnectionIssue.BUSY -> words("Mac 運算名額已滿，稍後自動重試", cn = "Mac 运算名额已满，稍后自动重试", en = "Mac is busy. Retrying soon.")
         MacConnectionIssue.INTERRUPTED -> words("Mac 連線中斷，已切回電視", "Mac 斷咗線，已經切返電視", "Mac 连接中断，已切回电视", en = "Mac disconnected. Switched to TV playback.")

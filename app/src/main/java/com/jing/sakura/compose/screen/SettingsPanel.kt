@@ -318,7 +318,9 @@ internal fun Preferences(
                                     Heading(page?.label() ?: words("設定", cn = "设置", en = "Settings"), 23, heading)
                                     when (page) {
                                         null -> Section.entries.filterNot {
-                                            it == Section.Guide || (it == Section.Star && TvOptions.hideStarEntry)
+                                            it == Section.Guide ||
+                                                (it == Section.Comments && LocalTvLanguage.current == TvLanguage.English) ||
+                                                (it == Section.Star && TvOptions.hideStarEntry)
                                         }
                                             .forEachIndexed { index, section ->
                                                 GroupButton(section, account, row(index + 1, sectionPill(section))
@@ -365,14 +367,14 @@ internal fun Preferences(
                                             val autoEnter by preview.autoEnterPlayer.collectAsState()
                                             SettingSwitch(words("自動播放預覽", en = "Autoplay previews"), enabled, full, change = preview::setPreviewEnabled)
                                             if (enabled) {
-                                                TimingSetting(words("封面停留時間", en = "Poster duration"), PreviewTimer.Focus, preview, row(2))
+                                                TimingSetting(words("封面停留時間", en = "Preview delay"), PreviewTimer.Focus, preview, row(2))
                                                 SettingSwitch(words("預覽靜音", en = "Mute previews"), TvOptions.muted, row(3),
                                                     icon = if (TvOptions.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                                                     description = if (TvOptions.muted) words("已靜音", "已靜音", "已静音", en = "Muted")
                                                         else words("有聲音", "有聲", "有声音", en = "Sound on")) { TvOptions.muted = it }
-                                                SettingSwitch(words("自動進入播放器", cn = "自动进入播放器", en = "Open player automatically"), autoEnter, row(4),
+                                                SettingSwitch(words("自動進入播放器", cn = "自动进入播放器", en = "Auto-open player"), autoEnter, row(4),
                                                     change = preview::setAutoEnterPlayer)
-                                                if (autoEnter) TimingSetting(words("預覽播放時間", en = "Preview duration"), PreviewTimer.AutoEnter, preview, row(5))
+                                                if (autoEnter) TimingSetting(words("預覽播放時間", en = "Preview length"), PreviewTimer.AutoEnter, preview, row(5))
                                             }
                                             Spacer(appearRow(6).padding(horizontal = 14.dp, vertical = 3.dp)
                                                 .height(1.dp).background(Color.White.copy(alpha = .18f)))

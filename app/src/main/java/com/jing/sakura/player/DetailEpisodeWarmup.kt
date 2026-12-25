@@ -57,7 +57,8 @@ internal class DetailEpisodeWarmup(private val context: Context, private val cli
             held = mine
             player.volume = 0f
             player.playWhenReady = false
-            player.setMediaSource(episodeMediaSource(client, episode.videoUrl, episode.headers, control, episode.englishCaptions), episode.startMs)
+            player.setMediaSource(episodeMediaSource(client, episode.videoUrl, episode.headers, control,
+                episode.englishCaptions, englishStream = EnglishStream.decode(episode.episode.episodeId) != null), episode.startMs)
             player.prepare()
             // Never pin a decoder or a signed URL while the viewer walks away.
             delay(35_000)

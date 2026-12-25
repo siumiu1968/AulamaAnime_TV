@@ -474,7 +474,7 @@ internal fun SearchOverlay(
             Spacer(Modifier.height(22.dp))
             Heading(words("用手機輸入", en = "Use your phone"), 19, stage(0.44f, 0.34f, 14f, 0.97f))
             Spacer(Modifier.height(9.dp))
-            Caption(words("連上相同 Wi-Fi 後掃碼","連同一個 Wi-Fi 再掃碼", en = "Join the same Wi-Fi network and scan"), stage(0.52f, 0.34f, 12f, 0.98f))
+            Caption(words("連上相同 Wi-Fi 後掃碼","連同一個 Wi-Fi 再掃碼", en = "Scan on the same Wi-Fi"), stage(0.52f, 0.34f, 12f, 0.98f))
         }
     }
     LaunchedEffect(clear) { onConfirmOpenChanged(clear != null) }

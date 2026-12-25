@@ -62,21 +62,21 @@ internal fun StarSupportScreen(audience: SupportAudience?, onDismiss: () -> Unit
             Spacer(Modifier.height(18.dp))
             FitWelcomeType(1.19f) {
                 NoteLine(words("開發這系列 App，光是 AI 訂閱費",
-                    "整呢系列 App，淨係交 AI 訂閱費，", "开发这系列应用，光是 AI 订阅费", en = "The AI tools I use to build this app"))
-                NoteLine(words("就快讓我的錢包見底了！", "我個銀包都就嚟見底喇！", "就快把我的钱包掏空了！", en = "are hard on my wallet!"))
+                    "整呢系列 App，淨係交 AI 訂閱費，", "开发这系列应用，光是 AI 订阅费", en = "Building this app with AI tools"))
+                NoteLine(words("就快讓我的錢包見底了！", "我個銀包都就嚟見底喇！", "就快把我的钱包掏空了！", en = "isn't cheap!"))
             }
             Spacer(Modifier.height(20.dp))
             Heading(words("喜歡 Aulama Anime TV？", "鍾意 Aulama Anime TV？",
                 "喜欢 Aulama Anime TV？", en = "Enjoying Aulama Anime TV?"), 22)
             Heading(words("請掃碼加星，支持我繼續開發。",
-                "掃個碼畀粒星，支持我繼續開發。", "请扫码加星，支持我继续开发。", en = "Scan to star us on GitHub."), 20)
+                "掃個碼畀粒星，支持我繼續開發。", "请扫码加星，支持我继续开发。", en = "Scan to star it on GitHub."), 20)
             Spacer(Modifier.height(31.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Action(label, Modifier.focusRequester(primary).widthIn(min = 149.dp),
                     if (hideEntry == null) Icons.AutoMirrored.Rounded.ArrowForward else Icons.AutoMirrored.Rounded.ArrowBack,
                     onClick = onDismiss)
                 val secondary = if (hideEntry == null) words("狠心拒絕", cn = "狠心拒绝", en = "No thanks")
-                    else words("不再顯示", "唔再顯示", "不再显示", en = "Don’t show again")
+                    else words("不再顯示", "唔再顯示", "不再显示", en = "Don't show again")
                 Action(secondary, Modifier.widthIn(min = 123.dp), onClick = hideEntry ?: onDismiss)
             }
         }

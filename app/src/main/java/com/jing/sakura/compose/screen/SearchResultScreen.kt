@@ -62,8 +62,8 @@ import androidx.paging.compose.*
     Column(Modifier.fillMaxSize().background(Ink)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = Margin,vertical = 25.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-            Heading(searchResultTitle(viewModel.keyword),25,Modifier.weight(1f),true)
-            if (error.isNotEmpty()) Caption(error, color = Rose)
+            Heading(searchResultTitle(viewModel.keyword, LocalTvLanguage.current),25,Modifier.weight(1f),true)
+            if (error.isNotEmpty()) Caption(localizedText(error), color = Rose)
             else if (ready) Caption(words("長按 OK 收藏或移除","撳實 OK 收藏或移除", en = "Hold OK to save or remove"))
         }
         CatalogGrid(results,saved,hold = { a ->

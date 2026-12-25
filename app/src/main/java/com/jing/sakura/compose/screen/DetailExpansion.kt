@@ -196,7 +196,7 @@ private fun DetailLines(
         alpha = t
     }.verticalScroll(rememberScrollState()).padding(vertical = 3.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Heading(words("播放線路", en = "Playback source"), 18, color = accent)
+        Heading(words("播放線路", en = "Audio and subtitles"), 18, color = accent)
         for (start in lines.indices step 2) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {

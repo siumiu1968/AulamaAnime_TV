@@ -379,10 +379,11 @@ internal fun AccountScreen(
                             } else {
                                 val trialText = when {
                                     trialDaysLeft == null || trialDaysLeft <= 0 -> words("已結束", cn = "已结束", en = "Expired")
-                                    else -> words("剩餘 $trialDaysLeft 天", cn = "剩余 $trialDaysLeft 天", en = "Days left: $trialDaysLeft")
+                                    else -> words("剩餘 $trialDaysLeft 天", cn = "剩余 $trialDaysLeft 天",
+                                        en = if (trialDaysLeft == 1) "1 day left" else "$trialDaysLeft days left")
                                 }
                                 AccountInfoRow(
-                                    label = words("試用期限", cn = "试用期限", en = "Trial"),
+                                    label = words("試用期限", cn = "试用期限", en = "Guest trial"),
                                     value = trialText,
                                     valueColor = if ((trialDaysLeft ?: 0) > 0) Color(0xFF6EC1FF) else Color(0xFFFF8585)
                                 )

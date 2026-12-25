@@ -59,16 +59,21 @@ class EnglishStreamTest {
         val result = EnglishSource.detail(entry, "en:154587:52991")
         assertEquals("Frieren", result.animeName)
         assertEquals("A mage returns.", result.description)
-        assertEquals(listOf("English subs", "English dub"), result.playLists.map { it.name })
+        assertEquals(listOf("English Sub", "English Dub"), result.playLists.map { it.name })
         val line = result.playLists.first()
         val dub = requireNotNull(EnglishStream.decode(result.playLists.last().episodeList.first().episodeId))
         assertTrue(dub.dub)
         assertEquals("https://api.aniflow.cc/meu8/mal/52991/1/dub?server=yuri", dub.manifest("yuri"))
-        assertEquals("English subs", line.name)
+        assertEquals("English Sub", line.name)
         assertEquals(listOf("Ep 1", "Ep 2", "Ep 3"), line.episodeList.map { it.episode })
         assertTrue(line.episodeList.all { EnglishStream.decode(it.episodeId)?.showId == result.animeId })
         entry.addProperty("status", "FINISHED")
         assertEquals(28, EnglishSource.released(entry))
+        assertEquals("28 eps", EnglishSource.card(entry)?.currentEpisode)
+        entry.addProperty("format", "MOVIE")
+        entry.addProperty("episodes", 1)
+        assertEquals("Movie", EnglishSource.card(entry)?.currentEpisode)
+        assertEquals(listOf("Movie"), EnglishSource.detail(entry, "en:154587:52991").playLists.first().episodeList.map { it.episode })
         entry.addProperty("isAdult", true)
         assertNull(EnglishSource.card(entry))
     }
@@ -124,6 +129,27 @@ class EnglishStreamTest {
         assertNull(captions(response.replace("https:", "http:")))
         assertNull(captions(response.replace("sub", "dub")))
         assertNull(captions("""{"language":"sub","tracks":[null,{},1]}"""))
+        // Real-world labels: prefer .vtt dialogue tracks over .ass and Signs Only / Forced tracks.
+        val vttDialogue = "https://vipstreams.pk/api/media?url=https%3A%2F%2Fsubs.example%2Feng.vtt&format=vtt"
+        val assDialogue = "https://vipstreams.pk/api/media?url=https%3A%2F%2Fsubs.example%2Feng.ass&format=vtt"
+        val vttForced = "https://vipstreams.pk/api/media?url=https%3A%2F%2Fsubs.example%2Fforced.vtt&format=vtt"
+        val multi = """{"language":"sub","tracks":[
+          {"label":"English (Full Subtitles / English / ASS)","kind":"captions","default":true,"file":"$assDialogue"},
+          {"label":"English (Signs Only [TSPlease])","kind":"captions","file":"$vttForced"},
+          {"label":"English (Dialogue & Signs [TSPlease])","kind":"captions","file":"$vttDialogue"}]}"""
+        assertEquals(vttDialogue, captions(multi))
+        assertNull(captions("""{"language":"sub","tracks":[{"label":"English (Forced)","kind":"captions","file":"$vttForced"}]}"""))
+    }
+
+    @Test fun extractsDirectHlsStreamAndHeadersFromVipstreamsProxy() {
+        val raw = """{"url":"https://vipstreams.pk/api/media?url=https%3A%2F%2Ffetch1.nexabloom.top%2Fanime%2Fabc%2Fdef%2Fmaster.m3u8%3Ft%3Dsub&referer=https%3A%2F%2Fmegaplay.buzz%2F"}"""
+        val stream = requireNotNull(EnglishProvider.directStream(JsonParser.parseString(raw).asJsonObject))
+        assertEquals("https://fetch1.nexabloom.top/anime/abc/def/master.m3u8?t=sub", stream.url)
+        assertEquals("fetch1.nexabloom.top/anime/abc/def/master.m3u8", stream.pathKey)
+        assertEquals("https://megaplay.buzz/", stream.headers["Referer"])
+        assertEquals("https://megaplay.buzz", stream.headers["Origin"])
+        assertNull(EnglishProvider.directStream(JsonParser.parseString(raw.replace("vipstreams.pk", "evil.example")).asJsonObject))
+        assertNull(EnglishProvider.directStream(JsonParser.parseString(raw.replace("fetch1.nexabloom.top", "127.0.0.1")).asJsonObject))
     }
 
     @Test fun missingTranslationsDoNotLeakChineseOrEnablePlaybackByTitle() {
@@ -164,6 +190,8 @@ class EnglishStreamTest {
         assertEquals("Japan, Fantasy, Manga, Feel-good", englishLabel("日本、奇幻、漫畫改、治癒"))
         assertEquals("Wed 24:30", englishLabel("週三24:30後"))
         assertEquals("Original title", englishLabel("Original title"))
+        assertEquals("she's \"ready\"", englishLabel("she\u2019s \u201cready\u201d"))
+        assertEquals("Retry", englishLabel("重試"))
         assertEquals("未譯片名", englishLabel("未譯片名"))
     }
 }

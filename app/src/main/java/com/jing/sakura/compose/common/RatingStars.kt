@@ -43,14 +43,22 @@ private val StarClickKeys = intArrayOf(
 )
 
 /** A short word under the stars so the score reads as a feeling rather than a number. */
-fun ratingWord(score: Int): String = when (score) {
-    1 -> "唔啱我"
-    2 -> "一般"
-    3 -> "不錯"
-    4 -> "好睇"
-    5 -> "神作"
-    else -> ""
-}
+fun ratingWord(score: Int, language: TvLanguage = TvLanguage.Cantonese): String =
+    if (language == TvLanguage.English) when (score) {
+        1 -> "Not for me"
+        2 -> "Okay"
+        3 -> "Good"
+        4 -> "Great"
+        5 -> "Masterpiece"
+        else -> ""
+    } else when (score) {
+        1 -> "唔啱我"
+        2 -> "一般"
+        3 -> "不錯"
+        4 -> "好睇"
+        5 -> "神作"
+        else -> ""
+    }
 
 /** One focusable star. Focus previews the score; OK saves it. */
 @Composable

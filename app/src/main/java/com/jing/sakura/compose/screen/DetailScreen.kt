@@ -89,7 +89,12 @@ fun DetailScreen(
     val progress by viewModel.episodeProgress.collectAsState()
     val rating by viewModel.ratingState.collectAsState()
     val active = interactive()
-    LaunchedEffect(viewModel) { viewModel.favoriteErrors.collect(context::showShortToast) }
+    LaunchedEffect(viewModel) {
+        viewModel.favoriteErrors.collect {
+            val lang = com.jing.sakura.compose.common.TvLanguagePreferences.get(context).language.value
+            context.showShortToast(com.jing.sakura.compose.common.ChineseText.convert(it, lang))
+        }
+    }
     LaunchedEffect(active) {
         if (active) {
             viewModel.fetchHistory()
@@ -288,7 +293,7 @@ fun DetailScreen(
                         up = focus
                         down = rail
                     }, Icons.Rounded.ExpandMore, compact = true) { expansion.show(DetailPane.Lines) }
-                    Action(if (reverse) words("倒序", en = "Latest first") else words("正序", en = "Oldest first"), icon = Icons.Rounded.SwapVert, compact = true) { reverse = !reverse }
+                    Action(if (reverse) words("倒序", en = "Newest first") else words("正序", en = "Oldest first"), icon = Icons.Rounded.SwapVert, compact = true) { reverse = !reverse }
                     Action(words("全部集數", en = "All episodes") + "  ${episodes.size}", compact = true) { showEpisodes = true }
                 } else Caption(words("暫無可播放集數","未有得播", en = "No episodes available"))
             }

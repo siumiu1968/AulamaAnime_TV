@@ -950,7 +950,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun episodeSource(payload: EpisodeUrlAndHistory) =
-        episodeMediaSource(okHttpClient, payload.videoUrl, payload.headers, bufferControl, payload.englishCaptions)
+        episodeMediaSource(
+            okHttpClient,
+            payload.videoUrl,
+            payload.headers,
+            bufferControl,
+            payload.englishCaptions,
+            englishStream = EnglishStream.decode(payload.episode.episodeId) != null
+        )
 
     private fun releaseNextBuffer() {
         nextBuffer?.release()

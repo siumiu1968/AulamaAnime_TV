@@ -7,6 +7,7 @@ class SearchUiPolicyTest {
     @Test
     fun formatsKeywordAsResultHeading() {
         assertEquals("「葬送的芙莉蓮」搜尋結果", searchResultTitle("  葬送的芙莉蓮  "))
+        assertEquals("Results for \"Frieren\"", searchResultTitle("  Frieren  ", com.jing.sakura.compose.common.TvLanguage.English))
     }
 
     @Test

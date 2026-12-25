@@ -372,12 +372,14 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 if (update != null) {
                     availableUpdate.value = update
                 } else {
-                    showShortToast("目前已是最新版本")
+                    val lang = com.jing.sakura.compose.common.TvLanguagePreferences.get(this@MainActivity).language.value
+                    showShortToast(com.jing.sakura.compose.common.ChineseText.convert("目前已是最新版本", lang))
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                showShortToast("檢查更新失敗，請稍後再試")
+                val lang = com.jing.sakura.compose.common.TvLanguagePreferences.get(this@MainActivity).language.value
+                showShortToast(com.jing.sakura.compose.common.ChineseText.convert("檢查更新失敗，請稍後再試", lang))
             } finally {
                 isCheckingForUpdate.value = false
             }

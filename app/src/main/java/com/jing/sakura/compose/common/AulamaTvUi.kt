@@ -181,8 +181,11 @@ fun AulamaSectionHeader(
             maxLines = 1
         )
         count?.let {
+            val countLabel = if (LocalTvLanguage.current == TvLanguage.English) {
+                if (it == 1) "1 title" else "$it titles"
+            } else "$it 套"
             Text(
-                text = "$it 套",
+                text = countLabel,
                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
                 color = AulamaTvColors.TextSecondary
             )

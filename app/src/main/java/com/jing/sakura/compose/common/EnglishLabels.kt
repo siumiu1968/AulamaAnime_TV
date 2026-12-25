@@ -44,12 +44,36 @@ private val englishLabels = mapOf(
     "播放速度" to "Speed", "已自動恢復 Mac 運算" to "Mac assistance resumed",
     "Mac 已轉為其他電視運算，繼續播放原片" to "Mac is busy. Playing original video.",
     "MacBook 協作中斷，已切回原片" to "Mac disconnected. Playing original video.",
-    "彈幕暫時無法載入" to "Comments unavailable", "本集暫無彈幕" to "No comments yet"
+    "彈幕暫時無法載入" to "Comments unavailable", "本集暫無彈幕" to "No comments yet",
+    "重試" to "Retry", "特別篇" to "Special", "特别篇" to "Special",
+    "目前已是最新版本" to "You're on the latest version.",
+    "檢查更新失敗，請稍後再試" to "Could not check for updates. Try again later.",
+    "未能同步片庫" to "Could not sync library",
+    "收藏更新失敗，請稍後再試" to "Could not update favorites. Try again later.",
+    "未能將收藏儲存到此裝置，請稍後再試" to "Could not save favorite on this TV. Try again later.",
+    "未能讀取收藏狀態，請稍後再試" to "Could not load favorites. Try again later.",
+    "未能讀取收藏，請稍後再試" to "Could not load favorites. Try again later.",
+    "未有可播放集數" to "No episodes available",
+    "未有可預覽集數" to "No preview available",
+    "預覽影片尚未準備好" to "Preview unavailable",
+    "預覽影片載入失敗" to "Preview unavailable",
+    "預覽載入失敗" to "Preview unavailable",
+    "暫時未能載入發現頁內容" to "Unable to load Discover",
+    "播放器載入失敗" to "Could not load video",
+    "播放器開啟失敗" to "Could not open player",
+    "设备不支持语音识别" to "Voice search is unavailable on this TV."
 )
+
+// The bundled CJK rounded font renders typographic curly quotes as full-width East Asian glyphs.
+private fun normalizeEnglishPunctuation(value: String): String = value
+    .replace('\u2019', '\'')
+    .replace('\u2018', '\'')
+    .replace('\u201c', '"')
+    .replace('\u201d', '"')
 
 internal fun englishLabel(text: String): String {
     englishLabels[text]?.let { return it }
-    if (text.none { it in '\u3400'..'\u9fff' }) return text
+    if (text.none { it in '\u3400'..'\u9fff' }) return normalizeEnglishPunctuation(text)
     airTime.matchEntire(text)?.let {
         val day = days["一二三四五六日天".indexOf(it.groupValues[1])]
         return day + it.groupValues[2].let { time -> if (time.isEmpty()) "" else " $time" }
@@ -66,5 +90,5 @@ internal fun englishLabel(text: String): String {
     if ("    " in text) return text.split("    ").joinToString("    ") { englishLabel(it.trim()) }
     episodeLabel.matchEntire(text)?.let { return "Ep " + it.groupValues[1] }
     totalLabel.matchEntire(text)?.let { return it.groupValues[1] + " episodes" }
-    return text
+    return normalizeEnglishPunctuation(text)
 }

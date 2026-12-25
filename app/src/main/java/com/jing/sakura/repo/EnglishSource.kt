@@ -176,7 +176,14 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
             if (name.isBlank()) return null
             val summary = Jsoup.parse(media.text("description")).text().ifBlank { translated?.summary.orEmpty() }
             val available = released(media)
-            return AnimeData(id, "", name, if (available > 0) "Ep $available" else "",
+            val format = media.text("format")
+            val badge = when {
+                format == "MOVIE" && available == 1 -> "Movie"
+                media.text("status") == "FINISHED" && available > 1 -> "$available eps"
+                available > 0 -> "Ep $available"
+                else -> ""
+            }
+            return AnimeData(id, "", name, badge,
                 imageUrl = coverUrl(media, artwork.cover(ids.first, ids.second, year, translated?.poster)),
                 description = summary,
                 tags = media.get("genres")?.takeIf { it.isJsonArray }?.asJsonArray?.take(3)
@@ -189,10 +196,11 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
             val item = card(media)?.takeIf { it.id == expected } ?: throw IOException("English title mismatch")
             val (ani, mal) = requireNotNull(pair(item.id))
             val count = released(media)
+            val isSingleMovie = media.text("format") == "MOVIE" && count == 1
             fun line(label: String, dub: Boolean) = AnimePlayList(label, (1..count).map { n ->
-                AnimePlayListEpisode("Ep $n", EnglishEpisode(ani, mal, n, dub).id)
+                AnimePlayListEpisode(if (isSingleMovie) "Movie" else "Ep $n", EnglishEpisode(ani, mal, n, dub).id)
             }, defaultPlayList = !dub)
-            val lines = if (count == 0) emptyList() else listOf(line("English subs", false), line("English dub", true))
+            val lines = if (count == 0) emptyList() else listOf(line("English Sub", false), line("English Dub", true))
             return AnimeDetailPageData(item.id, item.title, item.description, item.imageUrl, playLists = lines,
                 infoList = listOf(item.year, media.text("format"), item.tags).filter { it.isNotBlank() },
                 otherAnimeList = media.obj("relations")?.objects("nodes").orEmpty().mapNotNull(::card)

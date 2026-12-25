@@ -55,7 +55,7 @@ internal data class WelcomeCopy(val slogan: String, val loginButton: String, val
 
 internal fun welcomeCopy(language: TvLanguage) = when (language) {
     TvLanguage.English -> WelcomeCopy("What's on tonight?", "Sign in", "Try as guest",
-        "Sync across devices.", "One month on this TV only.")
+        "Sync across devices.", "1-month trial, this TV only.")
     TvLanguage.Cantonese -> WelcomeCopy("今日想睇咩？", "登入 Aulama ID", "以訪客身份試睇",
         "登入後可跨裝置儲存觀看記錄。", "由安裝起試睇一個月，記錄留喺呢部電視。")
     TvLanguage.Traditional -> WelcomeCopy("今天想看什麼？", "登入 Aulama ID", "訪客試用",

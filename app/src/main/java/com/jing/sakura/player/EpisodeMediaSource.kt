@@ -32,12 +32,13 @@ import okhttp3.Response
 @UnstableApi
 internal fun episodeMediaSource(
     client: OkHttpClient, url: String, headers: Map<String, String>,
-    control: PreviewHandoffLoadControl, englishCaptions: String? = null, enabled: () -> Boolean = { true }
+    control: PreviewHandoffLoadControl, englishCaptions: String? = null,
+    englishStream: Boolean = false, enabled: () -> Boolean = { true }
 ): MediaSource {
     fun allowAhead() = control.playingFullEpisode && enabled() && !TvOptions.constrained && hasPlaybackHeadroom()
     fun http(transport: OkHttpClient) = OkHttpDataSource.Factory(transport).setDefaultRequestProperties(headers)
-    if (englishCaptions != null || url.startsWith("https://api.aniflow.cc/meu8/")) {
-        // The provider endpoint redirects to a playlist and has no .m3u8 suffix.
+    if (englishStream || englishCaptions != null || url.startsWith("https://api.aniflow.cc/meu8/")) {
+        // Keep third-party English streams isolated on EnglishProvider.client with only their stream headers.
         val captions = englishCaptions?.let {
             MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(it))
                 .setLanguage("en").setLabel("English").setMimeType(MimeTypes.TEXT_VTT)
@@ -45,9 +46,14 @@ internal fun episodeMediaSource(
         }
         val englishItem = MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8)
             .setSubtitleConfigurations(listOfNotNull(captions)).build()
-        return DefaultMediaSourceFactory(OkHttpDataSource.Factory(EnglishProvider.client))
-            // Give the player's alternate server a chance before waiting through repeated HLS timeouts.
-            .setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(0))
+        val dataSource = OkHttpDataSource.Factory(EnglishProvider.client).apply {
+            if (headers.isNotEmpty() && !url.startsWith("https://api.aniflow.cc/meu8/")) {
+                setDefaultRequestProperties(headers)
+            }
+        }
+        return DefaultMediaSourceFactory(dataSource)
+            // Allow one transient retry before moving to alternate servers.
+            .setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(1))
             .createMediaSource(englishItem)
     }
     val item = MediaItem.fromUri(url)

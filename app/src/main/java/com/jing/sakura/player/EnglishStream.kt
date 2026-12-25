@@ -8,7 +8,9 @@ internal data class EnglishEpisode(val aniId: Int, val malId: Int, val number: I
     private val audio get() = if (dub) "dub" else "sub"
     fun manifest(server: String): String =
         "https://api.aniflow.cc/meu8/mal/$malId/$number/$audio?server=$server"
-    val captions get() = "https://vipstreams.pk/api/anime/hls?id=$aniId&ep=$number&type=sub"
+    fun hlsInfo(type: String = audio): String =
+        "https://vipstreams.pk/api/anime/hls?id=$aniId&ep=$number&type=$type"
+    val captions get() = hlsInfo("sub")
 }
 
 internal object EnglishStream {

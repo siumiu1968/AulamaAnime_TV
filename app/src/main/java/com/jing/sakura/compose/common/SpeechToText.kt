@@ -24,7 +24,8 @@ class SpeechToTextParser(
     fun startListening() {
         _state.update { SpeechToTextState() }
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            _state.update { it.copy(error = "设备不支持语音识别") }
+            val lang = TvLanguagePreferences.get(context).language.value
+            _state.update { it.copy(error = ChineseText.convert("设备不支持语音识别", lang)) }
             return
         }
         val recognizerIntent = Intent("android.speech.action.RECOGNIZE_SPEECH").apply {

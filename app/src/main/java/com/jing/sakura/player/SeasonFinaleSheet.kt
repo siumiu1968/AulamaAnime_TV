@@ -95,7 +95,7 @@ internal fun SeasonFinaleSheet(
                     SeasonFinaleStage.NextWatch -> {
                         if (score in 1..5) Caption("★".repeat(score), color = Color(0xffffcf59))
                         if (content.nextWatch.isNotEmpty()) {
-                            Heading(words("接下來想看甚麼？", "下一套，想睇啲咩？", "接下来想看什么？", en = "What’s next?"), 25)
+                            Heading(words("接下來想看甚麼？", "下一套，想睇啲咩？", "接下来想看什么？", en = "What's next?"), 25)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(13.dp), contentPadding = PaddingValues(6.dp)) {
                                 items(content.nextWatch.size) { i ->
                                     val item = content.nextWatch[i]
