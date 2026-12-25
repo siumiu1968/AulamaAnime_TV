@@ -734,7 +734,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
                 launch {
                     viewModel.playbackSegments.collectLatest {
-                        renderSkipSegment(player?.currentPosition ?: 0L)
+                        if (player?.playbackState == Player.STATE_READY) {
+                            renderSkipSegment(player?.currentPosition?.coerceAtLeast(0L) ?: 0L)
+                        }
                     }
                 }
             }
@@ -934,6 +936,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         glue?.subtitle = ""
         if (retainsPreview && ready == null) {
             if (wantsEnglishCaptions) englishSubtitles?.setCues(localPlayer.currentCues.cues)
+            localPlayer.currentPosition.coerceAtLeast(0L).takeIf { it > 0L }?.let(skipUiState::onSeek)
             watchMac(localPlayer, payload)
             localPlayer.volume = 1f
             if (localPlayer.isPlaying) restoreLocalPreference()
@@ -951,6 +954,15 @@ class AnimePlayerFragment : VideoSupportFragment() {
         openingWarmSource = prepared != null
         val mediaSource = prepared?.claim() ?: episodeSource(payload)
         val startPositionMs = payload.startMs
+        if (startPositionMs > 0L) {
+            skipUiState.onSeek(startPositionMs)
+            if (payload.sourceSwitchPlaying != null &&
+                payload.videoDuration > 0L &&
+                startPositionMs >= (payload.videoDuration - 2_000L).coerceAtLeast(0L)
+            ) {
+                nearEndAutoAdvanceSuppressed = true
+            }
+        }
         if (payload.lastPlayPosition > 0L && payload.sourceSwitchPlaying == null) {
             if (startPositionMs == 0L) {
                 requireContext().showShortToast(getString(R.string.player_finished_restart))
@@ -2828,7 +2840,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun scheduleSkipUiExit() {
         if (activePlaybackSkip == null && !areSkipActionsShown()) {
-            skipUiState.update(null)
+            if (viewModel.playbackSegments.value != null) {
+                skipUiState.update(null)
+            }
             return
         }
         val root = view ?: return
@@ -2848,7 +2862,6 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val local = player ?: return
         skipUiState.onActionTaken()
         finishSkipAction()
-        if (active.type == ActivePlaybackSkip.Type.OUTRO) viewModel.completeCurrentEpisode()
         local.seekPastSegment(active.targetMs)
     }
 

@@ -24,6 +24,13 @@ class PlaybackCompletionPolicyTest {
                 durationMs = 1_400_000L
             )
         )
+        assertEquals(
+            1_392_000L,
+            PlaybackCompletionPolicy.resumePosition(
+                lastPositionMs = 1_392_000L,
+                durationMs = 1_400_000L
+            )
+        )
     }
 
     @Test

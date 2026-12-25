@@ -81,7 +81,7 @@ internal fun VideoHistoryEntity.toImportPayload(): PlaybackHistoryPayload {
         animeId = animeId, animeTitle = animeName, poster = coverUrl, episodeId = episodeId,
         episodeLabel = lastEpisodeName, episodeIndex = index, episodeCount = maxOf(episodeCount, index + 1),
         currentTimeSeconds = lastPlayTime / 1000.0, durationSeconds = videoDuration / 1000.0,
-        completed = videoDuration > 0 && lastPlayTime >= videoDuration - 15_000L,
+        completed = videoDuration > 0 && lastPlayTime >= videoDuration - 2_000L,
         sourceTypeId = sourceId, playSessionId = "", updatedAt = CloudTimestamp.formatEpochMs(updateTime)
     )
 }

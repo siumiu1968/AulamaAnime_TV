@@ -24,6 +24,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -109,7 +111,12 @@ class VideoPlayerViewModel(
     private var playbackSegmentsJob: Job? = null
 
     private data class PendingStart(
-        val episodeId: String, val positionMs: Long, val playWhenReady: Boolean? = null
+        val episodeId: String,
+        val positionMs: Long,
+        val playWhenReady: Boolean? = null,
+        val sourceOffsetMs: Long? = null,
+        val sourceEpisodeId: String? = null,
+        val sourceEpisodeIndex: Int? = null
     )
     private var pendingStart: PendingStart? = null
     private var previewSourceConsumed = false
@@ -167,7 +174,7 @@ class VideoPlayerViewModel(
                     val episode = _playList[index]
                     _playerSubTitle.emit(episode.episode)
                     _playbackSegments.emit(null)
-                    fetchVideoUrl(episode)
+                    fetchVideoUrl(episode, episodeIndex = index)
                     fetchPlaybackSegments(episode, index)
                     prepareSeasonFinale(index)
                 }
@@ -201,7 +208,11 @@ class VideoPlayerViewModel(
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun fetchVideoUrl(episode: AnimePlayListEpisode, force: Boolean = false) {
+    private fun fetchVideoUrl(
+        episode: AnimePlayListEpisode,
+        force: Boolean = false,
+        episodeIndex: Int = _playIndex.value
+    ) {
         val job = loadVideoJob
         if (!force && job != null && job.first == episode) {
             return
@@ -224,6 +235,7 @@ class VideoPlayerViewModel(
                         authRepository.session.value.historyKey == historyOwner
                 }
                 ahead = null
+                var switchedTargetSegments: PlaybackSegments? = null
                 val result = when {
                     preview != null -> Resource.Success(EpisodeUrlAndHistory(
                         videoUrl = preview.url,
@@ -238,18 +250,82 @@ class VideoPlayerViewModel(
                     ))
                     next != null -> Resource.Success(next.data)
                     else -> {
-                        val resolved = repository.resolveEpisode(videoHistoryDao, historyOwner,
-                            anime.sourceId, anime.animeId, episode)
-                        if (start != null && resolved is Resource.Success) Resource.Success(
-                            resolved.data.copy(lastPlayPosition = start.positionMs,
-                                sourceSwitchPlaying = start.playWhenReady)
-                        ) else resolved
+                        val needsLineOffsetAlign = start != null && start.playWhenReady != null &&
+                            !englishPlayback && episodeIndex >= 0
+                        if (needsLineOffsetAlign && start != null) {
+                            coroutineScope {
+                                val resolvedDeferred = async {
+                                    repository.resolveEpisode(videoHistoryDao, historyOwner,
+                                        anime.sourceId, anime.animeId, episode)
+                                }
+                                val targetSegmentsDeferred = async(Dispatchers.IO) {
+                                    withTimeoutOrNull(2_000L) {
+                                        runCatching {
+                                            authRepository.fetchPlaybackSegments(
+                                                animeId = anime.animeId,
+                                                episodeId = episode.episodeId,
+                                                episodeIndex = episodeIndex
+                                            )
+                                        }.getOrNull()
+                                    }
+                                }
+                                val sourceSegmentsDeferred = if (
+                                    start.sourceOffsetMs == null &&
+                                    !start.sourceEpisodeId.isNullOrBlank() &&
+                                    (start.sourceEpisodeIndex ?: -1) >= 0
+                                ) {
+                                    async(Dispatchers.IO) {
+                                        withTimeoutOrNull(1_500L) {
+                                            runCatching {
+                                                authRepository.fetchPlaybackSegments(
+                                                    animeId = anime.animeId,
+                                                    episodeId = start.sourceEpisodeId,
+                                                    episodeIndex = start.sourceEpisodeIndex!!
+                                                )
+                                            }.getOrNull()
+                                        }
+                                    }
+                                } else null
+                                val resolved = resolvedDeferred.await()
+                                val targetSegments = targetSegmentsDeferred.await()
+                                val sourceSegments = sourceSegmentsDeferred?.await()
+                                switchedTargetSegments = targetSegments
+                                if (resolved is Resource.Success) {
+                                    val fromOffsetMs = start.sourceOffsetMs ?: sourceSegments?.offsetMs ?: 0L
+                                    val toOffsetMs = targetSegments?.offsetMs ?: 0L
+                                    val adjustedPositionMs = PlaybackLineOffsetPolicy.shiftPositionMs(
+                                        positionMs = start.positionMs,
+                                        fromOffsetMs = fromOffsetMs,
+                                        toOffsetMs = toOffsetMs,
+                                        targetDurationMs = resolved.data.videoDuration
+                                    )
+                                    Resource.Success(
+                                        resolved.data.copy(
+                                            lastPlayPosition = adjustedPositionMs,
+                                            sourceSwitchPlaying = start.playWhenReady
+                                        )
+                                    )
+                                } else resolved
+                            }
+                        } else {
+                            val resolved = repository.resolveEpisode(videoHistoryDao, historyOwner,
+                                anime.sourceId, anime.animeId, episode)
+                            if (start != null && resolved is Resource.Success) Resource.Success(
+                                resolved.data.copy(lastPlayPosition = start.positionMs,
+                                    sourceSwitchPlaying = start.playWhenReady)
+                            ) else resolved
+                        }
                     }
                 }
                 coroutineContext.ensureActive()
                 if (result is Resource.Success) pendingStart = null
                 if (englishPlayback && (TvOptions.introPrompt || TvOptions.outroPrompt)) {
                     _playbackSegments.value = result.getOrNull()?.englishSegments
+                } else if (switchedTargetSegments != null && (TvOptions.introPrompt || TvOptions.outroPrompt)) {
+                    val activeEpisodeId = _playList.getOrNull(_playIndex.value)?.episodeId
+                    if (activeEpisodeId == episode.episodeId) {
+                        _playbackSegments.value = switchedTargetSegments
+                    }
                 }
                 _videoUrl.value = result
             } catch (e: CancellationException) {
@@ -419,12 +495,21 @@ class VideoPlayerViewModel(
         val targetPlaylist = playbackPlaylists.getOrNull(fallback.playlistIndex) ?: return false
         val targetEpisode = targetPlaylist.episodeList.getOrNull(fallback.episodeIndex) ?: return false
         val previousIndex = _playIndex.value
-        val pending = pendingStart?.takeIf { it.episodeId == _playList.getOrNull(previousIndex)?.episodeId }
+        val previousEpisode = _playList.getOrNull(previousIndex)
+        val previousOffsetMs = _playbackSegments.value?.offsetMs
+        val pending = pendingStart?.takeIf { it.episodeId == previousEpisode?.episodeId }
         pendingStart = when {
             resumePositionMs == null -> null
             pending != null -> pending.copy(episodeId = targetEpisode.episodeId)
-            playingEpisode?.episodeId == _playList.getOrNull(previousIndex)?.episodeId ->
-                PendingStart(targetEpisode.episodeId, resumePositionMs.coerceAtLeast(0L), resumePlaying)
+            playingEpisode?.episodeId == previousEpisode?.episodeId ->
+                PendingStart(
+                    episodeId = targetEpisode.episodeId,
+                    positionMs = resumePositionMs.coerceAtLeast(0L),
+                    playWhenReady = resumePlaying,
+                    sourceOffsetMs = previousOffsetMs,
+                    sourceEpisodeId = previousEpisode?.episodeId,
+                    sourceEpisodeIndex = previousIndex.takeIf { it >= 0 }
+                )
             else -> null // The failed lookup never started. The player may still hold the previous episode.
         }
         _playList = targetPlaylist.episodeList
@@ -433,7 +518,7 @@ class VideoPlayerViewModel(
             if (previousIndex == fallback.episodeIndex) {
                 _playerSubTitle.emit(targetEpisode.episode)
                 _playbackSegments.emit(null)
-                fetchVideoUrl(targetEpisode, force = true)
+                fetchVideoUrl(targetEpisode, force = true, episodeIndex = fallback.episodeIndex)
                 fetchPlaybackSegments(targetEpisode, fallback.episodeIndex)
                 prepareSeasonFinale(fallback.episodeIndex)
             } else {
@@ -521,7 +606,7 @@ class VideoPlayerViewModel(
             currentTimeSeconds = position / 1000.0,
             durationSeconds = duration / 1000.0,
             completed = completed ||
-                duration > 0L && position >= (duration - 15_000L).coerceAtLeast(0L),
+                duration > 0L && position >= (duration - 2_000L).coerceAtLeast(0L),
             sourceTypeId = anime.sourceId,
             playSessionId = playSessionId,
             updatedAt = CloudTimestamp.formatEpochMs(now)

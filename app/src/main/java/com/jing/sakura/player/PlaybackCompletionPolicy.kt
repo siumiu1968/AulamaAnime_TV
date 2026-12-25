@@ -1,12 +1,12 @@
 package com.jing.sakura.player
 
 internal object PlaybackCompletionPolicy {
-    private const val RESUME_END_GUARD_MS = 10_000L
+    private const val RESUME_END_GUARD_MS = 5_000L
 
     fun resumePosition(lastPositionMs: Long, durationMs: Long): Long =
         lastPositionMs.takeIf { position ->
             position > 0L &&
-                (durationMs <= 0L || durationMs - position >= RESUME_END_GUARD_MS)
+                (durationMs <= 0L || durationMs - position > RESUME_END_GUARD_MS)
         } ?: 0L
 
     fun isComplete(positionMs: Long, durationMs: Long): Boolean =

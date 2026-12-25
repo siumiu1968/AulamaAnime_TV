@@ -24,6 +24,25 @@ class PlaybackSegmentsParserTest {
         assertNull(prompt(202_100L))
         assertEquals(1_435_000L, prompt(1_430_042L)?.targetMs)
         assertNull(prompt(1_435_000L))
+        assertEquals(5_000L, segments?.offsetMs)
+    }
+
+    @Test
+    fun parsesSignedLineOffsetsFromEditorAndItemMetadata() {
+        val fromEditor = PlaybackSegmentsParser.parse(
+            """{"ok":true,"item":{"introStart":null,"outroStart":null},"editor":{"resolvedOffsetSeconds":5.2}}"""
+        )
+        assertEquals(5_200L, fromEditor?.offsetMs)
+
+        val negativeFromItem = PlaybackSegmentsParser.parse(
+            """{"ok":true,"item":{"resolvedSegmentOffsetSeconds":-10}}"""
+        )
+        assertEquals(-10_000L, negativeFromItem?.offsetMs)
+
+        val defaultZero = PlaybackSegmentsParser.parse(
+            """{"ok":true,"item":{"introStart":10,"introEnd":90}}"""
+        )
+        assertEquals(0L, defaultZero?.offsetMs)
     }
 
     @Test
