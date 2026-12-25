@@ -606,7 +606,7 @@ class VideoPlayerViewModel(
             currentTimeSeconds = position / 1000.0,
             durationSeconds = duration / 1000.0,
             completed = completed ||
-                duration > 0L && position >= (duration - 2_000L).coerceAtLeast(0L),
+                duration > 0L && position >= (duration - 15_000L).coerceAtLeast(0L),
             sourceTypeId = anime.sourceId,
             playSessionId = playSessionId,
             updatedAt = CloudTimestamp.formatEpochMs(now)
