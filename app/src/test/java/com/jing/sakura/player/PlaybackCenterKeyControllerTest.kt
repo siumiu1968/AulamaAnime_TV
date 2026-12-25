@@ -68,6 +68,9 @@ class PlaybackCenterKeyControllerTest {
         val c = PlaybackCenterKeyController()
         c.onKeyDown(0, 0)
         assertEquals(CenterKeyAction.START_BOOST, c.onLongPressTimeout(500))
+        assertEquals(CenterKeyAction.NONE, c.onKeyDown(1000, 1))
+        assertEquals(CenterKeyAction.NONE, c.onKeyDown(2000, 2))
+        assertEquals(CenterKeyAction.NONE, c.onKeyDown(2600, 3))
         assertEquals(CenterKeyAction.NONE, c.onLongPressTimeout(2999))
         assertEquals(CenterKeyAction.LOCK_BOOST, c.onLongPressTimeout(3000))
         assertEquals(CenterKeyAction.NONE, c.onKeyUp(3100))
@@ -79,6 +82,8 @@ class PlaybackCenterKeyControllerTest {
         val c = PlaybackCenterKeyController()
         c.onKeyDown(0, 0)
         c.onLongPressTimeout(500)
+        assertEquals(CenterKeyAction.NONE, c.onKeyDown(1200, 1))
+        assertEquals(CenterKeyAction.NONE, c.onKeyDown(2000, 2))
         c.onKeyUp(2500)
         assertEquals(CenterKeyAction.NONE, c.onReleaseTimeout(2650))
         assertEquals(CenterKeyAction.NONE, c.onKeyDown(2660, 0))
@@ -88,6 +93,8 @@ class PlaybackCenterKeyControllerTest {
         val c = PlaybackCenterKeyController()
         c.onKeyDown(0, 0)
         c.onLongPressTimeout(500)
+        assertEquals(CenterKeyAction.NONE, c.onKeyDown(1200, 1))
+        assertEquals(CenterKeyAction.NONE, c.onKeyDown(2100, 2))
         c.onKeyUp(2900)
         assertEquals(CenterKeyAction.NONE, c.onLongPressTimeout(3000))
         assertEquals(CenterKeyAction.STOP_BOOST, c.onReleaseTimeout(3120))
@@ -102,7 +109,9 @@ class PlaybackCenterKeyControllerTest {
         c.onKeyDown(100, 0)
         assertEquals(CenterKeyAction.START_BOOST, c.onLongPressTimeout(600))
         assertEquals(0f, c.charge(600), .001f)
+        assertEquals(CenterKeyAction.NONE, c.onKeyDown(1300, 1))
         assertEquals(.5f, c.charge(1850), .001f)
+        assertEquals(CenterKeyAction.NONE, c.onKeyDown(2300, 2))
         assertEquals(CenterKeyAction.LOCK_BOOST, c.onKeyUp(3100))
         assertEquals(1f, c.charge(3120), .001f)
         assertEquals(CenterKeyAction.STOP_BOOST, c.onBackKey(true))
@@ -122,5 +131,38 @@ class PlaybackCenterKeyControllerTest {
         assertEquals(CenterKeyAction.NONE, c.onBackKey(false))
         assertEquals(CenterKeyAction.NONE, c.onKeyUp(1300))
         assertEquals(false, c.isActive)
+    }
+
+    @Test fun droppedKeyUpWithoutRepeatCancelsInsteadOfLocking() {
+        val c = PlaybackCenterKeyController()
+        assertEquals(CenterKeyAction.NONE, c.onKeyDown(1_000L, 0))
+        assertEquals(CenterKeyAction.START_BOOST, c.onLongPressTimeout(1_500L))
+        // No repeat or key-up arrives after the initial press: must auto-cancel instead of locking at 3s.
+        assertEquals(CenterKeyAction.STOP_BOOST, c.onLongPressTimeout(2_200L))
+        assertEquals(false, c.isBoosting)
+        assertEquals(false, c.isLocked)
+        assertEquals(false, c.isActive)
+    }
+
+    @Test fun freshInitialPressResetsOrphanedDownTimestamp() {
+        val c = PlaybackCenterKeyController()
+        // Earlier tap dropped its ACTION_UP at t=1000.
+        assertEquals(CenterKeyAction.NONE, c.onKeyDown(1_000L, 0))
+        // User taps OK again 350ms later; must start a clean short press rather than boost immediately.
+        assertEquals(CenterKeyAction.NONE, c.onKeyDown(1_350L, 0))
+        assertEquals(CenterKeyAction.NONE, c.onLongPressTimeout(1_600L))
+        assertEquals(CenterKeyAction.SHORT_PRESS, c.onKeyUp(1_650L))
+        assertEquals(false, c.isBoosting)
+        assertEquals(false, c.isLocked)
+    }
+
+    @Test fun singleKeyUpAtThreeSecondsWithoutContinuationCannotLock() {
+        val c = PlaybackCenterKeyController()
+        assertEquals(CenterKeyAction.NONE, c.onKeyDown(0L, 0))
+        assertEquals(CenterKeyAction.START_BOOST, c.onLongPressTimeout(500L))
+        // Even if a delayed UP arrives at 3s without any repeat/re-press heartbeat, do not lock.
+        assertEquals(CenterKeyAction.NONE, c.onKeyUp(3_000L))
+        assertEquals(false, c.isLocked)
+        assertEquals(CenterKeyAction.STOP_BOOST, c.onReleaseTimeout(3_220L))
     }
 }

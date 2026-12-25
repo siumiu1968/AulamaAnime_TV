@@ -172,7 +172,7 @@ class DetailPageCache(
             .joinToString("") { "%02x".format(it) }
 
     companion object {
-        private const val DETAIL_KEY = "detail-v3"
+        private const val DETAIL_KEY = "detail-v4"
         private const val MAX_ENTRIES = 120
         private const val MAX_MEMORY_ENTRIES = 16
         private const val MAX_FILE_BYTES = 220_000L

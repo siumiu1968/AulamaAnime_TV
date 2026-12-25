@@ -28,6 +28,17 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
+internal fun englishCaptionMimeType(url: String): String {
+    val parsed = url.toHttpUrlOrNull()
+    val path = parsed?.encodedPath?.lowercase().orEmpty()
+    val host = parsed?.host?.lowercase().orEmpty()
+    return if (path.endsWith(".srt") || host == "strem.io" || host.endsWith(".strem.io")) {
+        MimeTypes.APPLICATION_SUBRIP
+    } else {
+        MimeTypes.TEXT_VTT
+    }
+}
+
 /** Cache clear source bytes below MacSource, never processed frames, keys or manifests. */
 @UnstableApi
 internal fun episodeMediaSource(
@@ -39,9 +50,10 @@ internal fun episodeMediaSource(
     fun http(transport: OkHttpClient) = OkHttpDataSource.Factory(transport).setDefaultRequestProperties(headers)
     if (englishStream || englishCaptions != null || url.startsWith("https://api.aniflow.cc/meu8/")) {
         // Keep third-party English streams isolated on EnglishProvider.client with only their stream headers.
-        val captions = englishCaptions?.let {
+        val externalCaptions = englishCaptions?.takeUnless { it == EnglishStream.EMBEDDED_CAPTIONS }
+        val captions = externalCaptions?.let {
             MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(it))
-                .setLanguage("en").setLabel("English").setMimeType(MimeTypes.TEXT_VTT)
+                .setLanguage("en").setLabel("English").setMimeType(englishCaptionMimeType(it))
                 .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
         }
         val englishItem = MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8)

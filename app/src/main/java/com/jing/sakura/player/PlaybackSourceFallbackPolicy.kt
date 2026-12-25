@@ -18,12 +18,21 @@ internal object PlaybackSourceFallbackPolicy {
         currentEpisode: AnimePlayListEpisode,
         excludedPlaylistIndexes: Set<Int> = emptySet()
     ): List<PlaybackSourceFallback> {
+        val currentEnglish = EnglishStream.decode(currentEpisode.episodeId)
         return playlists.mapIndexedNotNull { playlistIndex, playlist ->
             if (playlistIndex == currentPlaylistIndex || playlistIndex in excludedPlaylistIndexes) {
                 return@mapIndexedNotNull null
             }
-            matchingEpisode(playlist, currentEpisode)?.let {
-                PlaybackSourceFallback(playlistIndex, playlist.name, it)
+            matchingEpisode(playlist, currentEpisode)?.let { episodeIndex ->
+                // Never auto-switch between English Sub and English Dub on playback failure.
+                if (currentEnglish != null) {
+                    val targetEnglish = playlist.episodeList.getOrNull(episodeIndex)
+                        ?.let { EnglishStream.decode(it.episodeId) }
+                    if (targetEnglish == null || targetEnglish.dub != currentEnglish.dub) {
+                        return@mapIndexedNotNull null
+                    }
+                }
+                PlaybackSourceFallback(playlistIndex, playlist.name, episodeIndex)
             }
         }.sortedBy { candidate ->
             // Provider order can vary between catalogues. Never spend a backup before a primary.

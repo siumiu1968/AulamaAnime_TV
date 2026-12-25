@@ -577,7 +577,24 @@ class AnimePlayerFragment : VideoSupportFragment() {
         continueOutroButton?.typeface = roundedFont
         setSkipActionsFocusable(false)
         playerHeader = requireActivity().findViewById(R.id.player_header)
-        englishSubtitles = requireActivity().findViewById(R.id.player_english_subtitles)
+        englishSubtitles = requireActivity().findViewById<androidx.media3.ui.SubtitleView>(R.id.player_english_subtitles)?.apply {
+            setStyle(
+                androidx.media3.ui.CaptionStyleCompat(
+                    Color.WHITE,
+                    Color.TRANSPARENT,
+                    Color.TRANSPARENT,
+                    androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                    0xE6000000.toInt(),
+                    android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                )
+            )
+            setApplyEmbeddedStyles(false)
+            setApplyEmbeddedFontSizes(false)
+            setFractionalTextSize(0.056f)
+            setBottomPaddingFraction(0.08f)
+            val safeBottom = (34f * resources.displayMetrics.density).toInt()
+            setPadding(paddingLeft, paddingTop, paddingRight, safeBottom)
+        }
         playerHeaderTitle = requireActivity().findViewById(R.id.player_header_title)
         playerHeaderEpisode = requireActivity().findViewById(R.id.player_header_episode)
         playerHeaderTitle?.typeface = roundedFont
@@ -726,6 +743,17 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     fun pauseForSleep() { player?.pause() }
 
+    internal fun cancelCenterKeyHold() {
+        pendingCenterAction = null
+        view?.removeCallbacks(centerLongPressRunnable)
+        applyCenterKeyAction(centerKeyController.cancel())
+    }
+
+    override fun onPause() {
+        cancelCenterKeyHold()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
         com.jing.sakura.TvSession.playback(player?.isPlaying == true)
@@ -830,6 +858,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun loadEpisode(payload: EpisodeUrlAndHistory) {
+        cancelCenterKeyHold()
         recovery = PlaybackRecovery()
         macReconnect = MacReconnect()
         remainingFallbackUrls = payload.fallbackUrls
@@ -839,13 +868,23 @@ class AnimePlayerFragment : VideoSupportFragment() {
         handledEndedEpisodeIndex = -1
         nearEndAutoAdvanceSuppressed = false
         clearSkipState()
-        EnglishStream.decode(payload.episode.episodeId)?.let { stream ->
-            localPlayer.trackSelectionParameters = localPlayer.trackSelectionParameters.buildUpon()
-                .setPreferredAudioLanguage(if (stream.dub) "en" else "ja").build()
+        val wantsEnglishCaptions = payload.englishCaptions != null
+        val englishEpisode = EnglishStream.decode(payload.episode.episodeId)
+        val trackParams = (trackSelector?.buildUponParameters() ?: localPlayer.trackSelectionParameters.buildUpon()).apply {
+            if (englishEpisode != null) {
+                setPreferredAudioLanguage(if (englishEpisode.dub) "en" else "ja")
+                setPreferredTextLanguage(if (wantsEnglishCaptions) "en" else null)
+                setSelectUndeterminedTextLanguage(wantsEnglishCaptions)
+                setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, !wantsEnglishCaptions)
+            } else {
+                setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
+            }
         }
+        val builtParams = trackParams.build()
+        trackSelector?.setParameters(builtParams) ?: run { localPlayer.trackSelectionParameters = builtParams }
         englishSubtitles?.apply {
             setCues(emptyList())
-            visibility = if (payload.englishCaptions == null) View.GONE else View.VISIBLE
+            visibility = if (wantsEnglishCaptions) View.VISIBLE else View.GONE
         }
         trackFallbackEpisode(payload.episode.episode)
 
@@ -894,6 +933,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         glue?.title = ""
         glue?.subtitle = ""
         if (retainsPreview && ready == null) {
+            if (wantsEnglishCaptions) englishSubtitles?.setCues(localPlayer.currentCues.cues)
             watchMac(localPlayer, payload)
             localPlayer.volume = 1f
             if (localPlayer.isPlaying) restoreLocalPreference()
@@ -2001,6 +2041,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
         if (!controlsVisible && !scrubbing && !primaryFocused && !continueFocused && isUpDown) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                if (!centerKeyController.isLocked) cancelCenterKeyHold()
                 pendingWakeDirectionKey = event.keyCode
                 wakePlayerControls()
             }
@@ -2027,7 +2068,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         ) {
             // Leanback hides its button children synchronously after onSeekStarted.
             // Restore them before drawing this frame and move just their shared row.
-            if (!wasScrubbing && scrubbing) animateSeekChrome(hide = true)
+            if (!wasScrubbing && scrubbing) {
+                if (!centerKeyController.isLocked) cancelCenterKeyHold()
+                animateSeekChrome(hide = true)
+            }
             flushAndHideQuickSeek()
             return true
         }
@@ -2107,15 +2151,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun handleCenterKey(event: KeyEvent): Boolean {
+        val now = SystemClock.uptimeMillis()
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
-                applyCenterKeyAction(centerKeyController.onKeyDown(event.eventTime, event.repeatCount))
+                applyCenterKeyAction(centerKeyController.onKeyDown(now, event.repeatCount))
                 view?.removeCallbacks(centerLongPressRunnable)
                 view?.post(centerLongPressRunnable)
             }
             KeyEvent.ACTION_UP -> {
                 applyCenterKeyAction(if (event.isCanceled) centerKeyController.cancel()
-                    else centerKeyController.onKeyUp(event.eventTime))
+                    else centerKeyController.onKeyUp(now))
                 pendingCenterAction = null
                 view?.removeCallbacks(centerLongPressRunnable)
                 if (centerKeyController.isActive && !centerKeyController.isLocked) view?.post(centerLongPressRunnable)

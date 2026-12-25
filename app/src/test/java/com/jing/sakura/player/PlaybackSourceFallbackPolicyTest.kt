@@ -52,4 +52,30 @@ class PlaybackSourceFallbackPolicyTest {
             ).isEmpty()
         )
     }
+
+    @Test
+    fun englishFallbackNeverCrossesBetweenSubAndDub() {
+        val englishLines = listOf(
+            AnimePlayList("English Sub", listOf(AnimePlayListEpisode("Ep 1", "en1:154587:52991:1"))),
+            AnimePlayList("English Sub 2", listOf(AnimePlayListEpisode("Ep 1", "en2:154587:52991:1"))),
+            AnimePlayList("English Dub", listOf(AnimePlayListEpisode("Ep 1", "en1d:154587:52991:1"))),
+            AnimePlayList("English Dub 2", listOf(AnimePlayListEpisode("Ep 1", "en2d:154587:52991:1")))
+        )
+        assertEquals(
+            listOf(PlaybackSourceFallback(1, "English Sub 2", 0)),
+            PlaybackSourceFallbackPolicy.candidates(englishLines, 0, englishLines[0].episodeList.first())
+        )
+        assertEquals(
+            listOf(PlaybackSourceFallback(3, "English Dub 2", 0)),
+            PlaybackSourceFallbackPolicy.candidates(englishLines, 2, englishLines[2].episodeList.first())
+        )
+        assertTrue(
+            PlaybackSourceFallbackPolicy.candidates(
+                englishLines,
+                currentPlaylistIndex = 0,
+                currentEpisode = englishLines[0].episodeList.first(),
+                excludedPlaylistIndexes = setOf(1)
+            ).isEmpty()
+        )
+    }
 }

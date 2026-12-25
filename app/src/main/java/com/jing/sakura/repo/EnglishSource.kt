@@ -97,7 +97,8 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
             if (genre.isNotBlank()) addProperty("genre", genre)
             if (format.isNotBlank()) addProperty("format", format.uppercase())
         }
-        val order = if (search.isBlank()) "POPULARITY_DESC" else "SEARCH_MATCH"
+        // AniList's SEARCH_MATCH often promotes obscure promos/CMs ahead of the main anime.
+        val order = "POPULARITY_DESC"
         val list = query("""query(${'$'}page:Int!,${'$'}q:String,${'$'}genre:String,${'$'}format:MediaFormat){
           Page(page:${'$'}page,perPage:$pageSize){pageInfo{hasNextPage}
             media($FILTER,search:${'$'}q,genre:${'$'}genre,format:${'$'}format,sort:$order){$FIELDS}}
@@ -197,10 +198,15 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
             val (ani, mal) = requireNotNull(pair(item.id))
             val count = released(media)
             val isSingleMovie = media.text("format") == "MOVIE" && count == 1
-            fun line(label: String, dub: Boolean) = AnimePlayList(label, (1..count).map { n ->
-                AnimePlayListEpisode(if (isSingleMovie) "Movie" else "Ep $n", EnglishEpisode(ani, mal, n, dub).id)
-            }, defaultPlayList = !dub)
-            val lines = if (count == 0) emptyList() else listOf(line("English Sub", false), line("English Dub", true))
+            fun line(label: String, dub: Boolean, server: Int, defaultLine: Boolean = false) = AnimePlayList(label, (1..count).map { n ->
+                AnimePlayListEpisode(if (isSingleMovie) "Movie" else "Ep $n", EnglishEpisode(ani, mal, n, dub, server).id)
+            }, defaultPlayList = defaultLine)
+            val lines = if (count == 0) emptyList() else listOf(
+                line("English Sub", dub = false, server = 1, defaultLine = true),
+                line("English Sub 2", dub = false, server = 2),
+                line("English Dub", dub = true, server = 1),
+                line("English Dub 2", dub = true, server = 2)
+            )
             return AnimeDetailPageData(item.id, item.title, item.description, item.imageUrl, playLists = lines,
                 infoList = listOf(item.year, media.text("format"), item.tags).filter { it.isNotBlank() },
                 otherAnimeList = media.obj("relations")?.objects("nodes").orEmpty().mapNotNull(::card)
