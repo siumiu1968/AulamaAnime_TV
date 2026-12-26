@@ -28,7 +28,31 @@ class EnglishEditionTest {
         assertNull(id(10464, 15963, 1, 10))
     }
 
+    @Test fun yamaSpecialsDoNotAdvanceTheNumberOfTheNextRegularEpisode() {
+        assertTrue(editions.matches("向山進發 第二季").containsAll(setOf(20485 to 21435, 21003 to 27887)))
+        assertEquals(411007, id(20485, 21435, 6, 24))
+        assertEquals(442284, id(21003, 27887, 1, 2)) // 6.5
+        assertEquals(411008, id(20485, 21435, 7, 24))
+        assertEquals(411025, id(20485, 21435, 24, 24))
+        assertEquals(510001, id(21003, 27887, 2, 2)) // 25
+        assertNull(id(20485, 21435, 7, 26))
+    }
+
+    @Test fun kenganSeasonTwoHasTwoDistinctPartsEvenWhenListedAsOneSeason() {
+        assertEquals(setOf(146638 to 51369, 169692 to 56704), editions.matches("拳愿阿修罗第二季"))
+        assertEquals(1250890, id(146638, 51369, 12, 12))
+        assertEquals(1382366, id(169692, 56704, 1, 16))
+        assertEquals(1382381, id(169692, 56704, 16, 16))
+        assertNull(id(146638, 51369, 13, 28))
+        assertNull(id(169692, 51369, 1, 16))
+    }
+
     @Test fun collectionsResolveToTheCorrectPartAndEpisode() {
+        assertEquals(setOf(125426 to 43692, 132193 to 48707), editions.matches("極主夫道"))
+        assertEquals(1020568, id(125426, 43692, 5, 5))
+        assertEquals(1053410, id(132193, 48707, 1, 5))
+        assertEquals(1053414, id(132193, 48707, 5, 5))
+        assertNull(id(125426, 43692, 6, 10))
         assertEquals(setOf(100891 to 36903, 111048 to 40269), editions.matches("拳愿阿修罗"))
         assertEquals(898705, id(100891, 36903, 12, 12))
         assertEquals(900615, id(111048, 40269, 1, 12))
