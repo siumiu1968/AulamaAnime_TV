@@ -17,6 +17,12 @@ class EnglishEditionTest {
     private fun id(ani: Int, mal: Int, n: Int, count: Int) =
         editions.catalogueEpisodeId(EnglishEpisode(ani, mal, n), count)
 
+    @Test fun exSeasonUsesTheWholeOvaInsteadOfTheTwoMinuteBonus() {
+        assertEquals(133119, id(12187, 12187, 1, 1))
+        assertNull(id(12187, 12187, 1, 2))
+        assertNull(id(12187, 12187, 2, 1))
+    }
+
     @Test fun neverPairsAnOvaOrInsertedEpisodeWithTheNextRegularEpisode() {
         assertEquals(200233, id(10464, 10464, 1, 10))
         assertEquals(200242, id(10464, 10464, 10, 10))
