@@ -364,6 +364,125 @@ class EnglishEditionTest {
         assertEquals(1688139, id(203490, 63061, 24, 24))
     }
 
+    private fun tvLines(ani: Int, mal: Int, count: Int) = EnglishSource.detail(JsonParser.parseString(
+        """{"id":$ani,"idMal":$mal,"format":"TV","status":"FINISHED","episodes":$count,"title":{"english":"TV"}}"""
+    ).asJsonObject, "en:$ani:$mal").playLists
+
+    @Test fun pairedShortsRemainOnTheirOwnPlaylistEvenAfterAResumeOrAutomaticFallback() {
+        for ((ani, mal, pairs) in listOf(Triple(750, 750, 6), Triple(127149, 44248, 2), Triple(18661, 18661, 1))) {
+            val lines = tvLines(ani, mal, pairs * 2)
+            assertEquals(pairs * 2, lines.first().episodeList.size)
+            assertEquals(pairs, lines.last().episodeList.size)
+            for (n in 1..pairs) {
+                val joined = lines.last().episodeList[n - 1]
+                val ep = requireNotNull(EnglishStream.decode(joined.episodeId))
+                assertEquals("Ep ${n * 2 - 1}–${n * 2}", joined.episode)
+                assertEquals(ep, EnglishEditions.playback(ep))
+                assertTrue(PlaybackSourceFallbackPolicy.candidates(lines, 1, joined).isEmpty())
+                assertNull(PlaybackSourceFallbackPolicy.subtitleSelection(lines, ep, 0))
+                assertNull(ep.copy(server = 1).subtitleOn(2))
+                assertEquals(n - 1, PlaybackSourceFallbackPolicy.subtitleSelection(lines, ep)?.episodeIndex)
+                assertTrue(EnglishEditions.acceptsCut(ep, 1_443_000L))
+                assertFalse(EnglishEditions.acceptsCut(ep, 720_000L))
+                assertFalse(EnglishEditions.sharesTimeline(ep))
+                assertTrue(EnglishEditions.canRequestSegments(ep))
+                assertFalse(EnglishProvider.canUseMalRoute(ep))
+            }
+            assertNull(EnglishEditions.playback(EnglishEpisode(ani, mal, pairs + 1, server = 2)))
+        }
+    }
+
+    @Test fun rejectTruncatedOrUnrelatedCutsEvenIfTheCatalogueIdsMatch() {
+        for ((ani, good, bad) in listOf(Triple(268, 1770L, 1520L), Triple(11341, 1421L, 1216L), Triple(13411, 706L, 1303L))) {
+            val ep = EnglishEpisode(ani, ani, 1, server = 2)
+            assertTrue(EnglishEditions.acceptsCut(ep, good * 1_000))
+            assertFalse(EnglishEditions.acceptsCut(ep, bad * 1_000))
+        }
+        assertFalse(EnglishEditions.canRequestSegments(EnglishEpisode(20562, 973, 17)))
+        assertTrue(EnglishEditions.canRequestSegments(EnglishEpisode(20562, 973, 18)))
+        assertFalse(EnglishEditions.canRequestSegments(EnglishEpisode(124132, 42894, 1)))
+        assertTrue(EnglishEditions.canRequestSegments(EnglishEpisode(146921, 51473, 2)))
+    }
+
+    @Test fun twoSeparateNatsumeStoriesNeverInheritTheWholeMovieOrAnAbsentBackup() {
+        val detail = EnglishSource.detail(JsonParser.parseString(
+            """{"id":124132,"idMal":42894,"format":"MOVIE","status":"FINISHED","episodes":1,"title":{"english":"Natsume"}}"""
+        ).asJsonObject, "en:124132:42894")
+        val lines = detail.playLists
+        assertEquals(listOf("Part 1", "Part 2"), lines.first().episodeList.map { it.episode })
+        assertEquals(listOf("Part 1"), lines.last().episodeList.map { it.episode })
+        val last = lines.first().episodeList.last()
+        assertTrue(PlaybackSourceFallbackPolicy.candidates(lines, 0, last).isEmpty())
+        val second = requireNotNull(EnglishStream.decode(last.episodeId))
+        assertEquals(second, EnglishEditions.playback(second))
+        assertNull(EnglishEditions.playback(second.copy(server = 2)))
+        assertFalse(EnglishEditions.sharesTimeline(second))
+        assertFalse(EnglishEditions.acceptsCut(second, 3_093_430L))
+        assertTrue(EnglishEditions.acceptsCut(second, 1_427_000L))
+        assertEquals(1, EnglishEditions.streamCount(124132, 1234, 1))
+    }
+
+    @Test fun diesIraeHasElevenRegularStreamsAfterTheSeparatePrologue() {
+        val lines = tvLines(21555, 32271, 12)
+        assertTrue(lines.isNotEmpty())
+        for (line in lines) assertEquals((1..11).map { "Ep $it" }, line.episodeList.map { it.episode })
+        assertNull(EnglishEditions.playback(EnglishEpisode(21555, 32271, 12)))
+    }
+
+    @Test fun aPrologueOnTheBackupOnlyNeverReplacesTheRegularPremiere() {
+        val lines = tvLines(97767, 34281, 13)
+        val main = lines.first().episodeList
+        val backup = lines.last().episodeList
+        assertEquals((1..12).map { "Ep $it" }, main.map { it.episode })
+        assertEquals((0..12).map { "Ep $it" }, backup.map { it.episode })
+        val pilot = requireNotNull(EnglishStream.decode(backup[0].episodeId))
+        assertNull(pilot.subtitleOn(1))
+        assertEquals(786872, editions.catalogueEpisodeId(pilot, 13))
+        assertTrue(PlaybackSourceFallbackPolicy.candidates(lines, 1, backup[0]).isEmpty())
+        assertNull(PlaybackSourceFallbackPolicy.subtitleSelection(lines, pilot, 0))
+        for (n in 1..12) {
+            val one = EnglishEpisode(97767, 34281, n)
+            val two = EnglishEpisode(97767, 34281, n + 1, server = 2)
+            assertEquals(one.id, main[n - 1].episodeId)
+            assertEquals(two.id, backup[n].episodeId)
+            assertEquals(two, one.subtitleOn(2))
+            assertEquals(one, two.subtitleOn(1))
+            assertEquals(n, PlaybackSourceFallbackPolicy.candidates(lines, 0, main[n - 1]).single().episodeIndex)
+            assertEquals(n - 1, PlaybackSourceFallbackPolicy.candidates(lines, 1, backup[n]).single().episodeIndex)
+            assertEquals(n, PlaybackSourceFallbackPolicy.subtitleSelection(lines, one.copy(dub = true), 1)?.episodeIndex)
+            assertEquals(n - 1, PlaybackSourceFallbackPolicy.subtitleSelection(lines, two, 0)?.episodeIndex)
+            assertEquals(editions.catalogueEpisodeId(one, 13), editions.catalogueEpisodeId(two, 13))
+            assertFalse(EnglishProvider.canUseMalRoute(one))
+            assertFalse(EnglishEditions.sharesTimeline(two))
+            assertTrue(EnglishEditions.canRequestSegments(one))
+            assertTrue(EnglishEditions.canRequestSegments(two))
+        }
+        assertNull(EnglishEditions.playback(EnglishEpisode(97767, 34281, 13)))
+        assertNull(EnglishEditions.playback(EnglishEpisode(97767, 34282, 1)))
+        assertNull(EnglishEditions.playback(EnglishEpisode(97767, 34281, 14, server = 2)))
+        assertEquals(786873, id(97767, 34281, 1, 13))
+        assertEquals(789525, id(97767, 34281, 12, 13))
+    }
+
+    @Test fun theSubtitleEditionDecidesTheFirstAndLastPlayableEpisodes() {
+        for ((ani, mal, listed) in listOf(Triple(21221, 30911, 13), Triple(68, 68, 23), Triple(20562, 973, 24))) {
+            val playable = when (ani) { 68 -> 24; 20562 -> 26; else -> 12 }
+            for (line in tvLines(ani, mal, listed)) {
+                assertEquals((1..playable).map { "Ep $it" }, line.episodeList.map { it.episode })
+                val last = requireNotNull(EnglishStream.decode(line.episodeList.last().episodeId))
+                assertEquals(last, EnglishEditions.playback(last))
+                assertNull(EnglishEditions.playback(last.copy(number = playable + 1)))
+                assertFalse(EnglishProvider.canUseMalRoute(last))
+            }
+        }
+        assertEquals(640807, id(21221, 30911, 1, 12))
+        assertEquals(645505, id(21221, 30911, 12, 12))
+        assertNull(id(21221, 30911, 13, 13))
+        assertTrue(EnglishEditions.sharesTimeline(EnglishEpisode(20562, 973, 16)))
+        assertFalse(EnglishEditions.sharesTimeline(EnglishEpisode(20562, 973, 17)))
+        assertFalse(EnglishEditions.sharesTimeline(EnglishEpisode(68, 68, 15)))
+    }
+
     @Test fun zeroAndFractionalEpisodesHaveDistinctLabelsOnBothLines() {
         assertTrue(editions.matches("葬送的芙莉蓮").containsAll(listOf(154587 to 52991, 170068 to 56885)))
         assertEquals(editions.matches("葬送的芙莉蓮"), editions.matches("葬送的芙莉莲"))
@@ -371,8 +490,7 @@ class EnglishEditionTest {
         fun lists(ani: Int, mal: Int, count: Int) = EnglishSource.detail(JsonParser.parseString(
             """{"id":$ani,"idMal":$mal,"format":"ONA","status":"FINISHED","episodes":$count,"title":{"english":"Shorts"}}"""
         ).asJsonObject, "en:$ani:$mal").playLists.also { assertTrue(it.size >= 2) }
-        for ((ani, mal, size) in listOf(Triple(10464, 10464, 10), Triple(5042, 5042, 12),
-            Triple(21221, 30911, 13), Triple(97767, 34281, 13))) {
+        for ((ani, mal, size) in listOf(Triple(10464, 10464, 10), Triple(5042, 5042, 12))) {
             for (line in lists(ani, mal, size)) {
                 assertEquals((0 until size).map { "Ep $it" }, line.episodeList.map { it.episode })
                 val first = requireNotNull(EnglishStream.decode(line.episodeList.first().episodeId))

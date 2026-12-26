@@ -16,12 +16,15 @@ internal class EnglishEditions private constructor(
 ) {
     fun matches(title: String): Set<Pair<Int, Int>> = names[key(title)].orEmpty()
 
+    private fun catalogueSlot(episode: EnglishEpisode) =
+        if (episode.hasBackupPrologue) episode.subtitleOn(2)?.number ?: 0 else episode.number
+
     fun indexed(episode: EnglishEpisode): Boolean =
-        episodes[episode.aniId to episode.malId]?.getOrNull(episode.number - 1) != null
+        episodes[episode.aniId to episode.malId]?.getOrNull(catalogueSlot(episode) - 1) != null
 
     fun catalogueEpisodeId(episode: EnglishEpisode, count: Int): Int? =
         episodes[episode.aniId to episode.malId]?.takeIf { it.size == count }
-            ?.getOrNull(episode.number - 1)?.takeIf { it > 0 }
+            ?.getOrNull(catalogueSlot(episode) - 1)?.takeIf { it > 0 }
 
     companion object {
         private fun key(title: String) = Normalizer.normalize(title, Normalizer.Form.NFKC)
@@ -66,6 +69,10 @@ internal class EnglishEditions private constructor(
         // several parts of a movie, or numbered broadcasts excluding episode zero.
         private data class Cut(val mal: Int, val listed: Int, val streams: Int)
         private val cuts = mapOf(
+            68 to Cut(68, 23, 24), 20562 to Cut(973, 24, 26), // DVD editions, including the extra episodes
+            124132 to Cut(42894, 1, 2), // Natsume's two stories are streamed separately
+            21555 to Cut(32271, 12, 11), // Dies irae: the prologue is separate
+            21221 to Cut(30911, 13, 12), // both lines start with Capital of Seraphim
             19603 to Cut(22297, 13, 12), // UBW starts at Winter Days, not the separate prologue
             9656 to Cut(9656, 13, 12), 21452 to Cut(32032, 13, 12),
             146065 to Cut(51179, 13, 12), 134623 to Cut(49040, 25, 24),
@@ -85,6 +92,13 @@ internal class EnglishEditions private constructor(
         )
         fun streamCount(ani: Int?, mal: Int?, count: Int): Int =
             cuts[ani]?.takeIf { it.mal == mal && it.listed == count }?.streams ?: count
+
+        fun lineCount(ani: Int, mal: Int, server: Int, count: Int): Int = when {
+            ani == 97767 && mal == 34281 && server == 1 -> minOf(count, 12)
+            ani == 124132 && mal == 42894 && server == 2 -> minOf(count, 1)
+            server == 2 -> EnglishEpisode(ani, mal, 1).backupDoubleBills.takeIf { it > 0 }?.coerceAtMost(count) ?: count
+            else -> count
+        }
 
         private val combined = parts.entries.filter { it.value.combinedId != null }
             .groupBy { requireNotNull(it.value.combinedId) }
@@ -110,14 +124,18 @@ internal class EnglishEditions private constructor(
         private val bundled = setOf(1689, 21804, 144676, 101231, 2182, 174654, 185992, 9055, 98576,
             32, 248, 470, 652, 655, 2131, 98868, 98240, 20730, 104580)
         private val distinctPlaylists = setOf(1372, 1577, 4382, 849, 20593, 98576, 170068)
-        private val zeroBased = mapOf(10464 to 10464, 5042 to 5042, 21221 to 30911, 97767 to 34281)
+        private val zeroBased = mapOf(10464 to 10464, 5042 to 5042)
 
-        fun episodeZeroFirst(episode: EnglishEpisode) = zeroBased[episode.aniId] == episode.malId
+        fun episodeZeroFirst(episode: EnglishEpisode) = zeroBased[episode.aniId] == episode.malId ||
+            (episode.hasBackupPrologue && episode.server == 2)
 
         private fun combinedPremiere(episode: EnglishEpisode) =
             episode.aniId == 918 && episode.malId == 918 && episode.number == 1
 
         fun sharesTimeline(episode: EnglishEpisode): Boolean {
+            if ((episode.server == 2 && episode.backupDoubleBills > 0) ||
+                episode.hasBackupPrologue || (episode.aniId == 68 && episode.number >= 15) ||
+                (episode.aniId == 20562 && episode.number >= 17)) return false
             if (fullSpecial(episode) || splitMovie(episode) || episodeZeroFirst(episode) ||
                 combinedPremiere(episode) || episode.aniId == 170068 ||
                 (episode.aniId == 21126 && episode.number == 1)) return false
@@ -125,8 +143,18 @@ internal class EnglishEditions private constructor(
             return episode.aniId !in bundled
         }
 
+        // The server can resolve line-specific episode numbers even when the
+        // original discussion thread is numbered by individual releases.
+        fun canRequestSegments(episode: EnglishEpisode): Boolean =
+            sharesTimeline(episode) || episode.hasBackupPrologue ||
+                (episode.server == 2 && episode.backupDoubleBills > 0) ||
+                (episode.aniId == 20562 && episode.malId == 973 && episode.number !in setOf(17, 22)) ||
+                (episode.aniId == 146921 && episode.malId == 51473) ||
+                (episode.aniId == 21126 && episode.malId == 30485) ||
+                (episode.aniId == 101231 && episode.malId == 37396)
+
         fun requiresEditionKey(episode: EnglishEpisode): Boolean =
-            episode.aniId in cuts || episode.aniId in distinctPlaylists || episode.aniId in bundled ||
+            episode.hasBackupPrologue || episode.backupDoubleBills > 0 || episode.aniId in cuts || episode.aniId in distinctPlaylists || episode.aniId in bundled ||
                 episodeZeroFirst(episode) || combinedPremiere(episode) ||
                 shared(episode) || standalone(episode.copy(server = 2)) != null
 
@@ -138,6 +166,12 @@ internal class EnglishEditions private constructor(
         // Key checks identify the episode. Runtime only rejects incompatible edits
         // (a whole film instead of one part, or a single short instead of a double bill).
         private fun runtimeWindow(episode: EnglishEpisode): LongRange? = when (episode.aniId) {
+            124132 -> 1_200_000L..1_650_000L
+            750, 127149, 18661 -> if (episode.backupDoubleBills == 0) null
+                else if (episode.server == 2) 1_320_000L..2_070_000L else 480_000L..1_150_000L
+            268 -> if (episode.number == 1) 1_650_000L..1_850_000L else null
+            11341 -> 1_320_000L..1_530_000L
+            13411 -> 610_000L..960_000L
             170068 -> 30_000L..180_000L
             146921 -> if (episode.number == 1) 1_000_000L..1_300_000L else 1_400_000L..1_750_000L
             248, 470, 652, 655, 2131, 98868 -> 1_180_000L..1_800_000L
@@ -173,7 +207,12 @@ internal class EnglishEditions private constructor(
         // Only the transport uses collection numbering. Keep the original episode for
         // history, timed comments, seeking, and selecting another language or provider.
         fun playback(episode: EnglishEpisode): EnglishEpisode? {
+            if (episode.backupDoubleBills > 0) {
+                val count = if (episode.server == 2) episode.backupDoubleBills else episode.backupDoubleBills * 2
+                return episode.takeIf { it.number in 1..count }
+            }
             when (episode.aniId) {
+                97767 -> return episode.takeIf { it.hasBackupPrologue && it.subtitleOn(it.server) != null }
                 // You're Under Arrest!: the TV stream is prefixed by the four 1994 OVAs.
                 1372 -> return episode.takeIf { it.malId == 1372 && it.number in 1..47 }
                     ?.copy(number = episode.number + 4)
@@ -191,7 +230,8 @@ internal class EnglishEditions private constructor(
                     ?.copy(aniId = 174654, malId = 58082, number = 13)
             }
             cuts[episode.aniId]?.let { cut ->
-                return episode.takeIf { it.malId == cut.mal && it.number in 1..cut.streams }
+                val count = lineCount(episode.aniId, episode.malId, episode.server, cut.streams)
+                return episode.takeIf { it.malId == cut.mal && it.number in 1..count }
             }
             val part = parts[episode.aniId]
             if (part != null) {
