@@ -1,5 +1,8 @@
 package com.jing.sakura.auth
 
+import com.jing.sakura.history.toVideoHistoryEntity
+import com.jing.sakura.repo.CycaniSource
+import com.jing.sakura.repo.EnglishSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -67,6 +70,54 @@ class TvLibraryParserTest {
         assertEquals(1, items.size)
         assertEquals("收藏一", items.single().title)
         assertEquals("第 3 集", items.single().currentEpisode)
+    }
+
+    @Test
+    fun onlyCompleteEnglishTitleIdsSelectTheEnglishLibrary() {
+        val items = TvLibraryParser.parseFavorites(
+            """{"items":[
+              {"id":"en:154587:52991","title":"Frieren","sourceTypeId":20},
+              {"id":"cw:3946","title":"作品","sourceTypeId":"english"},
+              {"id":"en:154587:0","title":"Invalid MAL ID","sourceTypeId":"english"},
+              {"id":"en:154587:52991:3","title":"Extra suffix"},
+              {"id":"en1:154587:52991:3","title":"Episode ID"}
+            ]}"""
+        )
+
+        val saved = items.single { it.sourceId == EnglishSource.ID }
+        assertEquals("en:154587:52991", saved.id)
+        assertEquals("", saved.url)
+        assertEquals(CycaniSource.SOURCE_ID, items.single { it.id == "cw:3946" }.sourceId)
+    }
+
+    @Test
+    fun syncedEnglishHistoryKeepsTheEpisodeAndPositionForBothServersAndLegacyDubs() {
+        for (prefix in listOf("en1", "en2", "en1d", "en2d")) {
+            val episodeId = "$prefix:154587:52991:3"
+            val item = TvLibraryParser.parseHistoryItems(
+                """{"items":[{"id":"row-id","animeId":"en:154587:52991","animeTitle":"Frieren",
+                  "episodeId":"$episodeId","currentTime":102,"duration":1440}]}"""
+            ).single()
+
+            assertEquals(EnglishSource.ID, item.playbackSourceId)
+            assertEquals(2, item.episodeIndex)
+            val record = item.toVideoHistoryEntity()
+            assertEquals(EnglishSource.ID, record.sourceId)
+            assertEquals(episodeId, record.episodeId)
+            assertEquals("Ep 3", record.lastEpisodeName)
+            assertEquals(102_000L, record.lastPlayTime)
+        }
+    }
+
+    @Test
+    fun anEpisodeFromAnotherTitleCannotOverrideTheSyncedIndex() {
+        val item = TvLibraryParser.parseHistoryItems(
+            """{"items":[{"animeId":"en:154587:52991","title":"Frieren","episodeIndex":2,
+              "episodeId":"en1d:154587:12345:9","sourceTypeId":"english"}]}"""
+        ).single()
+
+        assertEquals(2, item.episodeIndex)
+        assertEquals("Ep 3", item.episodeLabel)
     }
 
     @Test

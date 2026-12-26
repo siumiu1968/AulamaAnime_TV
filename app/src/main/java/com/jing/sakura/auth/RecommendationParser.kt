@@ -6,6 +6,7 @@ import com.google.gson.JsonParser
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimePageData
 import com.jing.sakura.repo.CycaniSource
+import com.jing.sakura.repo.EnglishSource
 import java.net.URLDecoder
 
 object RecommendationParser {
@@ -50,6 +51,8 @@ object RecommendationParser {
         val id = idKeys.firstNotNullOfOrNull { item.string(it).takeIf(String::isNotBlank) }.orEmpty()
         val title = titleKeys.firstNotNullOfOrNull { item.string(it).takeIf(String::isNotBlank) }.orEmpty()
         if (id.isBlank() || title.isBlank()) return null
+        // The web API can return a category in sourceTypeId. Only a full AniList/MAL pair identifies an English title.
+        val english = EnglishSource.pair(id) != null
         val currentEpisode = episodeKeys
             .firstNotNullOfOrNull { item.string(it).takeIf(String::isNotBlank) }
             .orEmpty()
@@ -65,13 +68,13 @@ object RecommendationParser {
             .orEmpty()
         return AnimeData(
             id = id,
-            url = "$CYCANI_API_BASE/video/info/$id",
+            url = if (english) "" else "$CYCANI_API_BASE/video/info/$id",
             title = title,
             currentEpisode = currentEpisode,
             imageUrl = imageUrl,
             description = description,
             tags = item.tags(),
-            sourceId = CycaniSource.SOURCE_ID,
+            sourceId = if (english) EnglishSource.ID else CycaniSource.SOURCE_ID,
             year = listOf("year", "releaseYear", "release_year", "vod_year")
                 .firstNotNullOfOrNull { item.string(it).takeIf(String::isNotBlank) }
                 .orEmpty(),

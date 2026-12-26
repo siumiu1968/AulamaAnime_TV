@@ -6,6 +6,8 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.UpdateTimeLine
+import com.jing.sakura.player.EnglishStream
+import com.jing.sakura.repo.EnglishSource
 
 object TvLibraryParser {
     fun parseTheaterItems(body: String): List<AnimeData> {
@@ -71,12 +73,18 @@ object TvLibraryParser {
                     episodeKeys = listOf("episodeLabel", "currentEpisode", "subtitle")
                 )
             }.getOrNull() ?: return@mapNotNull null
+            val episodeId = item.primitiveString("episodeId")
+            // A legacy dub record may have no label or index. Keep its original key for history matching.
+            val episodeIndex = EnglishStream.decode(episodeId)?.takeIf { it.showId == anime.id }
+                ?.number?.minus(1) ?: item.nonNegativeInt("episodeIndex")
             TvHistoryItem(
                 animeId = item.primitiveString("animeId").ifBlank { anime.id },
                 anime = anime,
-                episodeId = item.primitiveString("episodeId"),
-                episodeLabel = item.primitiveString("episodeLabel"),
-                episodeIndex = item.nonNegativeInt("episodeIndex"),
+                episodeId = episodeId,
+                episodeLabel = item.primitiveString("episodeLabel").ifBlank {
+                    if (anime.sourceId == EnglishSource.ID) "Ep ${episodeIndex + 1}" else ""
+                },
+                episodeIndex = episodeIndex,
                 episodeCount = item.nonNegativeInt("availableEpisodeCount").takeIf { it > 0 }
                     ?: item.nonNegativeInt("episodeCount"),
                 currentTimeSeconds = item.nonNegativeDouble("currentTime"),
