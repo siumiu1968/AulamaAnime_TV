@@ -203,6 +203,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
     private var playerHeaderEpisode: TextView? = null
     private var overlay: DanmakuView? = null
+    private var commentCredit: TextView? = null
+    private var creditedSource by androidx.compose.runtime.mutableStateOf<CommentSource?>(null)
     private var episodeCommentsEmpty by androidx.compose.runtime.mutableStateOf(false)
     private var commentJob: kotlinx.coroutines.Job? = null
     private var menu by androidx.compose.runtime.mutableStateOf<String?>(null)
@@ -320,10 +322,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     progressBarManager.hide()
                     val active = player
                     if (englishSubtitles?.visibility == View.VISIBLE && active != null &&
-                        !active.currentTracks.hasEnglishDialogue()) {
-                        rejectMissingSubtitles(active)
-                        return
-                    }
+                        rejectInvalidEnglishSource(active)) return
                     renderSkipSegment(player?.currentPosition?.coerceAtLeast(0L) ?: 0L)
                 }
                 Player.STATE_ENDED -> {
@@ -632,6 +631,19 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 isSelected = true
             }
         }
+        commentCredit = requireActivity().findViewById<TextView>(R.id.player_comment_credit).apply {
+            paint.isUnderlineText = true
+            setOnClickListener {
+                val url = creditedSource?.url ?: return@setOnClickListener
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    context.showShortToast(url)
+                }
+            }
+            // Remote users open this link in Comments, outside the transport's focus order.
+            isFocusable = false
+        }
         overlay = requireActivity().findViewById<DanmakuView>(R.id.player_danmaku).apply {
             bind(roundedFont)
             position = { player?.currentPosition ?: 0L }
@@ -667,7 +679,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
                 when (menu) {
                     "comments" -> com.jing.sakura.compose.screen.CommentControls(
-                        viewModel.allowComments, close, restoreControls, episodeCommentsEmpty
+                        viewModel.allowComments, close, restoreControls, episodeCommentsEmpty,
+                        creditLabel = creditedSource?.label,
+                        openCredit = { commentCredit?.performClick() }
                     ) {
                         if (!TvOptions.comments || commentJob == null) loadComments(true)
                         else this@AnimePlayerFragment.overlay?.applySettings()
@@ -894,7 +908,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         clearSkipState()
         val wantsEnglishCaptions = englishSubtitles != null
         if (wantsEnglishCaptions && payload.englishCaptions.isNullOrBlank()) {
-            rejectMissingSubtitles(localPlayer, payload.lastPlayPosition, payload.sourceSwitchPlaying ?: true)
+            rejectEnglishSource(localPlayer, "English subtitles are unavailable for this title.",
+                payload.lastPlayPosition, payload.sourceSwitchPlaying ?: true)
             return
         }
         val trackParams = (trackSelector?.buildUponParameters() ?: localPlayer.trackSelectionParameters.buildUpon()).apply {
@@ -955,10 +970,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         glue?.subtitle = ""
         if (retainsPreview && ready == null) {
             if (wantsEnglishCaptions && localPlayer.playbackState == Player.STATE_READY &&
-                !localPlayer.currentTracks.hasEnglishDialogue()) {
-                rejectMissingSubtitles(localPlayer)
-                return
-            }
+                rejectInvalidEnglishSource(localPlayer)) return
             if (wantsEnglishCaptions) englishSubtitles?.showEnglishCues(localPlayer.currentCues.cues)
             localPlayer.currentPosition.coerceAtLeast(0L).takeIf { it > 0L }?.let(skipUiState::onSeek)
             watchMac(localPlayer, payload)
@@ -1508,7 +1520,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             },
             chooseEpisode = { openMenu("episode") },
             movieSubtitles = englishMovie,
-            openComments = if (viewModel.anime.sourceId == com.jing.sakura.repo.EnglishSource.ID) null else ({ openMenu("comments") }),
+            openComments = { openMenu("comments") },
             playPreviousEpisode = viewModel::playPreviousEpisodeIfExists,
             playNextEpisode = ::advanceToNextEpisode,
             open4kModePicker = { openMenu("quality") },
@@ -1597,8 +1609,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val slot = when (name) {
             "episode" -> 0
             "comments" -> 1
-            "speed" -> if (englishSubtitles != null) 1 else 2
-            else -> if (englishSubtitles != null) 2 else 3
+            "speed" -> 2
+            else -> 3
         }
         menuTrigger = bar?.getChildAt(slot) ?: activity?.currentFocus
         cancelAutoNextForRemoteInteraction()
@@ -1615,7 +1627,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
         commentJob?.cancel()
         commentJob = null
         episodeCommentsEmpty = false
+        creditedSource = null
         overlay?.submit(emptyList())
+        commentCredit?.visibility = View.GONE
     }
 
     private fun loadComments(notify: Boolean = false) {
@@ -1632,6 +1646,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
             if (!isActive || !isAdded || index != viewModel.playIndex ||
                 line != viewModel.currentPlaylistIndex() || !TvOptions.comments) return@launch
             episodeCommentsEmpty = data?.isEmpty() == true
+            creditedSource = data?.firstNotNullOfOrNull { it.source }
+            commentCredit?.text = creditedSource?.label
+            commentCredit?.visibility = if (creditedSource == CommentSource.Taizen) View.VISIBLE else View.GONE
             overlay?.submit(data.orEmpty())
             overlay?.setPlaying(player?.isPlaying == true)
             if (notify && data.isNullOrEmpty()) requireContext().showShortToast(
@@ -1928,22 +1945,34 @@ class AnimePlayerFragment : VideoSupportFragment() {
             errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
 
     private fun trackFallbackEpisode(label: String) {
-        val key = PlaybackSourceFallbackPolicy.episodeKey(label)
+        val selected = viewModel.playList.getOrNull(viewModel.playIndex)
+        val key = selected?.let { EnglishStream.decode(it.episodeId) }?.let { "${it.showId}:${it.number}" }
+            ?: PlaybackSourceFallbackPolicy.episodeKey(label)
         if (fallbackEpisodeLabel != key) {
             fallbackEpisodeLabel = key
             failedPlaylistIndexes.clear()
         }
     }
 
-    private fun rejectMissingSubtitles(
+    private fun rejectInvalidEnglishSource(active: ExoPlayer): Boolean {
+        val id = viewModel.videoUrl.value.getOrNull()?.episode?.episodeId ?: return false
+        val error = com.jing.sakura.repo.EnglishEditions.playbackError(
+            id, active.currentTracks.hasEnglishDialogue(), active.duration
+        ) ?: return false
+        rejectEnglishSource(active, error)
+        return true
+    }
+
+    private fun rejectEnglishSource(
         active: ExoPlayer,
+        message: String,
         positionMs: Long = active.currentPosition,
         playWhenReady: Boolean = active.playWhenReady
     ) {
         englishSubtitles?.visibility = View.GONE
         active.pause()
         active.stop()
-        viewModel.rejectMissingSubtitles(positionMs, playWhenReady)
+        viewModel.rejectEnglishSource(positionMs, playWhenReady, message)
     }
 
     private fun showPlaybackFailure(message: String) {
@@ -1959,9 +1988,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun switchSource(fallback: PlaybackSourceFallback, manual: Boolean): Boolean {
         val line = viewModel.anime.playlists.getOrNull(fallback.playlistIndex) ?: return false
-        val target = line.episodeList.getOrNull(fallback.episodeIndex) ?: return false
-        val key = PlaybackSourceFallbackPolicy.episodeKey(viewModel.currentEpisodeLabel())
-        val sameEpisode = key.isNotEmpty() && key == PlaybackSourceFallbackPolicy.episodeKey(target.episode)
+        if (fallback.episodeIndex !in line.episodeList.indices) return false
+        val currentEpisode = viewModel.playList.getOrNull(viewModel.playIndex)
+        val sameEpisode = currentEpisode != null &&
+            PlaybackSourceFallbackPolicy.matchingEpisode(line, currentEpisode) == fallback.episodeIndex
         if (!manual && !sameEpisode) return false
         val current = player
         val position = if (sameEpisode) current?.currentPosition?.coerceAtLeast(0L) ?: 0L else null
@@ -2673,6 +2703,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
         englishSubtitles = null
         playerHeaderEpisode = null
         speedBoostIndicator = null
+        clearComments()
+        commentCredit?.setOnClickListener(null)
+        commentCredit = null
         overlay?.position = { 0L }
         overlay = null
         super.onDestroyView()

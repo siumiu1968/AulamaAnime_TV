@@ -36,6 +36,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.jing.sakura.player.englishSubtitles
 import com.jing.sakura.player.hasEnglishDialogue
+import com.jing.sakura.repo.EnglishEditions
 import com.jing.sakura.player.styleEnglishSubtitles
 import com.jing.sakura.player.placeEnglishSubtitles
 import coil.compose.AsyncImage
@@ -225,10 +226,16 @@ internal class HeroPreviewController(
         private fun dispatchPreparedFrame() {
             // Media3 can render while still buffering. Wait for both events, in either order.
             if (!firstFrameRendered || firstFrameDispatched || player?.playbackState != Player.STATE_READY) return
-            if (pendingSpec?.englishCaptions != null && player?.currentTracks?.hasEnglishDialogue() != true) {
-                player?.pause()
-                onError("English subtitles are unavailable for this title.")
-                return
+            val spec = pendingSpec
+            if (spec?.englishCaptions != null) {
+                val active = player ?: return
+                val arg = spec.navigateToPlayerArg
+                val id = arg.playlist.getOrNull(arg.playIndex)?.episodeId.orEmpty()
+                EnglishEditions.playbackError(id, active.currentTracks.hasEnglishDialogue(), active.duration)?.let {
+                    active.pause()
+                    onError(it)
+                    return
+                }
             }
             firstFrameDispatched = true
             onReady()

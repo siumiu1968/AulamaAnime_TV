@@ -2,6 +2,7 @@ package com.jing.sakura.repo
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.jing.sakura.SakuraApplication
 import com.jing.sakura.auth.PlaybackSegments
 import com.jing.sakura.data.Resource
 import com.jing.sakura.player.EnglishEpisode
@@ -74,7 +75,6 @@ internal object EnglishProvider {
 
     private fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
     private fun JsonObject.text(key: String) = get(key)?.takeIf { it.isJsonPrimitive }?.asString
-    private fun JsonObject.intVal(key: String) = get(key)?.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull()
     private fun JsonObject.flag(key: String) = get(key)?.takeIf { it.isJsonPrimitive }?.asBoolean == true
 
     private fun isPublicHttpsUrl(url: HttpUrl): Boolean =
@@ -191,20 +191,13 @@ internal object EnglishProvider {
         root: JsonObject,
         aniId: Int,
         malId: Int,
-        epNumber: Int
+        epNumber: Int,
+        editions: EnglishEditions? = null
     ): String? {
-        if (root.has("episode") && root.intVal("episode") != epNumber) return null
-        if (root.has("effectiveLanguage") && root.text("effectiveLanguage") != "sub") return null
-        val core = root.obj("core") ?: return null
-        val coreAni = core.intVal("anilistId")
-        if (coreAni != aniId) return null
-        val coreMal = core.intVal("malId")
-        if (coreMal != null && coreMal > 0 && coreMal != malId) return null
+        val ep = EnglishEpisode(aniId, malId, epNumber)
+        if (!EnglishRouteCheck.valid(root, ep, bootstrap = true, editions = editions)) return null
         val avail = root.obj("availability")
         if (avail != null && !avail.flag("sub")) return null
-        val epPkg = (root.obj("anipmPackages") ?: root.obj("packages"))
-            ?.obj("episodes")?.obj(epNumber.toString())
-        if (epPkg != null && !epPkg.flag("sub")) return null
         return root.text("settlarSelection")?.takeIf { it.isNotBlank() }
     }
 
@@ -225,7 +218,9 @@ internal object EnglishProvider {
     private fun resolveSettlar(episode: EnglishEpisode): AnimationSource.VideoUrlResult? {
         val anipmHeaders = mapOf("Accept" to "application/json", "Referer" to "https://anipm.pk/")
         val bootstrap = runCatching { fetchJson(episode.settlarBootstrap(), anipmHeaders) }.getOrNull() ?: return null
-        val selection = verifySettlarBootstrap(bootstrap, episode.aniId, episode.malId, episode.number)
+        val editions = if (bootstrap.obj("core")?.get("malId")?.isJsonNull == true)
+            EnglishEditions.load(SakuraApplication.context) else null
+        val selection = verifySettlarBootstrap(bootstrap, episode.aniId, episode.malId, episode.number, editions)
             ?: return null
         val sessionUrl = HttpUrl.Builder()
             .scheme("https")
@@ -293,12 +288,39 @@ internal object EnglishProvider {
         )
     }
 
+    // A MAL-only fallback cannot distinguish season-relative numbers in a shared entry.
+    internal fun canUseMalRoute(episode: EnglishEpisode): Boolean =
+        !episode.dub && !EnglishEditions.requiresEditionKey(episode) && episode.aniId != 146984
+
+    private val backupClient by lazy { client.newBuilder().callTimeout(3, TimeUnit.SECONDS).build() }
+
+    private fun subtitledBackup(episode: EnglishEpisode): AnimationSource.VideoUrlResult? {
+        if (!canUseMalRoute(episode)) return null
+        for (server in listOf("yuri", "flow")) {
+            val url = "https://api.aniflow.cc/meu8/mal/${episode.malId}/${episode.number}/sub?server=$server"
+            val verified = try {
+                backupClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                    response.isSuccessful && hasEnglishSubtitles(response.peekBody(64 * 1024L).string())
+                }
+            } catch (_: IOException) { false }
+            if (verified) return AnimationSource.VideoUrlResult(
+                url = url, englishCaptions = EnglishStream.EMBEDDED_CAPTIONS
+            )
+        }
+        return null
+    }
+
     suspend fun resolve(episode: EnglishEpisode): Resource<AnimationSource.VideoUrlResult> = withContext(Dispatchers.IO) {
         try {
             // Both player and preview already retry the remaining playlist, retaining the
             // episode and timestamp. Do not route both entries to the same failing URL.
-            val stream = if (episode.server == 2) resolveSettlar(episode)
-                else fetchJson(episode.hlsInfo())?.let(::subtitledStream)
+            val stream = if (episode.server == 2) {
+                resolveSettlar(episode) ?: EnglishEditions.standalone(episode)?.let(::resolveSettlar)
+                    ?: subtitledBackup(episode)
+            } else {
+                fetchJson(episode.hlsInfo())?.takeIf { EnglishRouteCheck.valid(it, episode, bootstrap = false) }
+                    ?.let(::subtitledStream)
+            }
             if (stream == null) Resource.Error("English subtitles are unavailable for this title.")
             else Resource.Success(stream)
         } catch (_: IOException) {

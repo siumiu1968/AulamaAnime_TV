@@ -146,7 +146,7 @@ internal fun PlayerChoices(
 
 @Composable internal fun CommentControls(
     allowComments: Boolean, close: () -> Unit, showControls: () -> Unit = {},
-    episodeCommentsEmpty: Boolean, changed: () -> Unit
+    episodeCommentsEmpty: Boolean, creditLabel: String? = null, openCredit: () -> Unit = {}, changed: () -> Unit
 ) {
     val first = remember { FocusRequester() }
     PlayerPanel(close, showControls, previewComments = allowComments && episodeCommentsEmpty) { finish ->
@@ -156,6 +156,9 @@ internal fun PlayerChoices(
             Spacer(Modifier.height(2.dp))
             if (allowComments) {
                 CommentChoices(first, changed)
+                if (creditLabel != null) {
+                    Action(creditLabel, Modifier.fillMaxWidth()) { openCredit() }
+                }
             } else Caption(words("登入 Aulama ID 即可開啟彈幕。","登入 Aulama ID 就可以睇彈幕。", en = "Sign in with Aulama ID to enable comments."), lines = 2)
             Action(words("返回播放", en = "Back to playback"), Modifier.fillMaxWidth().then(if (!allowComments) Modifier.focusRequester(first) else Modifier)) {
                 finish {}

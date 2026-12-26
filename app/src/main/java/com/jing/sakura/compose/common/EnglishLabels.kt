@@ -44,7 +44,7 @@ private val englishLabels = mapOf(
     "播放速度" to "Speed", "已自動恢復 Mac 運算" to "Mac assistance resumed",
     "Mac 已轉為其他電視運算，繼續播放原片" to "Mac is busy. Playing original video.",
     "MacBook 協作中斷，已切回原片" to "Mac disconnected. Playing original video.",
-    "彈幕暫時無法載入" to "Comments unavailable", "本集暫無彈幕" to "No comments yet",
+    "彈幕暫時無法載入" to "Comments unavailable", "本集暫無彈幕" to "No timed comments for this episode",
     "重試" to "Retry", "特別篇" to "Special", "特别篇" to "Special",
     "目前已是最新版本" to "You're on the latest version.",
     "檢查更新失敗，請稍後再試" to "Could not check for updates. Try again later.",

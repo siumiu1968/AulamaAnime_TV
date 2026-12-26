@@ -52,10 +52,18 @@ class VideoPlayerViewModel(
     private val historyOwner = playbackAccount.historyKey
 
     private val englishPlayback = anime.sourceId == com.jing.sakura.repo.EnglishSource.ID
-    internal val allowComments get() = !englishPlayback && (authRepository.session.value != null || authRepository.trialActive)
+    internal val allowComments get() = authRepository.session.value != null || authRepository.trialActive
     internal suspend fun comments(index: Int, language: TvLanguage): List<Cue>? {
         if (!allowComments) return null
         val episode = _playList.getOrNull(index) ?: return null
+        if (englishPlayback) {
+            val selected = EnglishStream.decode(episode.episodeId)?.takeIf { it.showId == anime.animeId }
+                ?: return emptyList()
+            // Use the selected edition, even when its video is served from a combined season.
+            return EnglishDanmaku.load(selected)
+        }
+        // Older history and external links can still point at a Chinese provider.
+        if (language == TvLanguage.English) return emptyList()
         val track = (_videoUrl.value as? Resource.Success)?.data
             ?.takeIf { it.episode.episodeId == episode.episodeId }?.danmakuTrack
         return withContext(Dispatchers.IO) {
@@ -749,15 +757,15 @@ class VideoPlayerViewModel(
         this.videoDuration = duration
     }
 
-    // Route a missing track through the same fallback and Play-to-retry path as a failed URL.
-    fun rejectMissingSubtitles(positionMs: Long, playWhenReady: Boolean) {
+    // Missing dialogue and incompatible cuts follow the same fallback path as a failed URL.
+    fun rejectEnglishSource(positionMs: Long, playWhenReady: Boolean, message: String) {
         if (!englishPlayback) return
         val payload = _videoUrl.value.getOrNull() ?: return
         val id = payload.episode.episodeId
         // The player is stopped before switching. Preserve the user's pause and position for retry too.
         pendingStart = PendingStart(id, positionMs.coerceAtLeast(0L), playWhenReady,
             sourceEpisodeId = id, sourceEnglishSegments = payload.englishSegments)
-        _videoUrl.value = Resource.Error("English subtitles are unavailable for this title.")
+        _videoUrl.value = Resource.Error(message)
     }
 
     fun retryLoadEpisode() {
