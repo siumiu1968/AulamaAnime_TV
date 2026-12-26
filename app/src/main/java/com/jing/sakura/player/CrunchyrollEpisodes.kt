@@ -79,6 +79,36 @@ internal object CrunchyrollEpisodes {
         "G0DUMWEM8/lets-go-to-the-cursed-house"
     )
 
+    // These watch IDs were also listed under other seasons with identical episode numbers.
+    // Index by the service's immutable ID; series slugs and display titles can change.
+    private val verifiedEpisodes = buildMap<String, EnglishEpisode> {
+        fun season(ani: Int, mal: Int, vararg ids: String) {
+            ids.forEachIndexed { index, id -> put(id, EnglishEpisode(ani, mal, index + 1)) }
+        }
+        // FLCL Alternative
+        season(21748, 35842,
+            "GR3K37MVR", "GY24V1E5R", "GYZJ02DDR", "GRQWNKQPR", "G6W45Z2KR", "GY0XK1G26"
+        )
+        // Shugo Chara! S1
+        season(2923, 2923,
+            "GY8VJZ9WY", "GRDQ4E1KY", "G65VEZ5K6", "GYGGPX3PY", "GYE5P7N9R", "GR9PJZ4W6",
+            "GR490DZ86", "GRJQ2J54Y", "GRK5P2G76", "GYVNX2056", "GRP812KKR", "G68VJ82W6",
+            "GYDQ4Z0K6", "GR5VE82KR", "G6GGPDNP6", "G6E5P3E9Y", "GY9PJ8GWR", "GY490828R",
+            "GYJQ2D746", "GYK5PWD7R", "G6VNXP95R", "GYP8197KY", "GR8VJ8WWR", "G6DQ4Z9KR",
+            "GY5VE80KY", "GRGGPD1PR", "GRE5P3V96", "G69PJ8DWY", "G64908V8Y", "G6JQ2DW4R",
+            "G6K5PW97Y", "GRVNXPW5Y", "G6P819WK6", "GY8VJ8VWY", "GRDQ4ZQKY", "G65VE8VK6",
+            "GYGGPDGPY", "GYE5P359R", "GR9PJ8PW6", "GR4908986", "GRJQ2DQ4Y", "GY5VE8VDY",
+            "GRGGPDGER", "GRE5P35N6", "G69PJ8VDY", "G64908PPY", "G6JQ2D0VR", "G6K5PWEPY",
+            "GRVNXPDZY", "G6P8195G6", "GY8VJ8D8Y"
+        )
+        // Sound! Euphonium S3
+        season(109731, 39894,
+            "GWDU82VME", "GG1U2JW5N", "G0DUN2GW2", "GEVUZ7JQJ", "G7PU47PD2", "G9DUE0Z22",
+            "GX9UQE14Q", "G4VUQ5K7W", "G14U47QP5", "GJWU2WN1D", "GN7UDMXJ8", "GK9U3EVN7",
+            "GMKUX193Z"
+        )
+    }
+
     internal class Match(val watchKey: String, val threadIds: List<String>)
 
     internal fun match(media: JsonObject, episode: EnglishEpisode): Match? {
@@ -106,6 +136,8 @@ internal object CrunchyrollEpisodes {
         val (name, watch) = candidates.singleOrNull() ?: return null
         val paths = watch.pathSegments
         val canonical = paths[2]
+        val verified = verifiedEpisodes[paths[1]]
+        if (verified != null && verified != episode.copy(server = 1)) return null
         if (alternate.containsMatchIn(name)) return null
         val matches = rows.count {
             val other = link(it, true)?.pathSegments
