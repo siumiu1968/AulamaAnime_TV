@@ -23,21 +23,25 @@ class DanmakuPreviewTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test fun backupCreditIsReachableByRemoteOnlyForTheEpisodeThatUsesIt() {
-        val credited = mutableStateOf(false)
+        val credited = mutableStateOf<String?>(null)
         var opened = 0
         compose.setContent {
             CompositionLocalProvider(LocalTvLanguage provides TvLanguage.English) {
                 CommentControls(true, {}, episodeCommentsEmpty = false,
-                    openCredit = if (credited.value) ({ opened++ }) else null) {}
+                    creditLabel = credited.value, openCredit = { opened++ }) {}
             }
         }
         val link = compose.onNodeWithText("Comments from Taizen")
         link.assertDoesNotExist()
-        compose.runOnIdle { credited.value = true }
+        compose.runOnIdle { credited.value = "Comments from Taizen" }
         repeat(4) { compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionDown) } }
         link.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
-        compose.runOnIdle { assertEquals(1, opened); credited.value = false }
+        compose.runOnIdle { assertEquals(1, opened); credited.value = "Comments from BoarChat" }
         link.assertDoesNotExist()
+        val archive = compose.onNodeWithText("Comments from BoarChat")
+        archive.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals(2, opened); credited.value = null }
+        archive.assertDoesNotExist()
     }
 
     @Test fun previewOnlyAppearsAfterAnEmptyResponse() {

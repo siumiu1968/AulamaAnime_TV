@@ -1,10 +1,12 @@
 package com.jing.sakura.player
 
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jing.sakura.repo.EnglishEditions
 import com.jing.sakura.repo.EnglishProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -15,7 +17,7 @@ import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/** English-language reactions from the exact AniList release discussion.
+/** English-language reactions matched to the exact release and episode.
  * Never infer playback times from post dates, or fall back to another language. */
 internal object EnglishDanmaku {
     private const val LIMIT = 2L * 1024 * 1024
@@ -28,6 +30,9 @@ internal object EnglishDanmaku {
         Page(page:1,perPage:20){threads(mediaCategoryId:${'$'}id,categoryId:5,search:${'$'}q,sort:ID){
           id title mediaCategories{id idMal}
         }}
+        Media(id:${'$'}id,type:ANIME,isAdult:false){
+          id idMal isAdult episodes duration externalLinks{site url} streamingEpisodes{site title url}
+        }
     }"""
     private const val COMMENTS = """query(${'$'}id:Int!,${'$'}page:Int!){
         Page(page:${'$'}page,perPage:50){
@@ -41,7 +46,16 @@ internal object EnglishDanmaku {
         """https?://|www\.|[<>@|~]|!\[|\[/?spoiler|\b(?:spoilers?|manga|next episode|chapter|ending explained)\b|""" +
             """\d\s*(?:[ap]\.?m\.?|utc|gmt|jst|pst|pdt|est|edt)\b|[\p{Cf}\p{Cc}]""", RegexOption.IGNORE_CASE
     )
-    private val marker = Regex("""\b(?:at|from|around|after|before|until|since|starts?|timestamp)\s*$""", RegexOption.IGNORE_CASE)
+    private val clock = Regex(
+        """\b(?:yesterday|tomorrow|noon|midnight|[a-z]+day|released? at|came out at|o'clock|at night|""" +
+            """in the (?:morning|afternoon|evening)|ep(?:isode)?\.?\s*#?\d+)\b""", RegexOption.IGNORE_CASE
+    )
+    private val atTime = Regex("""(?<![\w@])@\s*(?=\d{1,3}:\d\d\b)""")
+    private val navigation = Regex(
+        """\b(?:skip (?:to|intro|recap|the intro|the recap)|intro ends?|start time|of a (?:huge )?recap)\b|""" +
+            """^(?:starts?(?: at)?|i['’]ll be back)[.! ]*$""", RegexOption.IGNORE_CASE
+    )
+    private val marker = Regex("""\b(?:at|from|around|after|before|until|since|starts?|timestamp|in)\s*$""", RegexOption.IGNORE_CASE)
     private val word = Regex("[a-z]+(?:'[a-z]+)?")
     // Short, ambiguous replies are better left off the screen. Latin letters alone don't establish English.
     private val englishWords = (
@@ -53,6 +67,16 @@ internal object EnglishDanmaku {
         "i'm i've don't never know only my absolutely finally perfect crying cried laugh laughed"
     ).split(' ').toSet()
     private val shortReactions = setOf("wow", "lmao", "lol", "omg", "bruh", "amazing", "awesome", "insane", "beautiful", "hilarious")
+    private val taggedWords = (
+        "i he it at to on does them its all even said nough died not then if be been so " +
+        "out an in do see off get go which into more back eyes face reference soundtrack lines dub " +
+        "playing plays watching watched much actually such than name something someone way " +
+        "y'all having loves specifically cant breath self little run guy guy's lol lucky gets " +
+        "everyone people talking someone other missed good great perfect ending beginning felt hear"
+    ).split(' ').toSet()
+    private val cheer = Regex("""aw+ ye+a+h+""")
+    private val scenePrompts = setOf("look", "rewind", "pause", "watch", "listen")
+    private fun JsonObject.obj(name: String) = get(name)?.takeIf { it.isJsonObject }?.asJsonObject
     private fun JsonObject.field(name: String) = get(name)?.takeIf { it.isJsonPrimitive }?.asString
     private fun JsonObject.rows(name: String) = get(name)?.takeIf { it.isJsonArray }?.asJsonArray
 
@@ -68,25 +92,43 @@ internal object EnglishDanmaku {
             row.field("id")?.toIntOrNull()?.takeIf { it > 0 && n == episode.number }
         }?.singleOrNull()
 
-    internal fun timedLine(line: String, durationMs: Long?): Cue? {
-        val s = line.trim()
-        if (s.length !in 5..256 || unsafe.containsMatchIn(s) || anyTime.findAll(s).count() != 1) return null
-        val match = time.findAll(s).singleOrNull() ?: return null
-        val (h, m, min, sec) = match.destructured
-        val ms = ((h.toLongOrNull() ?: 0) * 3600 + (m + min).toLong() * 60 + sec.toLong()) * 1000
-        if (ms >= (durationMs?.takeIf { it > 0 } ?: 24 * 60_000L)) return null
-        val before = s.substring(0, match.range.first).trimEnd(' ', '[', '(')
-        val after = s.substring(match.range.last + 1).trimStart(' ', ']', ')', '-', '–', '—')
-        if (before.isNotEmpty() && after.isNotEmpty() && !marker.containsMatchIn(before)) return null
-        val text = when {
-            before.isEmpty() -> after
-            after.isEmpty() -> before.replace(marker, "").trimEnd()
-            else -> s // Preserve the wording of timestamps embedded in a sentence.
+    internal fun timedLine(
+        line: String, durationMs: Long?, taggedEnglish: Boolean = false, atSeconds: Long? = null
+    ): Cue? {
+        if (line.length > 512) return null
+        val s = if (taggedEnglish) line.trim().replace(atTime, "at ") else line.trim()
+        if (s.length !in 2..256 || unsafe.containsMatchIn(s) || clock.containsMatchIn(s)) return null
+        val text: String
+        val ms: Long
+        if (atSeconds != null && !anyTime.containsMatchIn(s)) {
+            if (atSeconds !in 0..86400) return null
+            ms = atSeconds * 1000
+            text = s
+        } else {
+            if (anyTime.findAll(s).count() != 1) return null
+            val match = time.findAll(s).singleOrNull() ?: return null
+            val (h, m, min, sec) = match.destructured
+            val seconds = (h.toLongOrNull() ?: 0) * 3600 + (m + min).toLong() * 60 + sec.toLong()
+            if (atSeconds != null && atSeconds != seconds) return null
+            ms = seconds * 1000
+            val before = s.substring(0, match.range.first).trimEnd(' ', '[', '(')
+            val after = s.substring(match.range.last + 1).trimStart(' ', ']', ')', '-', '–', '—', '.', ',')
+            if (before.isNotEmpty() && after.isNotEmpty() && !marker.containsMatchIn(before)) return null
+            text = when {
+                before.isEmpty() || before.equals("at", ignoreCase = true) -> after
+                after.isEmpty() -> before.replace(marker, "").trimEnd()
+                else -> s // Preserve the wording of timestamps embedded in a sentence.
+            }
         }
+        if (ms >= (durationMs?.takeIf { it > 0 } ?: 24 * 60_000L)) return null
         if (text.length !in 2..160 || text.any { it.isLetter() && it !in 'a'..'z' && it !in 'A'..'Z' }) return null
+        if (navigation.containsMatchIn(text)) return null
         val words = word.findAll(text.lowercase(Locale.ROOT).replace('’', '\'')).map { it.value }.toList()
-        if (words.singleOrNull() !in shortReactions &&
-            words.filter { it in englishWords }.distinct().size < maxOf(2, words.size / 4)) return null
+        val signals = words.filter { it in englishWords || (taggedEnglish && it in taggedWords) }.distinct().size
+        val shortPhrase = taggedEnglish &&
+            (words.singleOrNull() in scenePrompts || (words.size in 3..4 && "the" in words) ||
+                (words.size == 2 && cheer.matches(words.joinToString(" "))))
+        if (words.singleOrNull() !in shortReactions && !shortPhrase && signals < maxOf(2, words.size / 4)) return null
         return Cue(ms, text, "scroll", 0xffffff)
     }
 
@@ -110,13 +152,10 @@ internal object EnglishDanmaku {
         }
         val request = Request.Builder().url("https://graphql.anilist.co")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
-        val data = requestJson(request) ?: return null
-        if (data.has("errors")) return null
-        return data.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
-            ?.get("Page")?.takeIf { it.isJsonObject }?.asJsonObject
+        return requestJson(request)?.takeIf { it.isJsonObject }?.asJsonObject?.obj("data")
     }
 
-    private fun requestJson(builder: Request.Builder): JsonObject? {
+    internal fun requestJson(builder: Request.Builder): JsonElement? {
         val request = builder.header("User-Agent", "AulamaAnime-TV/1.0 (https://aulama.org/anime/)")
             .header("Accept", "application/json").build()
         return try {
@@ -124,7 +163,7 @@ internal object EnglishDanmaku {
                 if (!response.isSuccessful) return null
                 val payload = response.body ?: return null
                 if (payload.contentLength() > LIMIT || payload.source().request(LIMIT + 1)) return null
-                JsonParser.parseReader(payload.charStream()).takeIf { it.isJsonObject }?.asJsonObject
+                JsonParser.parseReader(payload.charStream())
             }
         } catch (_: IOException) { null }
           catch (_: com.google.gson.JsonParseException) { null }
@@ -142,33 +181,55 @@ internal object EnglishDanmaku {
             if (row.field("source") != "taizen" || row.field("parent_id") != null ||
                 row.field("spoiler") == "true" || row.field("is_spoiler") == "true" ||
                 row.field("deleted") == "true") return@mapNotNull null
-            timedLine(row.field("body") ?: return@mapNotNull null, durationMs)?.copy(fromTaizen = true)
+            timedLine(row.field("body") ?: return@mapNotNull null, durationMs)?.copy(source = CommentSource.Taizen)
         }?.distinctBy { it.ms to it.text.lowercase(Locale.ROOT) }?.sortedBy { it.ms }?.toList()
     }
 
-    private suspend fun discussion(episode: EnglishEpisode, duration: Long?): List<Cue>? {
-        // Earlier episodes can be missing, and specials can be inserted between them.
-        val page = query(THREADS, episode.aniId, search = "Episode ${episode.number} Discussion") ?: return null
-        if (page.rows("threads") == null) return null
+    private suspend fun discussion(page: JsonObject?, episode: EnglishEpisode, duration: Long?): List<Cue>? {
+        if (page?.rows("threads") == null) return null
         val id = thread(page, episode) ?: return emptyList()
         currentCoroutineContext().ensureActive()
-        val first = query(COMMENTS, id, 1) ?: return null
+        val first = query(COMMENTS, id, 1)?.obj("Page") ?: return null
         val cues = parse(first, id, duration) ?: return null
         if (first.get("pageInfo")?.takeIf { it.isJsonObject }?.asJsonObject?.field("hasNextPage") != "true")
             return cues
         currentCoroutineContext().ensureActive()
-        val more = query(COMMENTS, id, 2)?.let { parse(it, id, duration) }
+        val more = query(COMMENTS, id, 2)?.obj("Page")?.let { parse(it, id, duration) }
         return (cues + more.orEmpty()).distinctBy { it.ms to it.text.lowercase(Locale.ROOT) }.sortedBy { it.ms }
+    }
+
+    internal fun merge(primary: List<Cue>?, extra: List<Cue>?): List<Cue>? {
+        val cues = (primary.orEmpty() + extra.orEmpty())
+            .distinctBy { it.ms to it.text.lowercase(Locale.ROOT) }.sortedBy { it.ms }
+        return if (cues.isEmpty() && (primary == null || extra == null)) null else cues
     }
 
     suspend fun load(episode: EnglishEpisode): List<Cue>? = withContext(Dispatchers.IO) {
         if (!EnglishEditions.sharesTimeline(episode)) return@withContext emptyList()
-        val duration = EnglishPlaybackTiming.cached(episode.id)?.episodeLengthMs
-        val primary = discussion(episode, duration)
+        val data = query(THREADS, episode.aniId, search = "Episode ${episode.number} Discussion")
+        currentCoroutineContext().ensureActive()
+        val media = data?.obj("Media")
+        val duration = EnglishPlaybackTiming.cached(episode.id)?.episodeLengthMs?.takeIf { it > 0 }
+            ?: media?.field("duration")?.toLongOrNull()?.takeIf { it in 1..1440 }?.times(60_000)
+        val match = media?.let { CrunchyrollEpisodes.match(it, episode) }
+        val archive = async {
+            if (!BoarChat.enabled) return@async emptyList()
+            for (id in match?.threadIds.orEmpty()) {
+                currentCoroutineContext().ensureActive()
+                val cues = BoarChat.read(id, duration) ?: return@async null
+                if (cues.isNotEmpty()) return@async cues
+            }
+            emptyList()
+        }
+        val primary = merge(discussion(data?.obj("Page"), episode, duration), archive.await())
         if (!primary.isNullOrEmpty()) return@withContext primary
         currentCoroutineContext().ensureActive()
         val url = "https://taizen.moe/api/v1/comments?anilist=${episode.aniId}&episode=${episode.number}&sort=top&limit=80"
-        val backup = requestJson(Request.Builder().url(url))?.let { taizen(it, episode, duration) }
-        if (primary == null && backup.isNullOrEmpty()) null else backup ?: primary
+        val backup = requestJson(Request.Builder().url(url))?.takeIf { it.isJsonObject }
+            ?.let { taizen(it.asJsonObject, episode, duration) }
+        if (!backup.isNullOrEmpty()) return@withContext backup
+        currentCoroutineContext().ensureActive()
+        val fallback = match?.let { DanMage.read(it.watchKey, duration) }
+        if (!fallback.isNullOrEmpty()) fallback else if (primary == null) null else backup ?: primary
     }
 }

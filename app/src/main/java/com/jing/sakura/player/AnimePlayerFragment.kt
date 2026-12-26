@@ -204,7 +204,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var playerHeaderEpisode: TextView? = null
     private var overlay: DanmakuView? = null
     private var commentCredit: TextView? = null
-    private var showTaizenCredit by androidx.compose.runtime.mutableStateOf(false)
+    private var creditedSource by androidx.compose.runtime.mutableStateOf<CommentSource?>(null)
     private var episodeCommentsEmpty by androidx.compose.runtime.mutableStateOf(false)
     private var commentJob: kotlinx.coroutines.Job? = null
     private var menu by androidx.compose.runtime.mutableStateOf<String?>(null)
@@ -632,13 +632,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
         }
         commentCredit = requireActivity().findViewById<TextView>(R.id.player_comment_credit).apply {
-            text = "Comments from Taizen"
             paint.isUnderlineText = true
             setOnClickListener {
+                val url = creditedSource?.url ?: return@setOnClickListener
                 try {
-                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://taizen.moe")))
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
                 } catch (_: android.content.ActivityNotFoundException) {
-                    context.showShortToast("https://taizen.moe")
+                    context.showShortToast(url)
                 }
             }
             // Remote users open this link in Comments, outside the transport's focus order.
@@ -680,7 +680,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 when (menu) {
                     "comments" -> com.jing.sakura.compose.screen.CommentControls(
                         viewModel.allowComments, close, restoreControls, episodeCommentsEmpty,
-                        openCredit = if (showTaizenCredit) ({ commentCredit?.performClick() }) else null
+                        creditLabel = creditedSource?.label,
+                        openCredit = { commentCredit?.performClick() }
                     ) {
                         if (!TvOptions.comments || commentJob == null) loadComments(true)
                         else this@AnimePlayerFragment.overlay?.applySettings()
@@ -1626,7 +1627,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         commentJob?.cancel()
         commentJob = null
         episodeCommentsEmpty = false
-        showTaizenCredit = false
+        creditedSource = null
         overlay?.submit(emptyList())
         commentCredit?.visibility = View.GONE
     }
@@ -1645,8 +1646,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
             if (!isActive || !isAdded || index != viewModel.playIndex ||
                 line != viewModel.currentPlaylistIndex() || !TvOptions.comments) return@launch
             episodeCommentsEmpty = data?.isEmpty() == true
-            showTaizenCredit = data?.any { it.fromTaizen } == true
-            commentCredit?.visibility = if (showTaizenCredit) View.VISIBLE else View.GONE
+            creditedSource = data?.firstNotNullOfOrNull { it.source }
+            commentCredit?.text = creditedSource?.label
+            commentCredit?.visibility = if (creditedSource == CommentSource.Taizen) View.VISIBLE else View.GONE
             overlay?.submit(data.orEmpty())
             overlay?.setPlaying(player?.isPlaying == true)
             if (notify && data.isNullOrEmpty()) requireContext().showShortToast(

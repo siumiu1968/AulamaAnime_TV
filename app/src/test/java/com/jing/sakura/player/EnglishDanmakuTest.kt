@@ -86,7 +86,7 @@ class EnglishDanmakuTest {
         val data = json(sample)
         val matched = EnglishDanmaku.taizen(data, ep, duration)
         assertEquals(listOf(3000L), matched?.map { it.ms })
-        assertTrue(matched?.single()?.fromTaizen == true)
+        assertEquals(CommentSource.Taizen, matched?.single()?.source)
         assertNull(EnglishDanmaku.taizen(data, ep.copy(number = 18), duration))
         assertNull(EnglishDanmaku.taizen(data, ep.copy(aniId = 1), duration))
         assertNull(EnglishDanmaku.taizen(json(sample.replace("false", "true")), ep, duration))

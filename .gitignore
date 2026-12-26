@@ -15,3 +15,6 @@ local.properties
 
 # Locally generated CYC/GG edition and episode index
 /app/src/debug/assets/english-editions.json
+
+# Public guest client settings supplied separately for local comment tests.
+/app/src/debug/assets/boarchat-public.json

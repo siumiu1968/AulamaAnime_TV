@@ -4,7 +4,13 @@ import com.github.houbb.opencc4j.util.ZhConverterUtil
 import com.google.gson.JsonParser
 import com.jing.sakura.compose.common.TvLanguage
 
-internal data class Cue(val ms: Long, val text: String, val type: String, val rgb: Int, val fromTaizen: Boolean = false)
+internal enum class CommentSource(val label: String, val url: String) {
+    Taizen("Comments from Taizen", "https://taizen.moe"),
+    BoarChat("Comments from BoarChat", "https://boarchat.com/en/archives"),
+    DanMage("Comments from DanMage", "https://www.danmage.com/")
+}
+
+internal data class Cue(val ms: Long, val text: String, val type: String, val rgb: Int, val source: CommentSource? = null)
 private const val MAX_CUES = 12_000
 internal fun parseDanmaku(json: String, language: TvLanguage): List<Cue> {
     val rows = JsonParser.parseString(json).asJsonObject.getAsJsonArray("items") ?: return emptyList()
