@@ -27,6 +27,7 @@ internal class NextEpisodeBuffer(
 
     init {
         val meter = DefaultBandwidthMeter.getSingletonInstance(context)
+        if (episode.englishCaptions != null) selector.setParameters(selector.buildUponParameters().englishSubtitles().build())
         selector.init({}, meter)
         val capabilities = Array(player.rendererCount) { player.getRenderer(it).capabilities }
         val media = episodeMediaSource(client, episode.videoUrl, episode.headers, control,

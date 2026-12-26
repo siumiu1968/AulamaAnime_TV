@@ -34,6 +34,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.jing.sakura.player.englishSubtitles
+import com.jing.sakura.player.hasEnglishDialogue
+import com.jing.sakura.player.styleEnglishSubtitles
+import com.jing.sakura.player.placeEnglishSubtitles
 import coil.compose.AsyncImage
 import com.jing.sakura.R
 import com.jing.sakura.SakuraApplication
@@ -221,6 +225,11 @@ internal class HeroPreviewController(
         private fun dispatchPreparedFrame() {
             // Media3 can render while still buffering. Wait for both events, in either order.
             if (!firstFrameRendered || firstFrameDispatched || player?.playbackState != Player.STATE_READY) return
+            if (pendingSpec?.englishCaptions != null && player?.currentTracks?.hasEnglishDialogue() != true) {
+                player?.pause()
+                onError("English subtitles are unavailable for this title.")
+                return
+            }
             firstFrameDispatched = true
             onReady()
             updateContinuation()
@@ -282,6 +291,12 @@ internal class HeroPreviewController(
         }
         check(view.videoSurfaceView is TextureView) {
             "Hero preview requires a TextureView surface"
+        }
+        if (TvLanguagePreferences.get(viewContext).language.value == TvLanguage.English) {
+            view.subtitleView?.apply {
+                styleEnglishSubtitles()
+                addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeEnglishSubtitles(null) }
+            }
         }
         playerView = view
         if (started) {
@@ -401,6 +416,9 @@ internal class HeroPreviewController(
         val url = if (activeUrlIndex == 0) spec.url else spec.fallbackUrls.getOrElse(activeUrlIndex - 1) { spec.url }
         activeUrl = url
         ensurePlayer().apply {
+            if (spec.englishCaptions != null) {
+                trackSelectionParameters = trackSelectionParameters.buildUpon().englishSubtitles().build()
+            }
             setMediaSource(episodeMediaSource(okHttpClient, url, spec.headers,
                 checkNotNull(this@HeroPreviewController.loadControl), spec.englishCaptions,
                 englishStream = spec.navigateToPlayerArg.sourceId == com.jing.sakura.repo.EnglishSource.ID), spec.startPositionMs.coerceAtLeast(0L))

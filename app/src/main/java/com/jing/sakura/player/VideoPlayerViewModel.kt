@@ -17,6 +17,7 @@ import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.data.AnimePlayListEpisode
 import com.jing.sakura.data.Resource
 import com.jing.sakura.http.preferredPosterUrl
+import com.jing.sakura.repo.EnglishSegments
 import com.jing.sakura.repo.WebPageRepository
 import com.jing.sakura.room.VideoHistoryDao
 import com.jing.sakura.room.VideoHistoryEntity
@@ -110,13 +111,46 @@ class VideoPlayerViewModel(
     private var loadVideoJob: Pair<AnimePlayListEpisode, Job>? = null
     private var playbackSegmentsJob: Job? = null
 
+    // Keep the actual playing line's timing even when skip prompts are disabled.
+    private var activeEnglishSegments: PlaybackSegments? = null
+
+    private fun updateEnglishTiming(segments: PlaybackSegments?) {
+        activeEnglishSegments = segments
+        _playbackSegments.value = segments.takeIf { TvOptions.introPrompt || TvOptions.outroPrompt }
+    }
+
+    // An uncached shared timeline can arrive after the video is ready. Retry once
+    // in the background without restarting playback or moving the current frame.
+    private fun applyEnglishTiming(id: String, native: PlaybackSegments?) {
+        playbackSegmentsJob?.cancel()
+        updateEnglishTiming(native)
+        if (native?.pendingCanonical != true) return
+        val selected = EnglishStream.decode(id)?.copy(dub = false) ?: return
+        playbackSegmentsJob = viewModelScope.launch {
+            val base = try {
+                authRepository.fetchPlaybackSegments(anime.animeId, selected.id, selected.number - 1)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            } ?: return@launch
+            ensureActive()
+            if (_playList.getOrNull(playIndex)?.episodeId != id ||
+                authRepository.session.value.historyKey != historyOwner || activeEnglishSegments !== native) return@launch
+            val timing = EnglishSegments.resolve(native, base, native.episodeLengthMs)
+            EnglishPlaybackTiming.remember(selected.id, timing)
+            updateEnglishTiming(timing)
+        }
+    }
+
     private data class PendingStart(
         val episodeId: String,
         val positionMs: Long,
         val playWhenReady: Boolean? = null,
         val sourceOffsetMs: Long? = null,
         val sourceEpisodeId: String? = null,
-        val sourceEpisodeIndex: Int? = null
+        val sourceEpisodeIndex: Int? = null,
+        val sourceEnglishSegments: PlaybackSegments? = null
     )
     private var pendingStart: PendingStart? = null
     private var previewSourceConsumed = false
@@ -143,7 +177,9 @@ class VideoPlayerViewModel(
         val line = currentPlaylistIndex
         val index = playIndex
         val owner = authRepository.session.value?.accessToken
+        val initialResult = _videoUrl.value
         fun stillCurrent() = line == currentPlaylistIndex && index == playIndex &&
+            (!englishPlayback || _videoUrl.value === initialResult) &&
             _playList.getOrNull(index) == current.episode &&
             authRepository.session.value?.accessToken == owner && authRepository.session.value?.isExpired() != true &&
             authRepository.session.value.historyKey == historyOwner
@@ -156,9 +192,12 @@ class VideoPlayerViewModel(
                 else -> null
             }
         } ?: return null
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (!stillCurrent()) return null
+        if (englishPlayback) applyEnglishTiming(current.episode.episodeId, fresh.englishSegments)
         return current.copy(videoUrl = fresh.url, headers = fresh.headers, previewHandoffId = null,
-            fallbackUrls = fresh.fallbackUrls, danmakuTrack = fresh.danmakuTrack, englishCaptions = fresh.englishCaptions)
+            fallbackUrls = fresh.fallbackUrls, danmakuTrack = fresh.danmakuTrack,
+            englishCaptions = fresh.englishCaptions, englishSegments = fresh.englishSegments)
     }
 
     @Volatile
@@ -201,7 +240,13 @@ class VideoPlayerViewModel(
             if (initialPlaylist == null) currentPlaylistIndex = -1
             val start = anime.playIndex.coerceIn(_playList.indices)
             if (anime.resumePositionMs >= 0) {
-                pendingStart = PendingStart(_playList[start].episodeId, anime.resumePositionMs)
+                val episodeId = _playList[start].episodeId
+                // A claimed or expired preview already reports the target player's media time.
+                val sourceId = if (englishPlayback) {
+                    anime.resumeSourceEpisodeId?.takeIf { anime.previewHandoffId == null } ?: episodeId
+                } else null
+                pendingStart = PendingStart(episodeId, anime.resumePositionMs,
+                    sourceEpisodeId = sourceId, sourceEnglishSegments = EnglishPlaybackTiming.cached(sourceId))
             }
             _playIndex.emit(start)
         }
@@ -218,6 +263,7 @@ class VideoPlayerViewModel(
             return
         }
         job?.second?.cancel()
+        if (englishPlayback) playbackSegmentsJob?.cancel()
         // Keep a switch (including a paused position) through a failed lookup. A
         // different episode must never inherit its position or its play state.
         pendingStart = pendingStart?.takeIf { it.episodeId == episode.episodeId }
@@ -310,17 +356,21 @@ class VideoPlayerViewModel(
                         } else {
                             val resolved = repository.resolveEpisode(videoHistoryDao, historyOwner,
                                 anime.sourceId, anime.animeId, episode)
-                            if (start != null && resolved is Resource.Success) Resource.Success(
-                                resolved.data.copy(lastPlayPosition = start.positionMs,
+                            if (start != null && resolved is Resource.Success) {
+                                val data = if (englishPlayback) EnglishPlaybackTiming.resume(
+                                    resolved.data, start.positionMs, start.playWhenReady,
+                                    start.sourceEpisodeId, start.sourceEnglishSegments
+                                ) else resolved.data.copy(lastPlayPosition = start.positionMs,
                                     sourceSwitchPlaying = start.playWhenReady)
-                            ) else resolved
+                                Resource.Success(data)
+                            } else resolved
                         }
                     }
                 }
                 coroutineContext.ensureActive()
                 if (result is Resource.Success) pendingStart = null
-                if (englishPlayback && (TvOptions.introPrompt || TvOptions.outroPrompt)) {
-                    _playbackSegments.value = result.getOrNull()?.englishSegments
+                if (englishPlayback) {
+                    applyEnglishTiming(episode.episodeId, result.getOrNull()?.englishSegments)
                 } else if (switchedTargetSegments != null && (TvOptions.introPrompt || TvOptions.outroPrompt)) {
                     val activeEpisodeId = _playList.getOrNull(_playIndex.value)?.episodeId
                     if (activeEpisodeId == episode.episodeId) {
@@ -343,8 +393,9 @@ class VideoPlayerViewModel(
     }
 
     private fun fetchPlaybackSegments(episode: AnimePlayListEpisode, index: Int) {
+        if (englishPlayback) return
         playbackSegmentsJob?.cancel()
-        if (englishPlayback || (!TvOptions.introPrompt && !TvOptions.outroPrompt)) return
+        if (!TvOptions.introPrompt && !TvOptions.outroPrompt) return
         val episodeId = episode.episodeId
         playbackSegmentsJob = viewModelScope.launch(Dispatchers.IO) {
             var segments: PlaybackSegments? = null
@@ -508,7 +559,8 @@ class VideoPlayerViewModel(
                     playWhenReady = resumePlaying,
                     sourceOffsetMs = previousOffsetMs,
                     sourceEpisodeId = previousEpisode?.episodeId,
-                    sourceEpisodeIndex = previousIndex.takeIf { it >= 0 }
+                    sourceEpisodeIndex = previousIndex.takeIf { it >= 0 },
+                    sourceEnglishSegments = activeEnglishSegments
                 )
             else -> null // The failed lookup never started. The player may still hold the previous episode.
         }
@@ -695,6 +747,17 @@ class VideoPlayerViewModel(
     fun onPlayPositionChange(currentPosition: Long, duration: Long) {
         this.currentPlayPosition = currentPosition
         this.videoDuration = duration
+    }
+
+    // Route a missing track through the same fallback and Play-to-retry path as a failed URL.
+    fun rejectMissingSubtitles(positionMs: Long, playWhenReady: Boolean) {
+        if (!englishPlayback) return
+        val payload = _videoUrl.value.getOrNull() ?: return
+        val id = payload.episode.episodeId
+        // The player is stopped before switching. Preserve the user's pause and position for retry too.
+        pendingStart = PendingStart(id, positionMs.coerceAtLeast(0L), playWhenReady,
+            sourceEpisodeId = id, sourceEnglishSegments = payload.englishSegments)
+        _videoUrl.value = Resource.Error("English subtitles are unavailable for this title.")
     }
 
     fun retryLoadEpisode() {

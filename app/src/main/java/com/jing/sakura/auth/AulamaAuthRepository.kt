@@ -527,7 +527,7 @@ class AulamaAuthRepository(
             .addQueryParameter("episodeId", episodeId)
             .addQueryParameter("episodeIndex", episodeIndex.toString())
             .build()
-        return viewingBody(url)?.let(PlaybackSegmentsParser::parse)
+        return viewingBody(url)?.let { PlaybackSegmentsParser.parse(it, requireCanonical = animeId.startsWith("en:")) }
     }
 
     internal suspend fun fetchDetailRevision(animeId: String): String? {

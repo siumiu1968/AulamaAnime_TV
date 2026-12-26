@@ -49,16 +49,9 @@ internal class DetailEpisodeWarmup(private val context: Context, private val cli
             if (!canWarmEpisode(context)) return
             val selector = episodeSelector(context, tvVideoOutput(context).supported)
             val english = EnglishStream.decode(episode.episode.episodeId)
-            val wantsCaptions = episode.englishCaptions != null
             selector.setParameters(selector.buildUponParameters().apply {
-                if (english != null) {
-                    setPreferredAudioLanguage(if (english.dub) "en" else "ja")
-                    setPreferredTextLanguage(if (wantsCaptions) "en" else null)
-                    setSelectUndeterminedTextLanguage(wantsCaptions)
-                    setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, !wantsCaptions)
-                } else {
-                    setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
-                }
+                if (english != null) englishSubtitles()
+                else setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
             })
             val control = PreviewHandoffLoadControl.create()
             val player = tvPlayerBuilder(context.applicationContext)

@@ -11,15 +11,11 @@ internal data class EnglishEpisode(
 ) {
     val showId get() = "en:$aniId:$malId"
     val id get() = "en$server${if (dub) "d" else ""}:$aniId:$malId:$number"
-    private val audio get() = if (dub) "dub" else "sub"
-    fun manifest(serverName: String): String =
-        "https://api.aniflow.cc/meu8/mal/$malId/$number/$audio?server=$serverName"
-    fun hlsInfo(type: String = audio): String =
-        "https://vipstreams.pk/api/anime/hls?id=$aniId&ep=$number&type=$type"
-    fun settlarBootstrap(type: String = audio): String =
-        "https://anipm.pk/api/anime/playback-bootstrap/anilist/$aniId?ep=$number&lang=$type&routes=e4"
-    val aniZipMappings get() = "https://api.ani.zip/mappings?anilist_id=$aniId"
-    val captions get() = hlsInfo("sub")
+    // Legacy history keys may include "d". They must never request an unsubtitled stream.
+    fun hlsInfo(): String =
+        "https://vipstreams.pk/api/anime/hls?id=$aniId&ep=$number&type=sub"
+    fun settlarBootstrap(): String =
+        "https://anipm.pk/api/anime/playback-bootstrap/anilist/$aniId?ep=$number&lang=sub&routes=e4"
 }
 
 internal object EnglishStream {

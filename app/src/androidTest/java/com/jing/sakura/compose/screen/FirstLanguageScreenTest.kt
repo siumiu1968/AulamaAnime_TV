@@ -290,7 +290,7 @@ class FirstLanguageScreenTest {
                 compose.runOnIdle { language = locale }
                 val highlights = when (locale) {
                     TvLanguage.Cantonese -> listOf("4K 畫質增強", "加入彈幕功能", "更流暢嘅介面", "全新優化嘅播放器")
-                    TvLanguage.English -> listOf("4K upscaling", "Subs & dubs", "Smoother UI", "New player")
+                    TvLanguage.English -> listOf("4K upscaling", "English subtitles", "Smoother UI", "New player")
                     TvLanguage.Traditional -> listOf("4K 畫質增強", "新增彈幕功能", "更流暢的介面", "全新優化的播放器")
                     TvLanguage.Simplified -> listOf("4K 画质增强", "新增弹幕功能", "更流畅的界面", "全新优化的播放器")
                 }
@@ -398,10 +398,10 @@ class FirstLanguageScreenTest {
                     TvLanguage.Simplified -> "长按 OK 加速"
                 }
                 compose.onNodeWithText(boost).assertIsDisplayed()
-                compose.onNodeWithText(if (locale == TvLanguage.English) "Hold OK for half" else "2×", substring = true).assertIsDisplayed()
+                compose.onNodeWithText(if (locale == TvLanguage.English) "previous speed" else "2×", substring = true).assertIsDisplayed()
                     .assertTextContains(if (locale == TvLanguage.English) "3 seconds" else "3 秒", substring = true)
-                compose.onNodeWithText(if (locale == TvLanguage.English) "English subs" else if (cn) "显示弹幕" else "顯示彈幕", substring = true)
-                    .assertIsDisplayed().assertTextContains(if (locale == TvLanguage.English) "English dub" else "不透明度", substring = true)
+                compose.onNodeWithText(if (locale == TvLanguage.English) "If the timing is off" else if (cn) "显示弹幕" else "顯示彈幕", substring = true)
+                    .assertIsDisplayed().assertTextContains(if (locale == TvLanguage.English) "English Sub (Backup)" else "不透明度", substring = true)
                 compose.onNodeWithText(if (locale == TvLanguage.English) "Next" else "下一步").assertIsFocused()
                 compose.runOnIdle { assertEquals(false, TvOptions.comments) }
             }

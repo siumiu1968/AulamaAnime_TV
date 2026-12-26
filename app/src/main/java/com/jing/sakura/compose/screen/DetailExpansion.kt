@@ -1,5 +1,7 @@
 package com.jing.sakura.compose.screen
 
+import com.jing.sakura.compose.common.LocalTvLanguage
+import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.localizedText
 
 import androidx.activity.compose.BackHandler
@@ -196,16 +198,18 @@ private fun DetailLines(
         alpha = t
     }.verticalScroll(rememberScrollState()).padding(vertical = 3.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Heading(words("播放線路", en = "Audio and subtitles"), 18, color = accent)
+        val english = LocalTvLanguage.current == TvLanguage.English
+        Heading(words("播放線路", en = "Subtitle source"), 18, color = accent)
         for (start in lines.indices step 2) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (index in start..minOf(start + 1, lines.lastIndex)) {
                     val (playlistIndex, item) = lines[index]
                     val selected = playlistIndex == current
-                    val info = "${item.episodeList.size} " + words("集", en = "eps")
+                    // The English catalog reports aired episodes, not verified coverage for each source.
+                    val info = if (english) "" else "   ${item.episodeList.size} 集"
                     val destination = targets[index]
-                    Action(localizedText(item.name) + "   " + info, Modifier
+                    Action(localizedText(item.name) + info, Modifier
                         .focusRequester(destination).focusProperties {
                             left = if (index > start) targets[index - 1] else FocusRequester.Cancel
                             right = if (index == start) targets.getOrNull(index + 1) ?: FocusRequester.Cancel else FocusRequester.Cancel
@@ -221,7 +225,7 @@ private fun DetailLines(
                         }, if (selected) Icons.Rounded.Check else null, selected = selected,
                         // Reserve the checkmark's width even before the user selects the line.
                         labelModifier = if (selected) Modifier else Modifier.padding(horizontal = 12.dp),
-                        styleLabel = { text, light ->
+                        styleLabel = if (english) null else { text, light ->
                             episodeCountLabel(text, item.episodeList.size, countRange, light)
                         },
                         selectedColor = accent) {

@@ -59,18 +59,12 @@ class EnglishStreamTest {
         val result = EnglishSource.detail(entry, "en:154587:52991")
         assertEquals("Frieren", result.animeName)
         assertEquals("A mage returns.", result.description)
-        assertEquals(listOf("English Sub", "English Sub 2", "English Dub", "English Dub 2"), result.playLists.map { it.name })
+        assertEquals(listOf("English Sub", "English Sub (Backup)"), result.playLists.map { it.name })
         val line = result.playLists.first()
         val sub2 = requireNotNull(EnglishStream.decode(result.playLists[1].episodeList.first().episodeId))
         assertFalse(sub2.dub)
         assertEquals(2, sub2.server)
-        val dub = requireNotNull(EnglishStream.decode(result.playLists[2].episodeList.first().episodeId))
-        assertTrue(dub.dub)
-        assertEquals(1, dub.server)
-        assertEquals("https://api.aniflow.cc/meu8/mal/52991/1/dub?server=yuri", dub.manifest("yuri"))
-        val dub2 = requireNotNull(EnglishStream.decode(result.playLists[3].episodeList.first().episodeId))
-        assertTrue(dub2.dub)
-        assertEquals(2, dub2.server)
+        assertTrue(result.playLists.flatMap { it.episodeList }.all { EnglishStream.decode(it.episodeId)?.dub == false })
         assertEquals("English Sub", line.name)
         assertEquals(listOf("Ep 1", "Ep 2", "Ep 3"), line.episodeList.map { it.episode })
         assertTrue(line.episodeList.all { EnglishStream.decode(it.episodeId)?.showId == result.animeId })
@@ -103,8 +97,7 @@ class EnglishStreamTest {
         val episode = requireNotNull(EnglishStream.decode("en1:154587:52991:2"))
         assertEquals(1, episode.server)
         assertFalse(episode.dub)
-        assertEquals("https://api.aniflow.cc/meu8/mal/52991/2/sub?server=yuri", episode.manifest("yuri"))
-        assertEquals("https://vipstreams.pk/api/anime/hls?id=154587&ep=2&type=sub", episode.captions)
+        assertEquals("https://vipstreams.pk/api/anime/hls?id=154587&ep=2&type=sub", episode.hlsInfo())
         val backupSub = requireNotNull(EnglishStream.decode("en2:154587:52991:2"))
         assertEquals(2, backupSub.server)
         assertFalse(backupSub.dub)
@@ -112,10 +105,21 @@ class EnglishStreamTest {
         val backupDub = requireNotNull(EnglishStream.decode("en2d:154587:52991:2"))
         assertEquals(2, backupDub.server)
         assertTrue(backupDub.dub)
+        assertEquals(backupSub.hlsInfo(), backupDub.hlsInfo())
+        assertEquals(backupSub.settlarBootstrap(), backupDub.settlarBootstrap())
         assertEquals("en2d:154587:52991:2", backupDub.id)
         for (id in listOf("en1:1:2:0", "en3:1:2:1", "en1:3:4:1?url=http", "en1:0:4:1", "en1:1:2:99999", "ep-2")) {
             assertNull(EnglishStream.decode(id))
         }
+    }
+
+    @Test fun acceptsTimedWebVttAndRejectsEmptyOrUnavailableDialogue() {
+        val timing = "00:00:01.120 --> 00:00:04.240 align:center"
+        assertTrue(EnglishProvider.hasWebVttCues("\uFEFFWEBVTT\r\n\r\n1\r\n$timing\r\nWelcome!"))
+        assertTrue(EnglishProvider.hasWebVttCues("WEBVTT\n\n00:01.120 --> 00:04.240\nHi"))
+        assertFalse(EnglishProvider.hasWebVttCues("WEBVTT\n\n$timing\n\n"))
+        assertFalse(EnglishProvider.hasWebVttCues("WEBVTT\n\nNOTE empty file"))
+        assertFalse(EnglishProvider.hasWebVttCues("<html>Request failed</html>"))
     }
 
     @Test fun detectsEmbeddedEnglishSubtitlesAndIgnoresForcedTracks() {
@@ -126,6 +130,10 @@ class EnglishStreamTest {
         assertFalse(EnglishProvider.hasEnglishSubtitles(manifest.replace("eng", "spa")))
         assertFalse(EnglishProvider.hasEnglishSubtitles(manifest.replace("DEFAULT=YES", "FORCED=YES")))
         assertFalse(EnglishProvider.hasEnglishSubtitles("not a playlist"))
+        assertFalse(EnglishProvider.hasEnglishSubtitles(manifest.replace("English", "English (Signs/Songs)")))
+        assertFalse(EnglishProvider.hasEnglishSubtitles(manifest.replace("English", "English [Forced]")))
+        assertFalse(EnglishProvider.hasEnglishSubtitles(manifest.replace("URI=", "IGNORED=")))
+        assertTrue(EnglishProvider.hasEnglishSubtitles(manifest.replace("eng", "en-US")))
     }
 
     @Test fun verifiesSettlarIdentityAndSelectsPlainDialogueSubtitles() {
@@ -135,10 +143,12 @@ class EnglishStreamTest {
           "core":{"anilistId":"154587","malId":52991},
           "anipmPackages":{"episodes":{"1":{"sub":true,"dub":false}}}
         }""").asJsonObject
-        assertEquals("sel-token-123", EnglishProvider.verifySettlarBootstrap(boot, 154587, 52991, 1, dub = false))
-        assertNull(EnglishProvider.verifySettlarBootstrap(boot, 154587, 52991, 1, dub = true))
-        assertNull(EnglishProvider.verifySettlarBootstrap(boot, 154587, 99999, 1, dub = false))
-        assertNull(EnglishProvider.verifySettlarBootstrap(boot, 99999, 52991, 1, dub = false))
+        assertEquals("sel-token-123", EnglishProvider.verifySettlarBootstrap(boot, 154587, 52991, 1))
+        boot.getAsJsonObject("availability").addProperty("sub", false)
+        assertNull(EnglishProvider.verifySettlarBootstrap(boot, 154587, 52991, 1))
+        boot.getAsJsonObject("availability").addProperty("sub", true)
+        assertNull(EnglishProvider.verifySettlarBootstrap(boot, 154587, 99999, 1))
+        assertNull(EnglishProvider.verifySettlarBootstrap(boot, 99999, 52991, 1))
 
         val session = JsonParser.parseString("""{"subtitles":[
           {"url":"https://media.settlar.io/v1/object/ass","label":"English [keenoe]","srclang":"en","default":false,"pick":"ass"},
@@ -148,38 +158,40 @@ class EnglishStreamTest {
         assertEquals("https://media.settlar.io/v1/object/plain", EnglishProvider.settlarCaptions(session))
     }
 
-    @Test fun mapsAniZipToOpenSubtitlesAndDetectsSrtMimeType() {
-        val movieZip = JsonParser.parseString("""{
-          "mappings":{"anilist_id":21519,"mal_id":32281,"imdb_id":"tt5311514","type":"MOVIE"}
-        }""").asJsonObject
-        val movieTarget = requireNotNull(EnglishProvider.parseAniZipTarget(movieZip, 21519, 32281, 1))
-        assertEquals("https://opensubtitles-v3.strem.io/subtitles/movie/tt5311514.json", movieTarget.openSubtitlesUrl())
-        assertNull(EnglishProvider.parseAniZipTarget(movieZip, 21519, 99999, 1))
-
-        val seriesZip = JsonParser.parseString("""{
-          "mappings":{"anilist_id":154587,"mal_id":52991,"imdb_id":"tt22248376","type":"TV"},
-          "episodes":{"2":{"seasonNumber":1,"episodeNumber":2}}
-        }""").asJsonObject
-        val epTarget = requireNotNull(EnglishProvider.parseAniZipTarget(seriesZip, 154587, 52991, 2))
-        assertEquals("https://opensubtitles-v3.strem.io/subtitles/series/tt22248376:1:2.json", epTarget.openSubtitlesUrl())
-
-        val osResp = JsonParser.parseString("""{"subtitles":[
-          {"lang":"spa","url":"https://subs5.strem.io/es/file/1","SubEncoding":"UTF-8"},
-          {"lang":"eng","url":"https://evil.example/file/2","SubEncoding":"UTF-8"},
-          {"lang":"eng","url":"https://subs5.strem.io/en/file/3","SubEncoding":"UTF-8","subtitleFileName":"Your.Name.SDH.srt"},
-          {"lang":"eng","url":"https://subs5.strem.io/en/file/4","SubEncoding":"UTF-8","subtitleFileName":"Your.Name.2016.srt"}
-        ]}""").asJsonObject
-        assertEquals("https://subs5.strem.io/en/file/4", EnglishProvider.selectOpenSubtitle(osResp))
-        assertEquals(androidx.media3.common.MimeTypes.APPLICATION_SUBRIP, englishCaptionMimeType("https://subs5.strem.io/en/download/file/4"))
-        assertEquals(androidx.media3.common.MimeTypes.TEXT_VTT, englishCaptionMimeType("https://vipstreams.pk/api/media?url=https%3A%2F%2Fa.b%2F1.vtt"))
+    @Test fun neverAddsAnUnrelatedSubtitleFileToAPotentiallyHardSubbedVideo() {
+        val source = JsonParser.parseString("""{"language":"sub","tracks":[],
+          "url":"https://vipstreams.pk/api/media?url=https%3A%2F%2Fa.example%2Fmaster.m3u8"}""").asJsonObject
+        assertNull(EnglishProvider.subtitledStream(source))
+        val url = "https://vipstreams.pk/api/media?url=https%3A%2F%2Fa.example%2F1.vtt"
+        source.add("tracks", JsonParser.parseString("""[{"label":"English","kind":"captions","file":"$url"}]"""))
+        assertEquals(url, EnglishProvider.subtitledStream(source)?.englishCaptions)
+        source.addProperty("language", "dub")
+        assertNull(EnglishProvider.subtitledStream(source))
     }
 
-    @Test fun dubRequiresAnExplicitEnglishAudioTrack() {
-        val manifest = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"track\",LANGUAGE=\"eng\",DEFAULT=YES"
-        assertTrue(EnglishProvider.hasEnglishAudio(manifest))
-        assertFalse(EnglishProvider.hasEnglishAudio(manifest.replace("eng", "jpn")))
-        assertFalse(EnglishProvider.hasEnglishAudio(manifest.replace("AUDIO", "SUBTITLES")))
-        assertFalse(EnglishProvider.hasEnglishAudio("not a playlist"))
+    @Test fun rejectPartialAndNonEnglishTracksEvenWhenLabelIsMisleading() {
+        assertTrue(EnglishProvider.dialogueTrack("en-GB", "English (Full)", false))
+        assertFalse(EnglishProvider.dialogueTrack("eng", "English (Signs Only)", false))
+        assertFalse(EnglishProvider.dialogueTrack("en", "English (Signs & Songs)", false))
+        assertFalse(EnglishProvider.dialogueTrack("en", "English (Dub CC)", false))
+        assertFalse(EnglishProvider.dialogueTrack("en", "English", true))
+        assertFalse(EnglishProvider.dialogueTrack("fr", "English", false))
+        val session = JsonParser.parseString("""{"subtitles":[
+          {"url":"https://media.settlar.io/v1/object/one","label":"English","srclang":"es","pick":"plain"},
+          {"url":"https://media.settlar.io/v1/object/two","label":"English","srclang":"en","pick":"ass"}
+        ]}""").asJsonObject
+        assertNull(EnglishProvider.settlarCaptions(session))
+    }
+
+    @Test fun dialogueClearsTransportAndSkipRowsOnAllTvResolutions() {
+        for (height in listOf(720, 1080, 2160)) {
+            val resting = captionBottomInset(height, null)
+            assertTrue(resting in (height * .07f).toInt()..(height * .08f).toInt())
+            for (rowTop in listOf(height * 3 / 4, height * 2 / 3)) {
+                assertTrue(height - captionBottomInset(height, rowTop) < rowTop)
+            }
+            assertEquals(resting, captionBottomInset(height, 0))
+        }
     }
 
     @Test fun englishSkipTimesUseOnlyValidRangesFromTheEpisode() {
@@ -218,7 +230,6 @@ class EnglishStreamTest {
         val raw = """{"url":"https://vipstreams.pk/api/media?url=https%3A%2F%2Ffetch1.nexabloom.top%2Fanime%2Fabc%2Fdef%2Fmaster.m3u8%3Ft%3Dsub&referer=https%3A%2F%2Fmegaplay.buzz%2F"}"""
         val stream = requireNotNull(EnglishProvider.directStream(JsonParser.parseString(raw).asJsonObject))
         assertEquals("https://fetch1.nexabloom.top/anime/abc/def/master.m3u8?t=sub", stream.url)
-        assertEquals("fetch1.nexabloom.top/anime/abc/def/master.m3u8", stream.pathKey)
         assertEquals("https://megaplay.buzz/", stream.headers["Referer"])
         assertEquals("https://megaplay.buzz", stream.headers["Origin"])
         assertNull(EnglishProvider.directStream(JsonParser.parseString(raw.replace("vipstreams.pk", "evil.example")).asJsonObject))

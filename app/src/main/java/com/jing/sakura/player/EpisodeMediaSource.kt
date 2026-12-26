@@ -28,17 +28,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
-internal fun englishCaptionMimeType(url: String): String {
-    val parsed = url.toHttpUrlOrNull()
-    val path = parsed?.encodedPath?.lowercase().orEmpty()
-    val host = parsed?.host?.lowercase().orEmpty()
-    return if (path.endsWith(".srt") || host == "strem.io" || host.endsWith(".strem.io")) {
-        MimeTypes.APPLICATION_SUBRIP
-    } else {
-        MimeTypes.TEXT_VTT
-    }
-}
-
 /** Cache clear source bytes below MacSource, never processed frames, keys or manifests. */
 @UnstableApi
 internal fun episodeMediaSource(
@@ -48,22 +37,37 @@ internal fun episodeMediaSource(
 ): MediaSource {
     fun allowAhead() = control.playingFullEpisode && enabled() && !TvOptions.constrained && hasPlaybackHeadroom()
     fun http(transport: OkHttpClient) = OkHttpDataSource.Factory(transport).setDefaultRequestProperties(headers)
-    if (englishStream || englishCaptions != null || url.startsWith("https://api.aniflow.cc/meu8/")) {
+    if (englishStream || englishCaptions != null) {
         // Keep third-party English streams isolated on EnglishProvider.client with only their stream headers.
         val externalCaptions = englishCaptions?.takeUnless { it == EnglishStream.EMBEDDED_CAPTIONS }
         val captions = externalCaptions?.let {
             MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(it))
-                .setLanguage("en").setLabel("English").setMimeType(englishCaptionMimeType(it))
+                .setLanguage("en").setLabel("English").setMimeType(MimeTypes.TEXT_VTT)
                 .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
         }
         val englishItem = MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8)
             .setSubtitleConfigurations(listOfNotNull(captions)).build()
-        val dataSource = OkHttpDataSource.Factory(EnglishProvider.client).apply {
-            if (headers.isNotEmpty() && !url.startsWith("https://api.aniflow.cc/meu8/")) {
-                setDefaultRequestProperties(headers)
-            }
-        }
-        return DefaultMediaSourceFactory(dataSource)
+        val captionUrl = externalCaptions?.toHttpUrlOrNull()
+        val transport = if (captionUrl == null) EnglishProvider.client else EnglishProvider.client.newBuilder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val response = chain.proceed(request)
+                if (request.url == captionUrl && response.isSuccessful &&
+                    (response.code != 206 || response.header("Content-Range")?.startsWith("bytes 0-") == true)) {
+                    val valid = try {
+                        EnglishProvider.hasWebVttCues(response.peekBody(16 * 1024L).string())
+                    } catch (e: java.io.IOException) {
+                        response.close()
+                        throw e
+                    }
+                    if (!valid) {
+                        response.close()
+                        throw java.io.IOException("Invalid English subtitle file")
+                    }
+                }
+                response
+            }.build()
+        return DefaultMediaSourceFactory(http(transport))
             // Allow one transient retry before moving to alternate servers.
             .setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(1))
             .createMediaSource(englishItem)

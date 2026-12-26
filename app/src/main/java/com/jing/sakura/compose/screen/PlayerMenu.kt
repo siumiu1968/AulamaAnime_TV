@@ -23,10 +23,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.jing.sakura.TvSession
+import com.jing.sakura.compose.common.LocalTvLanguage
+import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.theme.TvDialog
 import com.jing.sakura.data.AnimePlayList
 import com.jing.sakura.player.PlaybackSourceFallbackPolicy
@@ -36,12 +39,15 @@ import com.jing.sakura.player.PlaybackSourceFallback
 internal fun PlayerChoices(
     title: String, labels: List<String>, chosen: Int, close: () -> Unit,
     sources: List<AnimePlayList> = emptyList(), currentSource: Int = -1,
-    switch: (PlaybackSourceFallback) -> Unit = {}, showControls: () -> Unit = {}, choose: (Int) -> Unit
+    switch: (PlaybackSourceFallback) -> Unit = {}, showControls: () -> Unit = {},
+    onPanelWidth: (Int) -> Unit = {}, choose: (Int) -> Unit
 ) {
     val lines = remember(sources) { playableLines(sources) }
     val counts = remember(lines) { lines.map { it.value.episodeList.size } }
     val range = remember(counts) { (counts.minOrNull() ?: 0)..(counts.maxOrNull() ?: 0) }
     val canSwitch = lines.size > 1 && lines.any { it.index == currentSource }
+    val english = LocalTvLanguage.current == TvLanguage.English
+    val movieSources = english && canSwitch && labels.singleOrNull() == "Movie"
     // Previewing a route must not change the playing episode, history or position.
     var preview by remember(sources, currentSource, chosen) { mutableStateOf(currentSource) }
     val current = lines.indexOfFirst { it.index == preview }
@@ -55,14 +61,14 @@ internal fun PlayerChoices(
         else if (previewLine != null && episode != null) PlaybackSourceFallbackPolicy.matchingEpisode(previewLine, episode) ?: -1
         else -1
     }
-    var selectingSource by remember(canSwitch) { mutableStateOf(false) }
+    var selectingSource by remember(canSwitch, movieSources) { mutableStateOf(movieSources) }
     var returnToSource by remember { mutableStateOf(false) }
     val backToEpisodes = {
         selectingSource = false
         returnToSource = true
     }
-    PlayerPanel(close, showControls, if (selectingSource) backToEpisodes else null,
-        width = if (canSwitch) 292.dp else 250.dp) { finish ->
+    PlayerPanel(close, showControls, if (selectingSource && !movieSources) backToEpisodes else null,
+        onPanelWidth = onPanelWidth, width = if (!canSwitch) 250.dp else if (english) 324.dp else 292.dp) { finish ->
         val move = motion(280)
         AnimatedContent(
             targetState = selectingSource,
@@ -84,7 +90,7 @@ internal fun PlayerChoices(
             val isCurrent = sourcePage == selectingSource
             Column(Modifier.fillMaxWidth().focusProperties { if (!isCurrent) canFocus = false }
                 .padding(horizontal = 16.dp, vertical = 18.dp)) {
-                Heading(if (sourcePage) words("選擇線路", en = "Choose source") else title, 21, Modifier.padding(start = 10.dp))
+                Heading(if (sourcePage) words("選擇線路", en = "Subtitle source") else title, 21, Modifier.padding(start = 10.dp))
                 Spacer(Modifier.height(12.dp))
                 if (!sourcePage && canSwitch) {
                     Action(lines[current].value.name, Modifier.padding(horizontal = 6.dp)
@@ -96,9 +102,9 @@ internal fun PlayerChoices(
                     }
                     Spacer(Modifier.height(7.dp))
                 }
-                val units = words("集", en = "eps")
                 val rows = if (sourcePage) lines.map { line ->
-                    com.jing.sakura.compose.common.localizedText(line.value.name) + "   " + line.value.episodeList.size + " $units"
+                    val name = com.jing.sakura.compose.common.localizedText(line.value.name)
+                    if (english) name else "$name   ${line.value.episodeList.size} 集"
                 } else previewLabels
                 val active = if (sourcePage) current else selectedEpisode
                 val focusIndex = active.coerceAtLeast(0)
@@ -111,11 +117,16 @@ internal fun PlayerChoices(
                             if (!sourcePage && canSwitch) Modifier.focusProperties { left = sourceFocus }
                             else Modifier
                         ), selected = i == active, showCheck = true,
-                            styleLabel = if (!sourcePage) null else { text, light ->
+                            styleLabel = if (!sourcePage || english) null else { text, light ->
                                 episodeCountLabel(text, counts[i], range, light)
                             }
                         ) {
                             if (isCurrent) when {
+                                movieSources -> {
+                                    val line = lines[i]
+                                    if (line.index == currentSource) finish { choose(chosen) }
+                                    else finish { switch(PlaybackSourceFallback(line.index, line.value.name, 0)) }
+                                }
                                 sourcePage -> {
                                     preview = lines[i].index
                                     returnToSource = false
@@ -167,6 +178,7 @@ internal fun PlayerPanel(
     previewComments: Boolean = false,
     inPlayerWindow: Boolean = false,
     registerBack: (((() -> Unit)?) -> Unit)? = null,
+    onPanelWidth: (Int) -> Unit = {},
     width: Dp = 250.dp,
     surface: Modifier = Modifier.floatingPanel(outline = false),
     content: @Composable (FinishPanel) -> Unit
@@ -198,7 +210,8 @@ internal fun PlayerPanel(
             if (previewComments && pending == null) DanmakuPreview(width + end)
             Box(Modifier.fillMaxSize().focusProperties { canFocus = false }
                 .clickable(remember { MutableInteractionSource() }, null, onClick = back))
-            Box(Modifier.padding(end = end, top = 18.dp, bottom = 18.dp).width(width)
+            Box(Modifier.onSizeChanged { onPanelWidth(it.width) }
+                .padding(end = end, top = 18.dp, bottom = 18.dp).width(width)
                 .playerPanelMotion(pending != null) {
                     close()
                     pending?.invoke()

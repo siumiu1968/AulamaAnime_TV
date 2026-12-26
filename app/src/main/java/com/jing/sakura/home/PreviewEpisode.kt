@@ -4,6 +4,8 @@ import com.jing.sakura.auth.favoriteEpisodeNumber
 import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.data.AnimePlayListEpisode
 import com.jing.sakura.room.VideoHistoryEntity
+import com.jing.sakura.player.EnglishStream
+import com.jing.sakura.player.PlaybackSourceFallbackPolicy
 import com.jing.sakura.player.PlaybackCompletionPolicy
 import com.jing.sakura.player.PlaybackLinePreference
 
@@ -11,7 +13,8 @@ internal data class PreviewEpisodeSelection(
     val playlistIndex: Int,
     val playlist: List<AnimePlayListEpisode>,
     val playIndex: Int,
-    val startPositionMs: Long
+    val startPositionMs: Long,
+    val resumeSourceEpisodeId: String? = null
 ) {
     val episode get() = playlist[playIndex]
 }
@@ -46,6 +49,13 @@ internal fun previewEpisode(
     }
     if (current == null) return selected(default, 0)
     if (current.episodeId.isNotBlank()) {
+        EnglishStream.decode(current.episodeId)?.let { saved ->
+            if (saved.showId != detail.animeId) return null
+            val match = PlaybackSourceFallbackPolicy.subtitleSelection(lines, saved) ?: return null
+            return selected(match.playlistIndex, match.episodeIndex).copy(
+                resumeSourceEpisodeId = current.episodeId.takeUnless { current.completed }
+            )
+        }
         lines.forEachIndexed { i, line ->
             val index = line.episodeList.indexOfFirst { it.episodeId == current.episodeId }
             if (index >= 0) return selected(i, index)
@@ -78,6 +88,16 @@ internal fun previewCandidates(
     primary: PreviewEpisodeSelection
 ): List<PreviewEpisodeSelection> {
     val lines = detail.playLists
+    EnglishStream.decode(primary.episode.episodeId)?.let { saved ->
+        if (saved.showId != detail.animeId) return emptyList()
+        val start = PlaybackSourceFallbackPolicy.subtitleSelection(lines, saved) ?: return emptyList()
+        val episode = lines[start.playlistIndex].episodeList[start.episodeIndex]
+        val backups = PlaybackSourceFallbackPolicy.candidates(lines, start.playlistIndex, episode)
+        return (listOf(start) + backups).map {
+            PreviewEpisodeSelection(it.playlistIndex, lines[it.playlistIndex].episodeList, it.episodeIndex,
+                primary.startPositionMs, primary.resumeSourceEpisodeId ?: primary.episode.episodeId)
+        }
+    }
     if (lines.size <= 1) return listOf(primary)
     val result = ArrayList<PreviewEpisodeSelection>(lines.size)
     result.add(primary)

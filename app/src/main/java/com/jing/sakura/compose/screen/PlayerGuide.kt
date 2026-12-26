@@ -151,17 +151,17 @@ private fun PlaybackSteps() {
     GuideStep(words("播放與暫停", "播放同暫停", "播放与暂停", en = "Play and pause"),
         words("控制列收起時，短按 OK 暫停或繼續播放。\n按上、下鍵可顯示控制列。",
             "收起控制列後，撳一下 OK 暫停或繼續播放。\n撳上、下掣可以叫返控制列。",
-            "控制栏收起时，短按 OK 暂停或继续播放。\n按上、下键可显示控制栏。", en = "Press OK to pause or resume.\nPress Up or Down to show controls."),
+            "控制栏收起时，短按 OK 暂停或继续播放。\n按上、下键可显示控制栏。", en = "When controls are hidden, OK pauses or resumes playback.\nPress Up or Down to show the controls."),
         "OK", words("上、下鍵", "上、下掣", "上、下键", en = "Up or Down"))
     GuideStep(words("長按 OK 加速", "撳實 OK 加速", "长按 OK 加速", en = "Hold OK for 2×"),
         words("按住半秒開始 2× 播放，鬆手恢復原速。\n按滿 3 秒出現鎖頭，鬆手後仍以 2× 播放。\n按返回鍵解除鎖定。",
             "撳住半秒就會用 2× 播放，放手回復原速。\n撳滿 3 秒見到鎖頭，放手都會繼續用 2× 播放。\n撳返回掣解除鎖定。",
-            "按住半秒开始 2× 播放，松手恢复原速。\n按满 3 秒出现锁图标，松手后仍以 2× 播放。\n按返回键解除锁定。", en = "Hold OK for half a second for 2×. Release to return to 1×.\nHold 3 seconds to lock. Press Back to unlock."),
+            "按住半秒开始 2× 播放，松手恢复原速。\n按满 3 秒出现锁图标，松手后仍以 2× 播放。\n按返回键解除锁定。", en = "Release to return to your previous speed.\nHold for 3 seconds to lock at 2×. Press Back to unlock."),
         "2×", words("3 秒", en = "3 seconds"), words("返回鍵", "返回掣", "返回键", en = "Back"))
     GuideStep(words("快退與快進", "快退同快進", "快退与快进", en = "Rewind and fast-forward"),
         words("在進度條上按左右鍵，按得越久移動越快。\n選好位置後按 OK 確認。",
             "喺進度條撳左右掣，撳得越耐就移得越快。\n揀好位置再撳 OK 確認。",
-            "在进度条上按左右键，按得越久移动越快。\n选好位置后按 OK 确认。", en = "Hold Left or Right to seek faster.\nPress OK to confirm."),
+            "在进度条上按左右键，按得越久移动越快。\n选好位置后按 OK 确认。", en = "On the progress bar, hold Left or Right to seek.\nPress OK to confirm."),
         words("左右鍵", "左右掣", "左右键", en = "Left or Right"), "OK")
 }
 
@@ -177,7 +177,7 @@ private fun PairingSteps(launch: Boolean) {
     GuideStep(words("從電視發起連線", "喺電視開始連線", "从电视发起连接", en = "Connect from the TV"),
         words("在 Mac 帳戶選單開啟「電視 4K 協作」。\n在電視播放器的「4K」選「連接 MacBook」。",
             "喺 Mac 帳戶選單開啟「電視 4K 協作」。\n喺電視播放器嘅「4K」揀「連接 MacBook」。",
-            "在 Mac 账号菜单开启「电视 4K 协作」。\n在电视播放器的「4K」选「连接 MacBook」。", en = "Open TV 4K in the Mac account menu.\nOn TV, select 4K → Connect Mac in the player."),
+            "在 Mac 账号菜单开启「电视 4K 协作」。\n在电视播放器的「4K」选「连接 MacBook」。", en = "Open TV 4K in the Mac account menu.\nIn the TV player, select Quality → Connect Mac."),
         words("電視 4K 協作", cn = "电视 4K 协作", en = "TV 4K"), words("連接 MacBook", cn = "连接 MacBook", en = "Connect Mac"))
     GuideStep(words("完成配對", cn = "完成配对", en = "Finish pairing"),
         words("在 Mac 輸入電視顯示的 6 位數字。\n配對後，可到電視「設定」的「帳戶」查看連線。",
@@ -219,9 +219,9 @@ private fun GuidePreview(pairing: Boolean, playing: Boolean) {
                 "让 Mac 为兼容的电视实时提升画质至 4K，\n也可以单独开启 HDR 增强。", en = "Use your Mac for 4K upscaling on supported TVs.\nHDR also works on its own."),
                 color = Fog, textAlign = TextAlign.Center, fontSize = 15.sp, lineHeight = 23.sp)
         } else if (LocalTvLanguage.current == TvLanguage.English) {
-            GuideStep("Subtitles and audio",
-                "On the episode screen, choose English Sub for Japanese audio or English Dub for English audio. Availability varies by episode.",
-                "English Sub", "English Dub")
+            GuideStep("English subtitles",
+                "If the timing is off, try English Sub (Backup)\non the details page.",
+                "English Sub (Backup)")
         } else {
             GuideStep(words("開啟彈幕", "開彈幕", "开启弹幕", en = "On-screen comments"),
                 words("在控制列選「彈幕」，開啟「顯示彈幕」，\n就能看到其他觀眾的留言。\n可調整字體大小、不透明度和行數。",
@@ -268,7 +268,8 @@ private fun BoostDemo(playing: Boolean) {
             var elapsed = 0L
             while (elapsed < PlaybackCenterKeyController.LOCK_THRESHOLD_MS) {
                 elapsed = withInfiniteAnimationFrameMillis { it } - start
-                hold.onLongPressTimeout(elapsed)
+                // Simulate repeats, or the player's lost-key guard cancels the hold mid-demo.
+                hold.onKeyDown(elapsed, repeatCount = 1)
                 overlay.updateCharge(hold.charge(elapsed), 9_000L + 2 * elapsed, 25_000L)
             }
             overlay.lockBoost()

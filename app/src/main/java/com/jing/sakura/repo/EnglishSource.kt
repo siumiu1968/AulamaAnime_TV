@@ -6,6 +6,11 @@ import com.jing.sakura.auth.AulamaAuthRepository
 import com.google.gson.JsonParser
 import com.jing.sakura.data.*
 import com.jing.sakura.player.EnglishEpisode
+import com.jing.sakura.player.EnglishPlaybackTiming
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import com.jing.sakura.player.EnglishStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -72,7 +77,39 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
     override suspend fun fetchVideoUrl(animeId: String, episodeId: String): Resource<AnimationSource.VideoUrlResult> {
         val episode = EnglishStream.decode(episodeId)
         if (episode == null || episode.showId != animeId) return Resource.Error("Unknown English episode")
-        return EnglishProvider.resolve(episode)
+        val selected = episode.copy(dub = false)
+        return coroutineScope {
+            // Only the season/episode keys go to Aulama. Never pass playback URLs,
+            // third-party tokens or saved account headers between services.
+            val shared = async {
+                try {
+                    withTimeoutOrNull(3_000L) {
+                        Result.success(auth?.fetchPlaybackSegments(animeId, selected.id, selected.number - 1))
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            val result = EnglishProvider.resolve(selected)
+            if (result !is Resource.Success) {
+                shared.cancel()
+                return@coroutineScope result
+            }
+            val video = result.data
+            val length = video.englishSegments?.episodeLengthMs
+                ?: if (selected.server == 1) EnglishSegments.duration(video) else null
+            val base = withTimeoutOrNull(650L) { shared.await() }
+            shared.cancel()
+            val resolved = EnglishSegments.resolve(video.englishSegments, base?.getOrNull(), length)
+            // Null result = transport/deadline failure. Success(null) = no safe match, do not retry.
+            val timing = if (base == null && auth != null)
+                (resolved ?: com.jing.sakura.auth.PlaybackSegments(episodeLengthMs = length)).copy(pendingCanonical = true)
+            else resolved
+            EnglishPlaybackTiming.remember(selected.id, timing)
+            Resource.Success(video.copy(englishSegments = timing))
+        }
     }
 
     override suspend fun searchAnimation(keyword: String, page: Int) = browse(page, keyword.trim(), "", "")
@@ -198,14 +235,12 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
             val (ani, mal) = requireNotNull(pair(item.id))
             val count = released(media)
             val isSingleMovie = media.text("format") == "MOVIE" && count == 1
-            fun line(label: String, dub: Boolean, server: Int, defaultLine: Boolean = false) = AnimePlayList(label, (1..count).map { n ->
-                AnimePlayListEpisode(if (isSingleMovie) "Movie" else "Ep $n", EnglishEpisode(ani, mal, n, dub, server).id)
+            fun line(label: String, server: Int, defaultLine: Boolean = false) = AnimePlayList(label, (1..count).map { n ->
+                AnimePlayListEpisode(if (isSingleMovie) "Movie" else "Ep $n", EnglishEpisode(ani, mal, n, server = server).id)
             }, defaultPlayList = defaultLine)
             val lines = if (count == 0) emptyList() else listOf(
-                line("English Sub", dub = false, server = 1, defaultLine = true),
-                line("English Sub 2", dub = false, server = 2),
-                line("English Dub", dub = true, server = 1),
-                line("English Dub 2", dub = true, server = 2)
+                line("English Sub", server = 1, defaultLine = true),
+                line("English Sub (Backup)", server = 2)
             )
             return AnimeDetailPageData(item.id, item.title, item.description, item.imageUrl, playLists = lines,
                 infoList = listOf(item.year, media.text("format"), item.tags).filter { it.isNotBlank() },

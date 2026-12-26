@@ -20,6 +20,8 @@ import com.jing.sakura.home.previewEpisode
 import com.jing.sakura.home.previewSpec
 import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.player.NavigateToPlayerArg
+import com.jing.sakura.player.EnglishStream
+import com.jing.sakura.player.PlaybackSourceFallbackPolicy
 import com.jing.sakura.player.resolveEpisode
 import com.jing.sakura.player.PlaybackCompletionPolicy
 import com.jing.sakura.repo.CycaniSource
@@ -552,7 +554,12 @@ class DetailPageViewModel constructor(
             ?: detail.playLists.firstOrNull { it.defaultPlayList && it.episodeList.isNotEmpty() }
             ?: detail.playLists.firstOrNull { it.episodeList.isNotEmpty() }
             ?: return null
-        val exactEpisode = detail.playLists
+        val english = EnglishStream.decode(episodeId)?.let { saved ->
+            if (saved.showId != detail.animeId) return null
+            PlaybackSourceFallbackPolicy.subtitleSelection(detail.playLists, saved) ?: return null
+        }
+        val exactEpisode = english?.let { detail.playLists[it.playlistIndex].episodeList[it.episodeIndex] }
+            ?: detail.playLists
             .asSequence()
             .flatMap { it.episodeList.asSequence() }
             .firstOrNull { it.episodeId == episodeId }
@@ -561,11 +568,12 @@ class DetailPageViewModel constructor(
         ) ?: return null
         return VideoHistoryEntity(
             accountKey = historyOwner,
-            episodeIndex = episodeIndex,
+            episodeIndex = english?.episodeIndex ?: episodeIndex,
             episodeCount = episodeCount,
             animeId = animeId.ifBlank { anime.id },
             animeName = anime.title.ifBlank { detail.animeName },
-            episodeId = mappedEpisode.episodeId,
+            // Keep the timeline that supplied the saved position even if the server disappeared.
+            episodeId = if (english != null) episodeId else mappedEpisode.episodeId,
             lastEpisodeName = episodeLabel.ifBlank { mappedEpisode.episode },
             updateTime = updatedAtEpochMs.coerceAtLeast(1L),
             lastPlayTime = PlaybackCompletionPolicy.mappedCloudPosition(
@@ -581,6 +589,10 @@ class DetailPageViewModel constructor(
 
     private fun AnimeDetailPageData.positionFor(episodeId: String?): Pair<Int, Int> {
         if (episodeId.isNullOrBlank()) return lastPlayEpisodePosition
+        EnglishStream.decode(episodeId)?.let { saved ->
+            val match = PlaybackSourceFallbackPolicy.subtitleSelection(playLists, saved) ?: return lastPlayEpisodePosition
+            return match.playlistIndex to match.episodeIndex
+        }
         playLists.forEachIndexed { playlistIndex, playlist ->
             val episodeIndex = playlist.episodeList.indexOfFirst { it.episodeId == episodeId }
             if (episodeIndex >= 0) return playlistIndex to episodeIndex

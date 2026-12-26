@@ -18,20 +18,11 @@ internal object PlaybackSourceFallbackPolicy {
         currentEpisode: AnimePlayListEpisode,
         excludedPlaylistIndexes: Set<Int> = emptySet()
     ): List<PlaybackSourceFallback> {
-        val currentEnglish = EnglishStream.decode(currentEpisode.episodeId)
         return playlists.mapIndexedNotNull { playlistIndex, playlist ->
             if (playlistIndex == currentPlaylistIndex || playlistIndex in excludedPlaylistIndexes) {
                 return@mapIndexedNotNull null
             }
             matchingEpisode(playlist, currentEpisode)?.let { episodeIndex ->
-                // Never auto-switch between English Sub and English Dub on playback failure.
-                if (currentEnglish != null) {
-                    val targetEnglish = playlist.episodeList.getOrNull(episodeIndex)
-                        ?.let { EnglishStream.decode(it.episodeId) }
-                    if (targetEnglish == null || targetEnglish.dub != currentEnglish.dub) {
-                        return@mapIndexedNotNull null
-                    }
-                }
                 PlaybackSourceFallback(playlistIndex, playlist.name, episodeIndex)
             }
         }.sortedBy { candidate ->
@@ -44,7 +35,32 @@ internal object PlaybackSourceFallbackPolicy {
         }
     }
 
+    // English history from older previews can still identify a Dub stream. Match the
+    // same show and episode on a subtitled server, never by a stale row index or label.
+    fun subtitleSelection(
+        playlists: List<AnimePlayList>, saved: EnglishEpisode, selectedLine: Int? = null
+    ): PlaybackSourceFallback? {
+        val preferredId = saved.copy(dub = false).id
+        var alternative: PlaybackSourceFallback? = null
+        for ((line, playlist) in playlists.withIndex()) {
+            if (selectedLine != null && line != selectedLine) continue
+            val index = subtitleIndex(playlist, saved) ?: continue
+            val match = PlaybackSourceFallback(line, playlist.name, index)
+            if (playlist.episodeList[index].episodeId == preferredId) return match
+            alternative = match
+        }
+        return alternative
+    }
+
+    private fun subtitleIndex(playlist: AnimePlayList, episode: EnglishEpisode): Int? {
+        val primary = episode.copy(dub = false, server = 1).id
+        val backup = episode.copy(dub = false, server = 2).id
+        return playlist.episodeList.indexOfFirst { it.episodeId == primary || it.episodeId == backup }
+            .takeIf { it >= 0 }
+    }
+
     fun matchingEpisode(playlist: AnimePlayList, episode: AnimePlayListEpisode): Int? {
+        EnglishStream.decode(episode.episodeId)?.let { return subtitleIndex(playlist, it) }
         val key = episodeKey(episode.episode)
         if (key.isBlank()) return null
         return playlist.episodeList.indexOfFirst { episodeKey(it.episode) == key }.takeIf { it >= 0 }

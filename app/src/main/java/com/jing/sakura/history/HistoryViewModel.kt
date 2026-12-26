@@ -237,7 +237,8 @@ class HistoryViewModel(
             val detail = playbackDetails(anime)
             val pick = selection(detail, record) ?: return@withContext null
             NavigateToPlayerArg(detail.animeName, detail.animeId, preferredPosterUrl(detail.imageUrl, anime.imageUrl),
-                pick.playIndex, pick.playlist, anime.sourceId, pick.startPositionMs, detail.playLists, pick.playlistIndex)
+                pick.playIndex, pick.playlist, anime.sourceId, pick.startPositionMs, detail.playLists, pick.playlistIndex,
+                resumeSourceEpisodeId = pick.resumeSourceEpisodeId)
         }
 
     fun loadAnimeDetail(anime: AnimeData) {

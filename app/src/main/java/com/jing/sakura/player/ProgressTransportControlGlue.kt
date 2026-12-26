@@ -35,6 +35,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     private val playNextEpisode: () -> Unit,
     private val open4kModePicker: () -> Unit,
     private val openSpeedPicker: () -> Unit,
+    movieSubtitles: Boolean = false,
     private val deferSeek: () -> Boolean = { false },
     private val confirmSeek: (Long) -> Unit = { impl.seekTo(it) }
 ) : PlaybackTransportControlGlue<T>(context, impl) {
@@ -48,7 +49,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     private val nextAction = SkipNextAction(context)
     private val episodeListAction = Action(
         ACTION_EPISODE_LIST,
-        context.getString(R.string.player_episode_list),
+        if (movieSubtitles) "Subtitles" else context.getString(R.string.player_episode_list),
         null,
         ContextCompat.getDrawable(context, R.drawable.play_list)
     )

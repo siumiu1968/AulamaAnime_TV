@@ -118,4 +118,56 @@ class PreviewEpisodeTest {
         val ep2 = previewCandidates(multi, PreviewEpisodeSelection(0, multi.playLists[0].episodeList, 2, 0L))
         assertEquals(listOf("c2", "g1", "x0"), ep2.map { it.episode.episodeId })
     }
+
+    @Test fun fallbackKeepsTheTimelineOfTheNewestRecordUntilItsUrlIsResolved() {
+        val lines = listOf("en1", "en2").map { prefix ->
+            AnimePlayList(prefix, (1..2).map { AnimePlayListEpisode("Ep $it", "$prefix:123:456:$it") })
+        }
+        val show = detail.copy(animeId = "en:123:456", playLists = lines)
+        val cloud = remote.copy(animeId = show.animeId, episodeId = "en1:123:456:1", positionMs = 44_000L)
+        val saved = local.copy(animeId = show.animeId, episodeId = "en2:123:456:1")
+        val pick = previewEpisode(show, cloud, saved)!!
+        val candidates = previewCandidates(show, pick)
+        assertEquals(listOf("en2:123:456:1", "en1:123:456:1"), candidates.map { it.episode.episodeId })
+        assertTrue(candidates.all { it.resumeSourceEpisodeId == saved.episodeId && it.startPositionMs == saved.lastPlayTime })
+        val switched = previewEpisode(show.copy(playLists = lines.take(1)), cloud, saved)!!
+        assertEquals(cloud.episodeId, switched.episode.episodeId)
+        assertEquals(saved.episodeId, switched.resumeSourceEpisodeId)
+        val next = previewEpisode(show, cloud.copy(updatedAtMs = 300L, completed = true), saved)!!
+        assertEquals(0L, next.startPositionMs)
+        assertNull(next.resumeSourceEpisodeId)
+    }
+
+    @Test fun oldDubHistoryMapsToSameSubtitledEpisodeAndNeverPreviewsDub() {
+        val lines = listOf("en1", "en2", "en1d", "en2d").map { prefix ->
+            AnimePlayList(prefix, (1..4).map { n -> AnimePlayListEpisode("Ep $n", "$prefix:154587:52991:$n") })
+        }
+        val recorded = remote.copy(animeId = "en:154587:52991", sourceId = "english",
+            episodeId = "en2d:154587:52991:3", episodeLabel = "", episodeIndex = 0, positionMs = 102_000L)
+        for (playlists in listOf(lines, lines.take(2))) {
+            val show = detail.copy(animeId = recorded.animeId, playLists = playlists)
+            val pick = previewEpisode(show, recorded, null)!!
+            assertEquals("en2:154587:52991:3", pick.episode.episodeId)
+            assertEquals(102_000L, pick.startPositionMs)
+            val options = previewCandidates(show, pick)
+            assertEquals(listOf("en2:154587:52991:3", "en1:154587:52991:3"), options.map { it.episode.episodeId })
+            assertTrue(options.all { it.startPositionMs == 102_000L })
+            assertEquals("en2:154587:52991:4", previewEpisode(show, recorded.copy(completed = true), null)!!.episode.episodeId)
+            assertNull(previewEpisode(show, recorded.copy(episodeId = "en2d:154587:52992:3"), null))
+            assertNull(previewEpisode(show, recorded.copy(episodeId = "en2d:154587:52991:5"), null))
+        }
+        val stale = detail.copy(animeId = recorded.animeId, playLists = lines)
+        val dub = PreviewEpisodeSelection(3, lines[3].episodeList, 2, 102_000L)
+        assertEquals(listOf(1, 0), previewCandidates(stale, dub).map { it.playlistIndex })
+        assertTrue(previewCandidates(stale.copy(playLists = lines.drop(2)), dub).isEmpty())
+    }
+
+    @Test fun localDubRecordResumesByIdEvenWhenItsLabelIsMissing() {
+        val episode = AnimePlayListEpisode("Movie", "en1:123:456:1")
+        val movie = detail.copy(animeId = "en:123:456", playLists = listOf(AnimePlayList("English Sub", listOf(episode))))
+        val guest = local.copy(animeId = movie.animeId, sourceId = "english", episodeId = "en2d:123:456:1", lastEpisodeName = "")
+        val pick = previewEpisode(movie, null, guest)!!
+        assertEquals(episode, pick.episode)
+        assertEquals(guest.lastPlayTime, pick.startPositionMs)
+    }
 }

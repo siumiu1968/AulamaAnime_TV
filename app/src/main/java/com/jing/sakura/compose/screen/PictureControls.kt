@@ -84,6 +84,7 @@ internal fun PictureControls(
     includeSaver: Boolean,
     mac: MacControl? = null,
     registerBack: (((() -> Unit)?) -> Unit)? = null,
+    onPanelWidth: (Int) -> Unit = {},
     onChange: (Tv4kMode) -> Unit
 ) {
     var showNotice by remember { mutableStateOf(!TvOptions.hidePictureNotice) }
@@ -111,6 +112,7 @@ internal fun PictureControls(
     }
     PlayerPanel(
         close, { commit(); connecting?.cancel?.invoke(); showControls() },
+        onPanelWidth = onPanelWidth,
         width = if (showNotice) 436.dp else 308.dp, inPlayerWindow = !includeSaver, registerBack = registerBack,
         surface = Modifier.background(Color(0xe614141c), RoundedCornerShape(28.dp))
     ) { finish ->
@@ -203,7 +205,7 @@ internal fun PictureNotice(proceed: (Boolean) -> Unit) {
             words("Mac 配對步驟", cn = "Mac 配对步骤", en = "To pair a Mac, "),
             words("請見「設定」的「系統與更新」→「播放教學」。",
                 "可以去「設定」入面嘅「系統同更新」→「播放教學」重溫。",
-                "请在「设置」的「系统与更新」→「播放教程」中查看。", en = "see Settings → System → Player guide."))
+                "请在「设置」的「系统与更新」→「播放教程」中查看。", en = "see Settings → System and updates → Player guide."))
         PictureNote(Icons.Rounded.Brightness6, words("HDR 增強", cn = "HDR 增强", en = "HDR boost"), HdrLabelFocus,
             words("色溫與亮度因電視而異", "色溫同亮度因電視而異", "色温和亮度因电视而异", en = "Colors and brightness vary by TV. "),
             words("，視乎面板及色調映射。若偏冷或偏暗，可調整色溫、降低 HDR 強度，或只開 4K。",
