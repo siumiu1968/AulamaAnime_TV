@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.http.isEditorialPosterUrl
+import com.jing.sakura.repo.EnglishSource
 import okio.ByteString.Companion.decodeBase64
 import okio.ByteString.Companion.encodeUtf8
 import java.io.File
@@ -42,13 +43,13 @@ class DetailPageCache(
     private val memory = ConcurrentHashMap<String, Entry>()
 
     fun peek(sourceId: String, animeId: String): Entry? =
-        memory[key(DETAIL_KEY, sourceId, animeId)]?.takeIf { validAge(it.savedAt, DETAIL_AGE_MS) }
+        memory[detailKey(sourceId, animeId)]?.takeIf { validAge(it.savedAt, DETAIL_AGE_MS) }
 
     @Synchronized
     fun get(sourceId: String, animeId: String): Entry? {
         trim()
         peek(sourceId, animeId)?.let { return it }
-        val key = key(DETAIL_KEY, sourceId, animeId)
+        val key = detailKey(sourceId, animeId)
         val entry = runCatching {
             read(key, Entry::class.java)?.takeIf {
                 validAge(it.savedAt, DETAIL_AGE_MS) && it.detail.animeId == animeId &&
@@ -68,7 +69,7 @@ class DetailPageCache(
         revision: String? = null
     ) {
         if (detail.animeId.isBlank() || detail.playLists.isEmpty()) return
-        val key = key(DETAIL_KEY, sourceId, detail.animeId)
+        val key = detailKey(sourceId, detail.animeId)
         val entry = Entry(detail.copy(otherAnimeList = detail.otherAnimeList.take(24),
             lastPlayEpisodePosition = 0 to 0), checkedAt, enrichedAt, revision)
         remember(key, entry)
@@ -167,12 +168,15 @@ class DetailPageCache(
         }
     }
 
+    // Drop the old four-line English details without invalidating other catalogues or watch history.
+    private fun detailKey(sourceId: String, animeId: String) =
+        key(if (sourceId == EnglishSource.ID) "detail-v5" else "detail-v4", sourceId, animeId)
+
     private fun key(kind: String, scope: String, animeId: String): String =
         MessageDigest.getInstance("SHA-256").digest("$kind\u0000$scope\u0000$animeId".toByteArray())
             .joinToString("") { "%02x".format(it) }
 
     companion object {
-        private const val DETAIL_KEY = "detail-v3"
         private const val MAX_ENTRIES = 120
         private const val MAX_MEMORY_ENTRIES = 16
         private const val MAX_FILE_BYTES = 220_000L

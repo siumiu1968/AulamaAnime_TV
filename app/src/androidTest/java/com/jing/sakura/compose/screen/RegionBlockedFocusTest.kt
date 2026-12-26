@@ -108,6 +108,30 @@ class RegionBlockedFocusTest {
     }
 
     @Test
+    fun englishSelectionTakesPriorityOverConnectionRegion() {
+        val region = mutableStateOf("JP")
+        compose.setContent {
+            AulamaTvRoot {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.English) {
+                    RegionBlockedScreen(region.value, false, onRetry = {}, onExit = {}, canSkip = true)
+                }
+            }
+        }
+        for (country in listOf("JP", "US")) {
+            compose.runOnIdle { region.value = country }
+            compose.onNodeWithText("Error 403").assertIsDisplayed()
+            compose.onNodeWithText("Unavailable in your region").assertIsDisplayed()
+            compose.onNodeWithText("Aulama Anime is not available in your current location.").assertIsDisplayed()
+            compose.onNodeWithText("Connection notice").assertIsDisplayed()
+            compose.onNodeWithText("If you use a VPN or proxy", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("Try again").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+            compose.onNodeWithText("Request access").assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+            compose.onNodeWithText("Try again").assertIsFocused()
+            compose.onNodeWithText("再試行").assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun directionalKeysCannotLeaveRetryBeforeDuringOrAfterRetry() {
         val retrying = mutableStateOf(false)
         var retries = 0

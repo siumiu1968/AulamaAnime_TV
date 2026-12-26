@@ -55,14 +55,14 @@ internal fun SeasonFinaleSheet(
             val first = remember { FocusRequester() }
             Column(Modifier.fillMaxSize().padding(horizontal = 45.dp),
                 verticalArrangement = Arrangement.spacedBy(15.dp, Alignment.CenterVertically)) {
-                Caption(words("已看完"), color = accent)
-                ArtworkTitle(content.title, 414.dp, accent, Modifier.width(414.dp), large = 31, small = 24)
+                Caption(words("已看完", en = "Finished"), color = accent)
+                ArtworkTitle(content.catalogItem?.englishEntry()?.title ?: content.title, 414.dp, accent, Modifier.width(414.dp), large = 31, small = 24)
                 when (current) {
                     SeasonFinaleStage.Rating -> {
                         val later = remember { FocusRequester() }
                         var saving by remember { mutableStateOf(false) }
                         var failed by remember { mutableStateOf(false) }
-                        Heading(words("你會給這部作品幾顆星？", "睇完呢套，你俾幾多粒星？"), 22)
+                        Heading(words("你會給這部作品幾顆星？", "睇完呢套，你俾幾多粒星？", en = "How would you rate this title?"), 22)
                         RatingStars(first, later, enabled = !saving && stage == current) { value ->
                             if (saving || stage != current) return@RatingStars
                             saving = true
@@ -83,9 +83,9 @@ internal fun SeasonFinaleSheet(
                                 } else failed = true
                             }
                         }
-                        if (failed) Caption(words("未能儲存評分，請再試一次。"))
+                        if (failed) Caption(words("未能儲存評分，請再試一次。", en = "Could not save your rating. Try again."))
                         Action(
-                            if (saving) words("儲存中…") else words("稍後評分", "暫時唔評分"),
+                            if (saving) words("儲存中…", en = "Saving…") else words("稍後評分", "暫時唔評分", en = "Rate later"),
                             Modifier.focusRequester(later).focusProperties { up = first },
                             Icons.Rounded.Schedule
                         ) {
@@ -95,7 +95,7 @@ internal fun SeasonFinaleSheet(
                     SeasonFinaleStage.NextWatch -> {
                         if (score in 1..5) Caption("★".repeat(score), color = Color(0xffffcf59))
                         if (content.nextWatch.isNotEmpty()) {
-                            Heading(words("接下來想看甚麼？", "下一套，想睇啲咩？", "接下来想看什么？"), 25)
+                            Heading(words("接下來想看甚麼？", "下一套，想睇啲咩？", "接下来想看什么？", en = "What's next?"), 25)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(13.dp), contentPadding = PaddingValues(6.dp)) {
                                 items(content.nextWatch.size) { i ->
                                     val item = content.nextWatch[i]
@@ -104,7 +104,7 @@ internal fun SeasonFinaleSheet(
                                 }
                             }
                         }
-                        Action(words("返回首頁"), if (content.nextWatch.isEmpty()) Modifier.focusRequester(first) else Modifier,
+                        Action(words("返回首頁", en = "Go home"), if (content.nextWatch.isEmpty()) Modifier.focusRequester(first) else Modifier,
                             Icons.Rounded.Home, onClick = onHome)
                     }
                 }

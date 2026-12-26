@@ -16,7 +16,9 @@ data class NavigateToPlayerArg(
     val playlistIndex: Int = 0,
     val previewHandoffId: String? = null,
     val detailWarm: Boolean = false,
-    val castSender: String? = null
+    val castSender: String? = null,
+    // The server whose timeline supplied the raw resume position, before fallback.
+    val resumeSourceEpisodeId: String? = null
 ) : Serializable {
     companion object {
         const val NO_REMOTE_RESUME_POSITION = -1L

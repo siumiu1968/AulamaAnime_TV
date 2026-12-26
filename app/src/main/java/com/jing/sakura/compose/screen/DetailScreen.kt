@@ -56,7 +56,13 @@ import com.jing.sakura.extend.showShortToast
 import com.jing.sakura.auth.favoriteEpisodeNumber
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.player.PlaybackActivity
+import com.jing.sakura.compose.common.LocalTvLanguage
+import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.repo.CycaniSource
 import com.jing.sakura.player.PlaybackCompletionPolicy
+import com.jing.sakura.player.EnglishStream
+import com.jing.sakura.player.PlaybackSourceFallbackPolicy
+import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.player.DetailEpisodeWarmup
 import com.jing.sakura.SakuraApplication
 import okhttp3.OkHttpClient
@@ -86,7 +92,12 @@ fun DetailScreen(
     val progress by viewModel.episodeProgress.collectAsState()
     val rating by viewModel.ratingState.collectAsState()
     val active = interactive()
-    LaunchedEffect(viewModel) { viewModel.favoriteErrors.collect(context::showShortToast) }
+    LaunchedEffect(viewModel) {
+        viewModel.favoriteErrors.collect {
+            val lang = com.jing.sakura.compose.common.TvLanguagePreferences.get(context).language.value
+            context.showShortToast(com.jing.sakura.compose.common.ChineseText.convert(it, lang))
+        }
+    }
     LaunchedEffect(active) {
         if (active) {
             viewModel.fetchHistory()
@@ -94,6 +105,10 @@ fun DetailScreen(
         }
     }
     val data = state.getOrNull()
+    val english = if (LocalTvLanguage.current == TvLanguage.English) LocalEnglishCatalog.current.display(
+        id = if (viewModel.sourceId == CycaniSource.SOURCE_ID) viewModel.animeId else "",
+        title = data?.animeName ?: initialTitle, summary = data?.description ?: initialDescription
+    ) else null
     val homeWidth = initialTitleWidth.takeIf { it > 0f }?.dp
     var copyWidth by remember(initialImageUrl, homeWidth) { mutableStateOf(homeWidth ?: 362.dp) }
     val focus = remember { FocusRequester() }
@@ -111,8 +126,8 @@ fun DetailScreen(
         else Box(Modifier.fillMaxSize().background(Ink)) {
             CinematicArt(initialImageUrl, Modifier.fillMaxSize()) { copyWidth = it }
             val accent = artworkColor(initialImageUrl)
-            DetailHeading(initialTitle, listOf(initialEpisodeInfo, initialTags).filter { it.isNotBlank() }.joinToString("   ·   "),
-                initialDescription, accent, initialTitleTop, copyWidth, fromFeatured = fromFeatured, homeWidth = homeWidth)
+            DetailHeading(english?.title ?: initialTitle, listOf(initialEpisodeInfo, initialTags).filter { it.isNotBlank() }.joinToString("   ·   "),
+                english?.summary ?: initialDescription, accent, initialTitleTop, copyWidth, fromFeatured = fromFeatured, homeWidth = homeWidth)
         }
         return
     }
@@ -151,7 +166,9 @@ fun DetailScreen(
             lines.indexOfFirst { line -> line.episodeList.any { it.episodeId == record.episodeId } }.takeIf { it >= 0 }
         }
     }
+    val englishEpisode = remember(history?.episodeId) { history?.episodeId?.let(EnglishStream::decode) }
     val preferred = remember(lines, selectedLine, preference, history, initialResumeEpisode) {
+        if (englishEpisode != null) return@remember PlaybackSourceFallbackPolicy.subtitleSelection(lines, englishEpisode, selectedLine)
         val saved = savedLine?.let { lines[it].episodeList.first { ep -> ep.episodeId == history?.episodeId } }
         val label = history?.lastEpisodeName?.takeIf { it.isNotBlank() } ?: initialResumeEpisode
         val target = saved ?: label.takeIf { it.isNotBlank() }?.let { AnimePlayListEpisode(it, "") }
@@ -162,6 +179,7 @@ fun DetailScreen(
         ?: data.defaultPlayListIndex.takeIf { lines.getOrNull(it)?.episodeList?.isNotEmpty() == true }
         ?: lines.indexOfFirst { it.episodeList.isNotEmpty() }.coerceAtLeast(0)
     val episodes = lines.getOrNull(line)?.episodeList.orEmpty()
+    val singleMovie = viewModel.sourceId == EnglishSource.ID && episodes.singleOrNull()?.episode == "Movie"
     val resume = episodes.indexOfFirst { it.episodeId == history?.episodeId }.takeIf { it >= 0 }
         ?: preferred?.episodeIndex
         ?: episodes.indexOfFirst { it.episode == initialResumeEpisode && it.episode.isNotBlank() }.takeIf { it >= 0 }
@@ -180,14 +198,15 @@ fun DetailScreen(
         else -> -1
     }
     val target = episodes.getOrNull(candidate)
-    val crossLineStart = history?.takeIf {
-        preferred != null && (savedLine != null || it.lastEpisodeName.isNotBlank()) &&
-            preferred.episodeIndex == resume && episodes.getOrNull(resume)?.episodeId != it.episodeId
+    val resumeStart = history?.takeIf {
+        val otherLine = episodes.getOrNull(resume)?.episodeId != it.episodeId &&
+            (savedLine != null || it.lastEpisodeName.isNotBlank())
+        preferred?.episodeIndex == resume && (englishEpisode != null || otherLine)
     }?.let { PlaybackCompletionPolicy.resumePosition(it.lastPlayTime, it.videoDuration) }
-    LaunchedEffect(warmup, line, target, crossLineStart) {
-        if (target != null) warmup.watch(line) {
+    LaunchedEffect(warmup, line, target, resumeStart) {
+        if (target != null && viewModel.sourceId != EnglishSource.ID) warmup.watch(line) {
             val resolved = viewModel.resolveForWarmup(data.animeId, target)
-            if (candidate == resume && crossLineStart != null) resolved?.copy(lastPlayPosition = crossLineStart)
+            if (candidate == resume && resumeStart != null) resolved?.copy(lastPlayPosition = resumeStart)
             else resolved
         }
     }
@@ -195,8 +214,9 @@ fun DetailScreen(
         if (index !in episodes.indices) return
         val arg = NavigateToPlayerArg(data.animeName, data.animeId, data.imageUrl.ifBlank { initialImageUrl },
             index, episodes, viewModel.sourceId,
-            resumePositionMs = crossLineStart?.takeIf { index == resume } ?: NavigateToPlayerArg.NO_REMOTE_RESUME_POSITION,
-            playlists = lines, playlistIndex = line)
+            resumePositionMs = resumeStart?.takeIf { index == resume } ?: NavigateToPlayerArg.NO_REMOTE_RESUME_POSITION,
+            playlists = lines, playlistIndex = line,
+            resumeSourceEpisodeId = englishEpisode?.id?.takeIf { index == resume && resumeStart != null })
         val ticket = if (viewModel.samePlaybackOwner()) warmup.take(arg) else arg
         try {
             PlaybackActivity.startFromDetail(context, ticket, playerLauncher)
@@ -207,7 +227,7 @@ fun DetailScreen(
     }
     // Key only the drawing clocks: the rail cursors, focus and chosen source survive a return.
     val episodeEntrance = remember(entrance) {
-        if (durationMs == 0 || episodes.isEmpty()) null else PosterEntrance(
+        if (durationMs == 0 || episodes.isEmpty() || singleMovie) null else PosterEntrance(
             minOf(10, episodes.size), delayMs = if (returning) 0 else 240, stepMs = 41, duration = 260
         )
     }
@@ -230,11 +250,15 @@ fun DetailScreen(
     val meta = remember(data.infoList, initialEpisodeInfo) {
         data.infoList.map(String::trim).filter(String::isNotEmpty).distinct().joinToString("   ·   ").ifBlank { initialEpisodeInfo }
     }
-    val description = data.description.ifBlank { initialDescription }
+    val description = english?.summary ?: data.description.ifBlank { initialDescription }
     val pick = related
     fun returnToEpisodes() {
         related = null
-        if (episodes.isNotEmpty()) rail.requestFocus() else focus.requestFocus()
+        when {
+            singleMovie -> expansion.line.requestFocus()
+            episodes.isNotEmpty() -> rail.requestFocus()
+            else -> focus.requestFocus()
+        }
     }
     BackHandler(showing && !showEpisodes && !expansion.active) { returnToEpisodes() }
     val revealRelated = Modifier.onPreviewKeyEvent { event ->
@@ -257,14 +281,16 @@ fun DetailScreen(
             translationY = -rel.value * 195.dp.toPx()
             alpha = 1f - rel.value
         }) {
-            DetailHeading(data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance,
+            DetailHeading(english?.title ?: data.animeName, meta, description, accent, initialTitleTop, copyWidth, entrance,
                 fromFeatured = fromFeatured, expansion = expansion, homeWidth = homeWidth)
             Row(Modifier.padding(start = Margin).arrive(0).belowExpansion(expansion).graphicsLayer {
                 alpha = actionOpacity.value
             }.onFocusChanged { actionsFocused = it.hasFocus }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (episodes.isNotEmpty()) {
-                    val playing = crossLineStart != null || history?.episodeId == episodes[resume].episodeId
-                    val label = (if (playing) words("繼續觀看","繼續睇") else words("播放")) + "  " + episodes[resume].episode
+                    val playing = resumeStart != null || history?.episodeId == episodes[resume].episodeId
+                    val label = if (singleMovie) {
+                        if (playing) "Resume movie" else "Play movie"
+                    } else (if (playing) words("繼續觀看","繼續睇", en = "Resume") else words("播放", en = "Play")) + "  " + localizedText(episodes[resume].episode)
                     Action(label, Modifier.widthIn(max = 215.dp).focusRequester(focus)
                         .onFocusChanged { playFocused = it.isFocused }, Icons.Rounded.PlayArrow) { play(resume) }
                 }
@@ -275,18 +301,20 @@ fun DetailScreen(
             }
             Spacer(Modifier.height(19.dp))
             SlidingRow(Modifier.padding(start = Margin).arrive(1).belowExpansion(expansion)
-                .then(if (episodes.isEmpty()) revealRelated else Modifier).focusGroup(), verticalAlignment = Alignment.CenterVertically) {
+                .then(if (episodes.isEmpty() || singleMovie) revealRelated else Modifier).focusGroup(), verticalAlignment = Alignment.CenterVertically) {
                 if (episodes.isNotEmpty()) {
                     Action(lines[line].name, Modifier.focusRequester(expansion.line).focusProperties {
                         up = focus
-                        down = rail
+                        if (!singleMovie) down = rail
                     }, Icons.Rounded.ExpandMore, compact = true) { expansion.show(DetailPane.Lines) }
-                    Action(if (reverse) words("倒序") else words("正序"), icon = Icons.Rounded.SwapVert, compact = true) { reverse = !reverse }
-                    Action(words("全部集數") + "  ${episodes.size}", compact = true) { showEpisodes = true }
-                } else Caption(words("暫無可播放集數","未有得播"))
+                    if (!singleMovie) {
+                        Action(if (reverse) words("倒序", en = "Newest first") else words("正序", en = "Oldest first"), icon = Icons.Rounded.SwapVert, compact = true) { reverse = !reverse }
+                        Action(words("全部集數  ${episodes.size}", en = "Episodes (${episodes.size})"), compact = true) { showEpisodes = true }
+                    }
+                } else Caption(words("暫無可播放集數","未有得播", en = "No episodes available"))
             }
             Spacer(Modifier.height(5.dp))
-            if (episodes.isNotEmpty()) key(line) {
+            if (episodes.isNotEmpty() && !singleMovie) key(line) {
                 val duration = motion(255)
                 AnimatedContent(reverse, modifier = Modifier.arrive(2).belowExpansion(expansion),
                     transitionSpec = {
@@ -343,7 +371,7 @@ fun DetailScreen(
                         if (showing) returnToEpisodes() else more.requestFocus()
                     }, verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.ExpandMore, null, Modifier.graphicsLayer { rotationZ = 180f * rel.value }, tint = accent)
-                    Heading(words("相關作品", "你可能都鍾意"), 20, Modifier.padding(start = 5.dp))
+                    Heading(words("相關作品", "你可能都鍾意", en = "Related titles"), 20, Modifier.padding(start = 5.dp))
                 }
                 PosterRail(recommendations, RailPosterWidth, RailPosterHeight, Modifier.focusRequester(more).onPreviewKeyEvent { e ->
                     if (e.key == Key.DirectionUp) {
@@ -364,7 +392,7 @@ fun DetailScreen(
     if (showEpisodes) TvDialog(::close) {
         ClearVideoDim()
         Column(Modifier.fillMaxSize().cardOpening().background(Ink.copy(.97f)).padding(Margin)) {
-            Heading(data.animeName, 24, scroll = true, color = accent)
+            Heading(english?.title ?: data.animeName, 24, scroll = true, color = accent)
             Spacer(Modifier.height(18.dp))
             LazyVerticalGrid(GridCells.Fixed(7), state = androidx.compose.foundation.lazy.grid.rememberLazyGridState(if (reverse) episodes.lastIndex-resume else resume),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(6.dp)) {
@@ -414,7 +442,7 @@ internal fun FavoriteAction(state: FavoriteUiState, modifier: Modifier, onToggle
             pop.animateTo(1f, tween(duration, easing = LinearEasing))
         }
     }
-    Action(if (state.isFavorite) words("已收藏") else words("收藏"),
+    Action(if (state.isFavorite) words("已收藏", en = "Saved") else words("收藏", en = "Save"),
         modifier.graphicsLayer {
             val p = pop.value
             scaleX = 1f + .11f * sin(2f * PI.toFloat() * p) * (1f - p)

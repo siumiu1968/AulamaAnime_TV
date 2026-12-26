@@ -28,6 +28,20 @@ class DetailPageCacheTest {
         infoList = listOf("評分：7.8"), lastPlayEpisodePosition = 0 to 5
     )
 
+    @Test fun upgradeIgnoresOldFourLineEnglishCacheWithoutDroppingChineseEntries() {
+        val englishId = "en:123:456"
+        val stored = cache()
+        stored.put("cycani", detail())
+        stored.put("english", detail(englishId))
+        val entry = directory.listFiles()!!.single { it.readText().contains(englishId) }
+        val oldKey = "detail-v4\u0000english\u0000$englishId".encodeUtf8().sha256().hex()
+        assertNotEquals("$oldKey.json", entry.name)
+        assertTrue(entry.renameTo(File(directory, "$oldKey.json")))
+        val restarted = cache()
+        assertNull(restarted.get("english", englishId))
+        assertNotNull(restarted.get("cycani", "cw:3963"))
+    }
+
     @Test fun aNewCardUpdatesCachedArtworkWithoutInvalidatingEpisodes() {
         val first = "https://aulama.org/anime/api/image?artwork=${"d".repeat(64)}.webp"
         val second = first.replace("d".repeat(64), "e".repeat(64))

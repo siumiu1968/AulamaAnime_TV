@@ -78,6 +78,8 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         quality = QualityPill.fromDescription(full)
         val short = quality?.caption ?: when {
             full.startsWith("播放速度") -> full.substringAfterLast(" ")
+            language == TvLanguage.English && full in listOf("選擇集數", "Episodes") -> "Eps"
+            full == "Subtitles" -> "Subs"
             full == "選擇集數" -> "集數"
             full == "切換線路" -> "線路"
             else -> full
@@ -98,7 +100,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         val mac = kind.assisted || kind == QualityPill.MAC_IDLE
         // Keep the same width during HDR changes. Leanback spaces button centres,
         // so a wider child needs half its extra width on each neighbouring gap.
-        val longest = if (mac) QualityPill.MAC_BOTH.caption else "畫質"
+        val longest = if (mac) QualityPill.MAC_BOTH.caption else ChineseText.convert("畫質", language)
         val wanted = kotlin.math.ceil(label.paint.measureText(longest) + 46f * density).toInt()
         val previous = row.getChildAt(index - 1)
         val extra = ((wanted - previous.layoutParams.width) / 2).coerceAtLeast(0) +

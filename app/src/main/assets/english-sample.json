@@ -1,0 +1,32 @@
+{
+  "30": {
+    "original": "鬼滅之刃",
+    "year": 2019,
+    "title": "Demon Slayer: Kimetsu no Yaiba",
+    "alias": "Kimetsu no Yaiba",
+    "malId": 38000,
+    "aniId": 101922,
+    "episodes": 26,
+    "summary": "Tanjiro returns home to find that demons have slaughtered his family. His sister Nezuko is the sole survivor, but she has been turned into a demon. Determined to make her human again and find their family's killer, Tanjiro sets out to join the Demon Slayer Corps."
+  },
+  "149": {
+    "original": "進擊的巨人",
+    "year": 2013,
+    "title": "Attack on Titan",
+    "alias": "Shingeki no Kyojin",
+    "malId": 16498,
+    "aniId": 16498,
+    "episodes": 25,
+    "summary": "For a century, enormous walls have kept the Titans out and humanity in. Eren Yeager dreams of seeing the world beyond them. When a Titan breaches the outer wall, Eren's life changes forever."
+  },
+  "3388": {
+    "original": "葬送的芙莉蓮",
+    "year": 2023,
+    "title": "Frieren: Beyond Journey's End",
+    "alias": "Sousou no Frieren",
+    "malId": 52991,
+    "aniId": 154587,
+    "episodes": 28,
+    "summary": "After a decade of adventure, Frieren and her companions defeat the Demon King and go their separate ways. Fifty years later, the elven mage returns to find that her friends have grown old. Realizing how little she knew about them, Frieren sets out to understand the people she outlives."
+  }
+}

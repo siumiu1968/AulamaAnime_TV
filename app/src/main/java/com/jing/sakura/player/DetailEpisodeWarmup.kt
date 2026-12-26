@@ -48,6 +48,11 @@ internal class DetailEpisodeWarmup(private val context: Context, private val cli
             val episode = withTimeoutOrNull(8_000) { resolve() } ?: return
             if (!canWarmEpisode(context)) return
             val selector = episodeSelector(context, tvVideoOutput(context).supported)
+            val english = EnglishStream.decode(episode.episode.episodeId)
+            selector.setParameters(selector.buildUponParameters().apply {
+                if (english != null) englishSubtitles()
+                else setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
+            })
             val control = PreviewHandoffLoadControl.create()
             val player = tvPlayerBuilder(context.applicationContext)
                 .setTrackSelector(selector).setLoadControl(control)
@@ -57,7 +62,8 @@ internal class DetailEpisodeWarmup(private val context: Context, private val cli
             held = mine
             player.volume = 0f
             player.playWhenReady = false
-            player.setMediaSource(episodeMediaSource(client, episode.videoUrl, episode.headers, control), episode.startMs)
+            player.setMediaSource(episodeMediaSource(client, episode.videoUrl, episode.headers, control,
+                episode.englishCaptions, englishStream = english != null), episode.startMs)
             player.prepare()
             // Never pin a decoder or a signed URL while the viewer walks away.
             delay(35_000)

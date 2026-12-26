@@ -2,6 +2,8 @@ package com.jing.sakura.player
 
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import com.jing.sakura.repo.EnglishProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.UriUtil
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -30,10 +32,46 @@ import okhttp3.Response
 @UnstableApi
 internal fun episodeMediaSource(
     client: OkHttpClient, url: String, headers: Map<String, String>,
-    control: PreviewHandoffLoadControl, enabled: () -> Boolean = { true }
+    control: PreviewHandoffLoadControl, englishCaptions: String? = null,
+    englishStream: Boolean = false, enabled: () -> Boolean = { true }
 ): MediaSource {
     fun allowAhead() = control.playingFullEpisode && enabled() && !TvOptions.constrained && hasPlaybackHeadroom()
     fun http(transport: OkHttpClient) = OkHttpDataSource.Factory(transport).setDefaultRequestProperties(headers)
+    if (englishStream || englishCaptions != null) {
+        // Keep third-party English streams isolated on EnglishProvider.client with only their stream headers.
+        val externalCaptions = englishCaptions?.takeUnless { it == EnglishStream.EMBEDDED_CAPTIONS }
+        val captions = externalCaptions?.let {
+            MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(it))
+                .setLanguage("en").setLabel("English").setMimeType(MimeTypes.TEXT_VTT)
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
+        }
+        val englishItem = MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8)
+            .setSubtitleConfigurations(listOfNotNull(captions)).build()
+        val captionUrl = externalCaptions?.toHttpUrlOrNull()
+        val transport = if (captionUrl == null) EnglishProvider.client else EnglishProvider.client.newBuilder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val response = chain.proceed(request)
+                if (request.url == captionUrl && response.isSuccessful &&
+                    (response.code != 206 || response.header("Content-Range")?.startsWith("bytes 0-") == true)) {
+                    val valid = try {
+                        EnglishProvider.hasWebVttCues(response.peekBody(16 * 1024L).string())
+                    } catch (e: java.io.IOException) {
+                        response.close()
+                        throw e
+                    }
+                    if (!valid) {
+                        response.close()
+                        throw java.io.IOException("Invalid English subtitle file")
+                    }
+                }
+                response
+            }.build()
+        return DefaultMediaSourceFactory(http(transport))
+            // Allow one transient retry before moving to alternate servers.
+            .setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(1))
+            .createMediaSource(englishItem)
+    }
     val item = MediaItem.fromUri(url)
     val lookahead = if (url.contains("m3u8", true))
         HlsLookahead(client) { allowAhead() && control.bufferedMs < 12_000 } else null

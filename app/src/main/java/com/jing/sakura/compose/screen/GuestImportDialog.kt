@@ -31,25 +31,25 @@ internal fun GuestImportDialog(
                 .padding(26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Heading(account.ifBlank { "Aulama ID" }, 16, color = Rose, scroll = true)
                 Heading(when {
-                    progress != null -> words("正在匯入遊客資料")
-                    prompt.interrupted -> words("部分資料仍在電視上", "仲有資料留喺電視度")
-                    else -> words("要匯入遊客資料嗎？", "要唔要匯入遊客資料？")
+                    progress != null -> words("正在匯入遊客資料", en = "Importing guest data")
+                    prompt.interrupted -> words("部分資料仍在電視上", "仲有資料留喺電視度", en = "Some data is still on this TV")
+                    else -> words("要匯入遊客資料嗎？", "要唔要匯入遊客資料？", en = "Import guest data?")
                 }, 24)
                 val counts = listOfNotNull(
-                    if (prompt.historyCount > 0) words("${prompt.historyCount} 筆觀看紀錄") else null,
-                    if (prompt.favoriteCount > 0) words("${prompt.favoriteCount} 部收藏作品", "${prompt.favoriteCount} 套收藏") else null
+                    if (prompt.historyCount > 0) words("${prompt.historyCount} 筆觀看紀錄", en = "History: ${prompt.historyCount}") else null,
+                    if (prompt.favoriteCount > 0) words("${prompt.favoriteCount} 部收藏作品", "${prompt.favoriteCount} 套收藏", en = "Favorites: ${prompt.favoriteCount}") else null
                 ).joinToString("  ·  ")
                 Caption(if (progress != null) "$progress / ${prompt.historyCount + prompt.favoriteCount}" else counts,
                     color = Color.White, size = 16)
                 Caption(words("匯入後，這些資料只會在你的帳戶顯示。選擇分開保留，資料就留在這台電視的遊客模式。",
-                    "匯入後，呢啲資料只會喺你嘅帳戶顯示。揀分開保留，就會留喺呢部電視嘅遊客模式。"), lines = 3)
+                    "匯入後，呢啲資料只會喺你嘅帳戶顯示。揀分開保留，就會留喺呢部電視嘅遊客模式。", en = "Imported data will only appear in your account. Keep it separate to leave it in guest mode on this TV."), lines = 3)
                 CompositionLocalProvider(InPanel provides true) {
                     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (progress != null) {
-                            Action(words("暫停匯入"), Modifier.weight(1f).focusRequester(first), onClick = pause)
+                            Action(words("暫停匯入", en = "Pause import"), Modifier.weight(1f).focusRequester(first), onClick = pause)
                         } else {
-                            Action(words("分開保留"), Modifier.weight(1f).focusRequester(first), onClick = back)
-                            Action(if (prompt.interrupted) words("繼續匯入") else words("匯入帳戶"),
+                            Action(words("分開保留", en = "Keep separate"), Modifier.weight(1f).focusRequester(first), onClick = back)
+                            Action(if (prompt.interrupted) words("繼續匯入", en = "Resume import") else words("匯入帳戶", en = "Import"),
                                 Modifier.weight(1f), Icons.Rounded.CloudUpload) {
                                 TvAudio.effect()
                                 decide(true)

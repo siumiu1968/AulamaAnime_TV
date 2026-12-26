@@ -83,12 +83,16 @@ class RegionSkipPermissionTest {
             }
             server.enqueue(MockResponse().setResponseCode(204))
             assertEquals(RegionAccessProbeResult.Allowed, auth.probeRegionAccess())
+            val artwork = auth.englishArtworkRequest()
+            assertEquals("https://aulama.org/anime/tv/artwork/v1.json", artwork.url.toString())
+            assertEquals("Bearer test-token", artwork.header("Authorization"))
             repeat(2) {
                 val probe = server.takeRequest()
                 assertEquals("/anime/api/region-probe", probe.path)
                 assertEquals("Bearer test-token", probe.getHeader("Authorization"))
             }
             auth.clearSession()
+            assertEquals(null, auth.englishArtworkRequest().header("Authorization"))
             server.enqueue(denied())
             assertEquals(RegionAccessProbeResult.Blocked, auth.probeRegionAccess())
             assertEquals(null, server.takeRequest().getHeader("Authorization"))

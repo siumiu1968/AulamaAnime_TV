@@ -62,9 +62,9 @@ import androidx.paging.compose.*
     Column(Modifier.fillMaxSize().background(Ink)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = Margin,vertical = 25.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-            Heading(searchResultTitle(viewModel.keyword),25,Modifier.weight(1f),true)
-            if (error.isNotEmpty()) Caption(error, color = Rose)
-            else if (ready) Caption(words("長按 OK 收藏或移除","撳實 OK 收藏或移除"))
+            Heading(searchResultTitle(viewModel.keyword, LocalTvLanguage.current),25,Modifier.weight(1f),true)
+            if (error.isNotEmpty()) Caption(localizedText(error), color = Rose)
+            else if (ready) Caption(words("長按 OK 收藏或移除","撳實 OK 收藏或移除", en = "Hold OK to save or remove"))
         }
         CatalogGrid(results,saved,hold = { a ->
             if (ready && a.id !in busy) {
@@ -72,7 +72,7 @@ import androidx.paging.compose.*
             }
         }) { DetailActivity.startActivity(context,it,viewModel.sourceId) }
     }
-    remove?.let { a -> ConfirmChoice(words("移除收藏？"),{remove = null}) { viewModel.toggleFavorite(a); remove = null } }
+    remove?.let { a -> ConfirmChoice(words("移除收藏？", en = "Remove from favorites?"),{remove = null}) { viewModel.toggleFavorite(a); remove = null } }
 }
 
 @Composable internal fun CatalogGrid(data: LazyPagingItems<AnimeData>, saved: Set<String> = emptySet(),
@@ -82,7 +82,7 @@ import androidx.paging.compose.*
     val first = remember { FocusRequester() }
     if (data.itemCount == 0) {
         if (refresh is LoadState.NotLoading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Caption(words("找不到符合的作品","搵唔到相符嘅作品"),size = 19)
+            Caption(words("找不到符合的作品","搵唔到相符嘅作品", en = "No matching titles"),size = 19)
         } else if (refresh is LoadState.Error) ProgressScreen(true) { data.retry() }
         else CatalogWaiting()
     } else BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -166,13 +166,14 @@ import androidx.paging.compose.*
                             if (header != null && (previous < 0 || previous / CatalogColumns == i / CatalogColumns))
                                 header.column = i % CatalogColumns
                         },
-                        badge = if (item.id in saved) words("已收藏") else item.newEpisodeBadge,
+                        showYear = header == null && item.sourceId == com.jing.sakura.repo.EnglishSource.ID,
+                        badge = if (item.id in saved) words("已收藏", en = "Saved") else item.newEpisodeBadge,
                         onLongClick = hold?.let { { it(item) } }) { open(item) }
                 }
             }
             if (data.loadState.append is LoadState.Error) item {
-                Action(words("重新嘗試"),onClick = { data.retry() })
-            } else if (data.loadState.append is LoadState.Loading) item { Caption(words("載入中…")) }
+                Action(words("重新嘗試", en = "Retry"),onClick = { data.retry() })
+            } else if (data.loadState.append is LoadState.Loading) item { Caption(words("載入中…", en = "Loading…")) }
         }
         if (header==null) TakeFocus(first)
     }

@@ -54,6 +54,8 @@ internal data class WelcomeCopy(val slogan: String, val loginButton: String, val
     val loginDescription: String, val guestDescription: String)
 
 internal fun welcomeCopy(language: TvLanguage) = when (language) {
+    TvLanguage.English -> WelcomeCopy("What's on tonight?", "Sign in", "Continue as a guest",
+        "Sync across devices.", "History stays on this TV.")
     TvLanguage.Cantonese -> WelcomeCopy("今日想睇咩？", "登入 Aulama ID", "以訪客身份試睇",
         "登入後可跨裝置儲存觀看記錄。", "由安裝起試睇一個月，記錄留喺呢部電視。")
     TvLanguage.Traditional -> WelcomeCopy("今天想看什麼？", "登入 Aulama ID", "訪客試用",
@@ -110,34 +112,41 @@ internal fun DeviceLoginScreen(state: AuthUiState, onLogin: () -> Unit, onGuest:
                         onGuest()
                     }
                     Spacer(Modifier.height(16.dp))
-                    Caption(if (eligible) copy.guestDescription else words("訪客試用已結束，請登入繼續觀看。","試用期已過，登入就可以繼續睇。"))
+                    if (eligible && LocalTvLanguage.current == TvLanguage.English) {
+                        val end = remember(store) {
+                            java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, java.util.Locale.ENGLISH)
+                                .format(java.util.Date(store.endsAt))
+                        }
+                        Caption("Your trial ends $end.")
+                    }
+                    Caption(if (eligible) copy.guestDescription else words("訪客試用已結束，請登入繼續觀看。","試用期已過，登入就可以繼續睇。", en = "Your guest trial has ended. Sign in to keep watching."))
                     TakeFocus(focus)
                 } else {
                     when (state) {
                         is AuthUiState.Waiting -> {
-                            Caption(words("用手機掃描右方 QR Code", "用手機掃右邊嘅 QR Code", "用手机扫描右侧二维码"), size = 21, color = Color.White)
+                            Caption(words("用手機掃描右方 QR Code", "用手機掃右邊嘅 QR Code", "用手机扫描右侧二维码", en = "Scan the QR code with your phone"), size = 21, color = Color.White)
                             Spacer(Modifier.height(23.dp))
-                            Caption(words("或開啟以下網址，輸入配對碼", "或者去呢個網址，輸入配對碼", "或打开以下网址，输入配对码"), size = 16)
+                            Caption(words("或開啟以下網址，輸入配對碼", "或者去呢個網址，輸入配對碼", "或打开以下网址，输入配对码", en = "Or visit this site and enter the code"), size = 16)
                             Caption(state.code.verificationUri, size = 18, color = Color(0xffffd0ec), lines = 2)
                             Spacer(Modifier.height(9.dp))
                             Heading(state.code.userCode, 39)
-                            Caption("${state.remainingSeconds / 60}:${(state.remainingSeconds % 60).toString().padStart(2,'0')} " + words("後失效","後過期"))
+                            Caption("${state.remainingSeconds / 60}:${(state.remainingSeconds % 60).toString().padStart(2,'0')} " + words("後失效","後過期", en = "remaining"))
                         }
                         is AuthUiState.RateLimited -> Caption(words("請稍候，${state.retryAfterSeconds} 秒後自動重試。",
-                            "等一等，${state.retryAfterSeconds} 秒後會自動再試。"))
-                        is AuthUiState.RequestingCode -> Caption(words("正在取得配對碼…","攞緊配對碼…"))
-                        is AuthUiState.Expired -> Caption(words("配對碼已過期","配對碼過咗期"))
+                            "等一等，${state.retryAfterSeconds} 秒後會自動再試。", en = "Retrying in ${state.retryAfterSeconds} seconds…"))
+                        is AuthUiState.RequestingCode -> Caption(words("正在取得配對碼…","攞緊配對碼…", en = "Getting a code…"))
+                        is AuthUiState.Expired -> Caption(words("配對碼已過期","配對碼過咗期", en = "Code expired"))
                         is AuthUiState.Error -> Caption(state.message, lines = 2)
                         else -> Unit
                     }
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val retry = state is AuthUiState.Error || state is AuthUiState.Expired
-                        if (retry) Action(words("再試一次"), Modifier.focusRequester(focus)) {
+                        if (retry) Action(words("再試一次", en = "Try again"), Modifier.focusRequester(focus)) {
                             TvAudio.effect(R.raw.tv_login)
                             onRetry()
                         }
-                        Action(words("返回"), if (retry) Modifier else Modifier.focusRequester(focus), onClick = cancel)
+                        Action(words("返回", en = "Back"), if (retry) Modifier else Modifier.focusRequester(focus), onClick = cancel)
                         TakeFocus(focus, retry)
                     }
                 }

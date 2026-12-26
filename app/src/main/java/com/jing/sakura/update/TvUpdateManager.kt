@@ -178,9 +178,10 @@ class TvUpdateManager(private val activity: ComponentActivity) {
 
     fun close() = scope.cancel()
 
-    private fun text(standard: String, hk: String, cn: String): String =
+    private fun text(standard: String, hk: String, cn: String, en: String): String =
         when (TvLanguagePreferences.get(activity).language.value) {
             TvLanguage.Traditional -> standard
+            TvLanguage.English -> en
             TvLanguage.Cantonese -> hk
             TvLanguage.Simplified -> cn
         }
@@ -196,7 +197,7 @@ class TvUpdateManager(private val activity: ComponentActivity) {
         try {
             if (!canInstall()) {
                 permissionRequest = update
-                _downloadState.value = TvUpdateDownloadState.ReadyToInstall(text("請允許安裝更新，或選擇稍後再試", "請允許安裝更新，或者遲啲再試", "请允许安装更新，或稍后再试"))
+                _downloadState.value = TvUpdateDownloadState.ReadyToInstall(text("請允許安裝更新，或選擇稍後再試", "請允許安裝更新，或者遲啲再試", "请允许安装更新，或稍后再试", en = "Allow app updates or try again later."))
                 activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
             } else {
                 activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_MIME_TYPE)
@@ -204,7 +205,7 @@ class TvUpdateManager(private val activity: ComponentActivity) {
             }
         } catch (_: Exception) {
             permissionRequest = null
-            _downloadState.value = TvUpdateDownloadState.ReadyToInstall(text("無法開啟安裝程式，請檢查安裝權限", "開唔到安裝程式，請檢查安裝權限", "无法打开安装程序，请检查安装权限"))
+            _downloadState.value = TvUpdateDownloadState.ReadyToInstall(text("無法開啟安裝程式，請檢查安裝權限", "開唔到安裝程式，請檢查安裝權限", "无法打开安装程序，请检查安装权限", en = "Cannot open the installer. Check install permissions."))
         }
     }
 
@@ -214,7 +215,7 @@ class TvUpdateManager(private val activity: ComponentActivity) {
         PRODUCTION_TV_UPDATE_URL_POLICY.requireDownloadUrl(update.downloadUrl)
         val request = DownloadManager.Request(Uri.parse(update.downloadUrl))
             .setTitle("Aulama Anime TV ${update.version}")
-            .setDescription(text("下載完成後即可安裝", "下載好就可以安裝", "下载完成后即可安装"))
+            .setDescription(text("下載完成後即可安裝", "下載好就可以安裝", "下载完成后即可安装", en = "Ready to install after download"))
             .setMimeType(APK_MIME_TYPE)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
             .setAllowedOverMetered(true)
@@ -237,7 +238,7 @@ class TvUpdateManager(private val activity: ComponentActivity) {
                     val failure = when (snapshot?.status) {
                         DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PAUSED -> {
                             if (stall.hasStalled(snapshot.downloadedBytes, SystemClock.elapsedRealtime())) {
-                                text("下載超過 90 秒沒有進度，請檢查網絡後重試", "下載超過 90 秒冇進度，請檢查網絡再試", "下载超过 90 秒没有进度，请检查网络后重试")
+                                text("下載超過 90 秒沒有進度，請檢查網絡後重試", "下載超過 90 秒冇進度，請檢查網絡再試", "下载超过 90 秒没有进度，请检查网络后重试", en = "Download stalled. Check your connection and retry.")
                             } else {
                                 _downloadState.value = TvUpdateDownloadState.Downloading(
                                     snapshot.downloadedBytes, snapshot.totalBytes, snapshot.percent)
@@ -261,10 +262,10 @@ class TvUpdateManager(private val activity: ComponentActivity) {
                                 offerInstallation(update, uri, userInitiated)
                                 return@launch
                             }
-                            text("更新檔案驗證失敗，請重新下載", "更新檔驗證失敗，請重新下載", "更新文件验证失败，请重新下载")
+                            text("更新檔案驗證失敗，請重新下載", "更新檔驗證失敗，請重新下載", "更新文件验证失败，请重新下载", en = "Verification failed. Download again.")
                         }
                         DownloadManager.STATUS_FAILED -> downloadFailureMessage(snapshot.reason)
-                        else -> text("找不到下載項目，請重新下載", "搵唔到下載項目，請重新下載", "找不到下载项目，请重新下载")
+                        else -> text("找不到下載項目，請重新下載", "搵唔到下載項目，請重新下載", "找不到下载项目，请重新下载", en = "Download missing. Try again.")
                     }
                     withContext(Dispatchers.IO) { files.discard(id) }
                     _downloadState.value = TvUpdateDownloadState.Failed(failure)
@@ -273,7 +274,7 @@ class TvUpdateManager(private val activity: ComponentActivity) {
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                _downloadState.value = TvUpdateDownloadState.Failed(text("下載服務暫時無法使用，請稍後重試", "暫時用唔到下載服務，請遲啲再試", "下载服务暂时不可用，请稍后重试"))
+                _downloadState.value = TvUpdateDownloadState.Failed(text("下載服務暫時無法使用，請稍後重試", "暫時用唔到下載服務，請遲啲再試", "下载服务暂时不可用，请稍后重试", en = "Download service unavailable. Try again later."))
             }
         }
     }
@@ -304,12 +305,12 @@ class TvUpdateManager(private val activity: ComponentActivity) {
     }
 
     private fun downloadFailureMessage(reason: Int): String = when (reason) {
-        DownloadManager.ERROR_INSUFFICIENT_SPACE -> text("儲存空間不足，請清理空間後再試", "儲存空間唔夠，請清理空間再試", "存储空间不足，请清理空间后再试")
-        DownloadManager.ERROR_CANNOT_RESUME -> text("下載連線中斷，請重新下載", "下載連線斷咗，請重新下載", "下载连接中断，请重新下载")
+        DownloadManager.ERROR_INSUFFICIENT_SPACE -> text("儲存空間不足，請清理空間後再試", "儲存空間唔夠，請清理空間再試", "存储空间不足，请清理空间后再试", en = "Free up some space and try again.")
+        DownloadManager.ERROR_CANNOT_RESUME -> text("下載連線中斷，請重新下載", "下載連線斷咗，請重新下載", "下载连接中断，请重新下载", en = "Download interrupted. Try again.")
         DownloadManager.ERROR_HTTP_DATA_ERROR,
-        DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> text("下載伺服器暫時未能回應，請稍後再試", "下載伺服器暫時冇回應，請遲啲再試", "下载服务器暂时没有响应，请稍后再试")
-        DownloadManager.ERROR_FILE_ALREADY_EXISTS -> text("更新檔案已存在，請重新下載", "已經有呢個更新檔，請重新下載", "更新文件已存在，请重新下载")
-        else -> text("下載失敗，請檢查網絡後再試", "下載失敗，請檢查網絡再試", "下载失败，请检查网络后再试")
+        DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> text("下載伺服器暫時未能回應，請稍後再試", "下載伺服器暫時冇回應，請遲啲再試", "下载服务器暂时没有响应，请稍后再试", en = "Download server unavailable. Try again later.")
+        DownloadManager.ERROR_FILE_ALREADY_EXISTS -> text("更新檔案已存在，請重新下載", "已經有呢個更新檔，請重新下載", "更新文件已存在，请重新下载", en = "Update file already exists. Download again.")
+        else -> text("下載失敗，請檢查網絡後再試", "下載失敗，請檢查網絡再試", "下载失败，请检查网络后再试", en = "Download failed. Check your connection.")
     }
 
     companion object {

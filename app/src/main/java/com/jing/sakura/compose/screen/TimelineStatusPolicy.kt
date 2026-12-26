@@ -57,6 +57,7 @@ internal fun posterStatus(value: String): String {
     if (raw.isBlank()) return ""
     val parts = raw.split('|', '｜', '·').map(String::trim).filter(String::isNotEmpty)
     if (parts.any(completedTimelineTokens::contains)) return "已完結"
+    if (raw.startsWith("Ep ") && timelineTimePattern.containsMatchIn(raw)) return parts.joinToString(" · ")
     // Keep the actual air time readable even on narrow portrait cards.
     val whenAiring = parts.firstOrNull { timelineTimePattern.containsMatchIn(it) }
     if (whenAiring != null) return whenAiring

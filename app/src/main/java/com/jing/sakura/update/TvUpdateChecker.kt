@@ -159,7 +159,7 @@ internal class TvUpdateChecker(
                 sha256 = sha256,
                 notes = root.optionalString("notes").take(MAX_RELEASE_NOTES_LENGTH),
                 localizedNotes = root.get("notesI18n")?.takeIf { it.isJsonObject }?.asJsonObject?.let { translations ->
-                    listOf("yue-HK", "zh-Hant", "zh-Hans").associateWith { language ->
+                    listOf("yue-HK", "zh-Hant", "zh-Hans", "en").associateWith { language ->
                         translations.optionalString(language).trim().take(MAX_RELEASE_NOTES_LENGTH)
                     }.filterValues(String::isNotEmpty)
                 }.orEmpty()

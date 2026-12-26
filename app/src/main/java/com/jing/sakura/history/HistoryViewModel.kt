@@ -14,6 +14,7 @@ import com.jing.sakura.auth.TvLibraryPayload
 import com.jing.sakura.auth.applyFavoriteNewEpisodeBadges
 import com.jing.sakura.auth.toAnimeData
 import com.jing.sakura.data.AnimeData
+import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.home.HomeSynopsisCache
 import com.jing.sakura.home.HeroPreviewState
@@ -55,6 +56,16 @@ class HistoryViewModel(
     ViewModel() {
 
     private val historyOwner = authRepository.session.value.historyKey
+    private val activeSource = repository.activeSourceId
+
+    private fun section(library: TvLibraryPayload, records: List<VideoHistoryEntity>) = LibraryContent(
+        library.copy(
+            favorites = library.favorites.filter { it.sourceId == activeSource },
+            continueWatching = library.continueWatching.filter { it.sourceId == activeSource },
+            completedWatching = library.completedWatching.filter { it.sourceId == activeSource },
+            historyItems = library.historyItems.filter { it.playbackSourceId == activeSource }
+        ), records.filter { it.sourceId == activeSource }
+    )
     private val _content = MutableStateFlow(LibraryContent())
     internal val content: StateFlow<LibraryContent> = _content
 
@@ -119,7 +130,7 @@ class HistoryViewModel(
                             else authRepository.fetchTvLibrary(if (favoritesOnly) LibraryPage.Favorites else LibraryPage.History)
                         }
                         val scheduleRequest = async {
-                            if (favoritesOnly) kotlinx.coroutines.withTimeoutOrNull(2_500) {
+                            if (favoritesOnly && activeSource != EnglishSource.ID) kotlinx.coroutines.withTimeoutOrNull(2_500) {
                                 try { authRepository.fetchPublicSchedule() }
                                 catch (cancel: CancellationException) { throw cancel }
                                 catch (_: Exception) { null }
@@ -136,7 +147,7 @@ class HistoryViewModel(
                             )
                         )
                         // A single emission prevents a flash of old cloud data with new local progress.
-                        LibraryContent(updated, localHistory)
+                        section(updated, localHistory)
                     }
                     publishRefreshState(generation) { _content.value = payload }
                 } catch (error: CancellationException) {
@@ -226,7 +237,8 @@ class HistoryViewModel(
             val detail = playbackDetails(anime)
             val pick = selection(detail, record) ?: return@withContext null
             NavigateToPlayerArg(detail.animeName, detail.animeId, preferredPosterUrl(detail.imageUrl, anime.imageUrl),
-                pick.playIndex, pick.playlist, anime.sourceId, pick.startPositionMs, detail.playLists, pick.playlistIndex)
+                pick.playIndex, pick.playlist, anime.sourceId, pick.startPositionMs, detail.playLists, pick.playlistIndex,
+                resumeSourceEpisodeId = pick.resumeSourceEpisodeId)
         }
 
     fun loadAnimeDetail(anime: AnimeData) {
@@ -370,14 +382,15 @@ class HistoryViewModel(
     private suspend fun loadGuestLibrary() {
         val records = videoHistoryDao.queryAllHistoryRecords(historyOwner)
         val library = guestLibraryPayload(records, favoritesOnly = false)
-        if (authRepository.session.value == null) _content.value = LibraryContent(library, records)
+        if (authRepository.session.value == null) _content.value = section(library, records)
     }
 
     private suspend fun guestLibraryPayload(records: List<VideoHistoryEntity>, favoritesOnly: Boolean): TvLibraryPayload {
-        val continueWatching = records.sortedByDescending { it.updateTime }
+        val continueWatching = records.filter { it.sourceId == activeSource }.sortedByDescending { it.updateTime }
             .distinctBy { it.sourceId to it.animeId }
             .map(VideoHistoryEntity::toGuestAnimeData)
-        val favorites = guestLibraryStore.favorites.value.map { it.toAnimeData() }
+        val favorites = guestLibraryStore.favorites.value.map { it.toAnimeData() }.filter { it.sourceId == activeSource }
+        if (activeSource == EnglishSource.ID) return TvLibraryPayload(continueWatching, favorites)
         return TvLibraryPayload(
             continueWatching = if (favoritesOnly) continueWatching else authRepository.withCatalogRatings(continueWatching, refreshPosters = true),
             favorites = if (favoritesOnly) authRepository.withCatalogRatings(favorites, refreshPosters = true) else favorites

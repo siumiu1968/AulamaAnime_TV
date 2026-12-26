@@ -1,5 +1,9 @@
 package com.jing.sakura.compose.screen
 
+import com.jing.sakura.compose.common.LocalTvLanguage
+import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.compose.common.localizedText
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -90,8 +94,8 @@ internal fun DetailTriggers(state: DetailExpansion, rating: DetailRatingState) {
             state.show(pane, start)
         }
     }
-    if (state.truncated) trigger(DetailPane.Synopsis, words("簡介"), state.synopsis)
-    if (rating.available) trigger(DetailPane.Stars, if (rating.score > 0) "${rating.score} / 5" else words("評分"), state.stars)
+    if (state.truncated) trigger(DetailPane.Synopsis, words("簡介", en = "Synopsis"), state.synopsis)
+    if (rating.available) trigger(DetailPane.Stars, if (rating.score > 0) "${rating.score} / 5" else words("評分", en = "Rating"), state.stars)
 }
 
 @Composable
@@ -128,7 +132,7 @@ internal fun DetailExpansionContent(
             val scope = rememberCoroutineScope()
             val step = with(LocalDensity.current) { 90.dp.toPx().toInt() }
             val scrollDuration = motion(165)
-            Action(words("返回"), Modifier.height(DetailBackHeight).focusRequester(initial).graphicsLayer {
+            Action(words("返回", en = "Back"), Modifier.height(DetailBackHeight).focusRequester(initial).graphicsLayer {
                 val t = state.amount.value
                 translationX = (state.originX - Margin.toPx()) * (1f - t)
                 translationY = (state.backTop - DetailHeaderHeight.roundToPx()) * t
@@ -155,7 +159,7 @@ internal fun DetailExpansionContent(
 internal fun episodeCountLabel(text: String, count: Int, range: IntRange, light: Boolean) =
     buildAnnotatedString {
         append(text)
-        addStyle(SpanStyle(color = episodeCountColor(count, range, light)), text.length - "$count 集".length, text.length)
+        addStyle(SpanStyle(color = episodeCountColor(count, range, light)), text.lastIndexOf(count.toString()).coerceAtLeast(0), text.length)
     }
 
 internal fun episodeCountColor(count: Int, range: IntRange, onLightBackground: Boolean): Color {
@@ -194,16 +198,18 @@ private fun DetailLines(
         alpha = t
     }.verticalScroll(rememberScrollState()).padding(vertical = 3.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Heading(words("播放線路"), 18, color = accent)
+        val english = LocalTvLanguage.current == TvLanguage.English
+        Heading(words("播放線路", en = "Subtitle source"), 18, color = accent)
         for (start in lines.indices step 2) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (index in start..minOf(start + 1, lines.lastIndex)) {
                     val (playlistIndex, item) = lines[index]
                     val selected = playlistIndex == current
-                    val info = "${item.episodeList.size} 集"
+                    // The English catalog reports aired episodes, not verified coverage for each source.
+                    val info = if (english) "" else "   ${item.episodeList.size} 集"
                     val destination = targets[index]
-                    Action(item.name + "   " + info, Modifier
+                    Action(localizedText(item.name) + info, Modifier
                         .focusRequester(destination).focusProperties {
                             left = if (index > start) targets[index - 1] else FocusRequester.Cancel
                             right = if (index == start) targets.getOrNull(index + 1) ?: FocusRequester.Cancel else FocusRequester.Cancel
@@ -219,7 +225,7 @@ private fun DetailLines(
                         }, if (selected) Icons.Rounded.Check else null, selected = selected,
                         // Reserve the checkmark's width even before the user selects the line.
                         labelModifier = if (selected) Modifier else Modifier.padding(horizontal = 12.dp),
-                        styleLabel = { text, light ->
+                        styleLabel = if (english) null else { text, light ->
                             episodeCountLabel(text, item.episodeList.size, countRange, light)
                         },
                         selectedColor = accent) {
@@ -242,7 +248,7 @@ private fun DetailStars(
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf(false) }
     val below = remember { FocusRequester() }
-    val failure = words("未能更新評分，請稍後再試")
+    val failure = words("未能更新評分，請稍後再試", en = "Could not update your rating. Try again later.")
     fun submit(score: Int) {
         if (pending || rating.saving || !state.open) return
         pending = true
@@ -255,7 +261,7 @@ private fun DetailStars(
     }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         RatingStars(initial, below, rating.score, !pending && !rating.saving, state, ::submit)
-        Action(words("移除"),
+        Action(words("移除", en = "Remove"),
             Modifier.focusRequester(below).graphicsLayer {
                 alpha = ((state.amount.value - .35f) / .65f).coerceIn(0f, 1f)
                 translationY = (1f - alpha) * 12.dp.toPx()
@@ -283,7 +289,7 @@ internal fun RatingStars(
     var chosen by remember { mutableIntStateOf(score.coerceIn(1, 5)) }
     var edited by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
-    val label = words("為作品評分")
+    val label = words("為作品評分", en = "Rate this title")
     val fillTime = motion(180)
     val reduced = fillTime == 0
     // One moving edge can reverse mid-star without queuing remote key repeats.

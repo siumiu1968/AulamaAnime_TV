@@ -4,6 +4,7 @@ import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.data.Resource
 import com.jing.sakura.http.preferredPosterUrl
+import com.jing.sakura.player.EnglishPlaybackTiming
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.repo.WebPageRepository
 import kotlinx.coroutines.CancellationException
@@ -16,6 +17,8 @@ data class HeroPreviewSpec(
     val posterUrl: String,
     val navigateToPlayerArg: NavigateToPlayerArg,
     val fallbackUrls: List<String> = emptyList(),
+    val englishCaptions: String? = null,
+    val englishSegments: com.jing.sakura.auth.PlaybackSegments? = null,
     val fallbackResolver: (suspend () -> HeroPreviewSpec?)? = null
 )
 
@@ -97,6 +100,10 @@ private suspend fun WebPageRepository.resolvePreviewCandidate(
             lastError = error.message ?: "預覽影片載入失敗"
             null
         } ?: continue
+        // A preview and its handoff both start in the resolved server's media time.
+        val startPosition = EnglishPlaybackTiming.adjustedPosition(
+            candidate.startPositionMs, candidate.resumeSourceEpisodeId, candidate.episode.episodeId, video.englishSegments
+        )
         val playerArg = NavigateToPlayerArg(
             animeName = detail.animeName.ifBlank { anime.title },
             animeId = anime.id,
@@ -104,7 +111,7 @@ private suspend fun WebPageRepository.resolvePreviewCandidate(
             playIndex = candidate.playIndex,
             playlist = candidate.playlist,
             sourceId = sourceId,
-            resumePositionMs = candidate.startPositionMs,
+            resumePositionMs = startPosition,
             playlists = detail.playLists,
             playlistIndex = candidate.playlistIndex
         )
@@ -131,10 +138,12 @@ private suspend fun WebPageRepository.resolvePreviewCandidate(
             key = "$requestKey:${candidate.episode.episodeId}:$generation",
             url = video.url,
             headers = video.headers,
-            startPositionMs = candidate.startPositionMs,
+            startPositionMs = startPosition,
             posterUrl = playerArg.coverUrl,
             navigateToPlayerArg = playerArg,
             fallbackUrls = video.fallbackUrls,
+            englishCaptions = video.englishCaptions,
+            englishSegments = video.englishSegments,
             fallbackResolver = nextResolver
         )
     }

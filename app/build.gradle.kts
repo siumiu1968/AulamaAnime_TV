@@ -59,6 +59,12 @@ android {
         }
     }
     buildTypes {
+        debug {
+            if (providers.gradleProperty("englishPreview").orNull == "true") {
+                applicationIdSuffix = ".englishpreview"
+                manifestPlaceholders["appLabel"] = "Aulama Anime TV · English"
+            }
+        }
         release {
             signingConfig = if (tvKeystorePath.isNullOrBlank()) {
                 signingConfigs.getByName("debug")

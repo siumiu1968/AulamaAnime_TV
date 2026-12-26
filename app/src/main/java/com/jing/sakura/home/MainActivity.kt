@@ -134,20 +134,22 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             // Start public artwork behind the opening on both fresh and returning installs.
             val prepareWelcome = unobstructed && (authState is AuthUiState.Welcome ||
                 (authState is AuthUiState.Checking && authRepository.session.value == null && !authRepository.trialActive))
-            var welcomeAnime by remember(prepareWelcome) { mutableStateOf(emptyList<AnimeData>()) }
-            LaunchedEffect(prepareWelcome, active) {
+            val english = com.jing.sakura.compose.common.LocalTvLanguage.current == com.jing.sakura.compose.common.TvLanguage.English
+            var welcomeAnime by remember(prepareWelcome, english) { mutableStateOf(emptyList<AnimeData>()) }
+            LaunchedEffect(prepareWelcome, active, english) {
                 if (!active || !prepareWelcome) return@LaunchedEffect
                 val cache = HomeCatalogCache(cacheDir)
-                if (welcomeAnime.isEmpty()) {
+                if (!english && welcomeAnime.isEmpty()) {
                     welcomeAnime = withContext(Dispatchers.IO) { cache.readWelcome() }
                 }
                 while (true) {
                     try {
-                        val rows = authRepository.fetchPublicSchedule().timeline.map { it.second }
+                        val rows = if (english) com.jing.sakura.repo.EnglishSource(authRepository).fetchHomePageData().seriesList.map { it.value }
+                            else authRepository.fetchPublicSchedule().timeline.map { it.second }
                         val posters = welcomeBackdropAnime(rows, welcomeContentSeed(System.currentTimeMillis()))
                         if (posters.isNotEmpty()) {
                             welcomeAnime = posters
-                            withContext(Dispatchers.IO) { cache.saveWelcome(posters) }
+                            if (!english) withContext(Dispatchers.IO) { cache.saveWelcome(posters) }
                         }
                     } catch (cancel: CancellationException) {
                         throw cancel
@@ -370,12 +372,14 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                 if (update != null) {
                     availableUpdate.value = update
                 } else {
-                    showShortToast("目前已是最新版本")
+                    val lang = com.jing.sakura.compose.common.TvLanguagePreferences.get(this@MainActivity).language.value
+                    showShortToast(com.jing.sakura.compose.common.ChineseText.convert("目前已是最新版本", lang))
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                showShortToast("檢查更新失敗，請稍後再試")
+                val lang = com.jing.sakura.compose.common.TvLanguagePreferences.get(this@MainActivity).language.value
+                showShortToast(com.jing.sakura.compose.common.ChineseText.convert("檢查更新失敗，請稍後再試", lang))
             } finally {
                 isCheckingForUpdate.value = false
             }

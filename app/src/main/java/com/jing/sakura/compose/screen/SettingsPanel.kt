@@ -136,15 +136,15 @@ private enum class Section(val icon: ImageVector, val accent: Color, val accentE
     }
 
     @Composable fun label() = when (this) {
-        Account -> words("帳戶", cn = "账号")
+        Account -> words("帳戶", cn = "账号", en = "Account")
         Star -> "GitHub Star"
-        Interface -> words("介面與音效", "介面同音效", "界面与音效")
-        Playback -> words("預覽與播放", "預覽同播放", "预览与播放")
-        Guide -> words("播放教學", cn = "播放教程")
-        Comments -> words("彈幕", cn = "弹幕")
-        Feedback -> words("回報問題", cn = "反馈问题")
+        Interface -> words("介面與音效", "介面同音效", "界面与音效", en = "Interface and sound")
+        Playback -> words("預覽與播放", "預覽同播放", "预览与播放", en = "Previews and playback")
+        Guide -> words("播放教學", cn = "播放教程", en = "Player guide")
+        Comments -> words("彈幕", cn = "弹幕", en = "Comments")
+        Feedback -> words("回報問題", cn = "反馈问题", en = "Report an issue")
         Apps -> appLinksTitle()
-        System -> words("系統與更新", "系統同更新", "系统与更新")
+        System -> words("系統與更新", "系統同更新", "系统与更新", en = "System and updates")
     }
 }
 
@@ -315,10 +315,12 @@ internal fun Preferences(
                                     },
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Heading(page?.label() ?: words("設定", cn = "设置"), 23, heading)
+                                    Heading(page?.label() ?: words("設定", cn = "设置", en = "Settings"), 23, heading)
                                     when (page) {
                                         null -> Section.entries.filterNot {
-                                            it == Section.Guide || (it == Section.Star && TvOptions.hideStarEntry)
+                                            it == Section.Guide ||
+                                                (it == Section.Comments && LocalTvLanguage.current == TvLanguage.English) ||
+                                                (it == Section.Star && TvOptions.hideStarEntry)
                                         }
                                             .forEachIndexed { index, section ->
                                                 GroupButton(section, account, row(index + 1, sectionPill(section))
@@ -338,26 +340,24 @@ internal fun Preferences(
                                             val lang = LocalTvLanguage.current
                                             val options = TvLanguage.entries
                                             ChoiceSetting(
-                                                label = words("介面語言", cn = "界面语言"),
+                                                label = words("介面語言", cn = "界面语言", en = "Language"),
                                                 options = options,
                                                 selected = lang,
                                                 modifier = full,
-                                                optionLabel = {
-                                                    when (it) {
-                                                        TvLanguage.Cantonese -> "廣東話"
-                                                        TvLanguage.Traditional -> "繁體中文"
-                                                        TvLanguage.Simplified -> "简体中文"
-                                                    }
-                                                }
+                                                optionLabel = { it.nativeName }
                                             ) { next ->
                                                 TvAudio.effect()
                                                 languages.setLanguage(next)
+                                                if ((lang == TvLanguage.English) != (next == TvLanguage.English)) {
+                                                    refresh()
+                                                    close()
+                                                }
                                             }
-                                            SettingSwitch(words("介面音效", cn = "界面音效"), TvOptions.effects, row(2), playSound = false) {
+                                            SettingSwitch(words("介面音效", cn = "界面音效", en = "Sound effects"), TvOptions.effects, row(2), playSound = false) {
                                                 TvOptions.effects = it
                                                 if (it) TvAudio.effect()
                                             }
-                                            SettingSwitch(words("精簡動畫"), TvOptions.simpleMotion, row(3)) {
+                                            SettingSwitch(words("精簡動畫", en = "Reduce motion"), TvOptions.simpleMotion, row(3)) {
                                                 TvOptions.simpleMotion = it
                                             }
                                         }
@@ -365,41 +365,41 @@ internal fun Preferences(
                                             val preview = TvPreviewPreferences.get(LocalContext.current)
                                             val enabled by preview.previewEnabled.collectAsState()
                                             val autoEnter by preview.autoEnterPlayer.collectAsState()
-                                            SettingSwitch(words("自動播放預覽"), enabled, full, change = preview::setPreviewEnabled)
+                                            SettingSwitch(words("自動播放預覽", en = "Autoplay previews"), enabled, full, change = preview::setPreviewEnabled)
                                             if (enabled) {
-                                                TimingSetting(words("封面停留時間"), PreviewTimer.Focus, preview, row(2))
-                                                SettingSwitch(words("預覽靜音"), TvOptions.muted, row(3),
+                                                TimingSetting(words("封面停留時間", en = "Preview delay"), PreviewTimer.Focus, preview, row(2))
+                                                SettingSwitch(words("預覽靜音", en = "Mute previews"), TvOptions.muted, row(3),
                                                     icon = if (TvOptions.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                                    description = if (TvOptions.muted) words("已靜音", "已靜音", "已静音")
-                                                        else words("有聲音", "有聲", "有声音")) { TvOptions.muted = it }
-                                                SettingSwitch(words("自動進入播放器", cn = "自动进入播放器"), autoEnter, row(4),
+                                                    description = if (TvOptions.muted) words("已靜音", "已靜音", "已静音", en = "Muted")
+                                                        else words("有聲音", "有聲", "有声音", en = "Sound on")) { TvOptions.muted = it }
+                                                SettingSwitch(words("自動進入播放器", cn = "自动进入播放器", en = "Auto-open player"), autoEnter, row(4),
                                                     change = preview::setAutoEnterPlayer)
-                                                if (autoEnter) TimingSetting(words("預覽播放時間"), PreviewTimer.AutoEnter, preview, row(5))
+                                                if (autoEnter) TimingSetting(words("預覽播放時間", en = "Preview length"), PreviewTimer.AutoEnter, preview, row(5))
                                             }
                                             Spacer(appearRow(6).padding(horizontal = 14.dp, vertical = 3.dp)
                                                 .height(1.dp).background(Color.White.copy(alpha = .18f)))
-                                            ChoiceSetting(
-                                                words("預設線路", cn = "默认线路"), PlaybackLinePreference.entries,
+                                            if (LocalTvLanguage.current != TvLanguage.English) ChoiceSetting(
+                                                words("預設線路", cn = "默认线路", en = "Default source"), PlaybackLinePreference.entries,
                                                 TvOptions.playbackLine, row(6),
                                                 optionLabel = { localizedText(it.shortLabel) }
                                             ) { TvAudio.effect(); TvOptions.playbackLine = it }
-                                            SettingSwitch(words("跳過片頭提示", cn = "跳过片头提示"),
+                                            SettingSwitch(words("跳過片頭提示", cn = "跳过片头提示", en = "Show \"Skip intro\""),
                                                 TvOptions.introPrompt, row(7)) { TvOptions.introPrompt = it }
-                                            SettingSwitch(words("跳過片尾提示", cn = "跳过片尾提示"),
+                                            SettingSwitch(words("跳過片尾提示", cn = "跳过片尾提示", en = "Show \"Skip ending\""),
                                                 TvOptions.outroPrompt, row(8)) { TvOptions.outroPrompt = it }
-                                            if (source != null) Action(words("片源") + "    " + source, row(9)) { nextSource(); close() }
+                                            if (source != null) Action(words("片源", en = "Source") + "    " + source, row(9)) { nextSource(); close() }
                                         }
                                         Section.Comments -> CommentChoices(first, row = { row(it) })
                                         Section.System -> {
                                             val updates = TvUpdateChannelPreferences.get(LocalContext.current)
                                             val channel by updates.channel.collectAsState()
-                                            NumberSetting(words("閒置休眠", cn = "闲置休眠"), full, 5..60, { TvOptions.idleMinutes },
-                                                suffix = words(" 分鐘", cn = " 分钟"), presets = listOf(5, 10, 20, 30)) { TvOptions.idleMinutes = it }
-                                            Action(words("重新載入", "重新載入", "重新加载"), row(2)) { refresh(); close() }
-                                            Action(words("完全關閉", cn = "完全关闭"), row(3)) { close(); exit() }
-                                            Action(words("更新頻道") + "    " + if (channel == TvUpdateChannel.Stable)
-                                                words("正式版") else words("搶先版"), row(4)) { updates.setChannel(channel.toggled()) }
-                                            Action((if (checking) words("正在檢查…") else words("檢查更新")) +
+                                            NumberSetting(words("閒置休眠", cn = "闲置休眠", en = "Sleep when idle"), full, 5..60, { TvOptions.idleMinutes },
+                                                suffix = words(" 分鐘", cn = " 分钟", en = " min"), presets = listOf(5, 10, 20, 30)) { TvOptions.idleMinutes = it }
+                                            Action(words("重新載入", "重新載入", "重新加载", en = "Reload"), row(2)) { refresh(); close() }
+                                            Action(words("完全關閉", cn = "完全关闭", en = "Quit app"), row(3)) { close(); exit() }
+                                            Action(words("更新頻道", en = "Update channel") + "    " + if (channel == TvUpdateChannel.Stable)
+                                                words("正式版", en = "Stable") else words("搶先版", en = "Preview"), row(4)) { updates.setChannel(channel.toggled()) }
+                                            Action((if (checking) words("正在檢查…", en = "Checking…") else words("檢查更新", en = "Check for updates")) +
                                                 "    " + BuildConfig.VERSION_NAME, row(5)) { if (!checking) check() }
                                             GroupButton(Section.Guide, account, row(6).then(
                                                 if (returnToGuide) Modifier.focusRequester(first) else Modifier
@@ -412,7 +412,7 @@ internal fun Preferences(
                                         }
                                         Section.Star, Section.Apps, Section.Guide, Section.Feedback -> Unit
                                     }
-                                    if (page != null) Action(words("返回設定", cn = "返回设置"), row(when (page) {
+                                    if (page != null) Action(words("返回設定", cn = "返回设置", en = "Back to settings"), row(when (page) {
                                         Section.Playback -> if (source != null) 10 else 9
                                         Section.System -> 7
                                         else -> 5
@@ -610,7 +610,7 @@ private fun AccountMorph(progress: () -> Float, origin: Rect?, pill: PillGradien
             Icon(section.icon, null, Modifier.size(20.dp), tint = icon)
             Text(section.label(), Modifier.weight(1f), color = text, fontSize = 16.sp, fontWeight = FontWeight.Black,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (section == Section.Account) Text(words("訪客", cn = "访客"), Modifier.widthIn(max = 114.dp),
+            if (section == Section.Account) Text(words("訪客", cn = "访客", en = "Guest"), Modifier.widthIn(max = 114.dp),
                 color = text.copy(.75f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = text.copy(.78f))
@@ -766,7 +766,7 @@ private fun <T> ChoiceSetting(
                 )
             }
         }
-        chevron(Icons.Rounded.ChevronLeft, -1, leftNudge.value, words("上一個", cn = "上一个"))
+        chevron(Icons.Rounded.ChevronLeft, -1, leftNudge.value, words("上一個", cn = "上一个", en = "Previous"))
         Box(Modifier.weight(.34f).fillMaxHeight().clipToBounds(), contentAlignment = Alignment.Center) {
             AnimatedContent(
                 targetState = currentText,
@@ -791,7 +791,7 @@ private fun <T> ChoiceSetting(
                 }
             }
         }
-        chevron(Icons.Rounded.ChevronRight, 1, rightNudge.value, words("下一個", cn = "下一个"))
+        chevron(Icons.Rounded.ChevronRight, 1, rightNudge.value, words("下一個", cn = "下一个", en = "Next"))
     }
 }
 
@@ -800,7 +800,7 @@ private fun TimingSetting(label: String, timer: PreviewTimer, prefs: TvPreviewPr
     val setting = prefs.timing(timer)
     val ms by setting.collectAsState()
     val seconds = with(timer.values) { (first / 1000).toInt()..(last / 1000).toInt() step (step / 1000).toInt() }
-    NumberSetting(label, modifier, seconds, { (setting.value / 1000).toInt() }, suffix = " 秒",
+    NumberSetting(label, modifier, seconds, { (setting.value / 1000).toInt() }, suffix = words(" 秒", en = " s"),
         value = (ms / 1000).toInt()) { prefs.setTiming(timer, it * 1000L) }
 }
 
@@ -873,7 +873,7 @@ private fun NumberSetting(
             detectTapGestures { advance() }
         }.wrapContentHeight(), color = text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         @Composable fun arrow(icon: ImageVector, direction: Int, enabled: Boolean) {
-            val name = if (direction == 1) words("增加") else words("減少", cn = "减少")
+            val name = if (direction == 1) words("增加", en = "Increase") else words("減少", cn = "减少", en = "Decrease")
             Box(Modifier.weight(.11f).height(40.dp).focusProperties { canFocus = false }
                 .clickable(remember { MutableInteractionSource() }, null, enabled = enabled, onClickLabel = name) { step(direction) },
                 contentAlignment = Alignment.Center) {
@@ -893,18 +893,18 @@ private fun NumberSetting(
 @Composable internal fun CommentChoices(
     first: FocusRequester, changed: () -> Unit = {}, row: @Composable (Int) -> Modifier = { Modifier.fillMaxWidth() }
 ) {
-    SettingSwitch(words("顯示彈幕", cn = "显示弹幕"), TvOptions.comments, row(1).focusRequester(first)) {
+    SettingSwitch(words("顯示彈幕", cn = "显示弹幕", en = "Show comments"), TvOptions.comments, row(1).focusRequester(first)) {
         TvOptions.comments = it; changed()
     }
-    NumberSetting(words("彈幕字體", cn = "弹幕字体"), row(2), 14..22, { TvOptions.size }, presets = listOf(14, 18, 22)) {
+    NumberSetting(words("彈幕字體", cn = "弹幕字体", en = "Text size"), row(2), 14..22, { TvOptions.size }, presets = listOf(14, 18, 22)) {
         TvOptions.size = it
         changed()
     }
-    NumberSetting(words("不透明度"), row(3), 1..100, { TvOptions.opacity }, suffix = "%", presets = listOf(60, 85, 100)) {
+    NumberSetting(words("不透明度", en = "Opacity"), row(3), 1..100, { TvOptions.opacity }, suffix = "%", presets = listOf(60, 85, 100)) {
         TvOptions.opacity = it
         changed()
     }
-    NumberSetting(words("彈幕行數", cn = "弹幕行数"), row(4), 1..8, { TvOptions.lanes }, presets = listOf(3, 5, 8)) {
+    NumberSetting(words("彈幕行數", cn = "弹幕行数", en = "Rows"), row(4), 1..8, { TvOptions.lanes }, presets = listOf(3, 5, 8)) {
         TvOptions.lanes = it
         changed()
     }

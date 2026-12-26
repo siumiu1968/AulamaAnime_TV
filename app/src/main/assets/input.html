@@ -76,19 +76,20 @@
     const byId = id => document.getElementById(id)
     const field = byId('input'), clear = byId('clear'), submit = byId('submit')
     const lang = document.documentElement.lang
-    const text = (tw, cn, hk = tw) => lang === 'zh-Hans' ? cn : lang === 'yue-HK' ? hk : tw
-    const label = text('搜尋動漫', '搜索动漫', '搵動漫')
-    const action = text('在電視上搜尋', '在电视上搜索', '喺電視搜尋')
-    const sent = text('已送到電視', '已发送到电视', '已送到電視')
+    const text = (tw, cn, hk = tw, en = tw) => lang === 'en' ? en : lang === 'zh-Hans' ? cn : lang === 'yue-HK' ? hk : tw
+    const label = text('搜尋動漫', '搜索动漫', '搵動漫', 'Search anime')
+    const action = text('在電視上搜尋', '在电视上搜索', '喺電視搜尋', 'Search on TV')
+    const sent = text('已送到電視', '已发送到电视', '已送到電視', 'Sent to TV')
     const states = {
-      connecting: text('連線中…', '正在连接…'),
-      ready: text('已連接電視', '已连接电视'),
-      waiting: text('已連接電視', '已连接电视'),
-      offline: text('連線中斷', '连接已断开')
+      connecting: text('連線中…', '正在连接…', '連線中…', 'Connecting…'),
+      ready: text('已連接電視', '已连接电视', '已連接電視', 'TV connected'),
+      waiting: text('已連接電視', '已连接电视', '已連接電視', 'TV connected'),
+      offline: text('連線中斷', '连接已断开', '連線中斷', 'Disconnected')
     }
     document.title = 'Aulama Anime TV · ' + label
     byId('label').textContent = label
-    field.placeholder = text('輸入作品名稱', '输入作品名称')
+    field.placeholder = text('輸入作品名稱', '输入作品名称', '輸入片名', 'Enter a title')
+    clear.setAttribute('aria-label', text('清除', '清除', '清除', 'Clear'))
     let socket, heartbeat, retry, watchdog
     let state = 'connecting', composing = false, sending = false, delivered = false, dirty = false
     let retryDelay = 1000
@@ -102,11 +103,11 @@
       clear.disabled = sending
       field.readOnly = sending
       submit.disabled = state !== 'ready' || sending || composing || !field.value.trim()
-      show(submit, sending ? text('傳送中…', '正在发送…') : action)
+      show(submit, sending ? text('傳送中…', '正在发送…', '傳送中…', 'Sending…') : action)
       show(byId('message'), state === 'offline'
-        ? text('請確認與電視連上同一個 Wi-Fi，正在重連…', '请确认与电视连接同一个 Wi-Fi，正在重连…')
+        ? text('請確認與電視連上同一個 Wi-Fi，正在重連…', '请确认与电视连接同一个 Wi-Fi，正在重连…', '請確認同電視連上同一個 Wi-Fi，正在重連…', 'Make sure your phone is on the same Wi-Fi as your TV. Reconnecting…')
         : state === 'waiting'
-          ? text('請在電視上返回搜尋頁，再輸入片名。', '请在电视上返回搜索页，再输入片名。', '請喺電視返去搜尋頁，再輸入片名。')
+          ? text('請在電視上返回搜尋頁，再輸入片名。', '请在电视上返回搜索页，再输入片名。', '請喺電視返去搜尋頁，再輸入片名。', 'Return to Search on your TV to enter a title.')
           : '')
     }
     function send(operation, content) {

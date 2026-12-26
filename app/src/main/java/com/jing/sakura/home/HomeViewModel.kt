@@ -21,6 +21,7 @@ import com.jing.sakura.data.NamedValue
 import com.jing.sakura.data.Resource
 import com.jing.sakura.repo.AnimationSource
 import com.jing.sakura.repo.CycaniSource
+import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.repo.WebPageRepository
 import com.jing.sakura.room.GUEST_HISTORY
 import com.jing.sakura.room.VideoHistoryDao
@@ -74,11 +75,8 @@ class HomeViewModel(
 
     private val _sp = SakuraApplication.context.getSharedPreferences("source", Context.MODE_PRIVATE)
 
-    var currentSourceId: String = _sp.getString("id", CycaniSource.SOURCE_ID)?.takeIf { id ->
-        repository.animationSources.any { it.sourceId == id }
-    } ?: CycaniSource.SOURCE_ID
+    var currentSourceId: String = repository.activeSourceId
         private set
-
 
     private val _currentSource =
         MutableStateFlow(repository.requireAnimationSource(currentSourceId))
@@ -459,6 +457,7 @@ class HomeViewModel(
     }
 
     private suspend fun loadHomeRows() = coroutineScope {
+        if (currentSourceId == EnglishSource.ID) return@coroutineScope null
         lastSyncedContentStartedAtMs.set(System.currentTimeMillis())
         val home = homeSection { authRepository.fetchTvHome() }
         // Recommendations and films can render while the daily schedule retries.
@@ -510,7 +509,9 @@ class HomeViewModel(
                 )
                 // Favourites and the full history live in 我的片庫; 首頁 keeps one resume shelf.
                 _syncedRows.value = buildList {
-                    if (upNext.isNotEmpty()) add(NamedValue(HOME_UP_NEXT_TITLE, upNext))
+                    upNext.filter { it.sourceId == currentSourceId }.takeIf { it.isNotEmpty() }?.let {
+                        add(NamedValue(HOME_UP_NEXT_TITLE, it))
+                    }
                 }
             }
             .onFailure { Log.e("tv-library-sync", "載入帳戶收藏及紀錄失敗", it) }
@@ -545,11 +546,13 @@ class HomeViewModel(
             remoteHistory = emptyList(),
             localHistory = localHistory
         )
-        val upNext = authRepository.withCatalogRatings(buildHomeUpNext(
+        val entries = buildHomeUpNext(
             inProgress = recent,
             favorites = favoriteAnime,
             lastWatchedAt = lastWatchedLookup(emptyList(), localHistory)
-        ), refreshPosters = true)
+        ).filter { it.sourceId == currentSourceId }
+        val upNext = if (currentSourceId == EnglishSource.ID) entries
+            else authRepository.withCatalogRatings(entries, refreshPosters = true)
         if (authRepository.session.value != null) return
         _syncedRows.value = buildList {
             if (upNext.isNotEmpty()) add(NamedValue(HOME_UP_NEXT_TITLE, upNext))

@@ -259,6 +259,13 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
         (supportFragmentManager.findFragmentByTag(TAG_PLAYER) as? AnimePlayerFragment)?.pauseForSleep()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            (supportFragmentManager.findFragmentByTag(TAG_PLAYER) as? AnimePlayerFragment)?.cancelCenterKeyHold()
+        }
+    }
+
     // Override Activity's public hook to consume a held OK before Leanback. The core
     // ComponentActivity override carries a library restriction on its own declaration.
     @android.annotation.SuppressLint("RestrictedApi")

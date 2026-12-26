@@ -18,9 +18,9 @@ internal enum class QualityPill(val caption: String) {
         }
 
         fun fromDescription(description: String) = when {
-            description.startsWith("4K・") -> LOCAL
-            description.startsWith("畫質・省") -> SAVER
-            description.startsWith("畫質・") -> OFF
+            description.startsWith("4K・") || description.startsWith("4K ") -> LOCAL
+            description.startsWith("畫質・省") || description == "Eco" -> SAVER
+            description.startsWith("畫質・") || description == "Off" -> OFF
             else -> entries.firstOrNull { (it.assisted || it == MAC_IDLE) && it.caption == description }
         }
     }

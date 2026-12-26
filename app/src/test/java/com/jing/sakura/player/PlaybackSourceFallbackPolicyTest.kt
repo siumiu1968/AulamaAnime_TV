@@ -52,4 +52,48 @@ class PlaybackSourceFallbackPolicyTest {
             ).isEmpty()
         )
     }
+
+    @Test
+    fun englishFallbackUsesOnlySubtitlesEvenOnAnOldFourLineDetail() {
+        val englishLines = listOf(
+            AnimePlayList("English Sub", listOf(AnimePlayListEpisode("Ep 1", "en1:154587:52991:1"))),
+            AnimePlayList("English Sub 2", listOf(AnimePlayListEpisode("Ep 1", "en2:154587:52991:1"))),
+            AnimePlayList("English Dub", listOf(AnimePlayListEpisode("Ep 1", "en1d:154587:52991:1"))),
+            AnimePlayList("English Dub 2", listOf(AnimePlayListEpisode("Ep 1", "en2d:154587:52991:1")))
+        )
+        assertEquals(
+            listOf(PlaybackSourceFallback(1, "English Sub 2", 0)),
+            PlaybackSourceFallbackPolicy.candidates(englishLines, 0, englishLines[0].episodeList.first())
+        )
+        assertEquals(
+            listOf(PlaybackSourceFallback(0, "English Sub", 0), PlaybackSourceFallback(1, "English Sub 2", 0)),
+            PlaybackSourceFallbackPolicy.candidates(englishLines, 2, englishLines[2].episodeList.first())
+        )
+        assertTrue(
+            PlaybackSourceFallbackPolicy.candidates(
+                englishLines,
+                currentPlaylistIndex = 0,
+                currentEpisode = englishLines[0].episodeList.first(),
+                excludedPlaylistIndexes = setOf(1)
+            ).isEmpty()
+        )
+    }
+
+    @Test
+    fun manuallyChangingSubServerKeepsTheSameEpisodeAndRejectsWrongShowsOrEpisodes() {
+        val lines = listOf(
+            AnimePlayList("English Sub", listOf(AnimePlayListEpisode("Ep 3", "en1:154587:52991:3"))),
+            AnimePlayList("English Sub (Backup)", listOf(
+                AnimePlayListEpisode("Ep 3", "en2:154587:52992:3"),
+                AnimePlayListEpisode("Ep 3", "en2:154587:52991:2"),
+                AnimePlayListEpisode("Ep 3", "en2:154587:52991:3")
+            ))
+        )
+        val saved = EnglishEpisode(154587, 52991, 3)
+        assertEquals(PlaybackSourceFallback(1, "English Sub (Backup)", 2),
+            PlaybackSourceFallbackPolicy.subtitleSelection(lines, saved, selectedLine = 1))
+        assertEquals(PlaybackSourceFallback(0, "English Sub", 0),
+            PlaybackSourceFallbackPolicy.subtitleSelection(lines, saved.copy(server = 2), selectedLine = 0))
+        assertEquals(null, PlaybackSourceFallbackPolicy.subtitleSelection(lines, saved.copy(number = 4)))
+    }
 }

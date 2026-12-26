@@ -252,7 +252,8 @@ class SakuraApplication : Application(), ImageLoaderFactory {
         single {
             WebPageRepository(
                 get(qualifier = qualifier(KoinOkHttpClient.DATA)),
-                get()
+                get(),
+                language = { com.jing.sakura.compose.common.TvLanguagePreferences.get(context).language.value }
             )
         }
     }

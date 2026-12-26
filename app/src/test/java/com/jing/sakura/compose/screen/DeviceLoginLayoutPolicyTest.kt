@@ -1,6 +1,7 @@
 package com.jing.sakura.compose.screen
 
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.compose.common.englishLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -47,7 +48,17 @@ class DeviceLoginLayoutPolicyTest {
     }
 
     @Test
+    fun englishLoginAndNetworkErrorsUseEnglish() {
+        assertEquals("Continue as a guest", welcomeCopy(TvLanguage.English).guestButton)
+        assertEquals("Couldn't connect. Check your internet connection and try again.",
+            englishLabel("網絡連線失敗，請稍後再試"))
+        assertEquals("1 episode", englishLabel("全1集"))
+        assertEquals("12 episodes", englishLabel("全12集"))
+    }
+
+    @Test
     fun welcomeCopyUsesNativeSimplifiedAndTraditionalPhrasing() {
+        assertEquals("What's on tonight?", welcomeCopy(TvLanguage.English).slogan)
         val simplified = welcomeCopy(TvLanguage.Simplified)
         val traditional = welcomeCopy(TvLanguage.Traditional)
 

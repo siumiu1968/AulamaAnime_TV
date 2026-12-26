@@ -176,6 +176,31 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var focusBindAttempts = 0
     private var playerHeader: View? = null
     private var playerHeaderTitle: PlayerTitleView? = null
+    private var englishSubtitles: androidx.media3.ui.SubtitleView? = null
+    private val englishMovie get() = viewModel.anime.sourceId == com.jing.sakura.repo.EnglishSource.ID &&
+        viewModel.anime.playlist.singleOrNull()?.episode == "Movie"
+    private fun loadingLabel() = if (englishMovie) "Loading movie…" else playerText(getString(R.string.player_loading_episode))
+    private var captionPanelWidth = 0
+    private fun updateCaptionPanel(width: Int) {
+        captionPanelWidth = width
+        englishSubtitles?.invalidate()
+    }
+    private val subtitlePosition = ViewTreeObserver.OnPreDrawListener {
+        val captions = englishSubtitles
+        if (captions != null && captions.visibility == View.VISIBLE) {
+            val root = captions.parent as View
+            val obstruction = when {
+                areSkipActionsShown() -> skipSegmentActions
+                areTransportControlsVisible() || scrubbing -> root.findViewById<View>(R.id.total_time) ?: playbackProgress
+                else -> null
+            }
+            captions.placeEnglishSubtitles(
+                obstruction?.let { PlayerProgressStyler.restingTransportBounds(it, root)?.top },
+                if (menu == null) 0 else captionPanelWidth
+            )
+        }
+        true
+    }
     private var playerHeaderEpisode: TextView? = null
     private var overlay: DanmakuView? = null
     private var episodeCommentsEmpty by androidx.compose.runtime.mutableStateOf(false)
@@ -282,6 +307,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private val playerListener = object : Player.Listener {
+        override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+            englishSubtitles?.showEnglishCues(cueGroup.cues)
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             macStream.playback(macActive && playbackState == Player.STATE_BUFFERING, SystemClock.elapsedRealtime())
             Log.d(TAG, "playbackState=${playbackStateName(playbackState)}")
@@ -289,6 +318,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 Player.STATE_BUFFERING -> progressBarManager.show()
                 Player.STATE_READY -> {
                     progressBarManager.hide()
+                    val active = player
+                    if (englishSubtitles?.visibility == View.VISIBLE && active != null &&
+                        !active.currentTracks.hasEnglishDialogue()) {
+                        rejectMissingSubtitles(active)
+                        return
+                    }
                     renderSkipSegment(player?.currentPosition?.coerceAtLeast(0L) ?: 0L)
                 }
                 Player.STATE_ENDED -> {
@@ -564,7 +599,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val roundedFont = ResourcesCompat.getFont(
             requireContext(),
             when (TvLanguagePreferences.get(requireContext()).language.value) {
-                TvLanguage.Cantonese, TvLanguage.Traditional -> R.font.resource_han_rounded_hk_heavy
+                TvLanguage.Cantonese, TvLanguage.Traditional, TvLanguage.English -> R.font.resource_han_rounded_hk_heavy
                 TvLanguage.Simplified -> R.font.resource_han_rounded_cn_heavy
             }
         )
@@ -572,6 +607,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
         continueOutroButton?.typeface = roundedFont
         setSkipActionsFocusable(false)
         playerHeader = requireActivity().findViewById(R.id.player_header)
+        if (viewModel.anime.sourceId == com.jing.sakura.repo.EnglishSource.ID) {
+            englishSubtitles = requireActivity().findViewById<androidx.media3.ui.SubtitleView>(R.id.player_english_subtitles)
+                .apply { styleEnglishSubtitles() }
+            view.viewTreeObserver.addOnPreDrawListener(subtitlePosition)
+        }
         playerHeaderTitle = requireActivity().findViewById(R.id.player_header_title)
         playerHeaderEpisode = requireActivity().findViewById(R.id.player_header_episode)
         playerHeaderTitle?.typeface = roundedFont
@@ -606,6 +646,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     pairing.cancel()
                     macIssue = null
                     menu = null
+                    updateCaptionPanel(0)
                     if (quality) restoreControls()
                     val target = menuTrigger
                     menuTrigger = null
@@ -636,6 +677,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                         viewModel.playIndex, close,
                         sources = viewModel.anime.playlists,
                         currentSource = viewModel.currentPlaylistIndex(),
+                        onPanelWidth = ::updateCaptionPanel,
                         showControls = restoreControls,
                         switch = { switchSource(it, manual = true) }
                     ) {
@@ -659,6 +701,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                         }
                         com.jing.sakura.compose.screen.PictureControls(
                             pending4kMode ?: current4kMode, close, restoreControls,
+                            onPanelWidth = ::updateCaptionPanel,
                             includeSaver = !SrSupport.streamer, mac = macControl(), onChange = ::request4kMode,
                             registerBack = { back ->
                                 qualityBack = back
@@ -673,7 +716,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
                         val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
                         com.jing.sakura.compose.screen.PlayerChoices("播放速度",
                             speeds.map { it.toString().removeSuffix(".0")+"×" },
-                            speeds.indexOf(player?.playbackParameters?.speed ?: 1f), close, showControls = restoreControls) {
+                            speeds.indexOf(player?.playbackParameters?.speed ?: 1f), close,
+                            showControls = restoreControls, onPanelWidth = ::updateCaptionPanel) {
                             player?.setPlaybackSpeed(speeds[it])
                             glue?.updateSpeedAction(speeds[it])
                         }
@@ -711,7 +755,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
                 launch {
                     viewModel.playbackSegments.collectLatest {
-                        renderSkipSegment(player?.currentPosition ?: 0L)
+                        if (player?.playbackState == Player.STATE_READY) {
+                            renderSkipSegment(player?.currentPosition?.coerceAtLeast(0L) ?: 0L)
+                        }
                     }
                 }
             }
@@ -719,6 +765,17 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     fun pauseForSleep() { player?.pause() }
+
+    internal fun cancelCenterKeyHold() {
+        pendingCenterAction = null
+        view?.removeCallbacks(centerLongPressRunnable)
+        applyCenterKeyAction(centerKeyController.cancel())
+    }
+
+    override fun onPause() {
+        cancelCenterKeyHold()
+        super.onPause()
+    }
 
     override fun onResume() {
         super.onResume()
@@ -794,10 +851,11 @@ class AnimePlayerFragment : VideoSupportFragment() {
         when (resource) {
             is Resource.Loading -> {
                 resetQuickSeekWithoutCommit()
+                englishSubtitles?.apply { setCues(emptyList()); visibility = View.GONE }
                 remainingFallbackUrls = emptyList()
                 clearComments()
                 progressBarManager.show()
-                playerHeaderEpisode?.text = playerText(getString(R.string.player_loading_episode))
+                playerHeaderEpisode?.text = loadingLabel()
                 showPlayerHeader()
             }
             is Resource.Error -> {
@@ -824,6 +882,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun loadEpisode(payload: EpisodeUrlAndHistory) {
+        cancelCenterKeyHold()
         recovery = PlaybackRecovery()
         macReconnect = MacReconnect()
         remainingFallbackUrls = payload.fallbackUrls
@@ -833,6 +892,21 @@ class AnimePlayerFragment : VideoSupportFragment() {
         handledEndedEpisodeIndex = -1
         nearEndAutoAdvanceSuppressed = false
         clearSkipState()
+        val wantsEnglishCaptions = englishSubtitles != null
+        if (wantsEnglishCaptions && payload.englishCaptions.isNullOrBlank()) {
+            rejectMissingSubtitles(localPlayer, payload.lastPlayPosition, payload.sourceSwitchPlaying ?: true)
+            return
+        }
+        val trackParams = (trackSelector?.buildUponParameters() ?: localPlayer.trackSelectionParameters.buildUpon()).apply {
+            if (wantsEnglishCaptions) englishSubtitles()
+            else setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
+        }
+        val builtParams = trackParams.build()
+        trackSelector?.setParameters(builtParams) ?: run { localPlayer.trackSelectionParameters = builtParams }
+        englishSubtitles?.apply {
+            setCues(emptyList())
+            visibility = if (wantsEnglishCaptions) View.VISIBLE else View.GONE
+        }
         trackFallbackEpisode(payload.episode.episode)
 
         nextAttempted = false
@@ -868,12 +942,25 @@ class AnimePlayerFragment : VideoSupportFragment() {
         menu = null
         menuTrigger = null
         loadComments()
-        playerHeaderTitle?.text = playerText(viewModel.anime.animeName)
+        val translatedTitle = if (TvLanguagePreferences.get(requireContext()).language.value == TvLanguage.English) {
+            com.jing.sakura.data.EnglishCatalog.current.display(
+                id = if (viewModel.anime.sourceId == com.jing.sakura.repo.CycaniSource.SOURCE_ID) viewModel.anime.animeId else "",
+                title = viewModel.anime.animeName
+            ).title
+        } else null
+        playerHeaderTitle?.text = translatedTitle ?: playerText(viewModel.anime.animeName)
         playerHeaderEpisode?.text = playerText(payload.episode.episode)
         showPlayerHeader()
         glue?.title = ""
         glue?.subtitle = ""
         if (retainsPreview && ready == null) {
+            if (wantsEnglishCaptions && localPlayer.playbackState == Player.STATE_READY &&
+                !localPlayer.currentTracks.hasEnglishDialogue()) {
+                rejectMissingSubtitles(localPlayer)
+                return
+            }
+            if (wantsEnglishCaptions) englishSubtitles?.showEnglishCues(localPlayer.currentCues.cues)
+            localPlayer.currentPosition.coerceAtLeast(0L).takeIf { it > 0L }?.let(skipUiState::onSeek)
             watchMac(localPlayer, payload)
             localPlayer.volume = 1f
             if (localPlayer.isPlaying) restoreLocalPreference()
@@ -891,6 +978,15 @@ class AnimePlayerFragment : VideoSupportFragment() {
         openingWarmSource = prepared != null
         val mediaSource = prepared?.claim() ?: episodeSource(payload)
         val startPositionMs = payload.startMs
+        if (startPositionMs > 0L) {
+            skipUiState.onSeek(startPositionMs)
+            if (payload.sourceSwitchPlaying != null &&
+                payload.videoDuration > 0L &&
+                startPositionMs >= (payload.videoDuration - 2_000L).coerceAtLeast(0L)
+            ) {
+                nearEndAutoAdvanceSuppressed = true
+            }
+        }
         if (payload.lastPlayPosition > 0L && payload.sourceSwitchPlaying == null) {
             if (startPositionMs == 0L) {
                 requireContext().showShortToast(getString(R.string.player_finished_restart))
@@ -930,7 +1026,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun episodeSource(payload: EpisodeUrlAndHistory) =
-        episodeMediaSource(okHttpClient, payload.videoUrl, payload.headers, bufferControl)
+        episodeMediaSource(
+            okHttpClient,
+            payload.videoUrl,
+            payload.headers,
+            bufferControl,
+            payload.englishCaptions,
+            englishStream = EnglishStream.decode(payload.episode.episodeId) != null
+        )
 
     private fun releaseNextBuffer() {
         nextBuffer?.release()
@@ -1404,7 +1507,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 renderSkipSegment(localPlayer.currentPosition.coerceAtLeast(0L))
             },
             chooseEpisode = { openMenu("episode") },
-            openComments = { openMenu("comments") },
+            movieSubtitles = englishMovie,
+            openComments = if (viewModel.anime.sourceId == com.jing.sakura.repo.EnglishSource.ID) null else ({ openMenu("comments") }),
             playPreviousEpisode = viewModel::playPreviousEpisodeIfExists,
             playNextEpisode = ::advanceToNextEpisode,
             open4kModePicker = { openMenu("quality") },
@@ -1493,8 +1597,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val slot = when (name) {
             "episode" -> 0
             "comments" -> 1
-            "speed" -> 2
-            else -> 3
+            "speed" -> if (englishSubtitles != null) 1 else 2
+            else -> if (englishSubtitles != null) 2 else 3
         }
         menuTrigger = bar?.getChildAt(slot) ?: activity?.currentFocus
         cancelAutoNextForRemoteInteraction()
@@ -1831,6 +1935,17 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
     }
 
+    private fun rejectMissingSubtitles(
+        active: ExoPlayer,
+        positionMs: Long = active.currentPosition,
+        playWhenReady: Boolean = active.playWhenReady
+    ) {
+        englishSubtitles?.visibility = View.GONE
+        active.pause()
+        active.stop()
+        viewModel.rejectMissingSubtitles(positionMs, playWhenReady)
+    }
+
     private fun showPlaybackFailure(message: String) {
         trackFallbackEpisode(viewModel.currentEpisodeLabel())
         failedPlaylistIndexes += viewModel.currentPlaylistIndex()
@@ -1857,7 +1972,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         clearSkipState()
         if (!viewModel.switchToSourceFallback(fallback, position, resumePlaying)) return false
         progressBarManager.show()
-        playerHeaderEpisode?.text = playerText(getString(R.string.player_loading_episode))
+        playerHeaderEpisode?.text = loadingLabel()
         showPlayerHeader()
         return true
     }
@@ -1974,6 +2089,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
         if (!controlsVisible && !scrubbing && !primaryFocused && !continueFocused && isUpDown) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                if (!centerKeyController.isLocked) cancelCenterKeyHold()
                 pendingWakeDirectionKey = event.keyCode
                 wakePlayerControls()
             }
@@ -2000,7 +2116,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         ) {
             // Leanback hides its button children synchronously after onSeekStarted.
             // Restore them before drawing this frame and move just their shared row.
-            if (!wasScrubbing && scrubbing) animateSeekChrome(hide = true)
+            if (!wasScrubbing && scrubbing) {
+                if (!centerKeyController.isLocked) cancelCenterKeyHold()
+                animateSeekChrome(hide = true)
+            }
             flushAndHideQuickSeek()
             return true
         }
@@ -2080,15 +2199,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun handleCenterKey(event: KeyEvent): Boolean {
+        val now = SystemClock.uptimeMillis()
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
-                applyCenterKeyAction(centerKeyController.onKeyDown(event.eventTime, event.repeatCount))
+                applyCenterKeyAction(centerKeyController.onKeyDown(now, event.repeatCount))
                 view?.removeCallbacks(centerLongPressRunnable)
                 view?.post(centerLongPressRunnable)
             }
             KeyEvent.ACTION_UP -> {
                 applyCenterKeyAction(if (event.isCanceled) centerKeyController.cancel()
-                    else centerKeyController.onKeyUp(event.eventTime))
+                    else centerKeyController.onKeyUp(now))
                 pendingCenterAction = null
                 view?.removeCallbacks(centerLongPressRunnable)
                 if (centerKeyController.isActive && !centerKeyController.isLocked) view?.post(centerLongPressRunnable)
@@ -2521,6 +2641,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     override fun onDestroyView() {
         view?.viewTreeObserver?.removeOnGlobalFocusChangeListener(progressFocusListener)
+        view?.viewTreeObserver?.removeOnPreDrawListener(subtitlePosition)
         view?.removeCallbacks(centerLongPressRunnable)
         view?.removeCallbacks(quickSeekCommitRunnable)
         quickSeekController.reset()
@@ -2549,6 +2670,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         focusBindAttempts = 0
         playerHeader = null
         playerHeaderTitle = null
+        englishSubtitles = null
         playerHeaderEpisode = null
         speedBoostIndicator = null
         overlay?.position = { 0L }
@@ -2755,7 +2877,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun scheduleSkipUiExit() {
         if (activePlaybackSkip == null && !areSkipActionsShown()) {
-            skipUiState.update(null)
+            if (viewModel.playbackSegments.value != null) {
+                skipUiState.update(null)
+            }
             return
         }
         val root = view ?: return
@@ -2775,7 +2899,6 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val local = player ?: return
         skipUiState.onActionTaken()
         finishSkipAction()
-        if (active.type == ActivePlaybackSkip.Type.OUTRO) viewModel.completeCurrentEpisode()
         local.seekPastSegment(active.targetMs)
     }
 

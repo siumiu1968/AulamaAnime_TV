@@ -14,7 +14,9 @@ internal data class PreparedPreviewSource(
     val headers: Map<String, String>,
     val positionMs: Long,
     val durationMs: Long,
-    val danmakuTrack: String? = null
+    val danmakuTrack: String? = null,
+    val englishCaptions: String? = null,
+    val englishSegments: com.jing.sakura.auth.PlaybackSegments? = null
 )
 
 @UnstableApi
@@ -50,6 +52,8 @@ internal object PreviewPlaybackHandoff {
         snapshot: Bitmap?,
         control: PreviewHandoffLoadControl? = null,
         preparedEpisode: EpisodeUrlAndHistory? = null,
+        englishCaptions: String? = null,
+        englishSegments: com.jing.sakura.auth.PlaybackSegments? = null,
         detachPreview: () -> Unit
     ): NavigateToPlayerArg {
         check(Looper.myLooper() == Looper.getMainLooper())
@@ -57,7 +61,8 @@ internal object PreviewPlaybackHandoff {
         val source = PreparedPreviewSource(url, headers.toMap(),
             preparedEpisode?.startMs ?: player.currentPosition.coerceAtLeast(0L),
             player.contentDuration.takeIf { it > 0 } ?: preparedEpisode?.videoDuration ?: 0L,
-            preparedEpisode?.danmakuTrack)
+            preparedEpisode?.danmakuTrack, preparedEpisode?.englishCaptions ?: englishCaptions,
+            preparedEpisode?.englishSegments ?: englishSegments)
         synchronized(entries) {
             entries[token] = Entry(arg.animeId, arg.sourceId, initialEpisodeId(arg), source,
                 PreviewPlaybackTransfer(player, trackSelector, source, snapshot, control), detachPreview)

@@ -77,11 +77,12 @@ private val CompletedGreen = Color(0xff69edaa)
 internal val Margin = 44.dp
 internal const val LoadingLogoWidth = 246
 
-@Composable internal fun words(standard: String, hk: String = standard, cn: String? = null): String =
+@Composable internal fun words(standard: String, hk: String = standard, cn: String? = null, en: String): String =
     when (LocalTvLanguage.current) {
         TvLanguage.Cantonese -> hk
         TvLanguage.Simplified -> cn ?: localizedText(standard)
         TvLanguage.Traditional -> standard
+        TvLanguage.English -> en
     }
 
 @Composable internal fun motion(time: Int = 170): Int {
@@ -272,7 +273,8 @@ internal val InPanel = staticCompositionLocalOf { false }
 
 @Composable internal fun Poster(
     anime: AnimeData, modifier: Modifier = Modifier, badge: String = anime.newEpisodeBadge,
-    onFocus: () -> Unit = {}, onLongClick: (() -> Unit)? = null, marquee: Boolean = false, onClick: () -> Unit
+    onFocus: () -> Unit = {}, onLongClick: (() -> Unit)? = null, marquee: Boolean = false,
+    showYear: Boolean = false, onClick: () -> Unit
 ) {
     Frame(modifier, onFocus, onClick, onLongClick, shape = PosterShape, accentUrl = anime.imageUrl) { focused ->
         val request = rememberPosterImageRequest(anime.imageUrl, 320, 468, fadeMs = motion(180))
@@ -280,13 +282,17 @@ internal val InPanel = staticCompositionLocalOf { false }
         AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
             onSuccess = { waiting = false }, onError = { waiting = false })
         if (waiting) LoadingArtwork(Modifier.align(Alignment.Center).size(78.dp, 38.dp))
-        val status = remember(anime.currentEpisode) { posterStatus(anime.currentEpisode) }
+        val status = remember(anime.currentEpisode, anime.year, showYear) {
+            val episode = posterStatus(anime.currentEpisode)
+            if (showYear) listOfNotNull(normalizeHeroYear(anime.year), episode.takeIf(String::isNotBlank))
+                .joinToString(" · ") else episode
+        }
         val hasSubtitle = badge.isNotBlank() || status.isNotBlank()
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             (if (hasSubtitle) .41f else .55f) to Color.Transparent, .88f to Color.Black.copy(.77f), 1f to Color.Black.copy(.94f))))
         PosterRatingBadge(anime.rating, Modifier.align(Alignment.TopStart).padding(8.dp))
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 9.dp, vertical = 9.dp)) {
-            Heading(anime.title, 13, Modifier.fillMaxWidth(), focused || marquee)
+            Heading(anime.englishEntry()?.title ?: anime.title, 13, Modifier.fillMaxWidth(), focused || marquee)
             if (badge.isNotBlank()) {
                 NewEpisodeBadge(badge, Modifier.padding(top = 3.dp))
             } else if (status.isNotEmpty()) {
@@ -423,7 +429,8 @@ internal fun ArtworkTitle(
 
 @Composable internal fun HeroText(anime: AnimeData, description: String, modifier: Modifier, airing: String = "") {
     Column(modifier, verticalArrangement = Arrangement.Center) {
-        val title = anime.title
+        val english = anime.englishEntry()
+        val title = english?.title ?: anime.title
         val accent = artworkColor(anime.imageUrl)
         val meta = remember(anime, airing) {
             (buildHeroMetadata(anime.year, anime.currentEpisode, anime.tags) + airing)
@@ -443,7 +450,7 @@ internal fun ArtworkTitle(
             scale <= 1.5f -> 2
             else -> 1
         }
-        Caption(description.ifBlank { anime.tags }.replace('\n',' '), Modifier.fillMaxWidth(), lines = lines)
+        Caption((english?.summary ?: description).ifBlank { anime.tags }.replace('\n',' '), Modifier.fillMaxWidth(), lines = lines)
     }
 }
 
@@ -482,9 +489,9 @@ internal const val AURORA_PERIOD_MS = 13_800
         if (error) {
             val focus = remember { FocusRequester() }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Heading(words("無法載入", "載入唔到"), 22)
+                Heading(words("無法載入", "載入唔到", en = "Unable to load"), 22)
                 Spacer(Modifier.height(16.dp))
-                Action(words("重新嘗試","再試一次"), retryModifier.focusRequester(focus), Icons.Rounded.Refresh, onClick = retry)
+                Action(words("重新嘗試","再試一次", en = "Try again"), retryModifier.focusRequester(focus), Icons.Rounded.Refresh, onClick = retry)
             }
             TakeFocus(focus)
         } else {
@@ -518,7 +525,7 @@ internal fun buildHeroMetadata(
     tags: String
 ): List<String> = buildList {
     normalizeHeroYear(year)?.let(::add)
-    normalizeHeroFormat(tags)?.let(::add)
+    if (currentEpisode.trim() != "Movie") normalizeHeroFormat(tags)?.let(::add)
     normalizeHeroEpisode(currentEpisode)?.let(::add)
 }
 
@@ -555,6 +562,7 @@ private fun normalizeHeroFormat(value: String): String? {
 private fun normalizeHeroEpisode(value: String): String? {
     val normalized = value.trim()
     if (normalized.isBlank()) return null
+    if (HERO_ENGLISH_EPISODE_PATTERN.matches(normalized)) return normalized
     if (normalized.contains("完結") || normalized.contains("完结")) return "已完結"
     if (normalized == "連載中" || normalized == "连载中") return "連載中"
 
@@ -568,6 +576,7 @@ private fun normalizeHeroEpisode(value: String): String? {
     return null
 }
 
+private val HERO_ENGLISH_EPISODE_PATTERN = Regex("""Movie|Ep \d{1,4}|\d{1,4} eps""")
 private val HERO_YEAR_PATTERN = Regex("^(?:19|20)\\d{2}$")
 private val HERO_TOTAL_EPISODE_PATTERN = Regex("^全\\s*(\\d{1,4})\\s*(?:集|話|话)$")
 private val HERO_EPISODE_PATTERN = Regex(

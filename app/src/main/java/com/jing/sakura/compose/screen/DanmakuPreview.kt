@@ -34,7 +34,7 @@ private val SampleColors = intArrayOf(0xffffff, 0x78dfff, 0xff9bc8, 0xffdf88)
 @Composable
 internal fun DanmakuPreview(panelWidth: Dp, dimBackground: Boolean = false) {
     if (!TvOptions.comments) return
-    val label = words("彈幕預覽", cn = "弹幕预览")
+    val label = words("彈幕預覽", cn = "弹幕预览", en = "Comment preview")
     val font = if (LocalTvLanguage.current == TvLanguage.Simplified) R.font.resource_han_rounded_cn_heavy
         else R.font.resource_han_rounded_hk_heavy
     val context = LocalContext.current

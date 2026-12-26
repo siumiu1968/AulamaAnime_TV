@@ -6,6 +6,14 @@ import org.junit.Test
 
 class HomeHeroMetadataTest {
     @Test
+    fun keepsEnglishEpisodeLabelsAndAvoidsDuplicateMovieOrScheduleBadges() {
+        assertEquals(listOf("2023", "28 eps"), buildHeroMetadata("2023", "28 eps", "Adventure, Drama"))
+        assertEquals(listOf("Ep 5"), buildHeroMetadata("", "Ep 5", "Drama"))
+        assertEquals(listOf("2016", "Movie"), buildHeroMetadata("2016", "Movie", "MOVIE"))
+        assertEquals(listOf("2026"), buildHeroMetadata("2026", "Ep 5 · 12:30 PM", "Drama"))
+    }
+
+    @Test
     fun keepsOnlyStableMetadataInFixedOrder() {
         assertEquals(
             listOf("2004", "OVA", "第03集"),

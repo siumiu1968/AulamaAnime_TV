@@ -388,7 +388,7 @@ internal fun SearchOverlay(
         horizontalArrangement = Arrangement.spacedBy(56.dp)
     ) {
         Column(Modifier.weight(1f)) {
-            PageTitle(words("搜尋","搵動漫"), 32, stage(0.00f, 0.34f, 18f, 0.96f))
+            PageTitle(words("搜尋","搵動漫", en = "Search"), 32, stage(0.00f, 0.34f, 18f, 0.96f))
             Spacer(Modifier.height(22.dp))
             OutlinedTextField(
                 query, { query = it.take(120) },
@@ -423,7 +423,7 @@ internal fun SearchOverlay(
                     .focusProperties { down = search },
                 readOnly = !editing,
                 singleLine = true, shape = RoundedCornerShape(50),
-                placeholder = { Caption(words("輸入作品名稱","輸入片名"), size = 17) },
+                placeholder = { Caption(words("輸入作品名稱","輸入片名", en = "Enter a title"), size = 17) },
                 textStyle = MaterialTheme.typography.titleLarge.copy(color = Color.White, fontSize = 18.sp),
                 leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Color.White) },
                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.White, cursorColor = Rose, unfocusedBorderColor = Fog.copy(.45f)),
@@ -431,19 +431,19 @@ internal fun SearchOverlay(
                 keyboardActions = KeyboardActions(onSearch = { submit(query) })
             )
             Row(Modifier.padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Action(words("搜尋"), stage(0.24f, 0.34f, 18f, 0.94f).focusRequester(search), Icons.Rounded.Search) { submit(query) }
-                Action(words("語音搜尋"), stage(0.33f, 0.34f, 18f, 0.94f), icon = Icons.Rounded.Mic) {
+                Action(words("搜尋", en = "Search"), stage(0.24f, 0.34f, 18f, 0.94f).focusRequester(search), Icons.Rounded.Search) { submit(query) }
+                Action(words("語音搜尋", en = "Voice search"), stage(0.33f, 0.34f, 18f, 0.94f), icon = Icons.Rounded.Mic) {
                     runCatching { voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }
                         .onFailure { voiceMissing = true }
                 }
-                if (query.isNotEmpty()) Action(words("清除"), stage(0.40f, 0.32f, 16f, 0.94f), icon = Icons.Rounded.Close) { query = ""; input.requestFocus() }
+                if (query.isNotEmpty()) Action(words("清除", en = "Clear"), stage(0.40f, 0.32f, 16f, 0.94f), icon = Icons.Rounded.Close) { query = ""; input.requestFocus() }
             }
-            if (voiceMissing) Caption(words("這部電視未提供語音搜尋。","呢部電視未支援語音搜尋。"))
+            if (voiceMissing) Caption(words("這部電視未提供語音搜尋。","呢部電視未支援語音搜尋。", en = "Voice search is unavailable on this TV."))
             if (history.itemCount > 0) {
                 Row(stage(0.42f, 0.36f, 16f, 0.97f), verticalAlignment = Alignment.CenterVertically) {
-                    Heading(words("最近搜尋"),19, Modifier.weight(1f))
-                    Action(words("全部清除"), compact = true, destructive = true) { clear = "" }
+                    Heading(words("最近搜尋", en = "Recent searches"),19, Modifier.weight(1f))
+                    Action(words("全部清除", en = "Clear all"), compact = true, destructive = true) { clear = "" }
                 }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2), modifier = Modifier.fillMaxWidth().weight(1f),
@@ -460,7 +460,7 @@ internal fun SearchOverlay(
                             ) {
                                 Action(text, Modifier.weight(1f), Icons.Rounded.History, compact = true,
                                     idleColor = Color.White.copy(.07f)) { submit(text) }
-                                Action(words("刪除"), compact = true, destructive = true) { clear = text }
+                                Action(words("刪除", en = "Delete"), compact = true, destructive = true) { clear = text }
                             }
                         }
                     }
@@ -472,15 +472,16 @@ internal fun SearchOverlay(
                 CodeImage(server, 204)
             }
             Spacer(Modifier.height(22.dp))
-            Heading(words("用手機輸入"), 19, stage(0.44f, 0.34f, 14f, 0.97f))
+            Heading(words("用手機輸入", en = "Use your phone"), 19, stage(0.44f, 0.34f, 14f, 0.97f))
             Spacer(Modifier.height(9.dp))
-            Caption(words("連上相同 Wi-Fi 後掃碼","連同一個 Wi-Fi 再掃碼"), stage(0.52f, 0.34f, 12f, 0.98f))
+            Caption(words("連上相同 Wi-Fi 後掃碼","連同一個 Wi-Fi 再掃碼", en = "Connect your phone to the same Wi-Fi as your TV, then scan the QR code."),
+                stage(0.52f, 0.34f, 12f, 0.98f), lines = 4)
         }
     }
     LaunchedEffect(clear) { onConfirmOpenChanged(clear != null) }
     if (autoFocusInput) TakeFocus(input)
     clear?.let { keyword ->
-        ConfirmChoice(if (keyword.isEmpty()) words("清除搜尋記錄？") else words("刪除這次搜尋？","刪除呢次搜尋？"),
+        ConfirmChoice(if (keyword.isEmpty()) words("清除搜尋記錄？", en = "Clear search history?") else words("刪除這次搜尋？","刪除呢次搜尋？", en = "Delete this search?"),
             { clear = null }) {
             if (keyword.isEmpty()) viewModel.deleteAllHistory() else viewModel.deleteHistory(keyword)
             clear = null
@@ -492,8 +493,8 @@ internal fun SearchOverlay(
 @Composable internal fun ConfirmChoice(title: String,close: ()->Unit,ok: ()->Unit) {
     val focus = remember { FocusRequester() }
     Panel(title,close) {
-        Action(words("取消"),Modifier.fillMaxWidth().focusRequester(focus), onClick = close)
-        Action(words("確認"),Modifier.fillMaxWidth(),onClick = ok)
+        Action(words("取消", en = "Cancel"),Modifier.fillMaxWidth().focusRequester(focus), onClick = close)
+        Action(words("確認", en = "Confirm"),Modifier.fillMaxWidth(),onClick = ok)
         TakeFocus(focus)
     }
 }
