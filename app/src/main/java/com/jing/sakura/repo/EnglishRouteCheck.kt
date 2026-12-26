@@ -10,7 +10,7 @@ internal object EnglishRouteCheck {
         !has(key) || field(key) == expected
     private fun JsonObject.child(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
 
-    fun valid(response: JsonObject, episode: EnglishEpisode, bootstrap: Boolean): Boolean {
+    fun valid(response: JsonObject, episode: EnglishEpisode, bootstrap: Boolean, editions: EnglishEditions? = null): Boolean {
         val ani = episode.aniId.toString()
         val mal = episode.malId.toString()
         val number = episode.number.toString()
@@ -23,9 +23,14 @@ internal object EnglishRouteCheck {
         if (!response.agrees("source", "anilist") || !response.agrees("id", ani)) return false
         val core = response.child("core") ?: return false
         if (core.field("anilistId") != ani) return false
-        val split = episode.showId == "en:149939:210" || episode.showId == "en:162314:51535"
-        if (!core.agrees("malId", mal) && !(split && core.get("malId")?.isJsonNull == true)) return false
-        if (split && response.field("episode") != number) return false
+        // A catalogue with no secondary ID needs both our independent episode mapping
+        // and the provider's exact AniList episode key. Never ignore an ID disagreement.
+        val missingMal = core.get("malId")?.isJsonNull == true
+        if (missingMal) {
+            if (!EnglishEditions.shared(episode) && editions?.indexed(episode) != true) return false
+        } else if (!core.agrees("malId", mal)) return false
+        val requireKey = missingMal || EnglishEditions.requiresEditionKey(episode)
+        if (requireKey && response.field("episode") != number) return false
         var verifiedKey = false
         for (key in listOf("anipmPackages", "packages")) {
             if (!response.has(key)) continue
@@ -37,6 +42,6 @@ internal object EnglishRouteCheck {
             if (!row.agrees("key", expected) || row.field(language) != "true") return false
             if (row.field("key") == expected) verifiedKey = true
         }
-        return !split || verifiedKey
+        return !requireKey || verifiedKey
     }
 }

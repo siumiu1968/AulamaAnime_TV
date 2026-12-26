@@ -4,7 +4,7 @@ import com.github.houbb.opencc4j.util.ZhConverterUtil
 import com.google.gson.JsonParser
 import com.jing.sakura.compose.common.TvLanguage
 
-internal data class Cue(val ms: Long, val text: String, val type: String, val rgb: Int)
+internal data class Cue(val ms: Long, val text: String, val type: String, val rgb: Int, val fromTaizen: Boolean = false)
 private const val MAX_CUES = 12_000
 internal fun parseDanmaku(json: String, language: TvLanguage): List<Cue> {
     val rows = JsonParser.parseString(json).asJsonObject.getAsJsonArray("items") ?: return emptyList()

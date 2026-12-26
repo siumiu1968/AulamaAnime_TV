@@ -83,6 +83,7 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
             // Only the season/episode keys go to Aulama. Never pass playback URLs,
             // third-party tokens or saved account headers between services.
             val shared = async {
+                if (!EnglishEditions.sharesTimeline(selected)) return@async Result.success(null)
                 try {
                     withTimeoutOrNull(3_000L) {
                         Result.success(auth?.fetchPlaybackSegments(animeId, selected.id, selected.number - 1))
@@ -118,12 +119,12 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
         if (page != 1 || term.isEmpty()) return browse(page, term, "", "")
         val editions = withContext(Dispatchers.IO) { EnglishEditions.load(SakuraApplication.context) }
         val matches = editions.matches(term)
-        if (matches.isEmpty() || matches.size > 25) return browse(page, term, "", "")
+        if (matches.isEmpty() || matches.size > 50) return browse(page, term, "", "")
         // An alias can be a collection. Return each verified edition separately and
         // still let a normal text search find other seasons or an unrelated namesake.
         val ids = matches.map { it.first }.distinct().joinToString(",")
         val data = query("""query(${'$'}q:String!){
-            exact:Page(perPage:25){media($FILTER,id_in:[$ids]){$FIELDS}}
+            exact:Page(perPage:${matches.size}){media($FILTER,id_in:[$ids]){$FIELDS}}
             ordinary:Page(perPage:$pageSize){pageInfo{hasNextPage}
                 media($FILTER,search:${'$'}q,sort:POPULARITY_DESC){$FIELDS}}
         }""", JsonObject().apply { addProperty("q", term) })
@@ -262,10 +263,31 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
             val (ani, mal) = requireNotNull(pair(item.id))
             val count = released(media)
             val isSingleMovie = media.text("format") == "MOVIE" && count == 1
-            fun line(label: String, server: Int, defaultLine: Boolean = false) = AnimePlayList(label, (1..count).map { n ->
-                AnimePlayListEpisode(if (isSingleMovie) "Movie" else "Ep $n", EnglishEpisode(ani, mal, n, server = server).id)
+            fun line(label: String, server: Int, defaultLine: Boolean = false, range: IntRange = 1..count) = AnimePlayList(label, range.map { n ->
+                val episode = EnglishEpisode(ani, mal, n, server = server)
+                val name = when {
+                    EnglishEditions.fullSpecial(episode) -> "Full special (1–5)"
+                    EnglishEditions.episodeZeroFirst(episode) -> "Ep ${n - 1}"
+                    ani == 170068 && mal == 56885 && count == 12 ->
+                        if (n == 5) "Special 4.5" else "Ep ${if (n > 5) n - 1 else n}"
+                    ani == 31 && count == 2 -> if (n == 1) "Part 1 · Death" else "Part 2 · Rebirth"
+                    ani == 9055 && count == 2 -> if (n == 1) "Ep 1–2" else "Ep 3–4"
+                    EnglishEditions.splitMovie(episode) -> "Part $n"
+                    ani == 21126 && n == 1 -> "Ep 0–1"
+                    isSingleMovie -> "Movie"
+                    else -> "Ep $n"
+                }
+                AnimePlayListEpisode(name, episode.id)
             }, defaultPlayList = defaultLine)
-            val lines = if (count == 0) emptyList() else listOf(
+            val lines = if (count == 0) emptyList() else if (count == 5 && EnglishEditions.fullSpecial(EnglishEpisode(ani, mal, 1))) {
+                // Completing the whole film must not autoplay part two.
+                listOf(
+                    line("Full special", 1, defaultLine = true, range = 1..1),
+                    line("Full special (Backup)", 2, range = 1..1),
+                    line("Parts 2–5", 1, range = 2..5),
+                    line("Parts 2–5 (Backup)", 2, range = 2..5)
+                )
+            } else listOf(
                 line("English Sub", server = 1, defaultLine = true),
                 line("English Sub (Backup)", server = 2)
             )

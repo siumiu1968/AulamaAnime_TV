@@ -33,6 +33,20 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
+    <TextView
+        android:id="@+id/player_comment_credit"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="24dp"
+        android:layout_marginBottom="8dp"
+        android:padding="8dp"
+        android:textColor="#E6FFFFFF"
+        android:textSize="12sp"
+        android:shadowColor="#FF000000"
+        android:shadowRadius="3"
+        android:visibility="gone" />
+
     <androidx.compose.ui.platform.ComposeView
         android:id="@+id/player_menu"
         android:layout_width="wrap_content"

@@ -2,6 +2,7 @@ package com.jing.sakura.repo
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.jing.sakura.SakuraApplication
 import com.jing.sakura.auth.PlaybackSegments
 import com.jing.sakura.data.Resource
 import com.jing.sakura.player.EnglishEpisode
@@ -190,10 +191,11 @@ internal object EnglishProvider {
         root: JsonObject,
         aniId: Int,
         malId: Int,
-        epNumber: Int
+        epNumber: Int,
+        editions: EnglishEditions? = null
     ): String? {
         val ep = EnglishEpisode(aniId, malId, epNumber)
-        if (!EnglishRouteCheck.valid(root, ep, bootstrap = true)) return null
+        if (!EnglishRouteCheck.valid(root, ep, bootstrap = true, editions = editions)) return null
         val avail = root.obj("availability")
         if (avail != null && !avail.flag("sub")) return null
         return root.text("settlarSelection")?.takeIf { it.isNotBlank() }
@@ -216,7 +218,9 @@ internal object EnglishProvider {
     private fun resolveSettlar(episode: EnglishEpisode): AnimationSource.VideoUrlResult? {
         val anipmHeaders = mapOf("Accept" to "application/json", "Referer" to "https://anipm.pk/")
         val bootstrap = runCatching { fetchJson(episode.settlarBootstrap(), anipmHeaders) }.getOrNull() ?: return null
-        val selection = verifySettlarBootstrap(bootstrap, episode.aniId, episode.malId, episode.number)
+        val editions = if (bootstrap.obj("core")?.get("malId")?.isJsonNull == true)
+            EnglishEditions.load(SakuraApplication.context) else null
+        val selection = verifySettlarBootstrap(bootstrap, episode.aniId, episode.malId, episode.number, editions)
             ?: return null
         val sessionUrl = HttpUrl.Builder()
             .scheme("https")
@@ -286,7 +290,7 @@ internal object EnglishProvider {
 
     // A MAL-only fallback cannot distinguish season-relative numbers in a shared entry.
     internal fun canUseMalRoute(episode: EnglishEpisode): Boolean =
-        episode.aniId !in setOf(149939, 162314, 21804, 144676, 1689) && !episode.dub
+        !episode.dub && !EnglishEditions.requiresEditionKey(episode) && episode.aniId != 146984
 
     private val backupClient by lazy { client.newBuilder().callTimeout(3, TimeUnit.SECONDS).build() }
 

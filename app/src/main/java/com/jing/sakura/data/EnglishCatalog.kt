@@ -97,6 +97,9 @@ internal class EnglishCatalog private constructor(private val items: Map<String,
             val rows = Gson().fromJson<Map<String, EnglishEntry>?>(reader, type).orEmpty()
             // Only change the known stale tuple. A later catalogue revision must win.
             val fixes = mapOf(
+                "2441" to (940 to 940),
+                "3452" to (15061 to 15061),
+                "3600" to (9213 to 9213),
                 "2254" to (15963 to 15963),
                 "4050" to (178754 to 59177),
                 "gg:GV24951" to (209018 to 22839),
@@ -106,6 +109,12 @@ internal class EnglishCatalog private constructor(private val items: Map<String,
             )
             return EnglishCatalog(rows.mapValues { (id, row) ->
                 if (fixes[id] != (row.aniId to row.malId)) row else when (id) {
+                    "2441" -> EnglishEntry(original = row.original, year = 2007, aniId = 2132, malId = 2132,
+                        title = "Inukami! The Movie", episodes = 1)
+                    "3452" -> EnglishEntry(original = row.original, year = 2015, aniId = 21307, malId = 15061,
+                        title = "Aikatsu! 4", episodes = 26)
+                    "3600" -> EnglishEntry(original = row.original, year = 2010, aniId = 10918, malId = 10918,
+                        title = "Kowarekake no Orgel (Movie)", episodes = 1)
                     "2254" -> EnglishEntry(original = row.original, year = 2012, aniId = 10464, malId = 10464,
                         title = "Student Council's Discretion Level 2", episodes = 10)
                     "4050" -> EnglishEntry(original = row.original, year = 2025, aniId = 179999, malId = 59490,
