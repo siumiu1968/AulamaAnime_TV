@@ -55,12 +55,15 @@ internal object PlaybackSourceFallbackPolicy {
     private fun subtitleIndex(playlist: AnimePlayList, episode: EnglishEpisode): Int? {
         val primary = episode.copy(dub = false, server = 1).id
         val backup = episode.copy(dub = false, server = 2).id
-        return playlist.episodeList.indexOfFirst { it.episodeId == primary || it.episodeId == backup }
-            .takeIf { it >= 0 }
+        return playlist.episodeList.indices.asSequence().filter {
+            val id = playlist.episodeList[it].episodeId
+            id == primary || id == backup
+        }.singleOrNull()
     }
 
     fun matchingEpisode(playlist: AnimePlayList, episode: AnimePlayListEpisode): Int? {
         EnglishStream.decode(episode.episodeId)?.let { return subtitleIndex(playlist, it) }
+        if (playlist.episodeList.any { EnglishStream.decode(it.episodeId) != null }) return null
         val key = episodeKey(episode.episode)
         if (key.isBlank()) return null
         return playlist.episodeList.indexOfFirst { episodeKey(it.episode) == key }.takeIf { it >= 0 }

@@ -94,7 +94,31 @@ internal class EnglishCatalog private constructor(private val items: Map<String,
 
         internal fun read(reader: Reader): EnglishCatalog {
             val type = object : TypeToken<Map<String, EnglishEntry>>() {}.type
-            return EnglishCatalog(Gson().fromJson<Map<String, EnglishEntry>?>(reader, type).orEmpty())
+            val rows = Gson().fromJson<Map<String, EnglishEntry>?>(reader, type).orEmpty()
+            // Only change the known stale tuple. A later catalogue revision must win.
+            val fixes = mapOf(
+                "2254" to (15963 to 15963),
+                "4050" to (178754 to 59177),
+                "gg:GV24951" to (209018 to 22839),
+                "gg:GV6179" to (21858 to 33489),
+                "gg:GV25945" to (101277 to 37433),
+                "gg:GV25423" to (159831 to 54112)
+            )
+            return EnglishCatalog(rows.mapValues { (id, row) ->
+                if (fixes[id] != (row.aniId to row.malId)) row else when (id) {
+                    "2254" -> EnglishEntry(original = row.original, year = 2012, aniId = 10464, malId = 10464,
+                        title = "Student Council's Discretion Level 2", episodes = 10)
+                    "4050" -> EnglishEntry(original = row.original, year = 2025, aniId = 179999, malId = 59490,
+                        title = "Kaiju No. 8: Hoshina's Day Off", episodes = 1)
+                    "gg:GV6179" -> EnglishEntry(original = row.original, year = 2013, aniId = 14349, malId = 14349,
+                        title = "Little Witch Academia", episodes = 1)
+                    "gg:GV25945" -> EnglishEntry(original = row.original, year = 2018, aniId = 101478, malId = 37682,
+                        title = "Okko's Inn", episodes = 1)
+                    "gg:GV25423" -> EnglishEntry(original = row.original, year = row.year, title = row.title)
+                    else -> EnglishEntry(original = row.original, year = 2014, aniId = 20831, malId = 22839,
+                        title = "Cross Road", episodes = 1)
+                }
+            })
         }
 
         suspend fun load(context: Context): EnglishCatalog = loaded ?: withContext(Dispatchers.IO) {

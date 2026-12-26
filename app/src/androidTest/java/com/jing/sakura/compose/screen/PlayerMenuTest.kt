@@ -40,6 +40,27 @@ class PlayerMenuTest {
         compose.waitForIdle()
     }
 
+    @Test fun englishBackupFocusesTheSameEpisodeAfterAnInsertedExtra() {
+        val primary = AnimePlayList("English Sub", listOf(AnimePlayListEpisode("Ep 1", "en1:111048:40269:1")))
+        val backup = AnimePlayList("English Sub (Backup)", listOf(
+            AnimePlayListEpisode("Ep 1", "en2:100891:36903:1"),
+            AnimePlayListEpisode("Ep 13", "en2:111048:40269:1")
+        ))
+        compose.setContent {
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.English,
+                LocalCardOrigin provides CardOrigin()) {
+                PlayerChoices("Episodes", listOf("Ep 1"), 0, { closes++ }, listOf(primary, backup), 0,
+                    { switched = it }, showControls = { closing++ }) { episode = it }
+            }
+        }
+        compose.onNodeWithText("Ep 1").assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+        compose.onNodeWithText("English Sub").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("English Sub").performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText("English Sub (Backup)").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("Ep 13").assertIsSelected().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals(PlaybackSourceFallback(1, "English Sub (Backup)", 1), switched) }
+    }
+
     @Test fun currentLabelIsCenteredAndBackReturnsToLineWithoutSwitching() {
         open()
         val selected = compose.onNodeWithText("第12集").assertIsSelected().assertIsFocused()

@@ -1508,7 +1508,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             },
             chooseEpisode = { openMenu("episode") },
             movieSubtitles = englishMovie,
-            openComments = if (viewModel.anime.sourceId == com.jing.sakura.repo.EnglishSource.ID) null else ({ openMenu("comments") }),
+            openComments = { openMenu("comments") },
             playPreviousEpisode = viewModel::playPreviousEpisodeIfExists,
             playNextEpisode = ::advanceToNextEpisode,
             open4kModePicker = { openMenu("quality") },
@@ -1928,7 +1928,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
             errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
 
     private fun trackFallbackEpisode(label: String) {
-        val key = PlaybackSourceFallbackPolicy.episodeKey(label)
+        val selected = viewModel.playList.getOrNull(viewModel.playIndex)
+        val key = selected?.let { EnglishStream.decode(it.episodeId) }?.let { "${it.showId}:${it.number}" }
+            ?: PlaybackSourceFallbackPolicy.episodeKey(label)
         if (fallbackEpisodeLabel != key) {
             fallbackEpisodeLabel = key
             failedPlaylistIndexes.clear()
@@ -1959,9 +1961,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun switchSource(fallback: PlaybackSourceFallback, manual: Boolean): Boolean {
         val line = viewModel.anime.playlists.getOrNull(fallback.playlistIndex) ?: return false
-        val target = line.episodeList.getOrNull(fallback.episodeIndex) ?: return false
-        val key = PlaybackSourceFallbackPolicy.episodeKey(viewModel.currentEpisodeLabel())
-        val sameEpisode = key.isNotEmpty() && key == PlaybackSourceFallbackPolicy.episodeKey(target.episode)
+        if (fallback.episodeIndex !in line.episodeList.indices) return false
+        val currentEpisode = viewModel.playList.getOrNull(viewModel.playIndex)
+        val sameEpisode = currentEpisode != null &&
+            PlaybackSourceFallbackPolicy.matchingEpisode(line, currentEpisode) == fallback.episodeIndex
         if (!manual && !sameEpisode) return false
         val current = player
         val position = if (sameEpisode) current?.currentPosition?.coerceAtLeast(0L) ?: 0L else null

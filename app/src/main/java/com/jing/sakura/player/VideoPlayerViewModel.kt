@@ -52,10 +52,20 @@ class VideoPlayerViewModel(
     private val historyOwner = playbackAccount.historyKey
 
     private val englishPlayback = anime.sourceId == com.jing.sakura.repo.EnglishSource.ID
-    internal val allowComments get() = !englishPlayback && (authRepository.session.value != null || authRepository.trialActive)
+    internal val allowComments get() = authRepository.session.value != null || authRepository.trialActive
     internal suspend fun comments(index: Int, language: TvLanguage): List<Cue>? {
         if (!allowComments) return null
         val episode = _playList.getOrNull(index) ?: return null
+        if (englishPlayback) {
+            val selected = EnglishStream.decode(episode.episodeId)?.takeIf { it.showId == anime.animeId }
+                ?: return emptyList()
+            val size = _playList.size
+            val id = withContext(Dispatchers.IO) {
+                com.jing.sakura.repo.EnglishEditions.load(com.jing.sakura.SakuraApplication.context)
+                    .commentId(selected, size)
+            } ?: return emptyList()
+            return EnglishDanmaku.load(id)
+        }
         val track = (_videoUrl.value as? Resource.Success)?.data
             ?.takeIf { it.episode.episodeId == episode.episodeId }?.danmakuTrack
         return withContext(Dispatchers.IO) {

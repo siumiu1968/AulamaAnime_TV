@@ -12,3 +12,6 @@ local.properties
 
 # Optional private English catalogue for local TV builds
 /app/src/debug/assets/english-catalog.json
+
+# Locally generated CYC/GG edition and episode index
+/app/src/debug/assets/english-editions.json
