@@ -48,6 +48,34 @@ class BoarChatTest {
         )) assertTrue(threads(entry, ep).isEmpty())
     }
 
+    @Test fun sharedWatchIdsStayOnTheirVerifiedSeasonAndEpisodeAcrossServers() {
+        fun checkSeason(id: String, correct: EnglishEpisode, wrong: EnglishEpisode) {
+            fun resolve(e: EnglishEpisode): String? {
+                val row = link(e.number.toString()).replace("AABB123" + e.number, id)
+                val entry = media(row).apply {
+                    addProperty("id", e.aniId)
+                    addProperty("idMal", e.malId)
+                    addProperty("episodes", 51)
+                }
+                return CrunchyrollEpisodes.match(entry, e)?.watchKey
+            }
+            for (server in 1..2) {
+                val episode = correct.copy(server = server)
+                assertEquals("$id/first-test-ii-", resolve(episode))
+                assertNull(resolve(wrong.copy(server = server)))
+                assertNull(resolve(episode.copy(malId = wrong.malId)))
+                assertNull(resolve(episode.copy(aniId = wrong.aniId)))
+                assertNull(resolve(episode.copy(number = if (episode.number == 1) 2 else 1)))
+            }
+        }
+        checkSeason("GR3K37MVR", EnglishEpisode(21748, 35842, 1), EnglishEpisode(21746, 33010, 1))
+        checkSeason("GY0XK1G26", EnglishEpisode(21748, 35842, 6), EnglishEpisode(21746, 33010, 6))
+        checkSeason("GY8VJZ9WY", EnglishEpisode(2923, 2923, 1), EnglishEpisode(5262, 5262, 1))
+        checkSeason("GY8VJ8D8Y", EnglishEpisode(2923, 2923, 51), EnglishEpisode(5262, 5262, 51))
+        checkSeason("GWDU82VME", EnglishEpisode(109731, 39894, 1), EnglishEpisode(20912, 27989, 1))
+        checkSeason("GMKUX193Z", EnglishEpisode(109731, 39894, 13), EnglishEpisode(20912, 27989, 13))
+    }
+
     @Test fun onlyConfirmedSeasonGetsTheOldTitle() {
         val entry = media(link("3","a-dim-light-in-the-darkness-of-despair-humanity-rises-again-1")).apply {
             addProperty("id",16498)
