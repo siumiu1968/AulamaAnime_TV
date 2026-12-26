@@ -53,8 +53,8 @@ internal object PlaybackSourceFallbackPolicy {
     }
 
     private fun subtitleIndex(playlist: AnimePlayList, episode: EnglishEpisode): Int? {
-        val primary = episode.copy(dub = false, server = 1).id
-        val backup = episode.copy(dub = false, server = 2).id
+        val primary = episode.subtitleOn(1)?.id
+        val backup = episode.subtitleOn(2)?.id
         return playlist.episodeList.indices.asSequence().filter {
             val id = playlist.episodeList[it].episodeId
             id == primary || id == backup

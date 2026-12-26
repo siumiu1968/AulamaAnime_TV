@@ -83,7 +83,7 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
             // Only the season/episode keys go to Aulama. Never pass playback URLs,
             // third-party tokens or saved account headers between services.
             val shared = async {
-                if (!EnglishEditions.sharesTimeline(selected)) return@async Result.success(null)
+                if (!EnglishEditions.canRequestSegments(selected)) return@async Result.success(null)
                 try {
                     withTimeoutOrNull(3_000L) {
                         Result.success(auth?.fetchPlaybackSegments(animeId, selected.id, selected.number - 1))
@@ -263,9 +263,13 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
             val (ani, mal) = requireNotNull(pair(item.id))
             val count = released(media)
             val isSingleMovie = media.text("format") == "MOVIE" && count == 1
-            fun line(label: String, server: Int, defaultLine: Boolean = false, range: IntRange = 1..count) = AnimePlayList(label, range.map { n ->
+            fun line(
+                label: String, server: Int, defaultLine: Boolean = false,
+                range: IntRange = 1..EnglishEditions.lineCount(ani, mal, server, count)
+            ) = AnimePlayList(label, range.map { n ->
                 val episode = EnglishEpisode(ani, mal, n, server = server)
                 val name = when {
+                    server == 2 && episode.backupDoubleBills > 0 -> "Ep ${n * 2 - 1}–${n * 2}"
                     EnglishEditions.fullSpecial(episode) -> "Full special (1–5)"
                     EnglishEditions.episodeZeroFirst(episode) -> "Ep ${n - 1}"
                     ani == 170068 && mal == 56885 && count == 12 ->
