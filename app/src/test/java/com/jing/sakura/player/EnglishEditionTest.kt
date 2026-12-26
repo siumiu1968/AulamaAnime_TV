@@ -28,6 +28,31 @@ class EnglishEditionTest {
         assertNull(id(10464, 15963, 1, 10))
     }
 
+    @Test fun highCardEpisode25BelongsToItsOwnRelease() {
+        assertEquals(setOf(163151 to 54869, 176369 to 58531), editions.matches("至高之牌 第二季"))
+        assertEquals(1277006, id(163151, 54869, 12, 12))
+        assertNull(id(163151, 54869, 13, 13))
+        assertEquals(1319999, id(176369, 58531, 1, 1))
+    }
+
+    @Test fun dateALiveSpecialsKeepTheirOwnSeasonAndIdentity() {
+        assertEquals(setOf(15583 to 15583, 17641 to 17641), editions.matches("約會大作戰"))
+        assertEquals(setOf(19163 to 19163, 20767 to 22961), editions.matches("约会大作战2"))
+        assertEquals(247855, id(17641, 17641, 1, 1))
+        assertEquals(380890, id(20767, 22961, 1, 1))
+        assertNull(id(19163, 19163, 11, 11))
+        assertNull(id(15583, 15583, 1, 25))
+    }
+
+    @Test fun chunibyoShortsAreSeparateFromTheOvaAndTheMainSeason() {
+        assertEquals(setOf(14741 to 14741, 16934 to 16934, 15879 to 15879), editions.matches("中二病也要談戀愛！"))
+        assertEquals(198022, id(14741, 14741, 12, 12))
+        assertEquals(227091, id(16934, 16934, 1, 1))
+        assertEquals(220105, id(15879, 15879, 1, 7))
+        assertEquals(285758, id(15879, 15879, 7, 7))
+        assertNull(id(15879, 15879, 1, 6))
+    }
+
     @Test fun yamaSpecialsDoNotAdvanceTheNumberOfTheNextRegularEpisode() {
         assertTrue(editions.matches("向山進發 第二季").containsAll(setOf(20485 to 21435, 21003 to 27887)))
         assertEquals(411007, id(20485, 21435, 6, 24))
