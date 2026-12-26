@@ -48,6 +48,7 @@ private val englishLabels = mapOf(
     "重試" to "Retry", "特別篇" to "Special", "特别篇" to "Special",
     "目前已是最新版本" to "You're on the latest version.",
     "檢查更新失敗，請稍後再試" to "Could not check for updates. Try again later.",
+    "網絡連線失敗，請稍後再試" to "Couldn't connect. Check your internet connection and try again.",
     "未能同步片庫" to "Could not sync library",
     "收藏更新失敗，請稍後再試" to "Could not update favorites. Try again later.",
     "未能將收藏儲存到此裝置，請稍後再試" to "Could not save favorite on this TV. Try again later.",
@@ -89,6 +90,9 @@ internal fun englishLabel(text: String): String {
     if ('、' in text) return text.split('、').joinToString(", ") { englishLabel(it.trim()) }
     if ("    " in text) return text.split("    ").joinToString("    ") { englishLabel(it.trim()) }
     episodeLabel.matchEntire(text)?.let { return "Ep " + it.groupValues[1] }
-    totalLabel.matchEntire(text)?.let { return it.groupValues[1] + " episodes" }
+    totalLabel.matchEntire(text)?.let {
+        val count = it.groupValues[1]
+        return if (count == "1") "1 episode" else "$count episodes"
+    }
     return normalizeEnglishPunctuation(text)
 }

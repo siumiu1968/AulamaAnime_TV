@@ -273,7 +273,8 @@ internal val InPanel = staticCompositionLocalOf { false }
 
 @Composable internal fun Poster(
     anime: AnimeData, modifier: Modifier = Modifier, badge: String = anime.newEpisodeBadge,
-    onFocus: () -> Unit = {}, onLongClick: (() -> Unit)? = null, marquee: Boolean = false, onClick: () -> Unit
+    onFocus: () -> Unit = {}, onLongClick: (() -> Unit)? = null, marquee: Boolean = false,
+    showYear: Boolean = false, onClick: () -> Unit
 ) {
     Frame(modifier, onFocus, onClick, onLongClick, shape = PosterShape, accentUrl = anime.imageUrl) { focused ->
         val request = rememberPosterImageRequest(anime.imageUrl, 320, 468, fadeMs = motion(180))
@@ -281,7 +282,11 @@ internal val InPanel = staticCompositionLocalOf { false }
         AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
             onSuccess = { waiting = false }, onError = { waiting = false })
         if (waiting) LoadingArtwork(Modifier.align(Alignment.Center).size(78.dp, 38.dp))
-        val status = remember(anime.currentEpisode) { posterStatus(anime.currentEpisode) }
+        val status = remember(anime.currentEpisode, anime.year, showYear) {
+            val episode = posterStatus(anime.currentEpisode)
+            if (showYear) listOfNotNull(normalizeHeroYear(anime.year), episode.takeIf(String::isNotBlank))
+                .joinToString(" · ") else episode
+        }
         val hasSubtitle = badge.isNotBlank() || status.isNotBlank()
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             (if (hasSubtitle) .41f else .55f) to Color.Transparent, .88f to Color.Black.copy(.77f), 1f to Color.Black.copy(.94f))))
@@ -520,7 +525,7 @@ internal fun buildHeroMetadata(
     tags: String
 ): List<String> = buildList {
     normalizeHeroYear(year)?.let(::add)
-    normalizeHeroFormat(tags)?.let(::add)
+    if (currentEpisode.trim() != "Movie") normalizeHeroFormat(tags)?.let(::add)
     normalizeHeroEpisode(currentEpisode)?.let(::add)
 }
 
@@ -557,6 +562,7 @@ private fun normalizeHeroFormat(value: String): String? {
 private fun normalizeHeroEpisode(value: String): String? {
     val normalized = value.trim()
     if (normalized.isBlank()) return null
+    if (HERO_ENGLISH_EPISODE_PATTERN.matches(normalized)) return normalized
     if (normalized.contains("完結") || normalized.contains("完结")) return "已完結"
     if (normalized == "連載中" || normalized == "连载中") return "連載中"
 
@@ -570,6 +576,7 @@ private fun normalizeHeroEpisode(value: String): String? {
     return null
 }
 
+private val HERO_ENGLISH_EPISODE_PATTERN = Regex("""Movie|Ep \d{1,4}|\d{1,4} eps""")
 private val HERO_YEAR_PATTERN = Regex("^(?:19|20)\\d{2}$")
 private val HERO_TOTAL_EPISODE_PATTERN = Regex("^全\\s*(\\d{1,4})\\s*(?:集|話|话)$")
 private val HERO_EPISODE_PATTERN = Regex(

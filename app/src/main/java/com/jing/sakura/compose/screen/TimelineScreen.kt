@@ -44,11 +44,22 @@ import com.jing.sakura.detail.DetailActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.timeline.TimelineViewModel
 import com.jing.sakura.timeline.initialBrowseDay
 
 internal fun weekdayTabLabel(day: String, language: TvLanguage): String =
     if (language == TvLanguage.English) day.take(3) else day
+
+private val englishAiringTime = Regex("""(Ep \d+ · )([01]\d|2[0-3]):([0-5]\d)""")
+
+internal fun englishAiringLabel(label: String, use24HourClock: Boolean): String {
+    if (use24HourClock) return label
+    val (episode, hours, minutes) = englishAiringTime.matchEntire(label)?.destructured ?: return label
+    val hour = hours.toInt()
+    val suffix = if (hour < 12) "AM" else "PM"
+    return "$episode${(hour + 11) % 12 + 1}:$minutes $suffix"
+}
 
 @Composable fun TimelineScreen(viewModel: TimelineViewModel) {
     val state by viewModel.timelines.collectAsState()
@@ -61,8 +72,15 @@ internal fun weekdayTabLabel(day: String, language: TvLanguage): String =
     val context = LocalContext.current
     val synopses by viewModel.synopses.collectAsState()
     val preview by viewModel.previewState.collectAsState()
-    var day by remember(days) { mutableIntStateOf(days.initialBrowseDay) }
-    val list = days.timeline[day].second
+    val initialDay = days.initialBrowseDay(viewModel.sourceId)
+    var day by remember(days, initialDay) { mutableIntStateOf(initialDay) }
+    val english = viewModel.sourceId == EnglishSource.ID
+    val use24HourClock = !english || android.text.format.DateFormat.is24HourFormat(context)
+    val entries = days.timeline[day].second
+    val list = remember(entries, use24HourClock) {
+        if (use24HourClock) entries
+        else entries.map { it.copy(currentEpisode = englishAiringLabel(it.currentEpisode, use24HourClock)) }
+    }
     val top = interactive()
     val tabs = remember(days) { days.timeline.map { FocusRequester() } }
     val first = remember { FocusRequester() }
@@ -93,7 +111,7 @@ internal fun weekdayTabLabel(day: String, language: TvLanguage): String =
                 airing = if (selected.currentEpisode.startsWith("Ep ")) selected.currentEpisode
                     else timelineDisplayStatus(selected.currentEpisode, selected.year).substringAfter(" · "))
         } else Caption(if (days.fromCache) words("當日沒有離線資料","呢日冇離線資料", en = "No offline data for this day")
-            else words("當日暫無更新","呢日暫時未有更新", en = "Nothing airing today"),Modifier.align(Alignment.Center),size = 19)
+            else words("當日暫無更新","呢日暫時未有更新", en = "Nothing airing on this day"),Modifier.align(Alignment.Center),size = 19)
         SlidingRow(Modifier.padding(horizontal = Margin).height(headerHeight), large = true,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PageTitle(words("時間表", en = "Schedule"), modifier = Modifier.padding(end = 12.dp))
@@ -116,12 +134,17 @@ internal fun weekdayTabLabel(day: String, language: TvLanguage): String =
         if (list.isNotEmpty()) key(day) {
             Column(Modifier.padding(top = 271.dp)) {
                 val label = if (day == days.current) words("今日更新", en = "Airing today") else days.timeline[day].first
-                Heading(if (days.fromCache) "$label  ·  ${words("離線資料", en = "Offline")}" else label, 18, Modifier.padding(start = Margin))
+                val heading = when {
+                    days.fromCache -> "$label  ·  ${words("離線資料", en = "Offline")}"
+                    english -> "$label  ·  Local time"
+                    else -> label
+                }
+                Heading(heading, 18, Modifier.padding(start = Margin))
                 PosterRail(list, RailPosterWidth, RailPosterHeight, Modifier.focusRequester(first).focusProperties { up = tabs[day] },
                     entrance = rememberPosterEntrance(minOf(list.size, 6)),
                     preview = playingPreview, focus = { rail = true; item = it }) { DetailActivity.startActivity(context, it, viewModel.sourceId) }
             }
         }
-        TakeFocus(tabs[days.initialBrowseDay], tabs)
+        TakeFocus(tabs[initialDay], tabs)
     }
 }

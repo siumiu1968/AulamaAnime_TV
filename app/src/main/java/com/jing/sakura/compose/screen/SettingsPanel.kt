@@ -383,9 +383,9 @@ internal fun Preferences(
                                                 TvOptions.playbackLine, row(6),
                                                 optionLabel = { localizedText(it.shortLabel) }
                                             ) { TvAudio.effect(); TvOptions.playbackLine = it }
-                                            SettingSwitch(words("跳過片頭提示", cn = "跳过片头提示", en = "Skip intro prompt"),
+                                            SettingSwitch(words("跳過片頭提示", cn = "跳过片头提示", en = "Show \"Skip intro\""),
                                                 TvOptions.introPrompt, row(7)) { TvOptions.introPrompt = it }
-                                            SettingSwitch(words("跳過片尾提示", cn = "跳过片尾提示", en = "Skip ending prompt"),
+                                            SettingSwitch(words("跳過片尾提示", cn = "跳过片尾提示", en = "Show \"Skip ending\""),
                                                 TvOptions.outroPrompt, row(8)) { TvOptions.outroPrompt = it }
                                             if (source != null) Action(words("片源", en = "Source") + "    " + source, row(9)) { nextSource(); close() }
                                         }
@@ -393,7 +393,7 @@ internal fun Preferences(
                                         Section.System -> {
                                             val updates = TvUpdateChannelPreferences.get(LocalContext.current)
                                             val channel by updates.channel.collectAsState()
-                                            NumberSetting(words("閒置休眠", cn = "闲置休眠", en = "Sleep timer"), full, 5..60, { TvOptions.idleMinutes },
+                                            NumberSetting(words("閒置休眠", cn = "闲置休眠", en = "Sleep when idle"), full, 5..60, { TvOptions.idleMinutes },
                                                 suffix = words(" 分鐘", cn = " 分钟", en = " min"), presets = listOf(5, 10, 20, 30)) { TvOptions.idleMinutes = it }
                                             Action(words("重新載入", "重新載入", "重新加载", en = "Reload"), row(2)) { refresh(); close() }
                                             Action(words("完全關閉", cn = "完全关闭", en = "Quit app"), row(3)) { close(); exit() }

@@ -166,6 +166,7 @@ import androidx.paging.compose.*
                             if (header != null && (previous < 0 || previous / CatalogColumns == i / CatalogColumns))
                                 header.column = i % CatalogColumns
                         },
+                        showYear = header == null && item.sourceId == com.jing.sakura.repo.EnglishSource.ID,
                         badge = if (item.id in saved) words("已收藏", en = "Saved") else item.newEpisodeBadge,
                         onLongClick = hold?.let { { it(item) } }) { open(item) }
                 }

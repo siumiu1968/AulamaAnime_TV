@@ -6,6 +6,16 @@ import org.junit.Test
 
 class TimelineStatusPolicyTest {
     @Test
+    fun englishAiringTimesRespectClockPreferenceWithoutMovingTheEpisode() {
+        assertEquals("Ep 1 · 12:05 AM", englishAiringLabel("Ep 1 · 00:05", false))
+        assertEquals("Ep 2 · 12:00 PM", englishAiringLabel("Ep 2 · 12:00", false))
+        assertEquals("Ep 3 · 9:30 PM", englishAiringLabel("Ep 3 · 21:30", false))
+        assertEquals("Ep 3 · 21:30", englishAiringLabel("Ep 3 · 21:30", true))
+        assertEquals("Ep 4", englishAiringLabel("Ep 4", false))
+        assertEquals("週三25:30後", englishAiringLabel("週三25:30後", false))
+    }
+
+    @Test
     fun weekdayTabsAreShortOnlyInEnglish() {
         val week = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
         assertEquals(listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),

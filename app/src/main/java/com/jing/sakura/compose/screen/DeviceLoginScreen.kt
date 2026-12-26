@@ -54,8 +54,8 @@ internal data class WelcomeCopy(val slogan: String, val loginButton: String, val
     val loginDescription: String, val guestDescription: String)
 
 internal fun welcomeCopy(language: TvLanguage) = when (language) {
-    TvLanguage.English -> WelcomeCopy("What's on tonight?", "Sign in", "Try as guest",
-        "Sync across devices.", "1-month trial, this TV only.")
+    TvLanguage.English -> WelcomeCopy("What's on tonight?", "Sign in", "Continue as a guest",
+        "Sync across devices.", "History stays on this TV.")
     TvLanguage.Cantonese -> WelcomeCopy("今日想睇咩？", "登入 Aulama ID", "以訪客身份試睇",
         "登入後可跨裝置儲存觀看記錄。", "由安裝起試睇一個月，記錄留喺呢部電視。")
     TvLanguage.Traditional -> WelcomeCopy("今天想看什麼？", "登入 Aulama ID", "訪客試用",
@@ -112,6 +112,13 @@ internal fun DeviceLoginScreen(state: AuthUiState, onLogin: () -> Unit, onGuest:
                         onGuest()
                     }
                     Spacer(Modifier.height(16.dp))
+                    if (eligible && LocalTvLanguage.current == TvLanguage.English) {
+                        val end = remember(store) {
+                            java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, java.util.Locale.ENGLISH)
+                                .format(java.util.Date(store.endsAt))
+                        }
+                        Caption("Your trial ends $end.")
+                    }
                     Caption(if (eligible) copy.guestDescription else words("訪客試用已結束，請登入繼續觀看。","試用期已過，登入就可以繼續睇。", en = "Your guest trial has ended. Sign in to keep watching."))
                     TakeFocus(focus)
                 } else {

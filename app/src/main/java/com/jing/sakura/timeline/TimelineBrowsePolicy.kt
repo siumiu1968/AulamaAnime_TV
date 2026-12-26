@@ -2,6 +2,7 @@ package com.jing.sakura.timeline
 
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.UpdateTimeLine
+import com.jing.sakura.repo.EnglishSource
 
 internal const val TIMELINE_POSTERS_PER_DAY_PREFETCH = 5
 private const val TIMELINE_CAROUSEL_COPIES = 2_001
@@ -32,9 +33,12 @@ internal fun timelineMoveVirtualIndex(
     return (currentIndex + delta).coerceIn(1, virtualCount - 2)
 }
 
-// Keep current as today's index for labels. Only the initial selection is yesterday.
-internal val UpdateTimeLine.initialBrowseDay: Int
-    get() = if (timeline.isEmpty()) 0 else (current - 1).floorMod(timeline.size)
+// English schedules use local airing dates. Keep yesterday for the other catalogs.
+internal fun UpdateTimeLine.initialBrowseDay(sourceId: String): Int {
+    if (timeline.isEmpty()) return 0
+    val day = if (sourceId == EnglishSource.ID) current else current - 1
+    return day.floorMod(timeline.size)
+}
 
 internal fun timelinePrefetchDayIndices(selectedDayIndex: Int, dayCount: Int): List<Int> {
     if (dayCount <= 0) return emptyList()
