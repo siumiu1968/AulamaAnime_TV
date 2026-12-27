@@ -168,9 +168,9 @@ class DetailPageCache(
         }
     }
 
-    // Drop the old four-line English details without invalidating other catalogues or watch history.
+    // Old English details contain unverified AniList relations. Keep other catalogues and history.
     private fun detailKey(sourceId: String, animeId: String) =
-        key(if (sourceId == EnglishSource.ID) "detail-v5" else "detail-v4", sourceId, animeId)
+        key(if (sourceId == EnglishSource.ID) "detail-v6" else "detail-v4", sourceId, animeId)
 
     private fun key(kind: String, scope: String, animeId: String): String =
         MessageDigest.getInstance("SHA-256").digest("$kind\u0000$scope\u0000$animeId".toByteArray())

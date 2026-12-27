@@ -192,13 +192,18 @@ private fun Int.floorMod(divisor: Int): Int = ((this % divisor) + divisor) % div
 // Rows are independent. An update can also be a pick or the featured title.
 internal fun homeShelves(
     picks: String, recommendations: List<AnimeData>, updates: List<AnimeData>, films: List<AnimeData>,
-    personal: List<NamedValue<List<AnimeData>>>, catalog: List<NamedValue<List<AnimeData>>>, pool: List<AnimeData>
+    personal: List<NamedValue<List<AnimeData>>>, catalog: List<NamedValue<List<AnimeData>>>, pool: List<AnimeData>,
+    english: Boolean = false
 ): List<NamedValue<List<AnimeData>>> = buildList {
     fun shelf(title: String, data: List<AnimeData>) {
         if (data.isNotEmpty() && none { it.name == title }) add(NamedValue(title, data.distinctBy { it.id }))
     }
-    shelf(picks, recommendations.ifEmpty { pool })
+    shelf(picks, if (english) recommendations else recommendations.ifEmpty { pool })
     personal.forEach { shelf(it.name, it.value) }
+    if (english) {
+        catalog.forEach { shelf(it.name, it.value) }
+        return@buildList
+    }
     shelf("今日更新", updates.ifEmpty {
         val today = (java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7
         val day = "一二三四五六日"[today]

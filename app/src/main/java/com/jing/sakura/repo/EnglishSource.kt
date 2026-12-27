@@ -69,7 +69,7 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
     override suspend fun fetchDetailPage(animeId: String): AnimeDetailPageData {
         val id = pair(animeId)?.first ?: throw IOException("Unknown English title")
         val media = query("""query(${'$'}id:Int!){Media(id:${'$'}id,type:ANIME,isAdult:false){
-            $FIELDS airingSchedule(notYetAired:false,perPage:1){pageInfo{total}} relations{nodes{type isAdult $FIELDS}}
+            $FIELDS airingSchedule(notYetAired:false,perPage:1){pageInfo{total}}
         }}""", JsonObject().apply { addProperty("id", id) }).obj("Media") ?: throw IOException("Title unavailable")
         return detail(media, animeId)
     }
@@ -296,9 +296,7 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
                 line("English Sub (Backup)", server = 2)
             )
             return AnimeDetailPageData(item.id, item.title, item.description, item.imageUrl, playLists = lines,
-                infoList = listOf(item.year, media.text("format"), item.tags).filter { it.isNotBlank() },
-                otherAnimeList = media.obj("relations")?.objects("nodes").orEmpty().mapNotNull(::card)
-                    .filterNot { it.id == item.id }.distinctBy { it.id })
+                infoList = listOf(item.year, media.text("format"), item.tags).filter { it.isNotBlank() })
         }
     }
 }

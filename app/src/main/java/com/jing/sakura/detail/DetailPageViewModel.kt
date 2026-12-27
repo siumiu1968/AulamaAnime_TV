@@ -25,6 +25,7 @@ import com.jing.sakura.player.PlaybackSourceFallbackPolicy
 import com.jing.sakura.player.resolveEpisode
 import com.jing.sakura.player.PlaybackCompletionPolicy
 import com.jing.sakura.repo.CycaniSource
+import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.repo.selectNonJapaneseSynopsis
 import com.jing.sakura.repo.shouldFetchSynopsisEnrichment
 import com.jing.sakura.repo.WebPageRepository
@@ -138,12 +139,11 @@ class DetailPageViewModel constructor(
                     }
                 }
                 val cloudDetailJob = async {
-                    if (sourceId == com.jing.sakura.repo.EnglishSource.ID || (authRepository.session.value == null && !authRepository.trialActive) ||
-                        cached?.needsEnrichment(System.currentTimeMillis()) == false
-                    ) {
-                        null
-                    } else {
-                        runCatching { authRepository.fetchTvAnimeDetail(animeId) }.getOrNull()
+                    when {
+                        cached?.needsEnrichment(System.currentTimeMillis()) == false -> null
+                        sourceId == EnglishSource.ID -> authRepository.fetchEnglishRelated(animeId)
+                        authRepository.session.value == null && !authRepository.trialActive -> null
+                        else -> runCatching { authRepository.fetchTvAnimeDetail(animeId) }.getOrNull()
                             ?.takeIf { it.catalogItem != null }
                     }
                 }
@@ -190,7 +190,7 @@ class DetailPageViewModel constructor(
                 }
                 val data = if (cloudDetail == null) sourceData else sourceData.copy(
                     imageUrl = preferredPosterUrl(sourceData.imageUrl, cloudDetail.catalogItem?.imageUrl.orEmpty()),
-                    otherAnimeList = mergeRelatedAnime(
+                    otherAnimeList = if (sourceId == EnglishSource.ID) cloudDetail.related else mergeRelatedAnime(
                         cloud = cloudDetail.related,
                         source = if (cloudDetail.related.isEmpty()) sourceData.otherAnimeList
                             else if (needsCoreRefresh) freshSourceData.otherAnimeList else emptyList(),

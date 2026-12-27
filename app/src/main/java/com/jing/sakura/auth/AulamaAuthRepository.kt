@@ -11,6 +11,8 @@ import com.jing.sakura.data.UpdateTimeLine
 import com.jing.sakura.detail.DetailPageCache
 import com.jing.sakura.extend.executeWithCoroutine
 import com.jing.sakura.http.isEditorialPosterUrl
+import com.jing.sakura.player.EnglishStream
+import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.repo.isSuppressedAnime
 import com.jing.sakura.remote.RemoteCommandAckStatus
 import com.jing.sakura.remote.RemotePlaybackCommand
@@ -309,6 +311,44 @@ class AulamaAuthRepository(
 
     suspend fun fetchRecommendations(): List<AnimeData> {
         return fetchTvHome().recommendations
+    }
+
+    internal suspend fun fetchEnglishRecommendations(): List<AnimeData>? =
+        englishRecommendationBody("$API_BASE/en/recommendations".toHttpUrl())
+            ?.let(EnglishRecommendationParser::home)
+
+    internal suspend fun fetchEnglishRelated(
+        animeId: String,
+        finalEpisodeId: String? = null
+    ): TvAnimeDetailPayload? {
+        if (EnglishSource.pair(animeId) == null) return null
+        if (finalEpisodeId != null && (currentSession() == null ||
+                EnglishStream.decode(finalEpisodeId)?.showId != animeId)) return null
+        val url = "$API_BASE/en/detail".toHttpUrl().newBuilder().addPathSegment(animeId)
+            .apply { if (finalEpisodeId == null) addQueryParameter("sections", "related") }
+            .build()
+        val body = englishRecommendationBody(url) ?: return null
+        return EnglishRecommendationParser.detail(body, animeId, finalEpisodeId)
+    }
+
+    private suspend fun englishRecommendationBody(url: okhttp3.HttpUrl): String? = withTimeoutOrNull(5_000L) {
+        val viewer = _session.value
+        if (viewer?.isExpired() == true) return@withTimeoutOrNull null
+        // Public browsing also works without a TV trial. Discard late responses after re-pairing.
+        val request = Request.Builder().url(url).header("Accept", "application/json")
+            .get().build().withAulamaApiSession(viewer)
+        try {
+            executeResponseOnIo(request) { response, body ->
+                if (_session.value != viewer || viewer?.isExpired() == true) return@executeResponseOnIo null
+                if (response.code == 403) recordRegionBlock(response, body)
+                body.takeIf { response.isSuccessful }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // Failed enrichment must never cancel the parent detail or playback load.
+            null
+        }
     }
 
     suspend fun fetchTvHome(): TvHomePayload {
