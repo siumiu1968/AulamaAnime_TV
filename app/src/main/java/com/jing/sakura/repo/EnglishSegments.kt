@@ -18,6 +18,8 @@ internal object EnglishSegments {
         val length = base.episodeLengthMs ?: return null
         val delta = (duration ?: return null) - length
         if (abs(delta) <= 2_000L) return 0L
+        // Individually measured OP and ED anchors already use this edition's clock.
+        if (base.calibrated) return null
         if (abs(delta) > 30_000L || line == null) return null
         // A missing preview at the end is not an added distributor logo at the beginning.
         val anchors = listOfNotNull(
@@ -40,6 +42,7 @@ internal object EnglishSegments {
                 return from to minOf(to, duration ?: to)
             }
             val local = checked(a, b)
+            if (base?.calibrated == true && offset == 0L) return checked(start, end)
             if (offset != null && start != null && end != null) {
                 val shared = checked(start + offset, end + offset) ?: return local
                 // A matching runtime alone cannot resolve contradictory cut points.
@@ -51,7 +54,7 @@ internal object EnglishSegments {
         }
         val intro = range("intro", line?.introStartMs, line?.introEndMs, base?.introStartMs, base?.introEndMs)
         val ed = range("outro", line?.outroStartMs, line?.outroEndMs, base?.outroStartMs, base?.outroEndMs)
-        val op = if (intro != null && ed != null && offset == null && base != null && duration != null)
+        val op = if (intro != null && ed != null && offset == null && base != null && !base.calibrated && duration != null)
             repairTruncatedIntro(intro, ed, base, duration) else intro
         if (op != null && ed != null && op.second > ed.first) return null
         if (op == null && ed == null && offset == null) return null

@@ -10,6 +10,36 @@ import org.junit.Test
 class EnglishSegmentsTest {
     private val base = PlaybackSegments(66_000, 156_000, 1_326_000, 1_416_000, episodeLengthMs = 1_420_000)
 
+    @Test fun measuredOpeningAndEndingKeepTheColdOpenAndPostCreditsOnTheSelectedCut() {
+        val body = """{"item":{"timebase":"canonical","calibrated":true,"episodeLength":1448.722,
+            "introStart":191.985,"introEnd":282.035,"outroStart":1317.714,"outroEnd":1407.681}}"""
+        val measured = requireNotNull(PlaybackSegmentsParser.parse(body, requireCanonical = true))
+        val hints = PlaybackSegments(0, 170_000, 1_332_741, 1_422_741)
+        val cues = requireNotNull(EnglishSegments.resolve(hints, measured, 1_448_722))
+        assertNull(PlaybackSkipPolicy.activeSkip(cues, 0, true))
+        assertNull(PlaybackSkipPolicy.activeSkip(cues, 191_984, true))
+        assertEquals(282_035L, PlaybackSkipPolicy.activeSkip(cues, 191_985, true)?.targetMs)
+        assertNull(PlaybackSkipPolicy.activeSkip(cues, 282_035, true))
+        val ending = requireNotNull(PlaybackSkipPolicy.activeSkip(cues, 1_320_000, true, 1_448_722))
+        assertEquals(1_407_681L, ending.targetMs)
+        assertFalse(ending.advancesEpisode)
+        assertNull(PlaybackSkipPolicy.activeSkip(cues, 1_407_681, true))
+        assertFalse(PlaybackSegmentsParser.parse(body)!!.calibrated)
+        assertFalse(PlaybackSegmentsParser.parse(body.replace("true", "\"true\""), true)!!.calibrated)
+        assertEquals(0L, EnglishSegments.resolve(hints, measured, 1_461_130)?.introStartMs)
+        assertEquals(0L, EnglishSegments.resolve(hints, measured, null)?.introStartMs)
+    }
+
+    @Test fun measuredCutCannotAcquireAnotherOffsetOrResurrectAMissingOpening() {
+        val measured = base.copy(calibrated = true)
+        val native = PlaybackSegments(71_300, 161_300)
+        val other = requireNotNull(EnglishSegments.resolve(native, measured, 1_425_300))
+        assertNull(other.outroStartMs)
+        assertFalse(other.hasVerifiedOffset)
+        assertNull(EnglishSegments.resolve(native, measured.copy(blockedSegments = setOf("intro")), 1_420_010)?.introEndMs)
+        assertNull(EnglishSegments.resolve(native, measured.copy(introEndMs = null), 1_420_010)?.introStartMs)
+    }
+
     @Test fun archiveMarkersBelongToTheRequestedEpisodeAndChannel() {
         val root = JsonParser.parseString("""{"episode":3,"effectiveLanguage":"sub",
             "core":{"anilistId":123,"malId":321},"settlarSelection":"key",
