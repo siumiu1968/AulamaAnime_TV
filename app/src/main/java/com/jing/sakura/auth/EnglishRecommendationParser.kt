@@ -1,0 +1,59 @@
+package com.jing.sakura.auth
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.jing.sakura.data.AnimeData
+import com.jing.sakura.repo.EnglishSource
+import com.jing.sakura.repo.isSuppressedAnime
+
+/** Only the English catalogue knows which editions have a playable subtitle line. */
+internal object EnglishRecommendationParser {
+    private fun root(body: String): JsonObject? = runCatching {
+        JsonParser.parseString(body).asJsonObject.takeIf { it["ok"]?.asBoolean == true }
+    }.getOrNull()
+
+    private fun card(row: JsonObject): AnimeData? = runCatching {
+        val id = row["id"].asString
+        val (ani, mal) = EnglishSource.pair(id) ?: return null
+        if (row["anilistId"].asString != ani.toString() || row["malId"].asString != mal.toString() ||
+            row["catalogOnly"]?.asBoolean == true || row["hidden"]?.asBoolean == true) return null
+        val counts = row.getAsJsonObject("providerEpisodeCounts") ?: return null
+        if (listOf("en1", "en2").none { (counts[it]?.asString?.toIntOrNull() ?: 0) in 1..9999 }) return null
+        RecommendationParser.mapItem(row)?.takeUnless(::isSuppressedAnime)
+    }.getOrNull()
+
+    private fun JsonObject.cards(key: String, seen: MutableSet<String>): List<AnimeData> {
+        val rows = get(key)?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
+        return rows.mapNotNull { it.takeIf { node -> node.isJsonObject }?.asJsonObject?.let(::card) }
+            .filter { seen.add(it.id) }
+    }
+
+    fun home(body: String): List<AnimeData>? {
+        val data = root(body)?.takeIf { it["recommendations"]?.isJsonArray == true } ?: return null
+        return data.cards("recommendations", mutableSetOf())
+    }
+
+    fun detail(body: String, animeId: String, finalEpisodeId: String?): TvAnimeDetailPayload? = runCatching {
+        val item = root(body)?.getAsJsonObject("item") ?: return null
+        val current = card(item)?.takeIf { it.id == animeId } ?: return null
+        if (item["relatedReady"]?.asBoolean != true || item["related"]?.isJsonArray != true) return null
+        val seen = mutableSetOf(animeId)
+        val related = item.cards("related", seen)
+        // This response may enter the shared detail cache. Never attach a viewer's picks.
+        val shared = TvAnimeDetailPayload(catalogItem = current, related = related)
+        if (finalEpisodeId == null) return shared
+        val completion = item.getAsJsonObject("completion") ?: return null
+        val count = completion["expectedEpisodes"].asString.toIntOrNull() ?: return null
+        val episodes = item.getAsJsonArray("episodes") ?: return null
+        if (completion["finished"]?.asBoolean != true || count !in 1..9999 || episodes.size() != count) return null
+        // A shorter backup line can end before the season. Match the actual last cut,
+        // including a provider whose prologue uses a different episode number.
+        val last = episodes[count - 1].asJsonObject
+        if (last["id"]?.asString != finalEpisodeId && last["alternateId"]?.asString != finalEpisodeId) return null
+        shared.copy(
+            completion = SeriesCompletion(item["status"]?.asString.orEmpty(), finished = true, expectedEpisodes = count),
+            recommendations = item.cards("recommendations", seen),
+            personalizedRecommendations = item["personalizedRecommendations"]?.asBoolean == true
+        )
+    }.getOrNull()
+}

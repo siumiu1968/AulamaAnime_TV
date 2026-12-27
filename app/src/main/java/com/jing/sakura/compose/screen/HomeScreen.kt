@@ -269,7 +269,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
 ) {
     val context = LocalContext.current
     val state by viewModel.homePageData.collectAsState()
-    val page = (state as? Resource.Success)?.data ?: viewModel.lastHomePageData
+    val page = ((state as? Resource.Success)?.data ?: viewModel.lastHomePageData)
+        ?.takeIf { it.sourceId == viewModel.currentSourceId }
     val updates by viewModel.todayUpdates.collectAsState()
     val rec by viewModel.recommendations.collectAsState()
     val movies by viewModel.theaterItems.collectAsState()
@@ -287,9 +288,9 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
         val count = minOf(7, maxOf(1,pool.size/2))
         (rec.take(3)+updates.take(2)+movies.take(2)+pool).distinctBy { it.id }.take(count)
     }
-    val rows = remember(pool, synced, picks, rec, updates, movies, catalog) {
-        if (page?.sourceId == com.jing.sakura.repo.EnglishSource.ID) synced + catalog
-        else homeShelves(picks, rec, updates, movies, synced, catalog, pool)
+    val englishSource = viewModel.currentSourceId == com.jing.sakura.repo.EnglishSource.ID
+    val rows = remember(pool, synced, picks, rec, updates, movies, catalog, englishSource) {
+        homeShelves(picks, rec, updates, movies, synced, catalog, pool, englishSource)
     }
     val root = remember { FocusRequester() }
     val rail = remember { FocusRequester() }
@@ -309,9 +310,9 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             restoreSearchFocus = false
         }
     }
-    var selected by remember(viewModel.currentSourceId) { mutableStateOf<AnimeData?>(null) }
+    var selected by remember(viewModel.currentSourceId, account) { mutableStateOf<AnimeData?>(null) }
     var homeFocused by remember { mutableStateOf(false) }
-    var hero by remember(viewModel.currentSourceId) { mutableStateOf<HomeHero?>(null) }
+    var hero by remember(viewModel.currentSourceId, account) { mutableStateOf<HomeHero?>(null) }
     val top = interactive()
     var notice by remember { mutableStateOf<TvNotice?>(null) }
     LaunchedEffect(top, overlayOpen, overlaysAllowed) {

@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -142,12 +143,15 @@ class HomeViewModel(
             return
         }
         val source = repository.requireAnimationSource(newSourceId)
+        cancelHeroPreview()
+        clearSyncedContent()
         currentSourceId = newSourceId
         _sp.edit().putString("id", newSourceId).apply()
         viewModelScope.launch {
             _currentSource.emit(source)
         }
         loadData(false, saveLastData = false)
+        refreshSyncedContent(force = true)
     }
 
     private fun processHomePageData(data: HomePageData): HomePageData {
@@ -279,8 +283,19 @@ class HomeViewModel(
             syncedContentRefreshJob?.isActive == true ||
             now - lastSyncedContentStartedAtMs.get() < SYNCED_CONTENT_REFRESH_DEBOUNCE_MS
         ) return
+        val source = currentSourceId
+        val session = authRepository.session.value
         syncedContentRefreshJob = viewModelScope.launch(Dispatchers.IO) {
-            val session = authRepository.session.value
+            // English picks must not delay resume history or enter the shared home cache.
+            if (source == EnglishSource.ID) launch recommendations@{
+                lastSyncedContentStartedAtMs.set(System.currentTimeMillis())
+                val picks = homeSection { authRepository.fetchEnglishRecommendations() } ?: return@recommendations
+                withContext(Dispatchers.Main.immediate) {
+                    if (source == currentSourceId && authRepository.session.value == session) {
+                        _recommendations.value = picks
+                    }
+                }
+            }
             if (session == null) {
                 loadGuestContent(guestLibraryStore.favorites.value)
             } else {

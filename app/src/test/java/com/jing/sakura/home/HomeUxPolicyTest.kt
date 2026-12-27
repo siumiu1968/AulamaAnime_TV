@@ -9,6 +9,21 @@ import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.NamedValue
 
 class HomeUxPolicyTest {
+    @Test fun englishPicksAreSeparateFromResumeAndCatalogEvenWhenRecommendationsAreUnavailable() {
+        fun item(id: String) = AnimeData(id, "", id, sourceId = "english")
+        val first = item("en:21087:30276")
+        val second = item("en:97668:34134")
+        val personal = listOf(NamedValue("Up next", listOf(first)))
+        val catalog = listOf(NamedValue("Trending", listOf(second)), NamedValue("Movies", listOf(first)))
+        fun rows(picks: List<AnimeData>) = homeShelves("For you", picks, emptyList(), emptyList(),
+            personal, catalog, listOf(first, second), english = true)
+        assertEquals(personal + catalog, rows(emptyList()))
+        val ranked = rows(listOf(second, first, second))
+        assertEquals(listOf("For you", "Up next", "Trending", "Movies"), ranked.map { it.name })
+        assertEquals(listOf(second, first), ranked.first().value)
+        assertEquals(personal + catalog, ranked.drop(1))
+    }
+
     @Test fun sharedTitlesDoNotEraseGuestRowsWhenListsArriveSeparately() {
         val item = AnimeData("7", "", "Series", imageUrl = "7.jpg", sourceId = "test")
         val one = listOf(item)

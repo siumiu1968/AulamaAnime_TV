@@ -211,6 +211,7 @@ class VideoPlayerViewModel(
     @Volatile
     private var seasonFinale: SeasonFinaleContent? = null
     private var seasonFinaleJob: Job? = null
+    private var englishFinaleEpisodeId: String? = null
     private var seasonFinaleShownEpisodeId: String? = null
 
 
@@ -451,13 +452,24 @@ class VideoPlayerViewModel(
     }
 
     private fun prepareSeasonFinale(index: Int) {
-        if (englishPlayback || index != _playList.lastIndex || authRepository.session.value == null) return
+        val viewer = authRepository.session.value ?: return
+        if (index != _playList.lastIndex || viewer.historyKey != historyOwner) return
+        val episodeId = _playList.getOrNull(index)?.episodeId ?: return
+        if (englishPlayback && englishFinaleEpisodeId != episodeId) {
+            seasonFinaleJob?.cancel()
+            seasonFinale = null
+            englishFinaleEpisodeId = episodeId
+        }
         if (seasonFinale != null || seasonFinaleJob?.isActive == true) return
-        seasonFinaleJob = viewModelScope.launch(Dispatchers.IO) {
-            val detail = runCatching { authRepository.fetchTvAnimeDetail(anime.animeId) }
-                .onFailure { if (it is CancellationException) throw it }
-                .getOrNull()
-                ?: return@launch
+        seasonFinaleJob = viewModelScope.launch {
+            val detail = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (englishPlayback) authRepository.fetchEnglishRelated(anime.animeId, episodeId)
+                    else authRepository.fetchTvAnimeDetail(anime.animeId)
+                }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+            } ?: return@launch
+            if (authRepository.session.value != viewer ||
+                (englishPlayback && _playList.lastOrNull()?.episodeId != episodeId)) return@launch
             val catalogItem = detail.catalogItem
             seasonFinale = SeasonFinaleContent(
                 animeId = anime.animeId,
@@ -485,9 +497,11 @@ class VideoPlayerViewModel(
         prepareSeasonFinale(index)
         withTimeoutOrNull(3_000L) { seasonFinaleJob?.join() }
         val content = seasonFinale ?: return null
-        if (!stillCurrent() || !SeasonFinalePolicy.shouldOffer(
-                content.completion, index, _playList.size, playbackEnded
-            )) return null
+        if (!stillCurrent()) return null
+        if (englishPlayback) {
+            // The server matched this exact final cut. Provider lists can omit a prologue.
+            if (englishFinaleEpisodeId != episodeId || !SeasonFinalePolicy.seriesHasFinished(content.completion)) return null
+        } else if (!SeasonFinalePolicy.shouldOffer(content.completion, index, _playList.size, playbackEnded)) return null
         val rating = withTimeoutOrNull(3_500L) {
             try {
                 authRepository.fetchMyRating(content.animeId, refresh = true)
