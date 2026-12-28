@@ -13,6 +13,7 @@ import com.jing.sakura.extend.executeWithCoroutine
 import com.jing.sakura.http.isEditorialPosterUrl
 import com.jing.sakura.player.EnglishStream
 import com.jing.sakura.repo.EnglishSource
+import com.jing.sakura.repo.CycaniSource
 import com.jing.sakura.repo.isSuppressedAnime
 import com.jing.sakura.remote.RemoteCommandAckStatus
 import com.jing.sakura.remote.RemotePlaybackCommand
@@ -313,8 +314,50 @@ class AulamaAuthRepository(
         return fetchTvHome().recommendations
     }
 
+    /** Search the other catalogue by name, then resolve only server-confirmed editions. */
+    internal suspend fun translatedSearch(term: String, english: Boolean): List<AnimeData> =
+        withTimeoutOrNull(3_500L) {
+            val viewer = _session.value
+            val search = if (english) "search" else "en/search"
+            val url = "$API_BASE/$search".toHttpUrl().newBuilder()
+                .addQueryParameter("q", term).addQueryParameter("page", "1").build()
+            val body = catalogBody(url) ?: return@withTimeoutOrNull emptyList()
+            val hits = runCatching { RecommendationParser.parseSearchPage(body, 1).animeList }.getOrNull().orEmpty()
+            val target = if (english) EnglishSource.ID else CycaniSource.SOURCE_ID
+            val cards = hits.filter { it.sourceId != target && !isSuppressedAnime(it) }.take(3).map { hit ->
+                async {
+                    val link = "$API_BASE/en/counterpart".toHttpUrl().newBuilder()
+                        .addQueryParameter("animeId", hit.id).build()
+                    val mapping = catalogBody(link) ?: return@async null
+                    val id = runCatching {
+                        JsonParser.parseString(mapping).asJsonObject.takeIf { it["ok"].asBoolean }
+                            ?.get("animeId")?.asString
+                    }.getOrNull() ?: return@async null
+                    if (english && EnglishSource.pair(id) == null) return@async null
+                    if (!english && !id.matches(Regex("""(?:(?:cw|xf):|gg:GV)?[0-9]{1,12}"""))) return@async null
+                    val path = if (english) "en/preview" else "preview"
+                    val preview = catalogBody("$API_BASE/$path".toHttpUrl().newBuilder().addPathSegment(id).build())
+                        ?: return@async null
+                    runCatching {
+                        val data = JsonParser.parseString(preview).asJsonObject
+                        if (!data["ok"].asBoolean) return@async null
+                        val item = data.getAsJsonObject("item")
+                        if (english) EnglishRecommendationParser.card(item) else RecommendationParser.mapItem(item)
+                    }.getOrNull()?.takeIf { it.sourceId == target && it.id == id && !isSuppressedAnime(it) }
+                }
+            }.awaitAll().filterNotNull().distinctBy { it.id }
+            if (viewer == _session.value) cards else emptyList()
+        }.orEmpty()
+
+    internal suspend fun fetchEnglishSchedule(): UpdateTimeLine? {
+        val body = catalogBody("$API_BASE/en/schedule".toHttpUrl()) ?: return null
+        val weekday = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Hong_Kong"))
+            .get(Calendar.DAY_OF_WEEK)
+        return EnglishRecommendationParser.schedule(body, (weekday + 5) % 7)
+    }
+
     internal suspend fun fetchEnglishRecommendations(): List<AnimeData>? =
-        englishRecommendationBody("$API_BASE/en/recommendations".toHttpUrl())
+        catalogBody("$API_BASE/en/recommendations".toHttpUrl())
             ?.let(EnglishRecommendationParser::home)
 
     internal suspend fun fetchEnglishRelated(
@@ -327,11 +370,11 @@ class AulamaAuthRepository(
         val url = "$API_BASE/en/detail".toHttpUrl().newBuilder().addPathSegment(animeId)
             .apply { if (finalEpisodeId == null) addQueryParameter("sections", "related") }
             .build()
-        val body = englishRecommendationBody(url) ?: return null
+        val body = catalogBody(url) ?: return null
         return EnglishRecommendationParser.detail(body, animeId, finalEpisodeId)
     }
 
-    private suspend fun englishRecommendationBody(url: okhttp3.HttpUrl): String? = withTimeoutOrNull(5_000L) {
+    private suspend fun catalogBody(url: okhttp3.HttpUrl): String? = withTimeoutOrNull(5_000L) {
         val viewer = _session.value
         if (viewer?.isExpired() == true) return@withTimeoutOrNull null
         // Public browsing also works without a TV trial. Discard late responses after re-pairing.
@@ -433,20 +476,30 @@ class AulamaAuthRepository(
         }
     }
 
+    // Read the same edition as the website. Keep writes in the native TV store
+    // so older clients and queued uploads retain their original episode IDs.
+    private fun libraryPath(path: String, sourceId: String) =
+        if (sourceId == EnglishSource.ID) "/en/$path" else "/$path?edition=zh"
+
     /** A detail page only needs history; favorites and catalog scores must not delay it. */
     suspend fun fetchTvHistoryItem(animeId: String): TvHistoryItem? =
-        authenticatedBody("/history")?.let(TvLibraryParser::parseHistoryItems)
+        authenticatedBody(libraryPath("history", if (EnglishSource.pair(animeId) != null) EnglishSource.ID else CycaniSource.SOURCE_ID))
+            ?.let(TvLibraryParser::parseHistoryItems)
             ?.firstOrNull { it.animeId == animeId || it.anime.id == animeId }
 
-    internal suspend fun fetchTvLibrary(page: LibraryPage = LibraryPage.Home): TvLibraryPayload = coroutineScope {
+    internal suspend fun fetchTvLibrary(
+        page: LibraryPage = LibraryPage.Home,
+        sourceId: String = CycaniSource.SOURCE_ID
+    ): TvLibraryPayload = coroutineScope {
+        val history = libraryPath("history", sourceId)
         // A failed optional section must not make the other page look empty.
         val saved = async {
-            if (page == LibraryPage.History) Result.success(emptyList()) else libraryResult { fetchFavorites() }
+            if (page == LibraryPage.History) Result.success(emptyList()) else libraryResult { fetchFavorites(sourceId) }
         }
         val recent = libraryResult {
             val body = if (page == LibraryPage.Favorites) {
-                withTimeoutOrNull(3_500L) { authenticatedBody("/history") }
-            } else authenticatedBody("/history")
+                withTimeoutOrNull(3_500L) { authenticatedBody(history) }
+            } else authenticatedBody(history)
             body?.let(TvLibraryParser::parseHistoryItems)
                 ?.filterNot { isSuppressedAnime(it.anime) }
                 .orEmpty()
@@ -677,8 +730,8 @@ class AulamaAuthRepository(
         return root.getAsJsonArray("items")?.mapNotNullTo(mutableSetOf()) { it.asJsonObject["id"]?.asString }
     }
 
-    suspend fun fetchFavorites(): List<AnimeData> =
-        authenticatedBody("/favorites")
+    suspend fun fetchFavorites(sourceId: String): List<AnimeData> =
+        authenticatedBody(libraryPath("favorites", sourceId))
             ?.let(TvLibraryParser::parseFavorites)
             ?.filterNot(::isSuppressedAnime)
             .orEmpty()
@@ -756,7 +809,9 @@ class AulamaAuthRepository(
 
     suspend fun deleteFavorite(animeId: String, expectedOwner: String = _session.value.historyKey): Boolean {
         val session = _session.value?.takeIf { it.historyKey == expectedOwner } ?: return false
+        val english = EnglishSource.pair(animeId) != null
         val url = API_BASE.toHttpUrl().newBuilder()
+            .apply { if (english) addPathSegment("en") else addQueryParameter("edition", "zh") }
             .addPathSegment("favorites")
             .addPathSegment(animeId)
             .build()

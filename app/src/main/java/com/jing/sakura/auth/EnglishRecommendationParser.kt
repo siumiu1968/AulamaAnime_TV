@@ -3,6 +3,7 @@ package com.jing.sakura.auth
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jing.sakura.data.AnimeData
+import com.jing.sakura.data.UpdateTimeLine
 import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.repo.isSuppressedAnime
 
@@ -12,7 +13,7 @@ internal object EnglishRecommendationParser {
         JsonParser.parseString(body).asJsonObject.takeIf { it["ok"]?.asBoolean == true }
     }.getOrNull()
 
-    private fun card(row: JsonObject): AnimeData? = runCatching {
+    fun card(row: JsonObject): AnimeData? = runCatching {
         val id = row["id"].asString
         val (ani, mal) = EnglishSource.pair(id) ?: return null
         if (row["anilistId"].asString != ani.toString() || row["malId"].asString != mal.toString() ||
@@ -27,6 +28,19 @@ internal object EnglishRecommendationParser {
         return rows.mapNotNull { it.takeIf { node -> node.isJsonObject }?.asJsonObject?.let(::card) }
             .filter { seen.add(it.id) }
     }
+
+    fun schedule(body: String, current: Int): UpdateTimeLine? = runCatching {
+        val days = root(body)?.getAsJsonArray("days") ?: return null
+        val byDay = days.associate { it.asJsonObject["day"].asInt to it.asJsonObject }
+        if (days.size() != 7 || byDay.keys != (1..7).toSet()) return null
+        val seen = mutableSetOf<String>()
+        val labels = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+        val week = labels.mapIndexed { i, label ->
+            label to byDay.getValue(i + 1).cards("items", seen)
+        }
+        if (seen.isEmpty()) return null
+        UpdateTimeLine(current, week, hongKongSchedule = true)
+    }.getOrNull()
 
     fun home(body: String): List<AnimeData>? {
         val data = root(body)?.takeIf { it["recommendations"]?.isJsonArray == true } ?: return null

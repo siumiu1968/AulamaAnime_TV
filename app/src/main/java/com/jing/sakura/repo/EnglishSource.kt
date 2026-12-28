@@ -167,6 +167,8 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
     }
 
     override suspend fun fetchUpdateTimeline(): UpdateTimeLine {
+        auth?.fetchEnglishSchedule()?.let { return it }
+        // Keep the native local-time schedule as a fallback during an outage.
         val day = Calendar.getInstance()
         val today = (day.get(Calendar.DAY_OF_WEEK) + 5) % 7
         day.add(Calendar.DATE, -today)
