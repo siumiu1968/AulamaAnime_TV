@@ -7,6 +7,9 @@ import com.jing.sakura.data.NamedValue
 import com.jing.sakura.data.Resource
 import com.jing.sakura.data.UpdateTimeLine
 import com.jing.sakura.auth.AulamaAuthRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import okhttp3.OkHttpClient
 import com.jing.sakura.compose.common.TvLanguage
 
@@ -54,8 +57,27 @@ class WebPageRepository(
     suspend fun fetchDetailPage(animeId: String, sourceId: String): AnimeDetailPageData =
         requireAnimationSource(sourceId).fetchDetailPage(animeId)
 
-    suspend fun searchAnimation(keyword: String, page: Int, sourceId: String): AnimePageData =
-        requireAnimationSource(sourceId).searchAnimation(keyword, page)
+    suspend fun searchAnimation(keyword: String, page: Int, sourceId: String): AnimePageData {
+        val source = requireAnimationSource(sourceId)
+        val english = sourceId == EnglishSource.ID
+        val term = keyword.trim()
+        val crossLanguage = if (english) term.any { it in '一'..'鿿' }
+            else term.length >= 3 && term.any { it in 'a'..'z' || it in 'A'..'Z' }
+        if (page != 1 || authRepository == null || !crossLanguage) return source.searchAnimation(keyword, page)
+        return coroutineScope {
+            val translated = async { authRepository.translatedSearch(term, english) }
+            val result = try {
+                source.searchAnimation(keyword, page)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (translated.await().isEmpty()) throw error
+                AnimePageData(page, false, emptyList())
+            }
+            val cards = translated.await()
+            result.copy(animeList = (result.animeList + cards).distinctBy { it.id })
+        }
+    }
 
 
     suspend fun fetchVideoUrl(

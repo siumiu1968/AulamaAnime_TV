@@ -144,4 +144,67 @@ class EnglishRecommendationTest {
         assertEquals(3, calls)
         assertNotNull(repo.session.value)
     }
+
+    @Test fun scheduleUsesTheSharedWeekAndOnlyPlayableTitles() = runBlocking {
+        val days = (1..7).joinToString(",") { day ->
+            val rows = when (day) {
+                1 -> card(work)
+                7 -> listOf(card(work), card(sequel), card(third, "{}"), """{"id":"11","title":"原版"}""").joinToString(",")
+                else -> ""
+            }
+            """{"day":$day,"items":[$rows]}"""
+        }
+        val repo = repository(false) { request ->
+            assertEquals("/anime/api/en/schedule", request.url.encodedPath)
+            assertNull(request.header("Authorization"))
+            200 to """{"ok":true,"days":[$days]}"""
+        }
+        val week = repo.fetchEnglishSchedule()!!
+        assertTrue(week.hongKongSchedule)
+        assertEquals(7, week.timeline.size)
+        assertEquals(work, week.timeline.first().second.single().id)
+        assertEquals(sequel, week.timeline.last().second.single().id)
+        assertNull(EnglishRecommendationParser.schedule("""{"ok":true,"days":[]}""", 0))
+    }
+
+    @Test fun bilingualQueriesRequireTheCorrectEditionAndMatchingPreview() = runBlocking {
+        val chinese = """{"id":"11","title":"作品"}"""
+        var mismatch = false
+        val repo = repository(false) { request ->
+            assertNull(request.header("Authorization"))
+            val url = request.url
+            200 to when (url.encodedPath.removePrefix("/anime/api/")) {
+                "search" -> """{"items":[$chinese]}"""
+                "en/search" -> """{"items":[${card(work)}]}"""
+                "en/counterpart" -> {
+                    val other = if (url.queryParameter("animeId") == "11") work else "11"
+                    """{"ok":true,"animeId":"$other"}"""
+                }
+                "en/preview/$work" -> """{"ok":true,"item":${card(if (mismatch) sequel else work)}}"""
+                "preview/11" -> """{"ok":true,"item":$chinese}"""
+                else -> error("unexpected path")
+            }
+        }
+        assertEquals(work, repo.translatedSearch("作品", true).single().id)
+        assertEquals("11", repo.translatedSearch("Show", false).single().id)
+        mismatch = true
+        assertTrue(repo.translatedSearch("作品", true).isEmpty())
+    }
+
+    @Test fun favoritesAndResumeUseTheSameEditionAsTheCurrentScreen() = runBlocking {
+        val paths = mutableListOf<String>()
+        val repo = repository(true) { request ->
+            val path = request.url.toString().substringAfter("/anime/api/")
+            paths.add(path)
+            val id = if (path.startsWith("en/")) work else "11"
+            200 to """{"ok":true,"items":[{"animeId":"$id","id":"$id","title":"Title","episodeIndex":2,"currentTime":221,"duration":1400}]}"""
+        }
+        for ((source, id) in listOf(EnglishSource.ID to work, "cycani" to "11")) {
+            assertEquals(id, repo.fetchFavorites(source).single().id)
+            assertEquals(221.0, repo.fetchTvHistoryItem(id)!!.currentTimeSeconds, 0.001)
+            assertTrue(repo.deleteFavorite(id))
+        }
+        assertEquals(listOf("en/favorites", "en/history", "en/favorites/$work",
+            "favorites?edition=zh", "history?edition=zh", "favorites/11?edition=zh"), paths)
+    }
 }

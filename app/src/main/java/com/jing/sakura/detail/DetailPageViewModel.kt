@@ -502,7 +502,7 @@ class DetailPageViewModel constructor(
                 return@launch
             }
             _favoriteUiState.value = FavoriteUiState(isLoading = true)
-            runCatching { authRepository.fetchFavorites() }
+            runCatching { authRepository.fetchFavorites(sourceId) }
                 .onSuccess { favorites ->
                     _favoriteUiState.value = FavoriteUiState(
                         isFavorite = favorites.any { it.id == animeId },

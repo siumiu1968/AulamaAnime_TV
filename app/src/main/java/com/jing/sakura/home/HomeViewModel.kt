@@ -287,6 +287,12 @@ class HomeViewModel(
         val session = authRepository.session.value
         syncedContentRefreshJob = viewModelScope.launch(Dispatchers.IO) {
             // English picks must not delay resume history or enter the shared home cache.
+            if (source == EnglishSource.ID) launch schedule@{
+                val week = homeSection { authRepository.fetchEnglishSchedule() } ?: return@schedule
+                if (source == currentSourceId && authRepository.session.value == session) {
+                    _todayUpdates.value = week.timeline[week.current].second
+                }
+            }
             if (source == EnglishSource.ID) launch recommendations@{
                 lastSyncedContentStartedAtMs.set(System.currentTimeMillis())
                 val picks = homeSection { authRepository.fetchEnglishRecommendations() } ?: return@recommendations
@@ -502,7 +508,7 @@ class HomeViewModel(
         if (owner != authRepository.session.value.historyKey) return
         val localHistory = videoHistoryDao.queryAllHistoryRecords(owner)
 
-        runCatching { authRepository.fetchTvLibrary() }
+        runCatching { authRepository.fetchTvLibrary(sourceId = currentSourceId) }
             .onSuccess { payload ->
                 if (owner != authRepository.session.value.historyKey) return
                 replaceRemoteHeroPreviewHistory(

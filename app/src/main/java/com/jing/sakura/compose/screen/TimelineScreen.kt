@@ -136,6 +136,7 @@ internal fun englishAiringLabel(label: String, use24HourClock: Boolean): String 
                 val label = if (day == days.current) words("今日更新", en = "Airing today") else days.timeline[day].first
                 val heading = when {
                     days.fromCache -> "$label  ·  ${words("離線資料", en = "Offline")}"
+                    days.hongKongSchedule -> "$label  ·  HKT"
                     english -> "$label  ·  Local time"
                     else -> label
                 }

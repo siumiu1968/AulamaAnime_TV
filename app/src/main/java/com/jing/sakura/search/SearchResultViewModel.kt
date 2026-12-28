@@ -52,7 +52,7 @@ class SearchResultViewModel(
                 runCatching {
                     if (authRepository.session.value == null) guestLibraryStore.favorites.value
                         .filter { it.sourceTypeId == sourceId }.map { it.id }.toSet()
-                    else authRepository.fetchFavorites().map { it.id }.toSet()
+                    else authRepository.fetchFavorites(sourceId).map { it.id }.toSet()
                 }.onSuccess { _favoriteIds.value = it; _favoritesReady.value = true }
                     .onFailure { _favoriteError.value = "未能讀取收藏，請稍後再試" }
             }

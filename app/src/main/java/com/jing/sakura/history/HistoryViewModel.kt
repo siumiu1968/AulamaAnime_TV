@@ -127,11 +127,11 @@ class HistoryViewModel(
                         }
                         val libraryRequest = async {
                             if (isGuest) guestLibraryPayload(localHistoryRequest.await(), favoritesOnly)
-                            else authRepository.fetchTvLibrary(if (favoritesOnly) LibraryPage.Favorites else LibraryPage.History)
+                            else authRepository.fetchTvLibrary(if (favoritesOnly) LibraryPage.Favorites else LibraryPage.History, activeSource)
                         }
                         val scheduleRequest = async {
-                            if (favoritesOnly && activeSource != EnglishSource.ID) kotlinx.coroutines.withTimeoutOrNull(2_500) {
-                                try { authRepository.fetchPublicSchedule() }
+                            if (favoritesOnly) kotlinx.coroutines.withTimeoutOrNull(2_500) {
+                                try { if (activeSource == EnglishSource.ID) authRepository.fetchEnglishSchedule() else authRepository.fetchPublicSchedule() }
                                 catch (cancel: CancellationException) { throw cancel }
                                 catch (_: Exception) { null }
                             } else null
