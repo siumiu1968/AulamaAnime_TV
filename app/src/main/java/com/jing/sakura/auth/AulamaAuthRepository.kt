@@ -60,7 +60,7 @@ class AulamaAuthRepository(
         val generation: Long
     ) {
         // Disable OkHttp's automatic 408 and zero-delay 503 follow-ups on
-        // library reads only. Other API calls retain the original client.
+        // library and primary catalogue reads only. Other API calls keep the original client.
         val libraryClient by lazy {
             client.newBuilder().retryOnConnectionFailure(false).addNetworkInterceptor { chain ->
                 val response = chain.proceed(chain.request())
@@ -459,8 +459,10 @@ class AulamaAuthRepository(
         val request = Request.Builder().url(url).header("Accept", "application/json")
             .get().build().withAulamaApiSession(viewer)
         try {
-            executeResponseOnIo(request) { response, body ->
-                if (_session.value != viewer || viewer?.isExpired() == true) return@executeResponseOnIo null
+            // English detail already has a preview fallback. Do not delay it with a second core lookup.
+            val retryList = viewer != null && url.encodedPath == "/anime/api/en/list"
+            executeViewerRead(request, viewer, retry = retryList) { response, body ->
+                if (_session.value != viewer || viewer?.isExpired() == true) return@executeViewerRead null
                 if (response.code == 403) recordRegionBlock(response, body)
                 body.takeIf { response.isSuccessful }
             }
@@ -1127,7 +1129,8 @@ class AulamaAuthRepository(
     }
 
     private suspend fun viewingBody(url: okhttp3.HttpUrl): String? {
-        if (_session.value != null) return authenticatedBody(url)
+        if (_session.value != null) return authenticatedBody(url, retryLibraryRead =
+            url.encodedPath.startsWith("/anime/api/detail/") && url.queryParameter("stage") == "core")
         val request = trialRequest(url) ?: return null
         return executeResponseOnIo(request.get().build()) { response, body ->
             if (response.code == 403) recordRegionBlock(response, body)
@@ -1142,26 +1145,16 @@ class AulamaAuthRepository(
     private suspend fun authenticatedBody(url: okhttp3.HttpUrl, retryLibraryRead: Boolean = false): String? {
         val session = currentSession() ?: return null
         val request = authenticatedRequest(url.toString(), session).get().build()
-        suspend fun read(allowRetry: Boolean) = executeResponseOnIo(
-            request, libraryRead = retryLibraryRead
-        ) { response, responseBody ->
-            if (currentSession() != session) return@executeResponseOnIo null
+        return executeViewerRead(request, session, retryLibraryRead) { response, responseBody ->
+            if (currentSession() != session) return@executeViewerRead null
             if (response.code == 401) {
                 clearSessionFor(request)
-                return@executeResponseOnIo null
+                return@executeViewerRead null
             }
             if (response.code == 403 && recordRegionBlock(response, responseBody)) {
-                return@executeResponseOnIo null
+                return@executeViewerRead null
             }
             if (!response.isSuccessful) {
-                if (allowRetry && response.code in 502..504) {
-                    val retryAfter = response.header("Retry-After")
-                    val waitMs = if (retryAfter == null || retryAfter == "0") 600L else {
-                        val seconds = DeviceAuthParser.parseRetryAfter(retryAfter, System.currentTimeMillis())
-                        seconds.takeIf { it <= 2L }?.times(1_000L)
-                    }
-                    if (waitMs != null) throw RetryableLibraryReadException(waitMs)
-                }
                 if (response.code == 424 && url.encodedPath.endsWith("/playback/provider")) {
                     throw IllegalStateException("此線路暫時無法播放，請切換其他線路")
                 }
@@ -1169,12 +1162,31 @@ class AulamaAuthRepository(
             }
             responseBody
         }
-        return try {
-            read(retryLibraryRead)
-        } catch (retry: RetryableLibraryReadException) {
-            delay(retry.waitMs)
-            if (currentSession() === session) read(false) else null
+    }
+
+    // Only opted-in GETs can retry. Release the response before waiting and never
+    // replay a request under a different account or a replacement region route.
+    private suspend fun executeViewerRead(
+        request: Request, viewer: AuthSession?, retry: Boolean,
+        handler: (okhttp3.Response, String) -> String?
+    ): String? {
+        if (!retry || viewer == null || request.method != "GET") return executeResponseOnIo(request, handler = handler)
+        val route = regionRouteTransport
+        var waitMs: Long? = null
+        val first = executeResponseOnIo(request, libraryRead = true) { response, body ->
+            if (response.code in 502..504) {
+                val retryAfter = response.header("Retry-After")
+                waitMs = if (retryAfter == null || retryAfter == "0") 600L else {
+                    val seconds = DeviceAuthParser.parseRetryAfter(retryAfter, System.currentTimeMillis())
+                    seconds.takeIf { it <= 2L }?.times(1_000L)
+                }
+            }
+            if (waitMs != null) null else handler(response, body)
         }
+        val pause = waitMs ?: return first
+        delay(pause)
+        if (currentSession() !== viewer || regionRouteTransport !== route) return null
+        return executeResponseOnIo(request, libraryRead = true, handler = handler)
     }
 
     private suspend fun executeAuthenticatedMutation(request: Request, requireReceipt: Boolean = false): Boolean =
@@ -1329,7 +1341,6 @@ internal object CycaniPlaybackUrlRetryPolicy {
 }
 
 private class RetryableCycaniPlaybackUrlException(val statusCode: Int) : Exception()
-private class RetryableLibraryReadException(val waitMs: Long) : Exception()
 
 internal fun parseCycaniPlaybackUrlPayload(body: String): CycaniPlaybackUrl? = runCatching {
     val root = JsonParser.parseString(body).asJsonObject

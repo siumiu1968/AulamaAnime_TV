@@ -127,10 +127,13 @@ class CycaniCatalogPlaybackTest {
             enqueue(invalid)
             assertTrue(runCatching { source.fetchDetailPage("cw:11") }.isFailure)
         }
-        server.enqueue(MockResponse().setResponseCode(503).setBody(noLines))
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(503).setBody(noLines)) }
         assertTrue(runCatching { source.fetchDetailPage("cw:11") }.isFailure)
+        val beforeRetry = server.requestCount
+        server.enqueue(MockResponse().setResponseCode(503).setBody(noLines))
         enqueue(currentDetail("cw:11"))
         assertTrue(source.fetchDetailPage("cw:11").hasEpisodes)
+        assertEquals(2, server.requestCount - beforeRetry)
     }
 
     @Test

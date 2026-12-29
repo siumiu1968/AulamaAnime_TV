@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -111,6 +112,21 @@ class TvLibraryRetryTest {
             assertEquals(2, server.requestCount)
             assertTrue(runCatching { repo.fetchTvHistoryItem(en) }.isFailure)
             assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test fun englishDiscoveryRetriesOnceWithoutDelayingDetailFallbackOrRepeatingRelatedCards() = runBlocking {
+        val repo = fixture { request ->
+            if (requests.count { it.url == request.url } == 1) response(503) else response(200, "ok")
+        }
+        val base = "https://aulama.org/anime/api/en/"
+        val list = (base + "list?year=2027").toHttpUrl()
+        assertEquals("ok", repo.catalogBody(list))
+        assertEquals(2, requests.count { it.url == list })
+        for (query in listOf("stage=core", "sections=related")) {
+            val url = (base + "detail/$en?$query").toHttpUrl()
+            assertNull(repo.catalogBody(url))
+            assertEquals(1, requests.count { it.url == url })
         }
     }
 
