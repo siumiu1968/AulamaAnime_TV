@@ -1,7 +1,9 @@
 package com.jing.sakura.home
 
 import com.jing.sakura.data.AnimeData
+import com.jing.sakura.data.EnglishCatalog
 import com.jing.sakura.data.NamedValue
+import com.jing.sakura.repo.EnglishSource
 import kotlin.random.Random
 
 internal const val HERO_ROTATION_INTERVAL_MS = 8_000L
@@ -98,6 +100,22 @@ internal fun shouldResumeHeroRotation(
     manualInteractionCount: Int,
     focusedRowIndex: Int?
 ): Boolean = manualInteractionCount > 0 && focusedRowIndex == null
+
+internal fun AnimeData.cachedHeroSynopsis(value: String?): String =
+    if (sourceId == EnglishSource.ID) EnglishCatalog.usableSynopsis(value).orEmpty()
+    else resolveHeroDescription("", value)
+
+internal fun AnimeData.homeSynopsis(cached: String?, translated: String? = null): String {
+    if (sourceId == EnglishSource.ID) {
+        return EnglishCatalog.usableSynopsis(description) ?: cachedHeroSynopsis(cached)
+    }
+    if (translated != null) return EnglishCatalog.usableSynopsis(translated).orEmpty()
+    return resolveHeroDescription(description, cached)
+}
+
+internal fun AnimeData.needsHeroSynopsis(): Boolean =
+    if (sourceId == EnglishSource.ID) EnglishCatalog.usableSynopsis(description) == null
+    else description.requiresLocalizedHeroSynopsis()
 
 internal fun resolveHeroDescription(original: String, cachedLocalized: String?): String {
     val localized = cachedLocalized.orEmpty().trim()

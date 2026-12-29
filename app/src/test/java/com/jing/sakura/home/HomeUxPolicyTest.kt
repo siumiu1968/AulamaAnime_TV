@@ -9,6 +9,25 @@ import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.NamedValue
 
 class HomeUxPolicyTest {
+    @Test fun focusedEnglishCardDoesNotTreatPlaceholderAsPlotOrMaskFetchedSynopsis() {
+        val pending = AnimeData("en:209709:63901", "", "Sirotan", sourceId = "english")
+        val missing = "No English synopsis available."
+        val old = pending.copy(description = missing)
+        val ready = pending.copy(description = "Sirotan heads out with friends.")
+        assertTrue(pending.needsHeroSynopsis())
+        assertTrue(old.needsHeroSynopsis())
+        assertFalse(ready.needsHeroSynopsis())
+        assertEquals(ready.description, pending.homeSynopsis(ready.description, missing))
+        assertEquals(ready.description, old.homeSynopsis(ready.description, missing))
+        assertEquals(ready.description, ready.homeSynopsis("Older version"))
+        assertEquals("", old.homeSynopsis(missing, missing))
+        assertEquals("", old.homeSynopsis("中文故事", missing))
+        val chinese = pending.copy(sourceId = "cycani", description = "中文故事")
+        assertEquals("中文故事", chinese.homeSynopsis(null))
+        assertEquals("中文新版本", chinese.homeSynopsis("中文新版本"))
+        assertEquals(ready.description, chinese.homeSynopsis("中文故事", ready.description))
+    }
+
     @Test fun englishPicksAreSeparateFromResumeAndCatalogEvenWhenRecommendationsAreUnavailable() {
         fun item(id: String) = AnimeData(id, "", id, sourceId = "english")
         val first = item("en:21087:30276")

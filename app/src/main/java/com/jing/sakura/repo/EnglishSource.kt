@@ -36,6 +36,7 @@ internal class EnglishSource(
     override fun supportTimeline() = true
 
     fun knownRelease(id: String) = catalog?.knownRelease(id)
+    internal suspend fun fetchSynopsis(id: String) = catalog?.synopsis(id).orEmpty()
     suspend fun refreshRelease(id: String) = catalog?.refreshRelease(id)
 
     private suspend fun query(document: String, variables: JsonObject = JsonObject()) = withContext(Dispatchers.IO) {

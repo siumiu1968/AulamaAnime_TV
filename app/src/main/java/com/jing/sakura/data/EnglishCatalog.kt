@@ -69,7 +69,7 @@ internal class EnglishCatalog private constructor(private val items: Map<String,
         // A native English provider has already named the season. Preserve its spelling verbatim.
         if (id.isEmpty()) return EnglishEntry(
             title = title.ifBlank { "Title unavailable" },
-            summary = summary.takeIf { it.isNotBlank() && !cjk.containsMatchIn(it) } ?: "No English synopsis available."
+            summary = usableSynopsis(summary) ?: MISSING_SYNOPSIS
         )
         val entry = lookup(id, year)
         val alternative = if (entry == null && id !in items && cjk.containsMatchIn(title)) {
@@ -81,11 +81,16 @@ internal class EnglishCatalog private constructor(private val items: Map<String,
         return (entry ?: EnglishEntry()).copy(
             title = localized?.title?.takeUnless { it == id }.usable() ?: localized?.alias.usable() ?: title.usable()
                 ?: "Title unavailable",
-            summary = localized?.summary.usable() ?: summary.usable() ?: "No English synopsis available."
+            summary = usableSynopsis(localized?.summary) ?: usableSynopsis(summary) ?: MISSING_SYNOPSIS
         )
     }
 
     companion object {
+        private const val MISSING_SYNOPSIS = "No English synopsis available."
+        internal fun usableSynopsis(text: String?): String? = text?.trim()?.takeIf {
+            it.isNotEmpty() && !it.equals(MISSING_SYNOPSIS, ignoreCase = true) && !cjk.containsMatchIn(it)
+        }
+
         internal fun isAllowedCover(url: String) = isCatalogCover(url)
         private val cjk = Regex("[゠-ヿぁ-ゟ㐀-鿿豈-﫿]")
         val empty = EnglishCatalog(emptyMap())

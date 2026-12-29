@@ -10,6 +10,7 @@ import com.jing.sakura.auth.TvLibraryParser
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.data.AnimePageData
+import com.jing.sakura.data.EnglishCatalog
 import com.jing.sakura.data.EnglishRelease
 import com.jing.sakura.data.EnglishRelease.Line
 import com.jing.sakura.data.HomePageData
@@ -78,6 +79,14 @@ internal class EnglishWebCatalog(
         else text("catalogEpisodeCount").toIntOrNull()?.takeIf { it in 0..9999 }
 
     fun knownRelease(id: String): EnglishRelease? = announcements[id]?.englishRelease ?: limits[id]
+
+    suspend fun synopsis(id: String): String? {
+        EnglishSource.pair(id) ?: return null
+        val row = read(url("synopsis").addPathSegment(id).build()) ?: return null
+        if (row.text("summaryLanguage") != "en" || row.text("summaryStatus") != "ready" ||
+            (row.has("id") && row.text("id") != id)) return null
+        return EnglishCatalog.usableSynopsis(row.text("summary"))
+    }
 
     // Use the same lightweight status request even when the episode badge has not changed.
     suspend fun refreshRelease(id: String): SeriesCompletion? {

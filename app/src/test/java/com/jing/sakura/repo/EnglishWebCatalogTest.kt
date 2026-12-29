@@ -19,6 +19,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EnglishWebCatalogTest {
+    @Test fun heroRequestsJustTheSynopsisForTheSelectedEdition() = runBlocking {
+        val edition = "en:209709:63901"
+        var calls = 0
+        var body = """{"ok":true,"summaryLanguage":"en","summaryStatus":"ready","summary":"A white seal."}"""
+        val api = EnglishWebCatalog { url ->
+            calls++
+            assertEquals(listOf("en", "synopsis", edition), url.pathSegments.takeLast(3))
+            body
+        }
+        assertNull(api.synopsis("gg:GV27240"))
+        assertEquals(0, calls)
+        assertEquals("A white seal.", api.synopsis(edition))
+        assertEquals(1, calls)
+        val valid = body
+        for (bad in listOf(valid.replace("ready", "pending"), valid.replace("\"en\"", "\"zh\""),
+            valid.replace("A white seal.", "No English synopsis available."),
+            valid.replace("A white seal.", "中文故事"), valid.replace("{", """{"id":"en:214593:64717","""))) {
+            body = bad
+            assertNull(api.synopsis(edition))
+        }
+    }
+
     private val spirit = "en:219548:65323"
     private fun item(
         ani: Int = 219548, mal: Int = 65323, count: Int = 7, first: Int = count, second: Int = 0,
