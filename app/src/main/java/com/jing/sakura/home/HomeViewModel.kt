@@ -337,8 +337,9 @@ class HomeViewModel(
 
     private fun hydrateCachedHeroDescriptions(items: List<AnimeData>) {
         val cached = items.mapNotNull { anime ->
+            if (!anime.needsHeroSynopsis() && anime.sourceId == EnglishSource.ID) return@mapNotNull null
             val value = heroSynopsisCache.get(anime.sourceId, anime.id)
-            resolveHeroDescription(original = "", cachedLocalized = value)
+            anime.cachedHeroSynopsis(value)
                 .takeIf(String::isNotBlank)
                 ?.let { homeDescriptionKey(anime) to it }
         }.toMap()
@@ -351,7 +352,7 @@ class HomeViewModel(
         if (
             anime.id.isBlank() ||
             anime.sourceId.isBlank() ||
-            !anime.description.requiresLocalizedHeroSynopsis()
+            !anime.needsHeroSynopsis()
         ) {
             return
         }
@@ -363,13 +364,13 @@ class HomeViewModel(
             try {
                 val source = repository.requireAnimationSource(anime.sourceId)
                 val synopsis = heroDescriptionSemaphore.withPermit {
-                    if (source is CycaniSource) {
-                        source.fetchTimelineSynopsis(anime.id)
-                    } else {
-                        repository.fetchDetailPage(anime.id, anime.sourceId).description
+                    when (source) {
+                        is CycaniSource -> source.fetchTimelineSynopsis(anime.id)
+                        is EnglishSource -> source.fetchSynopsis(anime.id)
+                        else -> repository.fetchDetailPage(anime.id, anime.sourceId).description
                     }
                 }.trim()
-                val localized = resolveHeroDescription(original = "", cachedLocalized = synopsis)
+                val localized = anime.homeSynopsis(synopsis)
                 if (localized.isNotBlank()) {
                     heroSynopsisCache.put(anime.sourceId, anime.id, localized)
                     _heroDescriptions.update { current -> current + (requestKey to localized) }
@@ -381,7 +382,7 @@ class HomeViewModel(
                 throw error
             } catch (error: Exception) {
                 requestedHeroDetails.remove(requestKey)
-                Log.d("home-synopsis", "預取中文簡介失敗：$requestKey", error)
+                Log.d("home-synopsis", "預取簡介失敗：$requestKey", error)
             }
         }
     }

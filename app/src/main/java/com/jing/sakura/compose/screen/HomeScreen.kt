@@ -394,7 +394,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     var titleTop by remember { mutableFloatStateOf(-1f) }
     var titleWidth by remember { mutableFloatStateOf(-1f) }
     fun detail(anime: AnimeData) = DetailActivity.startActivity(
-        context, anime.copy(description = resolveHeroDescription(anime.description, descriptions[homeDescriptionKey(anime)])),
+        context, anime.copy(description = anime.homeSynopsis(descriptions[homeDescriptionKey(anime)])),
         titleTop = titleTop, featured = expanded, titleWidth = titleWidth
     )
     var heroFocused by remember { mutableStateOf(false) }
@@ -490,7 +490,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                     val shown = frame.item
                     val frameAccent = if (shown == item) accent else artworkColorState(shown.imageUrl)
                     val english = shown.englishEntry()
-                    val info = english?.summary ?: resolveHeroDescription(shown.description, descriptions[homeDescriptionKey(shown)])
+                    val info = shown.homeSynopsis(descriptions[homeDescriptionKey(shown)], english?.summary)
                     val synopsis = remember(info, shown.tags) { info.ifBlank { shown.tags }.replace('\n', ' ') }
                     val meta = remember(shown) { buildHeroMetadata(shown.year, shown.currentEpisode, shown.tags) }
                     val span = remember(shown.imageUrl) { mutableStateOf(copyWidth) }
@@ -518,8 +518,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                                 if (shown.rating.isNotBlank()) Caption("★  " + shown.rating, color = Color(0xfff6cb65))
                             }
                             Spacer(Modifier.height(11.dp))
-                            Caption(synopsis, Modifier.height(68.dp).width(width)
-                                .enterHome(arrival, HomeLayer.Synopsis).graphicsLayer { alpha = 1f - reveal.value }, 3, 15)
+                            HomeArtworkSynopsis(synopsis, Modifier.width(width)
+                                .enterHome(arrival, HomeLayer.Synopsis).graphicsLayer { alpha = 1f - reveal.value })
                         }
                     }
                 }

@@ -403,14 +403,24 @@ internal fun artworkBrush(accent: Color, length: Float = Float.POSITIVE_INFINITY
 
 internal const val HomeTitleMinSp = 29
 
+@Composable
+internal fun HomeArtworkSynopsis(value: String, modifier: Modifier = Modifier) {
+    // Android rounds the line height per line, so three 22.5 sp lines can exceed 68 dp.
+    Caption(value, modifier.heightIn(min = 68.dp), lines = 3, size = 15)
+}
+
 // Fit against the same span throughout the home → loading → detail transition.
 @Composable
 internal fun HomeArtworkTitle(
     title: String, fitWidth: Dp, accent: Color, featured: Boolean,
     modifier: Modifier = Modifier, moving: Boolean = true
 ) {
-    Box(modifier.height(44.dp), contentAlignment = Alignment.CenterStart) {
-        ArtworkTitle(title, fitWidth, accent, large = if (featured) 35 else 31, small = HomeTitleMinSp,
+    // Keep the usual 44 dp slot. Let the marquee measure the full face (1.160 em ascent
+    // and 0.288 em descent) with its extra space above the capitals, clear of the Q tail.
+    val slotHeight = with(LocalDensity.current) { 44.sp.toDp() }
+    Box(modifier.height(slotHeight), contentAlignment = Alignment.CenterStart) {
+        ArtworkTitle(title, fitWidth, accent, Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true),
+            large = if (featured) 35 else 31, small = HomeTitleMinSp, lineHeightMultiplier = 1.5f,
             moving = moving,
             velocity = if (featured) 30.dp else 24.dp)
     }
@@ -419,7 +429,8 @@ internal fun HomeArtworkTitle(
 @Composable
 internal fun ArtworkTitle(
     value: String, width: Dp, accent: Color, modifier: Modifier = Modifier,
-    large: Int = 35, small: Int = 29, moving: Boolean = true, velocity: Dp = 24.dp
+    large: Int = 35, small: Int = 29, moving: Boolean = true, velocity: Dp = 24.dp,
+    lineHeightMultiplier: Float = 1.25f
 ) {
     val text = localizedText(value)
     val layout = rememberTextMeasurer(cacheSize = 2)
@@ -432,7 +443,8 @@ internal fun ArtworkTitle(
     val size = fit.coerceIn(small, large)
     val ink = remember(accent, measured, large, size) { artworkBrush(accent, measured.toFloat() * size / large) }
     // Android applies the title shader to the inherited drop shadow as well.
-    val titleStyle = style.copy(brush = ink, shadow = Shadow.None, fontSize = size.sp, lineHeight = (size * 1.25).sp)
+    val titleStyle = style.copy(brush = ink, shadow = Shadow.None, fontSize = size.sp,
+        lineHeight = (size * lineHeightMultiplier).sp)
     val motionMs = motion()
     val isInteractive = interactive()
     if (moving && motionMs > 0 && isInteractive) {
