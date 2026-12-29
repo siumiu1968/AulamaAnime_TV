@@ -1,9 +1,11 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+
 package com.jing.sakura.player
 
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Schedule
@@ -14,6 +16,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.dp
 import com.jing.sakura.auth.SeriesCompletion
 import com.jing.sakura.compose.screen.*
@@ -49,16 +54,23 @@ internal fun SeasonFinaleSheet(
     var score by remember(content.animeId) { mutableIntStateOf(content.savedRating ?: 0) }
     val scope = rememberCoroutineScope()
     val accent = artworkColor(content.posterUrl)
-    Box(Modifier.fillMaxSize()) {
+    val inputMode = LocalInputModeManager.current
+    LaunchedEffect(stage) { inputMode.requestInputMode(InputMode.Keyboard) }
+    Box(Modifier.fillMaxSize().focusProperties { exit = { FocusRequester.Cancel } }.focusGroup()) {
         CinematicArt(content.posterUrl, Modifier.fillMaxSize())
         Crossfade(stage, animationSpec = tween(motion(180)), label = "finale") { current ->
-            val first = remember { FocusRequester() }
-            Column(Modifier.fillMaxSize().padding(horizontal = 45.dp),
+            val input = when {
+                stage != current -> Modifier.onPreviewKeyEvent { true }
+                current == SeasonFinaleStage.NextWatch -> Modifier.guardRatingRelease()
+                else -> Modifier
+            }
+            Column(Modifier.fillMaxSize().padding(horizontal = 45.dp).then(input),
                 verticalArrangement = Arrangement.spacedBy(15.dp, Alignment.CenterVertically)) {
                 Caption(words("已看完", en = "Finished"), color = accent)
                 ArtworkTitle(content.catalogItem?.englishEntry()?.title ?: content.title, 414.dp, accent, Modifier.width(414.dp), large = 31, small = 24)
                 when (current) {
                     SeasonFinaleStage.Rating -> {
+                        val first = remember { FocusRequester() }
                         val later = remember { FocusRequester() }
                         var saving by remember { mutableStateOf(false) }
                         var failed by remember { mutableStateOf(false) }
@@ -89,27 +101,69 @@ internal fun SeasonFinaleSheet(
                             Modifier.focusRequester(later).focusProperties { up = first },
                             Icons.Rounded.Schedule
                         ) {
-                            if (!saving) stage = SeasonFinaleStage.NextWatch
+                            if (!saving && stage == current) stage = SeasonFinaleStage.NextWatch
                         }
+                        if (current == stage) TakeFocus(first)
                     }
                     SeasonFinaleStage.NextWatch -> {
                         if (score in 1..5) Caption("★".repeat(score), color = Color(0xffffcf59))
-                        if (content.nextWatch.isNotEmpty()) {
-                            Heading(words("接下來想看甚麼？", "下一套，想睇啲咩？", "接下来想看什么？", en = "What's next?"), 25)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(13.dp), contentPadding = PaddingValues(6.dp)) {
-                                items(content.nextWatch.size) { i ->
-                                    val item = content.nextWatch[i]
-                                    Poster(item, Modifier.size(111.dp, 156.dp)
-                                        .then(if (i == 0) Modifier.focusRequester(first) else Modifier)) { onOpenAnime(item) }
-                                }
-                            }
-                        }
-                        Action(words("返回首頁", en = "Go home"), if (content.nextWatch.isEmpty()) Modifier.focusRequester(first) else Modifier,
-                            Icons.Rounded.Home, onClick = onHome)
+                        key(content.animeId) { NextWatchOptions(content.nextWatch, onOpenAnime, onHome) }
                     }
                 }
             }
-            if (current == stage) TakeFocus(first, current)
         }
     }
+}
+
+// Rating submits on key down. A quick save can move focus before that same OK
+// is released, and a clickable would treat the release as a second confirmation.
+@Composable
+private fun Modifier.guardRatingRelease(): Modifier {
+    val pressed = remember { mutableSetOf<Key>() }
+    return onPreviewKeyEvent { event ->
+        when (event.key) {
+            Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.Spacebar -> when {
+                event.type == KeyEventType.KeyUp -> !pressed.remove(event.key)
+                event.nativeKeyEvent.repeatCount > 0 -> event.key !in pressed
+                else -> { pressed.add(event.key); false }
+            }
+            else -> false
+        }
+    }
+}
+
+@Composable
+private fun NextWatchOptions(items: List<AnimeData>, open: (AnimeData) -> Unit, home: () -> Unit) {
+    val homeButton = remember { FocusRequester() }
+    val posters = remember(items.size) { List(items.size) { FocusRequester() } }
+    var selected by remember(posters) { mutableIntStateOf(0) }
+    if (items.isNotEmpty()) {
+        Heading(words("接下來想看甚麼？", "下一套，想睇啲咩？", "接下来想看什么？", en = "What's next?"), 25)
+        val entrance = rememberPosterEntrance(items.size)
+        // All six covers fit the TV viewport. Attach their focus targets together,
+        // independently of the entrance animation and image requests.
+        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+            items.forEachIndexed { i, item ->
+                key(item.sourceId, item.id) {
+                    Poster(item, Modifier.size(111.dp, 156.dp)
+                        .focusRequester(posters[i]).focusProperties {
+                            left = posters.getOrNull(i - 1) ?: FocusRequester.Cancel
+                            right = posters.getOrNull(i + 1) ?: FocusRequester.Cancel
+                            up = FocusRequester.Cancel
+                            down = homeButton
+                        }
+                        .enterPoster(entrance, i),
+                        onFocus = { selected = i }, fadeOnLoad = true) { open(item) }
+                }
+            }
+        }
+    }
+    Action(words("返回首頁", en = "Go home"), Modifier.focusRequester(homeButton).focusProperties {
+        up = posters.getOrNull(selected) ?: FocusRequester.Cancel
+        left = FocusRequester.Cancel
+        right = FocusRequester.Cancel
+        down = FocusRequester.Cancel
+    }, Icons.Rounded.Home, onClick = home)
+    val first = posters.firstOrNull() ?: homeButton
+    TakeFocus(first, first)
 }

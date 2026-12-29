@@ -135,11 +135,13 @@ private val PageAurora = Brush.horizontalGradient(
 
 @Composable internal fun EpisodeCaption(value: String, modifier: Modifier = Modifier, size: Int = 14, color: Color = Fog) {
     val text = localizedText(value)
-    val label = remember(text) {
+    val completed = localizedText("已完結")
+    val label = remember(text, completed) {
         buildAnnotatedString {
             append(text)
-            val start = text.indexOfAny(listOf("已完結", "已完结"))
-            if (start >= 0) addStyle(SpanStyle(color = CompletedGreen), start, start + 3)
+            text.findAnyOf(listOf(completed, "已完結", "已完结"))?.let { (start, match) ->
+                addStyle(SpanStyle(color = CompletedGreen), start, start + match.length)
+            }
         }
     }
     Text(label, modifier, color = color, fontSize = size.sp, lineHeight = (size * 1.5).sp,
@@ -274,14 +276,21 @@ internal val InPanel = staticCompositionLocalOf { false }
 @Composable internal fun Poster(
     anime: AnimeData, modifier: Modifier = Modifier, badge: String = anime.newEpisodeBadge,
     onFocus: () -> Unit = {}, onLongClick: (() -> Unit)? = null, marquee: Boolean = false,
-    showYear: Boolean = false, onClick: () -> Unit
+    showYear: Boolean = false, fadeOnLoad: Boolean = false, onClick: () -> Unit
 ) {
     Frame(modifier, onFocus, onClick, onLongClick, shape = PosterShape, accentUrl = anime.imageUrl) { focused ->
-        val request = rememberPosterImageRequest(anime.imageUrl, 320, 468, fadeMs = motion(180))
+        val request = rememberPosterImageRequest(anime.imageUrl, 320, 468, fadeMs = if (fadeOnLoad) 0 else motion(180))
         var waiting by remember(request) { mutableStateOf(anime.imageUrl.isNotBlank()) }
-        AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+        // Coil skips its crossfade for memory hits. Reveal just the artwork, keeping
+        // the title and focus ring usable while a slower image is still loading.
+        val image = if (fadeOnLoad) key(request) {
+            val opacity = animateFloatAsState(if (waiting) 0f else 1f,
+                tween(motion(280), easing = LinearOutSlowInEasing), label = "poster artwork")
+            Modifier.graphicsLayer { alpha = opacity.value }
+        } else Modifier
+        AsyncImage(request, null, Modifier.fillMaxSize().then(image), contentScale = ContentScale.Crop,
             onSuccess = { waiting = false }, onError = { waiting = false })
-        if (waiting) LoadingArtwork(Modifier.align(Alignment.Center).size(78.dp, 38.dp))
+        if (waiting && !fadeOnLoad) LoadingArtwork(Modifier.align(Alignment.Center).size(78.dp, 38.dp))
         val status = remember(anime.currentEpisode, anime.year, showYear) {
             val episode = posterStatus(anime.currentEpisode)
             if (showYear) listOfNotNull(normalizeHeroYear(anime.year), episode.takeIf(String::isNotBlank))
@@ -563,7 +572,8 @@ private fun normalizeHeroEpisode(value: String): String? {
     val normalized = value.trim()
     if (normalized.isBlank()) return null
     if (HERO_ENGLISH_EPISODE_PATTERN.matches(normalized)) return normalized
-    if (normalized.contains("完結") || normalized.contains("完结")) return "已完結"
+    if (normalized.equals("Completed", true) || normalized.equals("Finished", true) ||
+        (!normalized.contains("未完") && (normalized.contains("完結") || normalized.contains("完结")))) return "已完結"
     if (normalized == "連載中" || normalized == "连载中") return "連載中"
 
     val compact = normalized.substringBefore('|').substringBefore('｜').trim()

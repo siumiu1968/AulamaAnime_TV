@@ -6,6 +6,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MacAssistConfigTest {
+    @Test fun fastPlaybackKeepsUhdWhileFramesAndClockAreHealthy() {
+        val guard = MacStreamGuard()
+        for (i in 0..6) assertFalse(guard.behind(6_000L * i, 12_000L * i, 2f,
+            i * 144, 60_000L, i * 144))
+        // Audio advancing alone cannot conceal a blocked renderer.
+        assertTrue(guard.behind(42_000, 84_000, 2f, 1008, 60_000, 870))
+        guard.resetRate()
+        assertFalse(guard.behind(45_000, 90_000, 2f, 0, 60_000, 0))
+        assertTrue(guard.behind(51_000, 93_000, 2f, 0, 60_000, 144))
+    }
+
+    @Test fun decoderReplacementAndRebufferDoNotCountAsDroppedOutput() {
+        val guard = MacStreamGuard()
+        assertFalse(guard.behind(0, 0, 2f, 11, 60_000, 200))
+        assertFalse(guard.behind(6_000, 12_000, 2f, 144, 60_000, 144))
+        guard.playback(true, 6_500)
+        guard.playback(false, 6_900)
+        assertFalse(guard.behind(12_000, 24_000, 2f, 288, 60_000, 288))
+        assertTrue(guard.behind(18_000, 36_000, 2f, 436, 60_000, 300))
+    }
+
+    @Test fun stableUhdRearmsAutomaticRecoveryForAnUnrelatedLaterDip() {
+        val guard = MacStreamGuard()
+        assertFalse(guard.retryAtSpeed(0, 2f, true, 30_000))
+        assertTrue(guard.retryAtSpeed(12_000, 2f, true, 30_000))
+        guard.resetRate()
+        for (i in 0..5) assertFalse(guard.behind(13_000 + 6_000L * i, 12_000L * i, 2f,
+            0, 60_000L, i * 270))
+        guard.resetRate()
+        assertFalse(guard.retryAtSpeed(44_000, 2f, true, 30_000))
+        assertTrue(guard.retryAtSpeed(56_000, 2f, true, 30_000))
+    }
+
     @Test fun cachedSeekDoesNotCountDecoderStartupAsSlowPlayback() {
         val guard = MacStreamGuard()
         guard.playback(true, 0)

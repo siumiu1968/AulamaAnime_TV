@@ -1,6 +1,8 @@
 package com.jing.sakura.player
 
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.drawable.GradientDrawable
@@ -76,83 +78,119 @@ class PlayerProgressAlignmentTest {
     }
 
     @Test fun outerButtonsStayOnTrackEndsThroughoutFocusScaling() {
+        // ControlChip configures the primary transport sizes when attached to a window.
+        androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                for ((width, dpi) in listOf(1280 to 213, 1920 to 320, 3840 to 640)) {
+                    val config = Configuration().apply { densityDpi = dpi }
+                    val context = ContextThemeWrapper(activity.createConfigurationContext(config),
+                        androidx.leanback.R.style.Theme_Leanback)
+                    val host = FrameLayout(context)
+                    activity.setContentView(host)
+                    val presenter = PlaybackTransportRowPresenter()
+                    val holder = presenter.onCreateViewHolder(host)
+                    host.addView(holder.view)
+                    fun buttons(count: Int) = ArrayObjectAdapter(ControlButtonPresenterSelector()).apply {
+                        repeat(count) { add(Action(it.toLong(), "ABC")) }
+                    }
+                    presenter.onBindViewHolder(holder, PlaybackControlsRow().apply {
+                        primaryActionsAdapter = buttons(5)
+                        secondaryActionsAdapter = buttons(4)
+                    })
+                    PlayerProgressStyler.apply(host)
+                    val height = width * 9 / 16
+                    host.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                    host.layout(0, 0, width, height)
+                    fun bar(dockId: Int) = host.findViewById<ViewGroup>(dockId).findViewById<ViewGroup>(R.id.control_bar)
+                    val first = bar(R.id.controls_dock).getChildAt(0) as ControlChip
+                    val last = bar(R.id.secondary_controls_dock).getChildAt(3) as ControlChip
+                    for (index in 0..3) {
+                        val chip = bar(R.id.secondary_controls_dock).getChildAt(index) as ControlChip
+                        val caption = chip.findViewById<TextView>(R.id.transport_caption)
+                        assertTrue(chip.requestFocus())
+                        assertEquals(0f, caption.shadowRadius, 0f)
+                        assertEquals(0xff11121a.toInt(), caption.currentTextColor)
+                        assertTrue(first.requestFocus())
+                        assertTrue(caption.shadowRadius > 0f)
+                        assertEquals(android.graphics.Color.WHITE, caption.currentTextColor)
+                    }
+                    val seek = host.findViewById<SeekBar>(R.id.playback_progress)
+                    val track = SeekBar::class.java.getDeclaredField("mBackgroundRect")
+                        .apply { isAccessible = true }.get(seek) as RectF
+                    val seekLeft = requireNotNull(PlayerProgressStyler.restingTransportBounds(seek, host)).left
+                    for (scale in listOf(1f, 1.045f, 1.09f, 1.02f, 1f)) {
+                        fun bounds(button: View): RectF {
+                            button.scaleX = scale
+                            val rect = RectF(0f, 0f, button.width.toFloat(), button.height.toFloat())
+                            button.matrix.mapRect(rect)
+                            rect.offset(requireNotNull(PlayerProgressStyler.restingTransportBounds(button, host)).left.toFloat(), 0f)
+                            return rect
+                        }
+                        assertEquals(seekLeft + track.left, bounds(first).left, 0.01f)
+                        assertEquals(seekLeft + track.right, bounds(last).right, 0.01f)
+                    }
+                    val label = last.findViewById<TextView>(R.id.transport_caption)
+                    val neutral = last.background as GradientDrawable
+                    for ((mode, enhanced) in listOf(
+                        "4K・畫質" to true, "畫質・省資源" to true,
+                        "Mac 4K" to true, "Mac HDR" to true, "Mac 4K HDR" to true,
+                        "Mac 已連接" to false, "畫質・關閉" to false,
+                        "Mac 4K" to true, "選擇集數" to false,
+                    )) {
+                        last.contentDescription = mode
+                        fun checkCaption() {
+                            assertEquals(mode, Color.WHITE, label.currentTextColor)
+                            if (enhanced) assertTrue(mode, label.paint.shader is LinearGradient)
+                            else assertTrue(mode, label.paint.shader == null)
+                        }
+                        checkCaption()
+                        assertTrue(last.background === neutral)
+                        assertTrue(last.requestFocus())
+                        assertEquals(0xff11121a.toInt(), label.currentTextColor)
+                        assertTrue(mode, label.paint.shader == null)
+                        assertEquals(0f, label.shadowRadius, 0f)
+                        if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(Color.WHITE, neutral.color?.defaultColor)
+                        assertTrue(first.requestFocus())
+                        checkCaption()
+                        if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(0x70232630, neutral.color?.defaultColor)
+                    }
+                    presenter.onUnbindViewHolder(holder)
+                }
+            }
+        }
+    }
+
+    @Test fun thinAndFocusedTracksShowTheVideoBehindAllThreeSections() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {
-            for ((width, dpi) in listOf(1280 to 213, 1920 to 320, 3840 to 640)) {
-                val config = Configuration().apply { densityDpi = dpi }
-                val context = ContextThemeWrapper(instrumentation.targetContext.createConfigurationContext(config),
-                    androidx.leanback.R.style.Theme_Leanback)
-                val host = FrameLayout(context)
-                val presenter = PlaybackTransportRowPresenter()
-                val holder = presenter.onCreateViewHolder(host)
-                host.addView(holder.view)
-                fun buttons(count: Int) = ArrayObjectAdapter(ControlButtonPresenterSelector()).apply {
-                    repeat(count) { add(Action(it.toLong(), "ABC")) }
-                }
-                presenter.onBindViewHolder(holder, PlaybackControlsRow().apply {
-                    primaryActionsAdapter = buttons(5)
-                    secondaryActionsAdapter = buttons(4)
-                })
-                PlayerProgressStyler.apply(host)
-                val height = width * 9 / 16
-                host.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
-                host.layout(0, 0, width, height)
-                fun bar(dockId: Int) = host.findViewById<ViewGroup>(dockId).findViewById<ViewGroup>(R.id.control_bar)
-                val first = bar(R.id.controls_dock).getChildAt(0) as ControlChip
-                val last = bar(R.id.secondary_controls_dock).getChildAt(3) as ControlChip
-                for (index in 0..3) {
-                    val chip = bar(R.id.secondary_controls_dock).getChildAt(index) as ControlChip
-                    val caption = chip.findViewById<TextView>(R.id.transport_caption)
-                    assertTrue(chip.requestFocus())
-                    assertEquals(0f, caption.shadowRadius, 0f)
-                    assertEquals(0xff11121a.toInt(), caption.currentTextColor)
-                    assertTrue(first.requestFocus())
-                    assertTrue(caption.shadowRadius > 0f)
-                    assertEquals(android.graphics.Color.WHITE, caption.currentTextColor)
-                }
-                val seek = host.findViewById<SeekBar>(R.id.playback_progress)
-                val track = SeekBar::class.java.getDeclaredField("mBackgroundRect")
-                    .apply { isAccessible = true }.get(seek) as RectF
-                val seekLeft = requireNotNull(PlayerProgressStyler.restingTransportBounds(seek, host)).left
-                for (scale in listOf(1f, 1.045f, 1.09f, 1.02f, 1f)) {
-                    fun bounds(button: View): RectF {
-                        button.scaleX = scale
-                        val rect = RectF(0f, 0f, button.width.toFloat(), button.height.toFloat())
-                        button.matrix.mapRect(rect)
-                        rect.offset(requireNotNull(PlayerProgressStyler.restingTransportBounds(button, host)).left.toFloat(), 0f)
-                        return rect
-                    }
-                    assertEquals(seekLeft + track.left, bounds(first).left, 0.01f)
-                    assertEquals(seekLeft + track.right, bounds(last).right, 0.01f)
-                }
-                val label = last.findViewById<TextView>(R.id.transport_caption)
-                val neutral = last.background as GradientDrawable
-                for ((mode, enhanced) in listOf(
-                    "4K・畫質" to true, "畫質・省資源" to true,
-                    "Mac 4K" to true, "Mac HDR" to true, "Mac 4K HDR" to true,
-                    "Mac 已連接" to false, "畫質・關閉" to false,
-                    "Mac 4K" to true, "選擇集數" to false,
-                )) {
-                    last.contentDescription = mode
-                    fun checkCaption() {
-                        assertEquals(mode, Color.WHITE, label.currentTextColor)
-                        if (enhanced) assertTrue(mode, label.paint.shader is LinearGradient)
-                        else assertTrue(mode, label.paint.shader == null)
-                    }
-                    checkCaption()
-                    assertTrue(last.background === neutral)
-                    assertTrue(last.requestFocus())
-                    assertEquals(0xff11121a.toInt(), label.currentTextColor)
-                    assertTrue(mode, label.paint.shader == null)
-                    assertEquals(0f, label.shadowRadius, 0f)
-                    if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(Color.WHITE, neutral.color?.defaultColor)
-                    assertTrue(first.requestFocus())
-                    checkCaption()
-                    if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(0x70232630, neutral.color?.defaultColor)
-                }
-                presenter.onUnbindViewHolder(holder)
+            val context = ContextThemeWrapper(instrumentation.targetContext, androidx.leanback.R.style.Theme_Leanback)
+            val host = FrameLayout(context).apply { isFocusable = true }
+            val row = LayoutInflater.from(context).inflate(
+                androidx.leanback.R.layout.lb_playback_transport_controls_row, host, true)
+            val bar = row.findViewById<SeekBar>(androidx.leanback.R.id.playback_progress)
+            PlayerProgressStyler.apply(row)
+            host.measure(View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY))
+            host.layout(0, 0, 1280, 720)
+            bar.max = 100
+            bar.progress = 40
+            bar.setSecondaryProgress(70)
+            val heights = listOf(host, bar).map { focus ->
+                assertTrue(focus.requestFocus())
+                assertEquals(focus == bar, bar.hasFocus())
+                val bitmap = Bitmap.createBitmap(bar.width, bar.height, Bitmap.Config.ARGB_8888)
+                bar.draw(Canvas(bitmap))
+                val blue = bitmap.getPixel(bar.width / 5, bar.height / 2)
+                val loaded = bitmap.getPixel(bar.width / 2, bar.height / 2)
+                val rest = bitmap.getPixel(bar.width * 9 / 10, bar.height / 2)
+                assertTrue(Color.blue(blue) > Color.red(blue) + 90)
+                assertTrue(Color.alpha(blue) in 140..235)
+                assertTrue(Color.alpha(loaded) in (Color.alpha(rest) + 1) until Color.alpha(blue))
+                assertTrue(Color.alpha(rest) in 25..90)
+                (0 until bar.height).count { Color.alpha(bitmap.getPixel(bar.width / 5, it)) > 0 }
             }
+            assertTrue(heights.last() > heights.first())
         }
     }
 

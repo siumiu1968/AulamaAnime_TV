@@ -181,6 +181,7 @@ internal class MacTicket(private val endpoint: MacEndpoint, private val key: Byt
     }
 
     var route: MacRoute? = null
+    @Volatile var fastPlayback = false
     @Volatile var lastFrameMs = 0L
     @Volatile var hasVideo = false
     @Volatile var acceptedAtMs: Long? = null
@@ -229,10 +230,13 @@ internal class Picture(val pts: Long, val sync: Boolean, val data: ByteArray)
 
 /** One decoder session per seek. Network and pipe back pressure stay off Media3's playback thread. */
 internal class MacLink(
-    ticket: MacTicket, config: ByteArray, denominator: Int
+    private val ticket: MacTicket, config: ByteArray, denominator: Int
 ) : Closeable {
     private val send = java.util.concurrent.ArrayBlockingQueue<Picture>(12)
-    private val received = java.util.concurrent.ArrayBlockingQueue<Picture>(36)
+    // At 48 frames/s the old 36-picture queue covered only 750 ms of jitter.
+    // Limit bytes as well as frames. Only the socket reader waits for space.
+    private val received = java.util.concurrent.ArrayBlockingQueue<Picture>(96)
+    private val receiveBudget = java.util.concurrent.Semaphore(12 * 1024 * 1024)
     private val outstanding = java.util.concurrent.ConcurrentSkipListSet<Long>()
     @Volatile private var raw: Socket? = null
     @Volatile private var closed = false
@@ -292,6 +296,7 @@ internal class MacLink(
                     }
                     if (length !in 6..4194304 || key !in 0..1 || first && key == 0 ||
                         outstanding.pollFirst() != pts) throw IOException("Bad frame pts=$pts key=$key len=$length first=$first")
+                    receiveBudget.acquire(length)
                     val bytes = input.block(length)
                     if (!bytes.startCode()) throw IOException("Frame missing start code")
                     ticket.hasVideo = true
@@ -310,11 +315,14 @@ internal class MacLink(
     private fun ByteArray.startCode() = this[0].toInt() == 0 && this[1].toInt() == 0 &&
         this[2].toInt() == 0 && this[3].toInt() == 1
 
-    fun room() = !closed && !ended && send.remainingCapacity() > 0 && submitted - consumed < 64
+    fun room() = !closed && !ended && send.remainingCapacity() > 0 &&
+        submitted - consumed < (if (ticket.fastPlayback) 120 else 64)
     fun submit(picture: Picture) {
         // The reader can lose the connection between room() and submit().
         // Keep this on the transport recovery path, not a generic decoder error.
-        if (!room()) {
+        // Speed can change between reading the upstream sample and submitting it.
+        // Honor that reservation even when we just went back to 1x.
+        if (closed || ended || send.remainingCapacity() == 0 || submitted - consumed >= 120) {
             failure?.let { throw it }
             error("Mac stream cannot accept a picture")
         }
@@ -328,7 +336,10 @@ internal class MacLink(
     }
     // Both counters belong to the playback thread. A frame moving between
     // the network and display queues must never change the in-flight count.
-    fun next(peek: Boolean) = if (peek) received.peek() else received.poll()?.also { consumed++ }
+    fun next(peek: Boolean) = if (peek) received.peek() else received.poll()?.also {
+        consumed++
+        receiveBudget.release(it.data.size)
+    }
     fun checkProgress(nowMs: Long) {
         failure?.let { throw it }
         if (received.isNotEmpty() || !ended && outstanding.size < 32) waitingSince = 0

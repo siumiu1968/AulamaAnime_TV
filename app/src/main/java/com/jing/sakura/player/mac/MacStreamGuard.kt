@@ -10,10 +10,13 @@ internal class MacStreamGuard {
     private var sampleAt = -1L
     private var samplePosition = 0L
     private var sampleDrops = 0
+    private var sampleRendered: Int? = null
+    private var healthyWindows = 0
 
     private var lastWindowSlow = false
     private var decoderAt = -1L
     private var decoderDrops = 0
+    private var decoderRendered: Int? = null
 
     private var retryUsed = false
     private var stableSince: Long? = null
@@ -23,8 +26,8 @@ internal class MacStreamGuard {
         stableSince = null
     }
 
-    // One return to assisted playback per fast-forward session. A user seek,
-    // pause or empty source buffer postpones it without granting another attempt.
+    // A seek or pause cannot rearm a failed retry. Only sustained healthy
+    // assisted playback (or leaving fast playback) grants another attempt.
     fun retryAtSpeed(now: Long, speed: Float, stable: Boolean, buffered: Long): Boolean {
         if (retryUsed || !stable || speed <= 1f || speed > 2f || buffered < 20_000) {
             stableSince = null
@@ -39,43 +42,61 @@ internal class MacStreamGuard {
     fun resetRate() {
         stableSince = null
         decoderAt = -1L
+        decoderRendered = null
         resetClock()
     }
 
     private fun resetClock() {
         sampleAt = -1L
+        sampleRendered = null
         lastWindowSlow = false
+        healthyWindows = 0
     }
 
-    // Measure the actual playback clock. A 60 Hz display may intentionally present fewer
-    // frames at 3x, so a lower presentation rate alone does not indicate a slow stream.
-    fun behind(now: Long, position: Long, speed: Float, dropped: Int, bufferedMs: Long): Boolean {
+    // At 2x a decoder can discard late pictures yet still show a smooth 24 fps.
+    // Only discount those drops with measured output. Clock stalls still count.
+    private fun smooth(before: Int?, after: Int?, elapsed: Long): Boolean =
+        before != null && after != null && (after - before) * 1000L >= 20L * elapsed
+
+    fun behind(now: Long, position: Long, speed: Float, dropped: Int, bufferedMs: Long,
+               rendered: Int? = null): Boolean {
         if (speed <= 1f || bufferedMs < 5_000) {
             resetRate()
             return false
+        }
+        if (rendered != null && (rendered < (sampleRendered ?: 0) || rendered < (decoderRendered ?: 0))) {
+            resetRate()
         }
         // READY/BUFFERING can alternate many times per second when the decoder is
         // overloaded. Only count actual drops across those edges, never time spent waiting.
         if (decoderAt < 0 || dropped < decoderDrops || now - decoderAt >= 6_000) {
             val overloaded = decoderAt >= 0 && now > decoderAt &&
-                (dropped - decoderDrops) * 1000L > (now - decoderAt) * 16
+                (dropped - decoderDrops) * 1000L > (now - decoderAt) * 16 &&
+                !smooth(decoderRendered, rendered, now - decoderAt)
             decoderAt = now
             decoderDrops = dropped
+            decoderRendered = rendered
             if (overloaded) return true
         }
         if (bufferingSince != null) return false
         if (sampleAt < 0 || position < samplePosition || dropped < sampleDrops) {
-            lastWindowSlow = false
+            resetClock()
             sampleAt = now
             samplePosition = position
             sampleDrops = dropped
+            sampleRendered = rendered
             return false
         }
         val elapsed = now - sampleAt
         if (elapsed < 6_000) return false
         val progress = (position - samplePosition) / (elapsed * speed)
         val lost = (dropped - sampleDrops) * 1000L
-        val slow = progress < 0.85f || lost > elapsed * 6
+        val delivered = smooth(sampleRendered, rendered, elapsed)
+        val slow = progress < 0.85f || (lost > elapsed * 6 && !delivered)
+        if (retryUsed) {
+            healthyWindows = if (!slow && delivered) healthyWindows + 1 else 0
+            if (healthyWindows >= 5) retryUsed = false
+        }
         // A burst of late pictures after a seek can cost one sample. Confirm
         // moderate lag twice. A near-stall or severe decoder overload cannot wait.
         val bypass = slow && (lastWindowSlow || progress < 0.55f || speed > 2f)
@@ -83,6 +104,7 @@ internal class MacStreamGuard {
         sampleAt = now
         samplePosition = position
         sampleDrops = dropped
+        sampleRendered = rendered
         return bypass
     }
 

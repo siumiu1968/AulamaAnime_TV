@@ -69,6 +69,27 @@ class DetailPageCacheTest {
         assertTrue(cache().get("cycani", "cw:3963")!!.needsEnrichment(now))
     }
 
+    @Test fun completionOnlyRefreshKeepsEpisodeAndRecommendationExpiryAndIsolatesTitles() {
+        val first = cache()
+        val savedAt = now
+        val airing = detail(episodes = 12).copy(seriesFinished = false)
+        first.put("cycani", airing, now, now, "same-revision")
+        first.put("cycani", detail("cw:2", 12))
+        now += 5 * HOUR
+        first.updateSeriesFinished("cycani", airing.animeId, true)
+        val restarted = cache()
+        val updated = restarted.get("cycani", airing.animeId)!!
+        assertEquals(airing.copy(seriesFinished = true, lastPlayEpisodePosition = 0 to 0), updated.detail)
+        assertEquals(savedAt, updated.savedAt)
+        assertEquals(savedAt, updated.enrichedAt)
+        assertEquals("same-revision", updated.revision)
+        assertNull(restarted.get("cycani", "cw:2")!!.detail.seriesFinished)
+        now += HOUR
+        assertTrue(updated.needsEnrichment(now))
+        now = savedAt + 7 * 24 * HOUR
+        assertNull(restarted.get("cycani", airing.animeId))
+    }
+
     @Test fun freshCoreAddsEpisodesWithoutDiscardingRelatedScoresOrRenewingTheirExpiry() {
         val cache = cache()
         cache.put("cycani", detail(), now)

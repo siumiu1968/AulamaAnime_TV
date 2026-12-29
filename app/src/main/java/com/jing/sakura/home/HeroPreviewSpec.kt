@@ -1,6 +1,7 @@
 package com.jing.sakura.home
 
 import com.jing.sakura.data.AnimeData
+import com.jing.sakura.auth.SharedEpisodeRoute
 import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.data.Resource
 import com.jing.sakura.http.preferredPosterUrl
@@ -30,7 +31,10 @@ data class HeroPreviewHistory(
     val positionMs: Long,
     val updatedAtMs: Long,
     val episodeLabel: String = "",
-    val completed: Boolean = false
+    val completed: Boolean = false,
+    val route: SharedEpisodeRoute? = null,
+    val pairedNext: SharedEpisodeRoute? = null,
+    val guardedNext: Boolean = false
 )
 
 sealed interface HeroPreviewState {

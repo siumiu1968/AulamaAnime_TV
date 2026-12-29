@@ -56,6 +56,8 @@ class EnglishRecommendationTest {
         }
         assertEquals(listOf(sequel, third), repo.fetchEnglishRecommendations()!!.map { it.id })
         val result = repo.fetchEnglishRelated(work)!!
+        assertTrue(result.completion.finished)
+        assertEquals("Completed", result.completion.sourceStatus)
         assertEquals(listOf(sequel), result.related.map { it.id })
         assertTrue(result.recommendations.isEmpty())
         assertFalse(result.personalizedRecommendations)
@@ -65,6 +67,27 @@ class EnglishRecommendationTest {
         assertEquals("related", requests.last().url.queryParameter("sections"))
         assertTrue(requests.all { it.method == "GET" && it.url.host == "aulama.org" &&
             it.header("Authorization") == null && it.header("X-Aulama-TV-Trial") == null })
+    }
+
+    @Test fun detailPreviewRefreshesTheSameEpisodeCountWithoutFetchingPlaylists() = runBlocking {
+        val paths = mutableListOf<String>()
+        var finished = false
+        val repo = repository(false) { request ->
+            val path = request.url.encodedPath.removePrefix("/anime/api/")
+            paths += path
+            assertNull(request.header("Authorization"))
+            val item = if (path.startsWith("en/")) card(work) else """{"id":"11","title":"作品"}"""
+            200 to """{"ok":true,"item":{${item.drop(1).dropLast(1)},"currentEpisode":"Episode 2",
+                "completion":{"expectedEpisodes":2,"finished":$finished}}}"""
+        }
+        assertFalse(repo.fetchSeriesCompletion(work)!!.finished)
+        finished = true
+        assertTrue(repo.fetchSeriesCompletion(work)!!.finished)
+        assertTrue(repo.fetchSeriesCompletion("11")!!.finished)
+        assertNull(repo.fetchSeriesCompletion(sequel))
+        assertNull(repo.fetchSeriesCompletion("12"))
+        assertNull(repo.fetchSeriesCompletion("en:invalid"))
+        assertEquals(listOf("en/preview/$work", "en/preview/$work", "preview/11", "en/preview/$sequel", "preview/12"), paths)
     }
 
     @Test fun signedInFinaleUsesFullDetailAndKeepsRelatedAheadOfPersonalPicks() = runBlocking {

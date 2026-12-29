@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded._4k
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.ViewCarousel
@@ -90,8 +91,11 @@ internal fun SetupSoundtrack(enabled: Boolean, active: Boolean) {
 }
 
 @Composable
-internal fun FirstLaunchSetup(audience: SupportAudience, onExit: () -> Unit, onDismiss: () -> Unit) {
-    val languages = TvLanguagePreferences.get(LocalContext.current)
+internal fun FirstLaunchSetup(
+    audience: SupportAudience, onExit: () -> Unit,
+    languages: TvLanguagePreferences = TvLanguagePreferences.get(LocalContext.current),
+    onDismiss: () -> Unit
+) {
     val upgrade = audience == SupportAudience.Upgrade
     var choosing by rememberSaveable(audience) { mutableStateOf(upgrade || !languages.hasSelection) }
     var introduced by rememberSaveable(audience) { mutableStateOf(!choosing) }
@@ -111,7 +115,8 @@ internal fun FirstLaunchSetup(audience: SupportAudience, onExit: () -> Unit, onD
                 TvAudio.effect(R.raw.tv_star)
                 onDismiss()
             }
-        }, skipIntro = introduced && choosing, initialMillis = initialMillis) { choice ->
+        }, skipIntro = introduced && choosing, initialMillis = initialMillis,
+            onUpgradeLanguage = languages::setLanguage) { choice ->
             if (choosing) {
                 TvAudio.effect(R.raw.tv_language)
                 if (!upgrade) languages.setLanguage(choice)
@@ -138,6 +143,7 @@ internal fun FirstLaunchPages(
     animate: Boolean = motion() > 0,
     skipIntro: Boolean = false,
     initialMillis: Int = 0,
+    onUpgradeLanguage: (TvLanguage) -> Unit = {},
     onChoose: (TvLanguage) -> Unit
 ) {
     val intro = animate && !skipIntro
@@ -151,6 +157,11 @@ internal fun FirstLaunchPages(
     }
     // Only guard the invisible controls during the wordmark. The character never owns focus.
     val ready by remember(time) { derivedStateOf { time() >= CHOICES_START } }
+    var changingLanguage by rememberSaveable(audience) { mutableStateOf(false) }
+    BackHandler(choosing && changingLanguage) {
+        TvAudio.effect()
+        changingLanguage = false
+    }
     var pull by remember { mutableStateOf(false) }
     var blockedKey by remember { mutableStateOf<Key?>(null) }
     Box(Modifier.fillMaxSize().background(Ink).onPreviewKeyEvent { event ->
@@ -169,11 +180,23 @@ internal fun FirstLaunchPages(
     }) {
         FitWelcomeType(1.3f) {
             SetupScene(choosing, time, audience, onDismiss, animatePull = animate && pull) {
-                FirstLanguageScreen(time, peek, choosing, animate, ready, audience == SupportAudience.Upgrade) {
-                    if (ready && choosing) {
+                FirstLanguageScreen(time, peek, choosing, animate, ready,
+                    upgrade = audience == SupportAudience.Upgrade && !changingLanguage,
+                    changeLanguage = {
+                        if (ready && choosing) {
+                            TvAudio.effect()
+                            changingLanguage = true
+                        }
+                    }) { choice ->
+                    if (!ready || !choosing) return@FirstLanguageScreen
+                    if (changingLanguage) {
+                        TvAudio.effect(R.raw.tv_language)
+                        onUpgradeLanguage(choice)
+                        changingLanguage = false
+                    } else {
                         // Pull starts in the leaning pose. Continue directly if confirmed mid-peek.
                         pull = peek() >= SetupFilm.Peek.durationMs
-                        onChoose(it)
+                        onChoose(choice)
                     }
                 }
             }
@@ -183,9 +206,9 @@ internal fun FirstLaunchPages(
 
 @Composable
 private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: Boolean, animate: Boolean,
-                                ready: Boolean, upgrade: Boolean, onChoose: (TvLanguage) -> Unit) {
+                                ready: Boolean, upgrade: Boolean, changeLanguage: () -> Unit, onChoose: (TvLanguage) -> Unit) {
     val selected = LocalTvLanguage.current
-    var preview by remember(selected, choosing) { mutableStateOf(selected) }
+    var preview by remember(selected, choosing, upgrade) { mutableStateOf(selected) }
     val previewFont = remember(preview) { animeDisplayFontFamily(preview) }
     Box(Modifier.fillMaxSize()) {
         IntroArtwork(time)
@@ -227,14 +250,14 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
                 TypedLine(prompt, 23, WELCOME_START + 835, time, step = if (preview == TvLanguage.English) 19 else 81, fontFamily = previewFont,
                     from = Color(0xffc3c5eb), to = Color(0xffc3c5eb))
             }
-            val panel = Modifier.width(210.dp).graphicsLayer {
+            val panel = Modifier.width(if (upgrade && selected == TvLanguage.English) 224.dp else 210.dp).graphicsLayer {
                 val shown = FastOutSlowInEasing.transform(progress(time(), CHOICES_START, 430))
                 // The focused pill grows past the panel while the highlights fade in.
                 if (upgrade) compositingStrategy = CompositingStrategy.ModulateAlpha
                 alpha = shown
                 translationX = (1f - shown) * 24.dp.toPx()
             }
-            if (upgrade) UpgradeHighlights(panel, choosing, time) { onChoose(selected) }
+            if (upgrade) UpgradeHighlights(panel, choosing, time, changeLanguage) { onChoose(selected) }
             else LanguageChoices(selected, preview, choosing, panel, onPreview = { preview = it }, onChoose = onChoose)
         }
         if (choosing && ready) {
@@ -246,7 +269,8 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
 }
 
 @Composable
-private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () -> Float, next: () -> Unit) {
+private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () -> Float,
+                              changeLanguage: () -> Unit, next: () -> Unit) {
     val focus = remember { FocusRequester() }
     val items = listOf(
         Triple(Icons.Rounded._4k, Color(0xffffd080), words("4K 畫質增強", cn = "4K 画质增强", en = "4K upscaling")),
@@ -267,8 +291,13 @@ private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () ->
             }
         }
         Spacer(Modifier.height(2.dp))
-        Action(words("下一步", en = "Next"), Modifier.width(166.dp).focusRequester(focus).focusProperties { canFocus = choosing },
-            Icons.AutoMirrored.Rounded.ArrowForward, onClick = next)
+        FitWelcomeType(1.12f) {
+            val button = Modifier.fillMaxWidth().focusProperties { canFocus = choosing }
+            Action(words("下一步", en = "Next"), button.focusRequester(focus),
+                Icons.AutoMirrored.Rounded.ArrowForward, onClick = next)
+            Action(words("語言 / Language", cn = "语言 / Language", en = "Language"), button,
+                Icons.Rounded.Language, onClick = changeLanguage)
+        }
     }
     if (choosing) TakeFocus(focus)
 }

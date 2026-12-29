@@ -151,28 +151,28 @@ private fun PlaybackSteps() {
     GuideStep(words("播放與暫停", "播放同暫停", "播放与暂停", en = "Play and pause"),
         words("控制列收起時，短按 OK 暫停或繼續播放。\n按上、下鍵可顯示控制列。",
             "收起控制列後，撳一下 OK 暫停或繼續播放。\n撳上、下掣可以叫返控制列。",
-            "控制栏收起时，短按 OK 暂停或继续播放。\n按上、下键可显示控制栏。", en = "When controls are hidden, OK pauses or resumes playback.\nPress Up or Down to show the controls."),
+            "控制栏收起时，短按 OK 暂停或继续播放。\n按上、下键可显示控制栏。", en = "With controls hidden, OK pauses or resumes.\nPress Up or Down to show the controls."),
         "OK", words("上、下鍵", "上、下掣", "上、下键", en = "Up or Down"))
     GuideStep(words("長按 OK 加速", "撳實 OK 加速", "长按 OK 加速", en = "Hold OK for 2×"),
         words("按住半秒開始 2× 播放，鬆手恢復原速。\n按滿 3 秒出現鎖頭，鬆手後仍以 2× 播放。\n按返回鍵解除鎖定。",
             "撳住半秒就會用 2× 播放，放手回復原速。\n撳滿 3 秒見到鎖頭，放手都會繼續用 2× 播放。\n撳返回掣解除鎖定。",
-            "按住半秒开始 2× 播放，松手恢复原速。\n按满 3 秒出现锁图标，松手后仍以 2× 播放。\n按返回键解除锁定。", en = "Release to return to your previous speed.\nHold for 3 seconds to lock at 2×. Press Back to unlock."),
+            "按住半秒开始 2× 播放，松手恢复原速。\n按满 3 秒出现锁图标，松手后仍以 2× 播放。\n按返回键解除锁定。", en = "Hold for half a second to play at 2×.\nRelease to return to your previous speed.\nHold for 3 seconds to lock. Press Back to unlock."),
         "2×", words("3 秒", en = "3 seconds"), words("返回鍵", "返回掣", "返回键", en = "Back"))
     GuideStep(words("快退與快進", "快退同快進", "快退与快进", en = "Rewind and fast-forward"),
         words("在進度條上按左右鍵，按得越久移動越快。\n選好位置後按 OK 確認。",
             "喺進度條撳左右掣，撳得越耐就移得越快。\n揀好位置再撳 OK 確認。",
-            "在进度条上按左右键，按得越久移动越快。\n选好位置后按 OK 确认。", en = "On the progress bar, hold Left or Right to seek.\nPress OK to confirm."),
+            "在进度条上按左右键，按得越久移动越快。\n选好位置后按 OK 确认。", en = "On the progress bar, press Left or Right.\nHold to move faster. Press OK to confirm."),
         words("左右鍵", "左右掣", "左右键", en = "Left or Right"), "OK")
 }
 
 @Composable
 private fun PairingSteps(launch: Boolean) {
     PageTitle(if (launch) words("macOS 版正式上線", cn = "macOS 版正式上线", en = "Now on macOS")
-        else words("連接 Mac 增強畫質", cn = "连接 Mac 增强画质", en = "Enhance video with a Mac"), 32)
+        else words("連接 Mac 增強畫質", cn = "连接 Mac 增强画质", en = "4K with your Mac"), 32)
     GuideStep(words("準備兩部裝置", "準備兩部機", "准备两台设备", en = "Set up both devices"),
         words("安裝並開啟 Aulama Anime macOS 版。\n兩端須連上同一網路，登入相同的 Aulama ID。",
             "安裝同開啟 Aulama Anime macOS 版。\n兩部機要用同一個網絡同 Aulama ID。",
-            "安装并打开 Aulama Anime macOS 版。\n两端连接同一网络，登录同一 Aulama ID。", en = "Open Aulama Anime on your Mac.\nUse the same network and Aulama ID."),
+            "安装并打开 Aulama Anime macOS 版。\n两端连接同一网络，登录同一 Aulama ID。", en = "Install and open Aulama Anime on your Mac.\nUse the same network and Aulama ID."),
         words("同一網路", "同一個網絡", "同一网络", en = "same network"), "Aulama ID")
     GuideStep(words("從電視發起連線", "喺電視開始連線", "从电视发起连接", en = "Connect from the TV"),
         words("在 Mac 帳戶選單開啟「電視 4K 協作」。\n在電視播放器的「4K」選「連接 MacBook」。",
@@ -182,7 +182,7 @@ private fun PairingSteps(launch: Boolean) {
     GuideStep(words("完成配對", cn = "完成配对", en = "Finish pairing"),
         words("在 Mac 輸入電視顯示的 6 位數字。\n配對後，可到電視「設定」的「帳戶」查看連線。",
             "喺 Mac 輸入電視顯示嘅 6 位數字。\n配對後，去電視「設定」入面嘅「帳戶」睇連線。",
-            "在 Mac 上输入电视显示的 6 位数字。\n配对后，可到电视「设置」的「账号」查看连接。", en = "On your Mac, enter the 6 digits shown on TV.\nCheck the connection in Settings → Account on TV."),
+            "在 Mac 上输入电视显示的 6 位数字。\n配对后，可到电视「设置」的「账号」查看连接。", en = "On your Mac, enter the 6 digits shown on TV.\nCheck Settings → Account on your TV."),
         words("6 位數字", cn = "6 位数字", en = "6 digits"))
 }
 
@@ -210,18 +210,18 @@ private fun GuidePreview(pairing: Boolean, playing: Boolean) {
             .guideLandscape(sunHeight = if (pairing) .46f else .54f).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
             if (pairing) MacPreview() else {
                 BoostDemo(playing)
-                if (LocalTvLanguage.current != TvLanguage.English) CommentDemo(playing)
+                CommentDemo(playing)
             }
         }
         if (pairing) {
             Text(words("讓 Mac 為相容的電視即時升頻至 4K，\n也可以單獨開啟 HDR 增強。",
                 "用 Mac 幫支援嘅電視即時升頻至 4K，\n亦可以單獨開啟 HDR 增強。",
-                "让 Mac 为兼容的电视实时提升画质至 4K，\n也可以单独开启 HDR 增强。", en = "Use your Mac for 4K upscaling on supported TVs.\nHDR also works on its own."),
+                "让 Mac 为兼容的电视实时提升画质至 4K，\n也可以单独开启 HDR 增强。", en = "Use your Mac for 4K on supported TVs.\nHDR also works on its own."),
                 color = Fog, textAlign = TextAlign.Center, fontSize = 15.sp, lineHeight = 23.sp)
         } else if (LocalTvLanguage.current == TvLanguage.English) {
-            GuideStep("English subtitles",
-                "If the timing is off, try English Sub (Backup)\non the details page.",
-                "English Sub (Backup)")
+            GuideStep("Subtitles and comments",
+                "If the timing is off, switch to\nEnglish Sub (Backup) in Details.\nTurn on Show comments in Chat.",
+                "English Sub (Backup)", "Chat", "Show comments")
         } else {
             GuideStep(words("開啟彈幕", "開彈幕", "开启弹幕", en = "On-screen comments"),
                 words("在控制列選「彈幕」，開啟「顯示彈幕」，\n就能看到其他觀眾的留言。\n可調整字體大小、不透明度和行數。",

@@ -77,6 +77,14 @@ class DetailPageCache(
     }
 
     @Synchronized
+    internal fun updateSeriesFinished(sourceId: String, animeId: String, finished: Boolean) {
+        val entry = get(sourceId, animeId) ?: return
+        if (entry.detail.seriesFinished == finished) return
+        // A preview only verifies the status. Keep the original episode and related-title expiry.
+        put(sourceId, entry.detail.copy(seriesFinished = finished), entry.enrichedAt, entry.savedAt, entry.revision)
+    }
+
+    @Synchronized
     fun rating(accountEmail: String, animeId: String): Int? {
         if (accountEmail.isBlank()) return null
         trim()

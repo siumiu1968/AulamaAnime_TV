@@ -62,6 +62,7 @@ android {
         debug {
             if (providers.gradleProperty("englishPreview").orNull == "true") {
                 applicationIdSuffix = ".englishpreview"
+                versionNameSuffix = "-preview.20261229"
                 manifestPlaceholders["appLabel"] = "Aulama Anime TV · English"
             }
         }
@@ -135,6 +136,7 @@ dependencies {
 
     // room
     implementation("androidx.room:room-runtime:$roomVersion")
+    implementation("androidx.room:room-ktx:$roomVersion")
     ksp("androidx.room:room-compiler:$roomVersion")
     implementation("androidx.room:room-paging:$roomVersion")
 

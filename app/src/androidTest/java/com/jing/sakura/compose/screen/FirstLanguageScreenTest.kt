@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import com.jing.sakura.compose.common.ChineseText
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.compose.common.TvLanguagePreferences
 import com.jing.sakura.home.FirstLaunchSupportStore
 import com.jing.sakura.home.SupportAudience
 import com.jing.sakura.home.GuidePage
@@ -27,6 +28,74 @@ import org.junit.Test
 @OptIn(ExperimentalTestApi::class)
 class FirstLanguageScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private fun withLanguageStore(test: (Context, TvLanguagePreferences) -> Unit) {
+        val app = compose.activity.applicationContext
+        val prefs = app.getSharedPreferences("test-setup-language", Context.MODE_PRIVATE)
+        val local = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int) = prefs
+        }
+        val motion = TvOptions.simpleMotion
+        try {
+            TvOptions.simpleMotion = true
+            prefs.edit().clear().apply()
+            test(local, TvLanguagePreferences(local))
+        } finally {
+            prefs.edit().clear().apply()
+            TvOptions.simpleMotion = motion
+        }
+    }
+
+    @Test fun firstInstallKeepsEnglishThroughSupportAndSignIn() = withLanguageStore { local, languages ->
+        var setup by mutableStateOf(true)
+        var page by mutableStateOf<AuthUiState>(AuthUiState.Welcome)
+        showActiveSetup {
+            val current by languages.language.collectAsState()
+            CompositionLocalProvider(LocalTvLanguage provides current) {
+                if (setup) FirstLaunchSetup(SupportAudience.NewInstall, {}, languages) { setup = false }
+                else DeviceLoginScreen(page, { page = AuthUiState.RequestingCode }, {}, {}, {}, null)
+            }
+        }
+        compose.onNodeWithText("English").assertIsDisplayed().performTouchInput { click() }
+        compose.onNodeWithText("Enjoying Aulama Anime TV?").assertIsDisplayed()
+        compose.onNodeWithText("Next").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("What's on tonight?").assertIsDisplayed()
+        compose.onNodeWithText("Sign in").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("Getting a code…").assertIsDisplayed()
+        compose.runOnIdle { page = AuthUiState.Error("登入回應格式不正確") }
+        compose.onNodeWithText("Couldn't confirm sign-in. Try again.").assertIsDisplayed()
+        compose.onNodeWithText("Try again").assertIsFocused()
+        assertEquals(true, TvLanguagePreferences(local).hasSelection)
+        assertEquals(TvLanguage.English, TvLanguagePreferences(local).language.value)
+    }
+
+    @Test fun upgradeCanPreviewCancelThenSaveEnglishWithoutSkippingHighlights() = withLanguageStore { local, languages ->
+        languages.setLanguage(TvLanguage.Traditional)
+        showActiveSetup {
+            val current by languages.language.collectAsState()
+            CompositionLocalProvider(LocalTvLanguage provides current) {
+                FirstLaunchSetup(SupportAudience.Upgrade, { error("Unexpected exit") }, languages) {}
+            }
+        }
+        fun previewEnglish() {
+            compose.onNodeWithText("下一步").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+            compose.onNodeWithText("語言 / Language").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+            compose.onNodeWithText("繁體中文").assertIsFocused().performKeyInput { repeat(2) { pressKey(Key.DirectionDown) } }
+            compose.onNodeWithText("English").assertIsFocused()
+            compose.onNodeWithContentDescription("Choose your language").assertExists()
+            assertEquals(TvLanguage.Traditional, TvLanguagePreferences(local).language.value)
+        }
+        previewEnglish()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        previewEnglish()
+        compose.onNodeWithText("English").performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithContentDescription("Welcome back Aulama Anime TV").assertExists()
+        compose.onNodeWithText("English subtitles").assertIsDisplayed()
+        compose.onNodeWithText("Next").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("Got it").assertIsFocused()
+        assertEquals(TvLanguage.English, TvLanguagePreferences(local).language.value)
+    }
 
     @Test fun onlyColdLaunchHoldsTheDockedLogoAndMissingArtworkCannotBlockIt() {
         val original = TvOptions.simpleMotion
@@ -402,6 +471,10 @@ class FirstLanguageScreenTest {
                     .assertTextContains(if (locale == TvLanguage.English) "3 seconds" else "3 秒", substring = true)
                 compose.onNodeWithText(if (locale == TvLanguage.English) "If the timing is off" else if (cn) "显示弹幕" else "顯示彈幕", substring = true)
                     .assertIsDisplayed().assertTextContains(if (locale == TvLanguage.English) "English Sub (Backup)" else "不透明度", substring = true)
+                if (locale == TvLanguage.English) {
+                    compose.onNodeWithText("Show comments in Chat", substring = true).assertIsDisplayed()
+                    compose.onNodeWithText("half a second", substring = true).assertIsDisplayed()
+                }
                 compose.onNodeWithText(if (locale == TvLanguage.English) "Next" else "下一步").assertIsFocused()
                 compose.runOnIdle { assertEquals(false, TvOptions.comments) }
             }

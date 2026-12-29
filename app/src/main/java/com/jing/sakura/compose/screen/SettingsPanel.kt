@@ -36,6 +36,7 @@ import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -139,7 +140,7 @@ private enum class Section(val icon: ImageVector, val accent: Color, val accentE
         Account -> words("帳戶", cn = "账号", en = "Account")
         Star -> "GitHub Star"
         Interface -> words("介面與音效", "介面同音效", "界面与音效", en = "Interface and sound")
-        Playback -> words("預覽與播放", "預覽同播放", "预览与播放", en = "Previews and playback")
+        Playback -> words("預覽與播放", "預覽同播放", "预览与播放", en = "Previews & playback")
         Guide -> words("播放教學", cn = "播放教程", en = "Player guide")
         Comments -> words("彈幕", cn = "弹幕", en = "Comments")
         Feedback -> words("回報問題", cn = "反馈问题", en = "Report an issue")
@@ -203,7 +204,8 @@ internal fun Preferences(
             back()
         }) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
-                val width = 326.dp
+                val width = if (LocalTvLanguage.current == TvLanguage.English && LocalDensity.current.fontScale > 1.1f)
+                    360.dp else 326.dp
                 val end = 24.dp
                 if (page == Section.Comments && !closing) DanmakuPreview(width + end, dimBackground = true)
                 Box(Modifier.fillMaxSize().focusProperties { canFocus = false }
@@ -318,9 +320,7 @@ internal fun Preferences(
                                     Heading(page?.label() ?: words("設定", cn = "设置", en = "Settings"), 23, heading)
                                     when (page) {
                                         null -> Section.entries.filterNot {
-                                            it == Section.Guide ||
-                                                (it == Section.Comments && LocalTvLanguage.current == TvLanguage.English) ||
-                                                (it == Section.Star && TvOptions.hideStarEntry)
+                                            it == Section.Guide || (it == Section.Star && TvOptions.hideStarEntry)
                                         }
                                             .forEachIndexed { index, section ->
                                                 GroupButton(section, account, row(index + 1, sectionPill(section))
@@ -393,7 +393,7 @@ internal fun Preferences(
                                         Section.System -> {
                                             val updates = TvUpdateChannelPreferences.get(LocalContext.current)
                                             val channel by updates.channel.collectAsState()
-                                            NumberSetting(words("閒置休眠", cn = "闲置休眠", en = "Sleep when idle"), full, 5..60, { TvOptions.idleMinutes },
+                                            NumberSetting(words("閒置休眠", cn = "闲置休眠", en = "Idle timeout"), full, 5..60, { TvOptions.idleMinutes },
                                                 suffix = words(" 分鐘", cn = " 分钟", en = " min"), presets = listOf(5, 10, 20, 30)) { TvOptions.idleMinutes = it }
                                             Action(words("重新載入", "重新載入", "重新加载", en = "Reload"), row(2)) { refresh(); close() }
                                             Action(words("完全關閉", cn = "完全关闭", en = "Quit app"), row(3)) { close(); exit() }
@@ -596,7 +596,7 @@ private fun AccountMorph(progress: () -> Float, origin: Rect?, pill: PillGradien
                 initialSize = 14.sp
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(account.name, color = text, fontSize = 15.5.sp, fontWeight = FontWeight.Black,
+                Text(account.displayName(), color = text, fontSize = 15.5.sp, fontWeight = FontWeight.Black,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val tierColor = lerp(
                     if (account.avatarTier != null) tierStyle.badgeText.copy(alpha = 0.90f) else Fog.copy(alpha = 0.85f),

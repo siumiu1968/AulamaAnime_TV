@@ -9,5 +9,7 @@ data class AnimeDetailPageData(
     val playLists: List<AnimePlayList>,
     val otherAnimeList: List<AnimeData> = listOf(),
     val infoList: List<String> = emptyList(),
-    val lastPlayEpisodePosition: Pair<Int, Int> = Pair(0, 0)
+    val lastPlayEpisodePosition: Pair<Int, Int> = Pair(0, 0),
+    // Unknown for older cache entries. This is the show's airing state, independent of watch history.
+    val seriesFinished: Boolean? = null
 )

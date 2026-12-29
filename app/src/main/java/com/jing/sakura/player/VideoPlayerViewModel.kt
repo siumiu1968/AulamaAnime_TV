@@ -471,7 +471,7 @@ class VideoPlayerViewModel(
             if (authRepository.session.value != viewer ||
                 (englishPlayback && _playList.lastOrNull()?.episodeId != episodeId)) return@launch
             val catalogItem = detail.catalogItem
-            seasonFinale = SeasonFinaleContent(
+            val prepared = SeasonFinaleContent(
                 animeId = anime.animeId,
                 title = anime.animeName.ifBlank { catalogItem?.title.orEmpty() },
                 posterUrl = preferredPosterUrl(anime.coverUrl, catalogItem?.imageUrl.orEmpty()),
@@ -484,6 +484,23 @@ class VideoPlayerViewModel(
                 ),
                 catalogItem = catalogItem
             )
+            seasonFinale = prepared
+            // Some detail responses contain only this show or no usable artwork.
+            // Prepare the same recommendations as Home without holding up the end event.
+            if (prepared.nextWatch.isEmpty() && SeasonFinalePolicy.seriesHasFinished(detail.completion)) {
+                val picks = withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (englishPlayback) authRepository.fetchEnglishRecommendations()
+                        else authRepository.fetchRecommendations()
+                    }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+                }.orEmpty()
+                if (seasonFinale === prepared && authRepository.session.value == viewer &&
+                    _playList.lastOrNull()?.episodeId == episodeId && picks.isNotEmpty()) {
+                    seasonFinale = prepared.copy(nextWatch = SeasonFinalePolicy.nextWatchCandidates(
+                        anime.animeId, emptyList(), picks
+                    ))
+                }
+            }
         }
     }
 
@@ -513,7 +530,8 @@ class VideoPlayerViewModel(
         }
         if (!stillCurrent()) return null
         seasonFinaleShownEpisodeId = episodeId
-        return content.copy(savedRating = rating).also { seasonFinale = it }
+        val ready = seasonFinale?.takeIf { it.animeId == content.animeId } ?: content
+        return ready.copy(savedRating = rating).also { seasonFinale = it }
     }
 
     suspend fun saveSeasonRating(score: Int): Boolean {
@@ -613,7 +631,7 @@ class VideoPlayerViewModel(
             while (true) {
                 com.jing.sakura.TvSession.awaitActive()
                 if (playingEpisode != null) {
-                    saveHistorySnapshot(forceRemoteSync = false)
+                    saveHistorySnapshot()
                     delay(5000L)
                 } else {
                     delay(2000L)
@@ -632,17 +650,22 @@ class VideoPlayerViewModel(
         }
         if (playingEpisode != null) {
             viewModelScope.launch(Dispatchers.IO) {
-                persistHistorySnapshot(snapshot, forceRemoteSync = true)
+                videoHistoryDao.saveHistory(snapshot.entity)
             }
         }
     }
 
-    private suspend fun saveHistorySnapshot(forceRemoteSync: Boolean) {
+    private suspend fun saveHistorySnapshot() {
         val snapshot = buildHistorySnapshot() ?: return
         if (snapshot.accountKey.isNotBlank()) {
             historySyncQueue.enqueue(snapshot.accountKey, snapshot.payload)
+            // One uploader per account. A routine save must not cancel a slow request.
+            if (snapshot.capturedAt - lastRemoteSyncAt >= REMOTE_SYNC_INTERVAL_MS) {
+                PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context, periodicSave = true)
+                lastRemoteSyncAt = snapshot.capturedAt
+            }
         }
-        persistHistorySnapshot(snapshot, forceRemoteSync)
+        videoHistoryDao.saveHistory(snapshot.entity)
     }
 
     private fun buildHistorySnapshot(forceCompleted: Boolean = false): HistorySnapshot? {
@@ -679,8 +702,7 @@ class VideoPlayerViewModel(
             episodeCount = entity.episodeCount,
             currentTimeSeconds = position / 1000.0,
             durationSeconds = duration / 1000.0,
-            completed = completed ||
-                duration > 0L && position >= (duration - 15_000L).coerceAtLeast(0L),
+            completed = completed || PlaybackCompletionPolicy.isComplete(position, duration),
             sourceTypeId = anime.sourceId,
             playSessionId = playSessionId,
             updatedAt = CloudTimestamp.formatEpochMs(now)
@@ -691,25 +713,6 @@ class VideoPlayerViewModel(
             payload = payload,
             capturedAt = now
         )
-    }
-
-    private suspend fun persistHistorySnapshot(
-        snapshot: HistorySnapshot,
-        forceRemoteSync: Boolean
-    ) {
-        videoHistoryDao.saveHistory(snapshot.entity)
-        if (snapshot.accountKey.isBlank()) return
-        if (!forceRemoteSync && snapshot.capturedAt - lastRemoteSyncAt < REMOTE_SYNC_INTERVAL_MS) return
-
-        PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context)
-
-        val synced = runCatching {
-            authRepository.syncPlaybackHistory(snapshot.payload, snapshot.accountKey)
-        }.getOrDefault(false)
-        if (synced) {
-            lastRemoteSyncAt = snapshot.capturedAt
-            historySyncQueue.removeIfCurrent(snapshot.accountKey, snapshot.payload)
-        }
     }
 
     fun playNextEpisodeIfExists() {

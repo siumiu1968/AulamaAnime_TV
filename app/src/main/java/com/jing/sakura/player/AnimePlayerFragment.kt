@@ -170,6 +170,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         if (!scrubbing && old?.id == LeanbackR.id.playback_progress && next !== old) glue?.resetProgressSeek()
     }
     private var scrubbing = false
+    private var resumeAfterScrub = false
     private var lastPrimaryControl: View? = null
     private var lastTransportFocus: View? = null
     private var skipFocusWasAutomatic = false
@@ -317,7 +318,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             macStream.playback(macActive && playbackState == Player.STATE_BUFFERING, SystemClock.elapsedRealtime())
             Log.d(TAG, "playbackState=${playbackStateName(playbackState)}")
             when (playbackState) {
-                Player.STATE_BUFFERING -> progressBarManager.show()
+                Player.STATE_BUFFERING -> if (!scrubbing) progressBarManager.show()
                 Player.STATE_READY -> {
                     progressBarManager.hide()
                     val active = player
@@ -327,7 +328,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
                 Player.STATE_ENDED -> {
                     progressBarManager.hide()
-                    advanceToNextEpisode()
+                    if (!scrubbing) advanceToNextEpisode()
                 }
             }
         }
@@ -507,6 +508,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
 
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
+            macTicket?.fastPlayback = playbackParameters.speed > 1f
             if (com.jing.sakura.BuildConfig.DEBUG) Log.d(TAG, "speed=${playbackParameters.speed}")
             macStream.resetRate()
             if (playbackParameters.speed <= 1f) macStream.newSpeedSession()
@@ -1355,6 +1357,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         macConfig = targetConfig
         appliedMacConfig = targetConfig
         macTicket = ticket
+        ticket.fastPlayback = local.playbackParameters.speed > 1f
         MacStandby.acquired(ticket)
         macOwner = owner
         macConnected = true
@@ -1365,7 +1368,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             launch {
                 while (isActive && macTicket === ticket && player === local) {
                     kotlinx.coroutines.delay(1000)
-                    if (!macActive || local.playbackState == Player.STATE_IDLE || pairing.current() != owner) continue
+                    if (scrubbing || !macActive || local.playbackState == Player.STATE_IDLE || pairing.current() != owner) continue
                     when (macStream.lease(ticket.acceptedAtMs, SystemClock.elapsedRealtime())) {
                         MacStreamGuard.Lease.WAIT -> continue
                         MacStreamGuard.Lease.EXPIRED -> {
@@ -1400,11 +1403,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
                 if (!macActive || !watching || busy) macStream.resetRate()
                 else if (macStream.behind(now, local.currentPosition, local.playbackParameters.speed,
-                        local.videoDecoderCounters?.droppedBufferCount ?: 0, local.totalBufferedDuration)) {
+                        local.videoDecoderCounters?.droppedBufferCount ?: 0, local.totalBufferedDuration,
+                        local.videoDecoderCounters?.renderedOutputBufferCount)) {
                     bypassMacForSpeed(true)
                     continue
                 }
-                if (changed || macActive && macStream.stalled(now, ticket.lastFrameMs)) {
+                if (changed || !scrubbing && macActive && macStream.stalled(now, ticket.lastFrameMs)) {
                     if (!changed && ticket.hasVideo && recovery.take(PlaybackRecovery.Failure.MAC_TRANSPORT, now)) {
                         Log.w("Mac4K", "Retrying stalled stream at current position")
                         macStream.playback(true, now)
@@ -1525,8 +1529,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
             playNextEpisode = ::advanceToNextEpisode,
             open4kModePicker = { openMenu("quality") },
             openSpeedPicker = { openMenu("speed") },
-            deferSeek = { deferMacSeek() },
-            confirmSeek = { localPlayer.seekPastSegment(it) }
+            previewSeek = { position, exact ->
+                localPlayer.previewProgressFrame(position, exact, macTicket?.route?.takeIf { macActive })
+            },
+            confirmSeek = { position ->
+                val route = macTicket?.route?.takeIf { macActive }
+                localPlayer.finishProgressPreview(position, route, appliedMacConfig)
+            }
         ).apply {
             title = ""
             subtitle = ""
@@ -1541,7 +1550,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun snapshotPlaybackPosition() {
         player?.let {
             viewModel.onPlayPositionChange(
-                it.currentPosition.coerceAtLeast(0L),
+                glue?.seekOriginMs ?: it.currentPosition.coerceAtLeast(0L),
                 it.contentDuration.coerceAtLeast(0L)
             )
         }
@@ -2021,13 +2030,15 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
             override fun onSeekStarted() {
                 scrubbing = true
+                resumeAfterScrub = player?.playWhenReady == true
                 cancelControlsAutoHide()
                 client.onSeekStarted()
             }
 
             override fun onSeekFinished(cancelled: Boolean) {
-                client.onSeekFinished(cancelled)
-                glue?.finishSmoothProgressSeek(cancelled)
+                val handled = glue?.finishSmoothProgressSeek(cancelled) == true
+                client.onSeekFinished(cancelled && !handled)
+                if (handled) player?.playWhenReady = resumeAfterScrub
                 scrubbing = false
                 animateSeekChrome(hide = false)
                 scheduleControlsAutoHide()
@@ -3001,7 +3012,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
             )
         }
-        host.post { host.requestFocus() }
+        host.post {
+            if (seasonFinaleVisible && host.isAttachedToWindow && !host.hasFocus()) host.requestFocus()
+        }
     }
 
     private fun playbackStateName(playbackState: Int): String = when (playbackState) {

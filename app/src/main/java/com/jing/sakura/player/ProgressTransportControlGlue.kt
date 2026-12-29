@@ -36,7 +36,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     private val open4kModePicker: () -> Unit,
     private val openSpeedPicker: () -> Unit,
     movieSubtitles: Boolean = false,
-    private val deferSeek: () -> Boolean = { false },
+    private val previewSeek: (Long, Boolean) -> Unit = { position, _ -> impl.seekTo(position) },
     private val confirmSeek: (Long) -> Unit = { impl.seekTo(it) }
 ) : PlaybackTransportControlGlue<T>(context, impl) {
 
@@ -84,7 +84,8 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     }
 
     private val smoothScrubber = PlaybackSmoothScrubber()
-    private var deferred = false
+    var seekOriginMs: Long? = null
+        private set
     private var transportPresenter: PlaybackTransportRowPresenter? = null
     private var attachedSeekBar: SeekBar? = null
     private var smoothFrameScheduled = false
@@ -120,7 +121,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
 
     fun resetProgressSeek() {
         stopSmoothFrameLoop()
-        deferred = false
+        seekOriginMs = null
         smoothScrubber.reset()
         updateSeekIncrement()
     }
@@ -130,15 +131,17 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         smoothScrubber.freezeSelection()
     }
 
-    fun finishSmoothProgressSeek(cancelled: Boolean) {
+    // Finish before Leanback resumes playback. It must not issue a second,
+    // approximate seek to the previous keyframe when Back is pressed.
+    fun finishSmoothProgressSeek(cancelled: Boolean): Boolean {
+        val origin = seekOriginMs ?: return false
         stopSmoothFrameLoop()
-        val finalSeek = smoothScrubber.finishAndConsumeFinalSeek(cancelled, deferred)
-        deferred = false
+        val target = smoothScrubber.finishAndConsumeFinalSeek(cancelled, deferred = true) ?: origin
+        seekOriginMs = null
+        confirmSeek(target)
+        controlsRow?.currentPosition = target
         updateSeekIncrement()
-        if (finalSeek != null) {
-            confirmSeek(finalSeek)
-            controlsRow?.currentPosition = finalSeek
-        }
+        return true
     }
 
     private fun stopSmoothFrameLoop() {
@@ -164,8 +167,11 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
             .coerceIn(0, max)
         bar.progress = progress
         controlsRow?.currentPosition = output.visualPositionMs
-        // Mac seeks reopen a network decoder. Scrubbing only moves the cursor until OK.
-        if (!deferred) output.commitSeekMs?.let { playerAdapter.seekTo(it) }
+        // Never trigger end-of-episode navigation by previewing the right edge.
+        val picture = output.commitSeekMs ?: output.previewMs
+        if (picture != null) {
+            previewSeek(picture.coerceAtMost((duration - 1L).coerceAtLeast(0L)), output.commitSeekMs != null)
+        }
         if (output.keepAnimating) {
             scheduleSmoothFrameLoop(bar)
         } else {
@@ -211,7 +217,9 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         }
         if (event.action != KeyEvent.ACTION_DOWN) return false
 
-        if (!smoothScrubber.isActive) deferred = deferSeek()
+        if (!smoothScrubber.isActive) {
+            seekOriginMs = playerAdapter.currentPosition.coerceIn(0L, duration)
+        }
         if (!scrubbing) {
             // Enter Leanback's native seek mode (hiding rows & saving cancel position) without
             // jumping the SeekBar or issuing a premature seek.
@@ -229,8 +237,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         val currentPos = if (smoothScrubber.isActive) {
             smoothScrubber.currentVisualPositionMs
         } else {
-            (controlsRow?.currentPosition?.takeIf { it >= 0L } ?: playerAdapter.currentPosition)
-                .coerceIn(0L, duration)
+            seekOriginMs ?: playerAdapter.currentPosition.coerceIn(0L, duration)
         }
         val output = smoothScrubber.onKeyDown(
             direction = direction,
