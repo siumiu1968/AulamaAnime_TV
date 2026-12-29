@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.*
 import coil.imageLoader
+import coil.size.Precision
 import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.common.posterImageRequest
 import com.jing.sakura.data.AnimeData
@@ -37,7 +38,9 @@ private suspend fun coverBitmap(
 ): Bitmap? {
     val request = posterImageRequest(context, image, if (constrained) 720 else 1100, 1580,
         posterAlternates = alternatives)
-        .newBuilder().allowHardware(false).build()
+        // This request is a size limit. Upsampling here would make a small source look
+        // full-size to the layout and cause a second resize when the TV draws it.
+        .newBuilder().precision(Precision.INEXACT).allowHardware(false).build()
     return (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap
 }
 
@@ -65,8 +68,7 @@ internal fun rememberCoverFrame(
                 val bitmap = coverBitmap(context, sources?.firstOrNull() ?: image, constrained, sources?.drop(1))
                     ?: return@withContext null
                 ensureActive()
-                // Judge source quality at a fixed 1080p reference, even in a UHD window.
-                val width = (bitmap.width * .725f).dp.coerceIn(320.dp, 532.dp)
+                val width = coverDisplayWidth(bitmap.width, bitmap.height)
                 val blend = coverBlend(bitmap, viewport, with(density) { width.roundToPx() })
                 bitmap.prepareToDraw()
                 blend.prepareToDraw()
@@ -100,6 +102,13 @@ internal fun rememberCoverFrame(
         }
     }
     return displayed
+}
+
+/** Size at the 1920 × 1080 reference viewport. Preserve the crop needed to fill
+ * the height, but avoid an extra horizontal zoom on small portrait artwork. */
+internal fun coverDisplayWidth(width: Int, height: Int): Dp {
+    val heightScale = 1080f / height.coerceAtLeast(1)
+    return (width * maxOf(1f, heightScale) / 2f).dp.coerceIn(320.dp, 532.dp)
 }
 
 /** Sample the visible edge once, then let texture filtering blend eight bands. */

@@ -8,6 +8,16 @@ import kotlin.random.Random
 
 internal const val HERO_ROTATION_INTERVAL_MS = 8_000L
 internal const val HERO_MANUAL_RESUME_DELAY_MS = 12_000L
+internal const val HERO_TITLE_END_PAUSE_MS = 1_250L
+internal const val HERO_TITLE_MAX_SCROLL_MS = 30_000
+
+/** Only the distance still off screen needs to move. Keep the pace independent of the TV resolution. */
+internal fun featuredTitleScrollMillis(textPx: Int, viewportPx: Int, density: Float): Int {
+    if (viewportPx <= 0 || textPx <= viewportPx || !density.isFinite() || density <= 0f) return 0
+    val distanceDp = (textPx - viewportPx) / density
+    val speedDpPerSecond = (30f + distanceDp / 16f).coerceAtMost(64f)
+    return kotlin.math.ceil(distanceDp * 1_000f / speedDpPerSecond).toInt().coerceIn(1, HERO_TITLE_MAX_SCROLL_MS)
+}
 internal const val HOME_ROW_LOOP_MIN_ITEMS = 6
 internal const val WELCOME_CONTENT_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1_000L
 private const val WELCOME_RECENT_ROW_LIMIT = 8
