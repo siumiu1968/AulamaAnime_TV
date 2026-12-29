@@ -613,7 +613,7 @@ class VideoPlayerViewModel(
             while (true) {
                 com.jing.sakura.TvSession.awaitActive()
                 if (playingEpisode != null) {
-                    saveHistorySnapshot(forceRemoteSync = false)
+                    saveHistorySnapshot()
                     delay(5000L)
                 } else {
                     delay(2000L)
@@ -632,17 +632,22 @@ class VideoPlayerViewModel(
         }
         if (playingEpisode != null) {
             viewModelScope.launch(Dispatchers.IO) {
-                persistHistorySnapshot(snapshot, forceRemoteSync = true)
+                videoHistoryDao.saveHistory(snapshot.entity)
             }
         }
     }
 
-    private suspend fun saveHistorySnapshot(forceRemoteSync: Boolean) {
+    private suspend fun saveHistorySnapshot() {
         val snapshot = buildHistorySnapshot() ?: return
         if (snapshot.accountKey.isNotBlank()) {
             historySyncQueue.enqueue(snapshot.accountKey, snapshot.payload)
+            // One uploader per account. A routine save must not cancel a slow request.
+            if (snapshot.capturedAt - lastRemoteSyncAt >= REMOTE_SYNC_INTERVAL_MS) {
+                PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context, periodicSave = true)
+                lastRemoteSyncAt = snapshot.capturedAt
+            }
         }
-        persistHistorySnapshot(snapshot, forceRemoteSync)
+        videoHistoryDao.saveHistory(snapshot.entity)
     }
 
     private fun buildHistorySnapshot(forceCompleted: Boolean = false): HistorySnapshot? {
@@ -679,8 +684,7 @@ class VideoPlayerViewModel(
             episodeCount = entity.episodeCount,
             currentTimeSeconds = position / 1000.0,
             durationSeconds = duration / 1000.0,
-            completed = completed ||
-                duration > 0L && position >= (duration - 15_000L).coerceAtLeast(0L),
+            completed = completed || PlaybackCompletionPolicy.isComplete(position, duration),
             sourceTypeId = anime.sourceId,
             playSessionId = playSessionId,
             updatedAt = CloudTimestamp.formatEpochMs(now)
@@ -691,25 +695,6 @@ class VideoPlayerViewModel(
             payload = payload,
             capturedAt = now
         )
-    }
-
-    private suspend fun persistHistorySnapshot(
-        snapshot: HistorySnapshot,
-        forceRemoteSync: Boolean
-    ) {
-        videoHistoryDao.saveHistory(snapshot.entity)
-        if (snapshot.accountKey.isBlank()) return
-        if (!forceRemoteSync && snapshot.capturedAt - lastRemoteSyncAt < REMOTE_SYNC_INTERVAL_MS) return
-
-        PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context)
-
-        val synced = runCatching {
-            authRepository.syncPlaybackHistory(snapshot.payload, snapshot.accountKey)
-        }.getOrDefault(false)
-        if (synced) {
-            lastRemoteSyncAt = snapshot.capturedAt
-            historySyncQueue.removeIfCurrent(snapshot.accountKey, snapshot.payload)
-        }
     }
 
     fun playNextEpisodeIfExists() {

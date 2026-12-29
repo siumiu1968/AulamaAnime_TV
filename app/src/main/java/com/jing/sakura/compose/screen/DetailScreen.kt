@@ -52,17 +52,14 @@ import kotlinx.coroutines.flow.first
 
 import com.jing.sakura.detail.DetailPageViewModel
 import com.jing.sakura.detail.detailMetadata
+import com.jing.sakura.detail.detailPlayerArg
 import com.jing.sakura.detail.relatedAnimeKey
 import com.jing.sakura.extend.showShortToast
 import com.jing.sakura.auth.favoriteEpisodeNumber
-import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.player.PlaybackActivity
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.repo.CycaniSource
-import com.jing.sakura.player.PlaybackCompletionPolicy
-import com.jing.sakura.player.EnglishStream
-import com.jing.sakura.player.PlaybackSourceFallbackPolicy
 import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.player.DetailEpisodeWarmup
 import com.jing.sakura.SakuraApplication
@@ -71,6 +68,7 @@ import org.koin.compose.koinInject
 import org.koin.core.qualifier.qualifier
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
@@ -88,9 +86,8 @@ fun DetailScreen(
         }
     }
     val state by viewModel.detailPageData.collectAsState()
-    val history = viewModel.latestProgress.collectAsState().value.getOrNull()
+    val watch by viewModel.watchState.collectAsState()
     val fav by viewModel.favoriteUiState.collectAsState()
-    val progress by viewModel.episodeProgress.collectAsState()
     val rating by viewModel.ratingState.collectAsState()
     val active = interactive()
     LaunchedEffect(viewModel) {
@@ -99,9 +96,11 @@ fun DetailScreen(
             context.showShortToast(com.jing.sakura.compose.common.ChineseText.convert(it, lang))
         }
     }
-    LaunchedEffect(active) {
+    var visited by remember(viewModel) { mutableStateOf(false) }
+    LaunchedEffect(viewModel, active) {
         if (active) {
-            viewModel.fetchHistory()
+            if (visited) viewModel.fetchHistory()
+            visited = true
             viewModel.loadRating(cacheOnly = true)
         }
     }
@@ -125,7 +124,8 @@ fun DetailScreen(
     val expansion = remember(data?.animeId) { DetailExpansion() }
     val armed = PreviewRequest(related?.takeIf { !showEpisodes && !expansion.active }, viewModel::prepareRelatedPreview, viewModel::cancelRelatedPreview)
     LaunchedEffect(related, active) { if (active) { delay(160); related?.let(viewModel::loadRelatedDescription) } }
-    if (data == null) {
+    val history = watch
+    if (data == null || history == null) {
         if (state is Resource.Error || initialTitle.isBlank()) ProgressScreen(state is Resource.Error, retry = viewModel::loadData)
         else Box(Modifier.fillMaxSize().background(Ink)) {
             CinematicArt(initialImageUrl, Modifier.fillMaxSize()) { copyWidth = it }
@@ -167,37 +167,19 @@ fun DetailScreen(
     }
     val lines = data.playLists
     var chosen by remember(data.animeId) { mutableIntStateOf(-1) }
-    val selectedLine = chosen.takeIf { lines.getOrNull(it)?.episodeList?.isNotEmpty() == true }
     val preference = TvOptions.playbackLine
-    val savedLine = remember(lines, history?.episodeId) {
-        history?.let { record ->
-            lines.indexOfFirst { line -> line.episodeList.any { it.episodeId == record.episodeId } }.takeIf { it >= 0 }
-        }
+    val selection = remember(lines, data.defaultPlayListIndex, chosen, preference, history, initialResumeEpisode) {
+        history.selection(data, preference, chosen, initialResumeEpisode)
     }
-    val englishEpisode = remember(history?.episodeId) { history?.episodeId?.let(EnglishStream::decode) }
-    val preferred = remember(lines, selectedLine, preference, history, initialResumeEpisode) {
-        if (englishEpisode != null) return@remember PlaybackSourceFallbackPolicy.subtitleSelection(lines, englishEpisode, selectedLine)
-        val saved = savedLine?.let { lines[it].episodeList.first { ep -> ep.episodeId == history?.episodeId } }
-        val label = history?.lastEpisodeName?.takeIf { it.isNotBlank() } ?: initialResumeEpisode
-        val target = saved ?: label.takeIf { it.isNotBlank() }?.let { AnimePlayListEpisode(it, "") }
-        if (selectedLine != null) null else preference.pick(lines, target)
-    }
-    val line = selectedLine ?: preferred?.playlistIndex
-        ?: savedLine
-        ?: data.defaultPlayListIndex.takeIf { lines.getOrNull(it)?.episodeList?.isNotEmpty() == true }
-        ?: lines.indexOfFirst { it.episodeList.isNotEmpty() }.coerceAtLeast(0)
-    val episodes = lines.getOrNull(line)?.episodeList.orEmpty()
+    val line = selection?.playlistIndex ?: 0
+    val episodes = selection?.playlist.orEmpty()
+    val resume = selection?.playIndex ?: 0
     val singleMovie = viewModel.sourceId == EnglishSource.ID && episodes.singleOrNull()?.episode == "Movie"
-    val resume = episodes.indexOfFirst { it.episodeId == history?.episodeId }.takeIf { it >= 0 }
-        ?: preferred?.episodeIndex
-        ?: episodes.indexOfFirst { it.episode == initialResumeEpisode && it.episode.isNotBlank() }.takeIf { it >= 0 }
-        ?: data.lastPlayEpisodePosition.takeIf { it.first == line && it.second in episodes.indices }?.second ?: 0
     val mediaClient = koinInject<OkHttpClient>(qualifier(SakuraApplication.KoinOkHttpClient.MEDIA))
-    val warmup = remember(viewModel, data.animeId) { DetailEpisodeWarmup(context.applicationContext, mediaClient) }
     var playFocused by remember { mutableStateOf(false) }
     var railFocused by remember { mutableStateOf(false) }
-    var tile by remember(line, reverse) { mutableIntStateOf(-1) }
-    var gridTile by remember(showEpisodes, line) { mutableIntStateOf(-1) }
+    var tile by remember(line, reverse, resume) { mutableIntStateOf(resume) }
+    var gridTile by remember(showEpisodes, line, resume) { mutableIntStateOf(-1) }
     val candidate = when {
         !active || expansion.active || related != null -> -1
         showEpisodes -> gridTile
@@ -205,27 +187,20 @@ fun DetailScreen(
         railFocused -> tile
         else -> -1
     }
+    fun playerArg(index: Int) = selection?.takeIf { index in episodes.indices }
+        ?.detailPlayerArg(data, viewModel.sourceId, initialImageUrl, index)
     val target = episodes.getOrNull(candidate)
-    val resumeStart = history?.takeIf {
-        val otherLine = episodes.getOrNull(resume)?.episodeId != it.episodeId &&
-            (savedLine != null || it.lastEpisodeName.isNotBlank())
-        preferred?.episodeIndex == resume && (englishEpisode != null || otherLine)
-    }?.let { PlaybackCompletionPolicy.resumePosition(it.lastPlayTime, it.videoDuration) }
-    LaunchedEffect(warmup, line, target, resumeStart) {
+    val start = playerArg(candidate)?.resumePositionMs?.takeIf { it >= 0L }
+    val warmup = remember(viewModel, line, target, start) { DetailEpisodeWarmup(context.applicationContext, mediaClient) }
+    LaunchedEffect(warmup) {
         if (target != null && viewModel.sourceId != EnglishSource.ID) warmup.watch(line) {
             val resolved = viewModel.resolveForWarmup(data.animeId, target)
-            if (candidate == resume && resumeStart != null) resolved?.copy(lastPlayPosition = resumeStart)
-            else resolved
+            if (start != null) resolved?.copy(lastPlayPosition = start) else resolved
         }
     }
     fun play(index: Int) {
-        if (index !in episodes.indices) return
-        val arg = NavigateToPlayerArg(data.animeName, data.animeId, data.imageUrl.ifBlank { initialImageUrl },
-            index, episodes, viewModel.sourceId,
-            resumePositionMs = resumeStart?.takeIf { index == resume } ?: NavigateToPlayerArg.NO_REMOTE_RESUME_POSITION,
-            playlists = lines, playlistIndex = line,
-            resumeSourceEpisodeId = englishEpisode?.id?.takeIf { index == resume && resumeStart != null })
-        val ticket = if (viewModel.samePlaybackOwner()) warmup.take(arg) else arg
+        if (!viewModel.samePlaybackOwner()) return
+        val ticket = warmup.take(playerArg(index) ?: return)
         try {
             PlaybackActivity.startFromDetail(context, ticket, playerLauncher)
         } catch (error: RuntimeException) {
@@ -295,7 +270,7 @@ fun DetailScreen(
                 alpha = actionOpacity.value
             }.onFocusChanged { actionsFocused = it.hasFocus }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (episodes.isNotEmpty()) {
-                    val playing = resumeStart != null || history?.episodeId == episodes[resume].episodeId
+                    val playing = (selection?.startPositionMs ?: 0L) > 0L
                     val label = if (singleMovie) {
                         if (playing) "Resume movie" else "Play movie"
                     } else (if (playing) words("繼續觀看","繼續睇", en = "Resume") else words("播放", en = "Play")) + "  " + localizedText(episodes[resume].episode)
@@ -334,14 +309,14 @@ fun DetailScreen(
                     val destination = if (reversed == reverse) Modifier.focusRequester(rail)
                         .focusProperties { up = expansion.line }
                     else Modifier.focusProperties { canFocus = false }
-                    AnchoredRail(episodes.size, if (reversed) 0 else resume, 102.dp, 44.dp, 9.dp,
+                    AnchoredRail(episodes.size, index(resume), 102.dp, 44.dp, 9.dp,
                         destination.then(revealRelated).onFocusChanged { if (reversed == reverse) railFocused = it.isFocused },
                         false, { episodes[index(it)].episode }, { tile = index(it) },
                         { play(index(it)) }, entrance = episodeEntrance?.takeUnless { it.finished }) { i, distance, focused, idle, m ->
                         val idx = index(i)
                         val ep = episodes[idx]
                         val current = focused && distance == 0
-                        val fraction = progress[favoriteEpisodeNumber(ep.episode)]?.coerceIn(0f,1f) ?: 0f
+                        val fraction = history.progress[favoriteEpisodeNumber(ep.episode)]?.coerceIn(0f,1f) ?: 0f
                         val opacity = animateFloatAsState(
                             if (distance < 3 || (focused && !idle)) 1f else (1f - (distance - 2) * .16f).coerceAtLeast(.26f),
                             tween(motion(if (idle) 430 else 115)), label = "episode light")
@@ -397,12 +372,15 @@ fun DetailScreen(
         }
     }
     fun close() { showEpisodes = false }
-    if (showEpisodes) TvDialog(::close) {
+    if (showEpisodes && episodes.isNotEmpty()) TvDialog(::close) {
         ClearVideoDim()
         Column(Modifier.fillMaxSize().cardOpening().background(Ink.copy(.97f)).padding(Margin)) {
             Heading(english?.title ?: data.animeName, 24, scroll = true, color = accent)
             Spacer(Modifier.height(18.dp))
-            LazyVerticalGrid(GridCells.Fixed(7), state = androidx.compose.foundation.lazy.grid.rememberLazyGridState(if (reverse) episodes.lastIndex-resume else resume),
+            val gridState = key(line, resume, reverse) {
+                rememberLazyGridState(if (reverse) episodes.lastIndex - resume else resume)
+            }
+            LazyVerticalGrid(GridCells.Fixed(7), state = gridState,
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(6.dp)) {
                 items(episodes.size) { i ->
                     val idx = if (reverse) episodes.lastIndex-i else i

@@ -1,6 +1,5 @@
 package com.jing.sakura.home
 
-import com.jing.sakura.auth.favoriteEpisodeNumber
 import com.jing.sakura.auth.SharedEpisodeRoute
 import com.jing.sakura.auth.historyRoute
 import com.jing.sakura.data.AnimeDetailPageData
@@ -10,6 +9,7 @@ import com.jing.sakura.player.EnglishStream
 import com.jing.sakura.player.PlaybackSourceFallbackPolicy
 import com.jing.sakura.player.PlaybackCompletionPolicy
 import com.jing.sakura.player.PlaybackLinePreference
+import com.jing.sakura.repo.EnglishEditions
 import com.jing.sakura.repo.EnglishSource
 
 internal data class PreviewEpisodeSelection(
@@ -23,12 +23,39 @@ internal data class PreviewEpisodeSelection(
     val episode get() = playlist[playIndex]
 }
 
+/** Look for the next released regular episode, not the next slot (which can be a recap or OVA). */
+private fun List<AnimePlayListEpisode>.successor(index: Int): Int? {
+    val current = this[index]
+    val stream = EnglishStream.decode(current.episodeId)
+    val number = PlaybackSourceFallbackPolicy.episodeKey(current.episode).toIntOrNull()
+    if (number == null) {
+        // Only these known cuts use consecutive media files instead of regular episode numbers.
+        if (stream == null || !(EnglishEditions.splitMovie(stream) ||
+            stream.backupDoubleBills > 0 && stream.server == 2 || stream.aniId == 9055 && stream.malId == 9055)) return null
+        return (index + 1).takeIf { getOrNull(it)?.episodeId == stream.copy(number = stream.number + 1).id }
+    }
+    if (number !in 0..9999) return null
+    for (i in index + 1..lastIndex) {
+        val episode = this[i]
+        val candidate = PlaybackSourceFallbackPolicy.episodeKey(episode.episode).toIntOrNull() ?: continue
+        if (candidate != number + 1 || episode.episodeId.isBlank()) return null
+        if (stream != null) {
+            val next = EnglishStream.decode(episode.episodeId) ?: return null
+            if (next.showId != stream.showId || next.server != stream.server || next.dub ||
+                next.number <= stream.number) return null
+        }
+        return i
+    }
+    return null
+}
+
 /** A stale cloud snapshot must not undo a more recent local pause. */
 internal fun previewEpisode(
     detail: AnimeDetailPageData,
     remote: HeroPreviewHistory?,
     local: VideoHistoryEntity?,
-    preference: PlaybackLinePreference = PlaybackLinePreference.AUTO
+    preference: PlaybackLinePreference = PlaybackLinePreference.AUTO,
+    chosenLine: Int? = null
 ): PreviewEpisodeSelection? {
     val lines = detail.playLists
     val default = detail.defaultPlayListIndex.takeIf { lines.getOrNull(it)?.episodeList?.isNotEmpty() == true }
@@ -45,21 +72,36 @@ internal fun previewEpisode(
     fun selected(line: Int, index: Int): PreviewEpisodeSelection {
         val episodes = lines[line].episodeList
         val completed = current?.completed == true
-        val target = if (completed && index < episodes.lastIndex) index + 1 else index
+        val next = if (completed) episodes.successor(index) else null
+        val target = next ?: index
         val start = if (completed) 0L else position
-        val pick = preference.pick(lines, current?.let { episodes[target] })
-        return if (pick == null || pick.playlistIndex == line) PreviewEpisodeSelection(line, episodes, target, start)
-        else PreviewEpisodeSelection(pick.playlistIndex, lines[pick.playlistIndex].episodeList, pick.episodeIndex, start)
+        val base = PreviewEpisodeSelection(line, episodes, target, start)
+        val preferred = chosenLine ?: preference.pick(lines)?.playlistIndex ?: return base
+        if (preferred == line) return base
+        val other = lines.getOrNull(preferred)?.takeIf { it.episodeList.isNotEmpty() } ?: return base
+        val match = if (current == null) 0 else PlaybackSourceFallbackPolicy.matchingEpisode(other, episodes[target])
+        if (match != null) {
+            // One provider may already have released the successor while the saved line hasn't.
+            val alternate = if (completed && next == null) other.episodeList.successor(match) ?: match else match
+            return PreviewEpisodeSelection(preferred, other.episodeList, alternate, start)
+        }
+        // A manual change stays on that line. A missing successor replays the watched episode.
+        if (chosenLine != null && next != null) {
+            val replay = PlaybackSourceFallbackPolicy.matchingEpisode(other, episodes[index])
+            if (replay != null) return PreviewEpisodeSelection(preferred, other.episodeList, replay, 0L)
+        }
+        return base
     }
     if (current == null) return selected(default, 0)
+    if (animeIdentity(current.animeId) != animeIdentity(detail.animeId)) return null
     current.route?.let { route ->
         if (current.animeId != detail.animeId) return null
         val saved = verifiedSelection(detail, route) ?: return null
         if (!current.completed) return saved.copy(startPositionMs = position)
         current.pairedNext?.let { return verifiedSelection(detail, it) ?: saved }
         // A null successor explicitly rules out walking into a recap or another cut.
-        if (current.guardedNext || route.index >= saved.playlist.lastIndex) return saved
-        return saved.copy(playIndex = route.index + 1)
+        if (current.guardedNext) return saved
+        return saved.copy(playIndex = saved.playlist.successor(route.index) ?: route.index)
     }
     if (current.episodeId.isNotBlank()) {
         EnglishStream.decode(current.episodeId)?.let { saved ->
@@ -69,9 +111,19 @@ internal fun previewEpisode(
                 resumeSourceEpisodeId = current.episodeId.takeUnless { current.completed }
             )
         }
+        if (EnglishSource.pair(detail.animeId) != null) return null
+        val savedKey = PlaybackSourceFallbackPolicy.episodeKey(current.episodeLabel)
         lines.forEachIndexed { i, line ->
             val index = line.episodeList.indexOfFirst { it.episodeId == current.episodeId }
-            if (index >= 0) return selected(i, index)
+            if (index < 0) return@forEachIndexed
+            // A provider can reuse the same physical slot after inserting a recap.
+            val actual = line.episodeList[index]
+            if (savedKey.isBlank() || PlaybackSourceFallbackPolicy.episodeKey(actual.episode) == savedKey)
+                return selected(i, index)
+            val shifted = line.episodeList.indexOfFirst {
+                PlaybackSourceFallbackPolicy.episodeKey(it.episode) == savedKey
+            }
+            if (shifted >= 0) return selected(i, shifted)
         }
     }
     if (EnglishSource.pair(detail.animeId) != null) return null
@@ -118,7 +170,7 @@ private fun verifiedSelection(detail: AnimeDetailPageData, route: SharedEpisodeR
 
 /**
  * Returns the primary selection followed by matching episodes from alternative playlists
- * (by exact label, then episode number, then index) so previews can switch lines if the
+ * by verified identity or equivalent episode label so previews can switch lines if the
  * primary line fails without jumping to a different episode.
  */
 internal fun previewCandidates(
@@ -140,27 +192,10 @@ internal fun previewCandidates(
     if (lines.size <= 1) return listOf(primary)
     val result = ArrayList<PreviewEpisodeSelection>(lines.size)
     result.add(primary)
-    val targetLabel = primary.episode.episode.trim()
-    val targetNumber = if (targetLabel.isNotBlank()) favoriteEpisodeNumber(targetLabel) else 0
     for (i in lines.indices) {
         if (i == primary.playlistIndex) continue
         val episodes = lines[i].episodeList
-        if (episodes.isEmpty()) continue
-        val indexFallback = primary.playIndex.takeIf { idx ->
-            if (idx !in episodes.indices) return@takeIf false
-            if (targetNumber <= 0) return@takeIf true
-            val candidateNum = favoriteEpisodeNumber(episodes[idx].episode)
-            candidateNum <= 0 || candidateNum == targetNumber
-        }
-        val matchIndex = when {
-            targetLabel.isNotBlank() -> episodes.indexOfFirst { it.episode.trim() == targetLabel }
-                .takeIf { it >= 0 }
-                ?: targetNumber.takeIf { it > 0 }?.let { num ->
-                    episodes.indexOfFirst { favoriteEpisodeNumber(it.episode) == num }.takeIf { it >= 0 }
-                }
-                ?: indexFallback
-            else -> indexFallback
-        }
+        val matchIndex = PlaybackSourceFallbackPolicy.matchingEpisode(lines[i], primary.episode)
         if (matchIndex != null) {
             result.add(PreviewEpisodeSelection(i, episodes, matchIndex, primary.startPositionMs))
         }

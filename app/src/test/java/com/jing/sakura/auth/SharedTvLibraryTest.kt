@@ -192,6 +192,28 @@ class SharedTvLibraryTest {
     private val payload get() = PlaybackHistoryPayload("3017", "作品", "", gg(8), "第08集", 8, 12,
         33.0, 1350.0, false, "cycani", "", latest)
 
+    @Test fun timeoutKeepsTheUnsentTailAndRetriesOnlyOutstandingEpisodes() = runBlocking {
+        val queue = (1..3).map { QueuedPlaybackHistory("viewer", payload.copy(episodeIndex = it)) }.toMutableList()
+        val sent = mutableListOf<Int>()
+        val acknowledge: (PlaybackHistoryPayload) -> Unit = { point -> queue.removeAll { it.payload == point } }
+        assertFalse(flushPlaybackHistory(queue.toList(), {
+            sent.add(it.episodeIndex)
+            if (it.episodeIndex == 2) throw java.net.SocketTimeoutException()
+            true
+        }, acknowledge))
+        assertEquals(listOf(2, 3), queue.map { it.payload.episodeIndex })
+        assertTrue(flushPlaybackHistory(queue.toList(), { sent.add(it.episodeIndex) }, acknowledge))
+        assertEquals(listOf(1, 2, 2, 3), sent)
+        assertTrue(queue.isEmpty())
+    }
+
+    @Test fun stoppedUploadsNeverAcknowledgeTheCheckpoint() = runBlocking {
+        val pending = listOf(QueuedPlaybackHistory("viewer", payload))
+        val result = runCatching { flushPlaybackHistory(pending,
+            { throw kotlinx.coroutines.CancellationException("superseded") }, { error("unexpected ack") }) }
+        assertTrue(result.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+    }
+
     @Test fun savesTheVerifiedProviderAndPublicSectionOnlyForAnExactMatch() = runBlocking {
         val sent = mutableListOf<String>()
         val repo = fixture { request ->
