@@ -20,7 +20,10 @@ internal object EnglishRecommendationParser {
             row["catalogOnly"]?.asBoolean == true || row["hidden"]?.asBoolean == true) return null
         val counts = row.getAsJsonObject("providerEpisodeCounts") ?: return null
         if (listOf("en1", "en2").none { (counts[it]?.asString?.toIntOrNull() ?: 0) in 1..9999 }) return null
-        RecommendationParser.mapItem(row)?.takeUnless(::isSuppressedAnime)
+        // The shared schedule carries its release time in status. currentEpisode is only a count.
+        val item = RecommendationParser.mapItem(row, episodeKeys = listOf("status", "currentEpisode", "episodeLabel", "subtitle"))
+            ?.takeUnless(::isSuppressedAnime) ?: return null
+        item.copy(currentEpisode = item.currentEpisode.replaceFirst("Ep. ", "Ep "))
     }.getOrNull()
 
     private fun JsonObject.cards(key: String, seen: MutableSet<String>): List<AnimeData> {
@@ -54,7 +57,8 @@ internal object EnglishRecommendationParser {
         val seen = mutableSetOf(animeId)
         val related = item.cards("related", seen)
         // This response may enter the shared detail cache. Never attach a viewer's picks.
-        val shared = TvAnimeDetailPayload(catalogItem = current, related = related)
+        val shared = TvAnimeDetailPayload(catalogItem = current, related = related,
+            completion = TvLibraryParser.seriesCompletion(item, current.currentEpisode))
         if (finalEpisodeId == null) return shared
         val completion = item.getAsJsonObject("completion") ?: return null
         val count = completion["expectedEpisodes"].asString.toIntOrNull() ?: return null

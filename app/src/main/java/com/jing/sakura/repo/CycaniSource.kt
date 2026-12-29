@@ -5,6 +5,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jing.sakura.auth.AulamaAuthRepository
 import com.jing.sakura.auth.AulamaPlaybackProvider
+import com.jing.sakura.auth.SeriesCompletion
 import com.jing.sakura.auth.buildCycaniManifestBridgeUrl
 import com.jing.sakura.auth.parseCycaniPlaybackUrlPayload
 import com.jing.sakura.data.AnimeData
@@ -21,6 +22,7 @@ import com.jing.sakura.data.HomePageData
 import com.jing.sakura.data.NamedValue
 import com.jing.sakura.data.Resource
 import com.jing.sakura.data.UpdateTimeLine
+import com.jing.sakura.detail.detailFinished
 import com.jing.sakura.extend.TraditionalChinese
 import com.jing.sakura.extend.getDocument
 import com.jing.sakura.extend.getHtml
@@ -285,6 +287,7 @@ class CycaniSource(
             defaultPlayListIndex = 0,
             playLists = playLists,
             otherAnimeList = detail.related,
+            seriesFinished = detail.completion.detailFinished(),
             infoList = buildList {
                 item.year.takeIf(String::isNotBlank)?.let { add("年份：${localizeText(it)}") }
                 item.tags.takeIf(String::isNotBlank)?.let { add("類型：${localizeText(it)}") }
@@ -415,6 +418,7 @@ class CycaniSource(
             imageUrl = imageUrl,
             playLists = playLists,
             infoList = infoList,
+            seriesFinished = SeriesCompletion(detail.state).detailFinished(),
             otherAnimeList = relatedItems.await()
         )
     }
@@ -523,6 +527,8 @@ class CycaniSource(
             imageUrl = imageUrl,
             playLists = playLists,
             otherAnimeList = related.filter { it.id != animeId },
+            seriesFinished = SeriesCompletion(detail.string("vod_remarks"), detail.string("vod_isend") == "1")
+                .detailFinished(),
             infoList = infoList
         )
     }

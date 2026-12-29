@@ -51,6 +51,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 import com.jing.sakura.detail.DetailPageViewModel
+import com.jing.sakura.detail.detailMetadata
 import com.jing.sakura.detail.relatedAnimeKey
 import com.jing.sakura.extend.showShortToast
 import com.jing.sakura.auth.favoriteEpisodeNumber
@@ -105,6 +106,9 @@ fun DetailScreen(
         }
     }
     val data = state.getOrNull()
+    LaunchedEffect(viewModel, active, data?.animeId) {
+        if (active && data != null) viewModel.observeSeriesStatus()
+    }
     val english = if (LocalTvLanguage.current == TvLanguage.English) LocalEnglishCatalog.current.display(
         id = if (viewModel.sourceId == CycaniSource.SOURCE_ID) viewModel.animeId else "",
         title = data?.animeName ?: initialTitle, summary = data?.description ?: initialDescription
@@ -126,7 +130,11 @@ fun DetailScreen(
         else Box(Modifier.fillMaxSize().background(Ink)) {
             CinematicArt(initialImageUrl, Modifier.fillMaxSize()) { copyWidth = it }
             val accent = artworkColor(initialImageUrl)
-            DetailHeading(english?.title ?: initialTitle, listOf(initialEpisodeInfo, initialTags).filter { it.isNotBlank() }.joinToString("   ·   "),
+            val initialMeta = remember(initialEpisodeInfo, initialTags) {
+                listOf(detailMetadata(emptyList(), initialEpisodeInfo, null), initialTags)
+                    .filter(String::isNotBlank).joinToString("   ·   ")
+            }
+            DetailHeading(english?.title ?: initialTitle, initialMeta,
                 english?.summary ?: initialDescription, accent, initialTitleTop, copyWidth, fromFeatured = fromFeatured, homeWidth = homeWidth)
         }
         return
@@ -247,8 +255,8 @@ fun DetailScreen(
         tween(motion(160)), label = "detail actions")
     val image = data.imageUrl.ifBlank { initialImageUrl }
     val accent = artworkColor(image)
-    val meta = remember(data.infoList, initialEpisodeInfo) {
-        data.infoList.map(String::trim).filter(String::isNotEmpty).distinct().joinToString("   ·   ").ifBlank { initialEpisodeInfo }
+    val meta = remember(data.infoList, initialEpisodeInfo, data.seriesFinished) {
+        detailMetadata(data.infoList, initialEpisodeInfo, data.seriesFinished)
     }
     val description = english?.summary ?: data.description.ifBlank { initialDescription }
     val pick = related

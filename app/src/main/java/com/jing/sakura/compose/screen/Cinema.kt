@@ -135,11 +135,13 @@ private val PageAurora = Brush.horizontalGradient(
 
 @Composable internal fun EpisodeCaption(value: String, modifier: Modifier = Modifier, size: Int = 14, color: Color = Fog) {
     val text = localizedText(value)
-    val label = remember(text) {
+    val completed = localizedText("已完結")
+    val label = remember(text, completed) {
         buildAnnotatedString {
             append(text)
-            val start = text.indexOfAny(listOf("已完結", "已完结"))
-            if (start >= 0) addStyle(SpanStyle(color = CompletedGreen), start, start + 3)
+            text.findAnyOf(listOf(completed, "已完結", "已完结"))?.let { (start, match) ->
+                addStyle(SpanStyle(color = CompletedGreen), start, start + match.length)
+            }
         }
     }
     Text(label, modifier, color = color, fontSize = size.sp, lineHeight = (size * 1.5).sp,
@@ -563,7 +565,8 @@ private fun normalizeHeroEpisode(value: String): String? {
     val normalized = value.trim()
     if (normalized.isBlank()) return null
     if (HERO_ENGLISH_EPISODE_PATTERN.matches(normalized)) return normalized
-    if (normalized.contains("完結") || normalized.contains("完结")) return "已完結"
+    if (normalized.equals("Completed", true) || normalized.equals("Finished", true) ||
+        (!normalized.contains("未完") && (normalized.contains("完結") || normalized.contains("完结")))) return "已完結"
     if (normalized == "連載中" || normalized == "连载中") return "連載中"
 
     val compact = normalized.substringBefore('|').substringBefore('｜').trim()

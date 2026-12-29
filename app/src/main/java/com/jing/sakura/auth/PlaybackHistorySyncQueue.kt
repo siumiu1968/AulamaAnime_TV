@@ -8,7 +8,20 @@ import java.security.MessageDigest
 data class QueuedPlaybackHistory(
     val accountFingerprint: String,
     val payload: PlaybackHistoryPayload
-)
+) {
+    // One offline checkpoint per episode. Advancing to episode 2 must not drop episode 1.
+    internal val key get() = "$accountFingerprint:${payload.sourceTypeId}:${payload.animeId}:${payload.episodeId}"
+}
+
+internal fun MutableMap<String, QueuedPlaybackHistory>.retainCheckpoint(next: QueuedPlaybackHistory) {
+    val prior = get(next.key)?.payload
+    if (prior != null) {
+        if (prior.updatedAt > next.payload.updatedAt) return
+        val blank = next.payload.currentTimeSeconds == 0.0 && next.payload.durationSeconds == 0.0 && !next.payload.completed
+        if (blank && (prior.currentTimeSeconds > 0.0 || prior.durationSeconds > 0.0 || prior.completed)) return
+    }
+    put(next.key, next)
+}
 
 class PlaybackHistorySyncQueue(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
@@ -23,11 +36,11 @@ class PlaybackHistorySyncQueue(context: Context) {
         val fingerprint = fingerprint(accountKey)
         if (fingerprint.isBlank()) return
         val queue = readQueue()
-        queue[entryKey(fingerprint, payload)] = QueuedPlaybackHistory(fingerprint, payload)
+        queue.retainCheckpoint(QueuedPlaybackHistory(fingerprint, payload))
         val retained = queue.values
             .sortedByDescending { it.payload.updatedAt }
             .take(MAX_PENDING_ITEMS)
-            .associateByTo(linkedMapOf()) { entryKey(it.accountFingerprint, it.payload) }
+            .associateByTo(linkedMapOf()) { it.key }
         writeQueue(retained)
     }
 
@@ -45,8 +58,8 @@ class PlaybackHistorySyncQueue(context: Context) {
         val fingerprint = fingerprint(accountKey)
         if (fingerprint.isBlank()) return
         val queue = readQueue()
-        val key = entryKey(fingerprint, payload)
-        if (queue[key]?.payload?.updatedAt != payload.updatedAt) return
+        val key = QueuedPlaybackHistory(fingerprint, payload).key
+        if (queue[key]?.payload != payload) return
         queue.remove(key)
         writeQueue(queue)
     }
@@ -54,8 +67,9 @@ class PlaybackHistorySyncQueue(context: Context) {
     private fun readQueue(): LinkedHashMap<String, QueuedPlaybackHistory> {
         val raw = preferences.getString(KEY_QUEUE, null) ?: return linkedMapOf()
         return runCatching {
+            // Re-index legacy, per-show keys without discarding outstanding uploads.
             gson.fromJson<LinkedHashMap<String, QueuedPlaybackHistory>>(raw, queueType)
-                ?: linkedMapOf()
+                ?.values?.associateByTo(linkedMapOf()) { it.key } ?: linkedMapOf()
         }.getOrElse { linkedMapOf() }
     }
 
@@ -70,11 +84,6 @@ class PlaybackHistorySyncQueue(context: Context) {
             .digest(normalized.toByteArray())
             .joinToString("") { "%02x".format(it) }
     }
-
-    private fun entryKey(
-        accountFingerprint: String,
-        payload: PlaybackHistoryPayload
-    ): String = "$accountFingerprint:${payload.sourceTypeId}:${payload.animeId}"
 
     companion object {
         private const val PREFERENCES = "aulama_playback_history_sync"

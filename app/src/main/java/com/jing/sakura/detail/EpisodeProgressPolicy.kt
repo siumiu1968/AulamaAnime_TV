@@ -16,24 +16,39 @@ internal fun buildEpisodeProgress(
     remoteHistory: TvHistoryItem?
 ): Map<Int, Float> {
     val progress = HashMap<Int, Float>()
-    fun record(episodeNumber: Int, ratio: Float) {
+    val viewedAt = HashMap<Int, Long>()
+    fun record(episodeNumber: Int, ratio: Float, time: Long = 0L) {
         if (episodeNumber <= 0) return
         val normalized = ratio.coerceIn(0f, 1f).let { if (it >= EPISODE_WATCHED_RATIO) 1f else it }
-        if (normalized > (progress[episodeNumber] ?: 0f)) progress[episodeNumber] = normalized
+        val previous = viewedAt[episodeNumber] ?: 0L
+        // A newer pause can be a rewatch. Legacy, undated entries only show how much was seen.
+        if (previous > 0L && time in 1L until previous) return
+        if (time > 0L || normalized > (progress[episodeNumber] ?: 0f)) {
+            progress[episodeNumber] = normalized
+            if (time > 0L) viewedAt[episodeNumber] = time
+        }
     }
     localHistory.forEach { row ->
         val ratio = if (row.videoDuration > 0L) row.lastPlayTime.toFloat() / row.videoDuration else 0f
-        record(favoriteEpisodeNumber(row.lastEpisodeName), ratio)
+        if (row.videoDuration > 0L) record(favoriteEpisodeNumber(row.lastEpisodeName), ratio, row.updateTime)
     }
-    remoteHistory?.let { item ->
-        item.episodeProgress.forEach { (index, ratio) -> record(index + 1, ratio) }
-        val current = favoriteEpisodeNumber(item.episodeLabel).takeIf { it > 0 } ?: (item.episodeIndex + 1)
+    val dated = mutableSetOf<Int>()
+    fun checkpoint(item: TvHistoryItem) {
+        if (!item.completed && item.durationSeconds <= 0.0) return
+        val label = item.route?.label?.takeIf { it.isNotBlank() } ?: item.episodeLabel
+        val current = if (label.isBlank()) item.episodeIndex + 1 else favoriteEpisodeNumber(label)
+        if (item.updatedAtEpochMs > 0L) dated.add(current)
         val ratio = when {
             item.completed -> 1f
             item.durationSeconds > 0.0 -> (item.currentTimeSeconds / item.durationSeconds).toFloat()
             else -> 0f
         }
-        record(current, ratio)
+        record(current, ratio, item.updatedAtEpochMs)
+    }
+    remoteHistory?.let { item ->
+        item.calendarEpisodes.forEach(::checkpoint)
+        checkpoint(item)
+        item.episodeProgress.forEach { (index, ratio) -> if (index + 1 !in dated) record(index + 1, ratio) }
     }
     return progress
 }

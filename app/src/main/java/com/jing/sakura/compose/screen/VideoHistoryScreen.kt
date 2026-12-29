@@ -95,7 +95,10 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
         } else {
             val lookup = (library.continueWatching + library.completedWatching).associateBy { it.sourceId + ":" + it.id }
             val finished = library.completedWatching.mapTo(mutableSetOf()) { it.sourceId + ":" + it.id }
-            val shows = history.map { (key, item) -> lookup[key] ?: item.toGuestAnimeData() }
+            val shows = history.map { (key, item) ->
+                val show = lookup[key] ?: item.toGuestAnimeData()
+                if (filter != null) show.copy(currentEpisode = item.lastEpisodeName) else show
+            }
             if (filter != null) listOfNotNull(shows.takeIf { it.isNotEmpty() }?.let { NamedValue(dateName, it) })
             else {
                 val (complete, continuing) = shows.partition { it.sourceId + ":" + it.id in finished }
@@ -215,7 +218,8 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                     modifier = Modifier.focusProperties { down = enter; up = if (favoritesOnly && !canJump) refresh else picker }.focusGroup()) {
                     val label = when {
                         submitting -> words("載入中…", en = "Loading…")
-                        completed && record != null && record.episodeIndex + 1 < record.episodeCount -> words("播放下一集", en = "Play next")
+                        completed && record != null && (record.pairedNext != null ||
+                            !record.guardedNext && record.episodeIndex + 1 < record.episodeCount) -> words("播放下一集", en = "Play next")
                         completed -> words("播放", en = "Play")
                         else -> words("繼續觀看","繼續睇", en = "Resume")
                     }

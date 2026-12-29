@@ -64,6 +64,7 @@ class HistoryViewModel(
             continueWatching = library.continueWatching.filter { it.sourceId == activeSource },
             completedWatching = library.completedWatching.filter { it.sourceId == activeSource },
             historyItems = library.historyItems.filter { it.playbackSourceId == activeSource }
+                .flatMap { listOf(it) + it.calendarEpisodes }
         ), records.filter { it.sourceId == activeSource }
     )
     private val _content = MutableStateFlow(LibraryContent())
@@ -375,7 +376,8 @@ class HistoryViewModel(
 
     private inline fun publishRefreshState(generation: Long, publish: () -> Unit) {
         synchronized(refreshLock) {
-            if (refreshGeneration.get() == generation && authRepository.session.value.historyKey == historyOwner) publish()
+            if (refreshGeneration.get() == generation && authRepository.session.value.historyKey == historyOwner &&
+                repository.activeSourceId == activeSource) publish()
         }
     }
 

@@ -18,6 +18,7 @@ import com.jing.sakura.home.HeroPreviewSpec
 import com.jing.sakura.home.HeroPreviewState
 import com.jing.sakura.home.previewEpisode
 import com.jing.sakura.home.previewSpec
+import com.jing.sakura.history.toPreviewHistory
 import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.player.EnglishStream
@@ -46,6 +47,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Collections
 
 private const val DETAIL_REVISION_TIMEOUT_MS = 2_500L
+private const val SERIES_STATUS_REFRESH_MS = 120_000L
 
 class DetailPageViewModel constructor(
     val animeId: String,
@@ -74,6 +76,8 @@ class DetailPageViewModel constructor(
         get() = _latestProgress
 
     private var loadDataJob: Job? = null
+    private var freshSeriesStatus = false
+    private var detailWasVisible = false
     private var historyRefreshJob: Job? = null
 
     private val _episodeProgress = MutableStateFlow<Map<Int, Float>>(emptyMap())
@@ -113,6 +117,7 @@ class DetailPageViewModel constructor(
 
     fun loadData() {
         loadDataJob?.cancel()
+        freshSeriesStatus = false
         loadDataJob = viewModelScope.launch(Dispatchers.IO) {
             val startedAt = System.nanoTime()
             val cached = detailCache.get(sourceId, animeId)
@@ -160,6 +165,8 @@ class DetailPageViewModel constructor(
                 } else null
                 val freshSourceData = if (needsCoreRefresh) repository.fetchDetailPage(animeId, sourceId)
                     else checkNotNull(cached).detail
+                freshSeriesStatus = needsCoreRefresh && sourceId == CycaniSource.SOURCE_ID &&
+                    freshSourceData.seriesFinished != null
                 val coreCheckedAt = if (needsCoreRefresh) System.currentTimeMillis() else checkNotNull(cached).savedAt
                 val merged = cached?.mergeCore(freshSourceData, sourceId) ?: freshSourceData
                 val sourceData = if (needsCoreRefresh) merged.copy(
@@ -183,12 +190,15 @@ class DetailPageViewModel constructor(
                 // Watch state is independent of the slower public recommendation enrichment.
                 val history = applyCloudHistory(sourceData, cloudHistoryJob.await())
                 val cloudDetail = cloudDetailJob.await()
+                val cloudFinished = cloudDetail?.completion?.detailFinished()
+                if (cloudFinished != null) freshSeriesStatus = true
                 val enrichedAt = if (cloudDetail != null && cloudDetail.related.isNotEmpty()) {
                     System.currentTimeMillis()
                 } else {
                     cached?.enrichedAt ?: 0L
                 }
                 val data = if (cloudDetail == null) sourceData else sourceData.copy(
+                    seriesFinished = cloudFinished ?: sourceData.seriesFinished,
                     imageUrl = preferredPosterUrl(sourceData.imageUrl, cloudDetail.catalogItem?.imageUrl.orEmpty()),
                     otherAnimeList = if (sourceId == EnglishSource.ID) cloudDetail.related else mergeRelatedAnime(
                         cloud = cloudDetail.related,
@@ -213,8 +223,10 @@ class DetailPageViewModel constructor(
                             .onFailure { if (it is CancellationException) throw it }
                             .getOrNull()
                         if (refreshedCore != null) {
+                            if (refreshedCore.seriesFinished != null) freshSeriesStatus = true
                             val refreshedAt = System.currentTimeMillis()
                             val refreshed = refreshedCore.copy(
+                                seriesFinished = refreshedCore.seriesFinished ?: data.seriesFinished,
                                 imageUrl = preferredPosterUrl(refreshedCore.imageUrl, data.imageUrl),
                                 otherAnimeList = mergeRelatedAnime(data.otherAnimeList, refreshedCore.otherAnimeList, sourceId)
                             )
@@ -236,6 +248,33 @@ class DetailPageViewModel constructor(
                 val message = "請求資料失敗：" + ex.message
                 if (visibleData == null) _detailPageData.emit(Resource.Error(message))
             }
+        }
+    }
+
+    /** Owned by the visible detail screen. The catalogue can end a season without changing its revision. */
+    internal suspend fun observeSeriesStatus() {
+        if (sourceId != CycaniSource.SOURCE_ID && sourceId != EnglishSource.ID) return
+        val initialLoad = loadDataJob ?: return
+        // A viewer can start playback while recommendations are still loading.
+        val returning = detailWasVisible
+        detailWasVisible = true
+        initialLoad.join()
+        var checkNow = returning || !freshSeriesStatus
+        while (initialLoad === loadDataJob) {
+            val data = _detailPageData.value.getOrNull() ?: return
+            if (checkNow) {
+                val finished = authRepository.fetchSeriesCompletion(animeId)?.detailFinished()
+                if (initialLoad !== loadDataJob) return
+                if (finished != null && finished != data.seriesFinished) {
+                    _detailPageData.value = Resource.Success(data.copy(seriesFinished = finished))
+                    withContext(Dispatchers.IO) {
+                        detailCache.updateSeriesFinished(sourceId, animeId, finished)
+                    }
+                }
+            }
+            if (_detailPageData.value.getOrNull()?.seriesFinished == true) return
+            delay(SERIES_STATUS_REFRESH_MS)
+            checkNow = true
         }
     }
 
@@ -360,6 +399,7 @@ class DetailPageViewModel constructor(
     }
 
     fun fetchHistory() {
+        if (favoriteJob?.isActive != true) loadFavoriteState()
         historyRefreshJob?.cancel()
         historyRefreshJob = viewModelScope.launch(Dispatchers.IO) {
             videoHistoryDao.queryLastHistoryOfAnimeId(historyOwner, animeId, sourceId)?.let {
@@ -381,10 +421,10 @@ class DetailPageViewModel constructor(
         if (remote != null) remoteHistoryItem = remote
         val local = videoHistoryDao.queryLastHistoryOfAnimeId(historyOwner, animeId, sourceId)
         val mapped = remote?.toLocalHistory(detail)
-        if (mapped != null && (local == null || mapped.updateTime > local.updateTime)) {
+        if (mapped != null && (local == null || mapped.updateTime >= local.updateTime && mapped != local)) {
             videoHistoryDao.saveHistory(mapped)
         }
-        val latest = listOfNotNull(local, mapped).maxByOrNull(VideoHistoryEntity::updateTime)
+        val latest = listOfNotNull(mapped, local).maxByOrNull(VideoHistoryEntity::updateTime)
         latest?.let { _latestProgress.value = Resource.Success(it) }
         refreshEpisodeProgress()
         return latest
@@ -472,6 +512,7 @@ class DetailPageViewModel constructor(
                     }
                 }
             }
+            if (authRepository.session.value.historyKey != historyOwner || repository.activeSourceId != sourceId) return@launch
             if (result.getOrDefault(false)) {
                 _favoriteUiState.value = FavoriteUiState(
                     isFavorite = shouldFavorite,
@@ -494,6 +535,7 @@ class DetailPageViewModel constructor(
     private fun loadFavoriteState() {
         favoriteJob?.cancel()
         favoriteJob = viewModelScope.launch(Dispatchers.IO) {
+            if (authRepository.session.value.historyKey != historyOwner) return@launch
             if (authRepository.session.value == null) {
                 _favoriteUiState.value = FavoriteUiState(
                     isFavorite = guestLibraryStore.contains(animeId, sourceId),
@@ -504,12 +546,15 @@ class DetailPageViewModel constructor(
             _favoriteUiState.value = FavoriteUiState(isLoading = true)
             runCatching { authRepository.fetchFavorites(sourceId) }
                 .onSuccess { favorites ->
+                    if (authRepository.session.value.historyKey != historyOwner || repository.activeSourceId != sourceId) return@launch
                     _favoriteUiState.value = FavoriteUiState(
                         isFavorite = favorites.any { it.id == animeId },
                         isLoading = false
                     )
                 }
                 .onFailure {
+                    if (it is CancellationException) throw it
+                    if (authRepository.session.value.historyKey != historyOwner || repository.activeSourceId != sourceId) return@launch
                     _favoriteUiState.value = FavoriteUiState(isLoading = false)
                     favoriteErrorChannel.send("未能讀取收藏狀態，請稍後再試")
                 }
@@ -548,32 +593,17 @@ class DetailPageViewModel constructor(
     }
 
     private fun TvHistoryItem.toLocalHistory(detail: AnimeDetailPageData): VideoHistoryEntity? {
-        val indexedPlaylist = detail.playLists
-            .getOrNull(detail.defaultPlayListIndex)
-            ?.takeIf { it.episodeList.isNotEmpty() }
-            ?: detail.playLists.firstOrNull { it.defaultPlayList && it.episodeList.isNotEmpty() }
-            ?: detail.playLists.firstOrNull { it.episodeList.isNotEmpty() }
-            ?: return null
-        val english = EnglishStream.decode(episodeId)?.let { saved ->
-            if (saved.showId != detail.animeId) return null
-            PlaybackSourceFallbackPolicy.subtitleSelection(detail.playLists, saved) ?: return null
-        }
-        val exactEpisode = english?.let { detail.playLists[it.playlistIndex].episodeList[it.episodeIndex] }
-            ?: detail.playLists
-            .asSequence()
-            .flatMap { it.episodeList.asSequence() }
-            .firstOrNull { it.episodeId == episodeId }
-        val mappedEpisode = exactEpisode ?: indexedPlaylist.episodeList.getOrNull(
-            episodeIndex.coerceIn(0, indexedPlaylist.episodeList.lastIndex)
-        ) ?: return null
+        // Persist the actual checkpoint, never a guessed index or the next episode.
+        val selection = previewEpisode(detail, toPreviewHistory().copy(completed = false), null) ?: return null
+        val mappedEpisode = selection.episode
         return VideoHistoryEntity(
             accountKey = historyOwner,
-            episodeIndex = english?.episodeIndex ?: episodeIndex,
+            episodeIndex = selection.playIndex,
             episodeCount = episodeCount,
             animeId = animeId.ifBlank { anime.id },
             animeName = anime.title.ifBlank { detail.animeName },
             // Keep the timeline that supplied the saved position even if the server disappeared.
-            episodeId = if (english != null) episodeId else mappedEpisode.episodeId,
+            episodeId = if (sourceId == EnglishSource.ID) episodeId else mappedEpisode.episodeId,
             lastEpisodeName = episodeLabel.ifBlank { mappedEpisode.episode },
             updateTime = updatedAtEpochMs.coerceAtLeast(1L),
             lastPlayTime = PlaybackCompletionPolicy.mappedCloudPosition(

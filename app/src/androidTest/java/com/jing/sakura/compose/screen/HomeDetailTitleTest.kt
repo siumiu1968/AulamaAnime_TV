@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.detail.detailMetadata
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -25,6 +26,35 @@ class HomeDetailTitleTest {
     @Test fun shelfTitleKeepsItsSingleLineThroughLoadingAndDetail() = checkHandoff(false)
     @Test fun featuredTitleKeepsItsFittedSizeEvenIfThePosterChanges() = checkHandoff(true)
     @Test fun reducedMotionKeepsTheHomeSize() = checkHandoff(true, reduced = true)
+
+    @Test fun sameCountCompletionUsesTheHomeGreenInEveryLanguageAndClearsForTheNextTitle() {
+        val language = mutableStateOf(TvLanguage.Traditional)
+        val title = mutableStateOf("A")
+        val finished = mutableStateOf(false)
+        compose.setContent {
+            CompositionLocalProvider(LocalTvLanguage provides language.value) {
+                DetailHeading(title.value,
+                    detailMetadata(listOf("2026", "TV", "Drama"), "12", finished.value),
+                    "", Color.Cyan, 80f, 396.dp)
+            }
+        }
+        compose.onNodeWithText("已完結").assertDoesNotExist()
+        for ((locale, label) in listOf(TvLanguage.Traditional to "已完結", TvLanguage.Cantonese to "已完結",
+            TvLanguage.Simplified to "已完结", TvLanguage.English to "Completed")) {
+            compose.runOnIdle { language.value = locale; finished.value = true }
+            compose.waitUntil(10_000L) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(label).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val span = layouts.single().layoutInput.text.spanStyles.single()
+            assertEquals(Color(0xff69edaa), span.item.color)
+            assertEquals(0, span.start)
+            assertEquals(label.length, span.end)
+        }
+        compose.runOnIdle { title.value = "B"; finished.value = false }
+        compose.onNodeWithText("Completed").assertDoesNotExist()
+        compose.onNodeWithText("TV").assertIsDisplayed()
+    }
 
     @Test fun longMarqueeBecomesTwoReadableLinesInsteadOfClipping() {
         val title = "這是一部需要完整顯示標題的長篇奇幻冒險電視動畫第二季"

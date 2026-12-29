@@ -298,6 +298,7 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
                 line("English Sub (Backup)", server = 2)
             )
             return AnimeDetailPageData(item.id, item.title, item.description, item.imageUrl, playLists = lines,
+                seriesFinished = media.text("status") == "FINISHED",
                 infoList = listOf(item.year, media.text("format"), item.tags).filter { it.isNotBlank() })
         }
     }

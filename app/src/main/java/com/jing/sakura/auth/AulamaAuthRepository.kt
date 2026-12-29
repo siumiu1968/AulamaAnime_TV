@@ -374,6 +374,16 @@ class AulamaAuthRepository(
         return EnglishRecommendationParser.detail(body, animeId, finalEpisodeId)
     }
 
+    internal suspend fun fetchSeriesCompletion(animeId: String): SeriesCompletion? {
+        val path = when {
+            EnglishSource.pair(animeId) != null -> "en/preview"
+            animeId.matches(Regex("""(?:(?:cw|xf):|gg:GV)?[0-9]{1,12}""")) -> "preview"
+            else -> return null
+        }
+        val url = "$API_BASE/$path".toHttpUrl().newBuilder().addPathSegment(animeId).build()
+        return catalogBody(url)?.let { TvLibraryParser.previewCompletion(it, animeId) }
+    }
+
     private suspend fun catalogBody(url: okhttp3.HttpUrl): String? = withTimeoutOrNull(5_000L) {
         val viewer = _session.value
         if (viewer?.isExpired() == true) return@withTimeoutOrNull null
@@ -484,13 +494,14 @@ class AulamaAuthRepository(
     /** A detail page only needs history; favorites and catalog scores must not delay it. */
     suspend fun fetchTvHistoryItem(animeId: String): TvHistoryItem? =
         authenticatedBody(libraryPath("history", if (EnglishSource.pair(animeId) != null) EnglishSource.ID else CycaniSource.SOURCE_ID))
-            ?.let(TvLibraryParser::parseHistoryItems)
-            ?.firstOrNull { it.animeId == animeId || it.anime.id == animeId }
+            ?.let { TvLibraryParser.parseHistoryItems(it, includeCalendar = true, includeHidden = true, onlyAnimeId = animeId) }
+            ?.firstOrNull()
 
     internal suspend fun fetchTvLibrary(
         page: LibraryPage = LibraryPage.Home,
         sourceId: String = CycaniSource.SOURCE_ID
     ): TvLibraryPayload = coroutineScope {
+        val viewer = currentSession() ?: return@coroutineScope TvLibraryPayload()
         val history = libraryPath("history", sourceId)
         // A failed optional section must not make the other page look empty.
         val saved = async {
@@ -500,8 +511,9 @@ class AulamaAuthRepository(
             val body = if (page == LibraryPage.Favorites) {
                 withTimeoutOrNull(3_500L) { authenticatedBody(history) }
             } else authenticatedBody(history)
-            body?.let(TvLibraryParser::parseHistoryItems)
-                ?.filterNot { isSuppressedAnime(it.anime) }
+            body?.let { TvLibraryParser.parseHistoryItems(it, includeCalendar = page == LibraryPage.History,
+                includeHidden = page == LibraryPage.Favorites) }
+                ?.filter { it.playbackSourceId == sourceId && !isSuppressedAnime(it.anime) }
                 .orEmpty()
         }
         val favorites = saved.await().getOrElse {
@@ -512,7 +524,11 @@ class AulamaAuthRepository(
             if (page == LibraryPage.History) throw it
             emptyList()
         }
-        val scores = withCatalogRatings(favorites + rawHistoryItems.map(TvHistoryItem::anime)).associateBy { it.id }
+        if (currentSession() != viewer) return@coroutineScope TvLibraryPayload()
+        val cards = favorites + rawHistoryItems.map(TvHistoryItem::anime)
+        // Shared English cards already carry the English catalogue score.
+        val scores = (if (sourceId == EnglishSource.ID) cards else withCatalogRatings(cards)).associateBy { it.id }
+        if (currentSession() != viewer) return@coroutineScope TvLibraryPayload()
         val historyItems = rawHistoryItems.map { it.copy(anime = it.anime.copy(rating = scores[it.anime.id]?.rating.orEmpty())) }
         TvLibraryPayload(
             continueWatching = historyItems.filterNot(::isHistorySeriesCompleted).map(TvHistoryItem::anime),
@@ -733,7 +749,7 @@ class AulamaAuthRepository(
     suspend fun fetchFavorites(sourceId: String): List<AnimeData> =
         authenticatedBody(libraryPath("favorites", sourceId))
             ?.let(TvLibraryParser::parseFavorites)
-            ?.filterNot(::isSuppressedAnime)
+            ?.filter { it.sourceId == sourceId && !isSuppressedAnime(it) }
             .orEmpty()
 
     suspend fun saveFavorite(
@@ -826,11 +842,13 @@ class AulamaAuthRepository(
     ): Boolean {
         if (expectedEmail.isBlank()) return false
         val session = _session.value?.takeIf { it.account.email.trim().equals(expectedEmail.trim(), true) } ?: return false
+        val route = historyRoute(payload.animeId, payload.episodeId, payload.episodeIndex)
         val body = JsonObject().apply {
             addProperty("animeId", payload.animeId)
             addProperty("animeTitle", payload.animeTitle)
             addProperty("poster", payload.poster)
-            addProperty("episodeId", payload.episodeId)
+            route?.let { addProperty("provider", it.provider) }
+            addProperty("episodeId", route?.section ?: payload.episodeId)
             addProperty("episodeLabel", payload.episodeLabel)
             addProperty("episodeIndex", payload.episodeIndex)
             addProperty("episodeCount", payload.episodeCount)
@@ -1053,9 +1071,10 @@ class AulamaAuthRepository(
     }
 
     private suspend fun authenticatedBody(url: okhttp3.HttpUrl): String? {
-        val session = _session.value ?: return null
+        val session = currentSession() ?: return null
         val request = authenticatedRequest(url.toString(), session).get().build()
         return executeResponseOnIo(request) { response, responseBody ->
+            if (currentSession() != session) return@executeResponseOnIo null
             if (response.code == 401) {
                 clearSessionFor(request)
                 return@executeResponseOnIo null
@@ -1075,15 +1094,21 @@ class AulamaAuthRepository(
 
     private suspend fun executeAuthenticatedMutation(request: Request, requireReceipt: Boolean = false): Boolean =
         executeResponseOnIo(request) { response, responseBody ->
+            val viewer = currentSession() ?: return@executeResponseOnIo false
+            if (request.header("Authorization") != "${viewer.tokenType} ${viewer.accessToken}") return@executeResponseOnIo false
             if (response.code == 401) {
                 clearSessionFor(request)
                 return@executeResponseOnIo false
             }
             if (response.code == 403) recordRegionBlock(response, responseBody)
-            response.isSuccessful && (!requireReceipt || runCatching {
+            if (!response.isSuccessful) return@executeResponseOnIo false
+            if (!requireReceipt && responseBody.isBlank()) return@executeResponseOnIo true
+            runCatching {
                 val receipt = JsonParser.parseString(responseBody).asJsonObject
-                receipt.get("ok")?.asBoolean == true && receipt.get("item")?.isJsonObject == true
-            }.getOrDefault(false))
+                val accepted = receipt.get("ok")?.asBoolean
+                if (requireReceipt) accepted == true && receipt.get("item")?.isJsonObject == true
+                else accepted != false
+            }.getOrDefault(false)
         }
 
     private suspend fun executeSearchHistoryMutation(request: Request): List<SearchHistorySyncItem>? =
