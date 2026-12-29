@@ -508,6 +508,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
 
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
+            macTicket?.fastPlayback = playbackParameters.speed > 1f
             if (com.jing.sakura.BuildConfig.DEBUG) Log.d(TAG, "speed=${playbackParameters.speed}")
             macStream.resetRate()
             if (playbackParameters.speed <= 1f) macStream.newSpeedSession()
@@ -1356,6 +1357,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         macConfig = targetConfig
         appliedMacConfig = targetConfig
         macTicket = ticket
+        ticket.fastPlayback = local.playbackParameters.speed > 1f
         MacStandby.acquired(ticket)
         macOwner = owner
         macConnected = true
@@ -1401,7 +1403,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
                 if (!macActive || !watching || busy) macStream.resetRate()
                 else if (macStream.behind(now, local.currentPosition, local.playbackParameters.speed,
-                        local.videoDecoderCounters?.droppedBufferCount ?: 0, local.totalBufferedDuration)) {
+                        local.videoDecoderCounters?.droppedBufferCount ?: 0, local.totalBufferedDuration,
+                        local.videoDecoderCounters?.renderedOutputBufferCount)) {
                     bypassMacForSpeed(true)
                     continue
                 }
