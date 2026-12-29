@@ -7,10 +7,13 @@ import com.google.gson.JsonParser
 import com.jing.sakura.BuildConfig
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimePageData
+import com.jing.sakura.data.EnglishCatalog
 import com.jing.sakura.data.UpdateTimeLine
 import com.jing.sakura.detail.DetailPageCache
 import com.jing.sakura.extend.executeWithCoroutine
 import com.jing.sakura.http.isEditorialPosterUrl
+import com.jing.sakura.http.isEnglishCover
+import com.jing.sakura.http.posterBackups
 import com.jing.sakura.player.EnglishStream
 import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.repo.CycaniSource
@@ -252,21 +255,29 @@ class AulamaAuthRepository(
     suspend fun withCatalogRatings(items: List<AnimeData>, refreshPosters: Boolean = false): List<AnimeData> {
         val now = System.currentTimeMillis()
         val guestPosters = refreshPosters && _session.value == null
+        // Signed-in English library responses already include their ordered cover list.
+        val englishPosters = refreshPosters && items.any { it.sourceId == EnglishSource.ID }
+        if (englishPosters && !guestPosters) return items
         // Provider rows and guest libraries may contain an old cover even with a fresh score.
-        val ids = if (refreshPosters) items.map { it.id.removePrefix("cycani:") }
+        val ids = if (englishPosters) items.filter { it.sourceId == EnglishSource.ID && EnglishSource.pair(it.id) != null }
+            .map { it.id }.distinct()
+        else if (refreshPosters) items.map { it.id.removePrefix("cycani:") }
             .filter { it.isNotBlank() && ',' !in it }.distinct()
         else items.filter { it.rating.isBlank() &&
             (ratingPreferences.getString(it.id, "").isNullOrBlank() ||
                 now - ratingPreferences.getLong("${it.id}:checked", 0) > 86_400_000L) }
             .map { it.id }.distinct().take(96)
         val posters = ConcurrentHashMap<String, String>()
+        val alternatives = ConcurrentHashMap<String, List<String>>()
+        val endpoint = if (englishPosters) "$API_BASE/en/catalog-ratings" else "$API_BASE/catalog-ratings"
         val limiter = Semaphore(3)
         // Fetch whole rows together; cards never launch their own score requests.
         withTimeoutOrNull(2_000L) {
             coroutineScope {
                 ids.chunked(32).map { batch -> async {
                     try {
-                        val url = "$API_BASE/catalog-ratings".toHttpUrl().newBuilder()
+                        val url = endpoint.toHttpUrl().newBuilder()
+                            .apply { if (englishPosters) addQueryParameter("alternates", "1") }
                             .addQueryParameter("ids", batch.joinToString(",")).build()
                         val body = limiter.withPermit {
                             if (guestPosters) {
@@ -276,11 +287,21 @@ class AulamaAuthRepository(
                             } else authenticatedBody(url)
                         } ?: return@async
                         val result = JsonParser.parseString(body).asJsonObject
+                        if (englishPosters && result.get("ok")?.asBoolean != true) return@async
                         if (refreshPosters) {
                             val overrides = result.getAsJsonObject("posters")
                             batch.forEach { id ->
-                                overrides?.get(id)?.takeIf { it.isJsonPrimitive }?.asString
-                                    ?.takeIf(::isEditorialPosterUrl)?.let { posters[id] = it }
+                                val value = overrides?.get(id)?.takeIf { it.isJsonPrimitive }?.asString ?: return@forEach
+                                if (englishPosters) {
+                                    val decoded = RecommendationParser.normalizePoster(value)
+                                    if (!EnglishCatalog.isAllowedCover(decoded) && !isEnglishCover(decoded)) return@forEach
+                                    posters[id] = decoded
+                                    result.get("posterAlternates")?.takeIf { it.isJsonObject }?.asJsonObject
+                                        ?.get(id)?.takeIf { it.isJsonArray }?.asJsonArray?.take(12)?.let { rows ->
+                                            alternatives[id] = rows.filter { it.isJsonPrimitive }
+                                                .map { RecommendationParser.normalizePoster(it.asString) }
+                                        }
+                                } else if (isEditorialPosterUrl(value)) posters[id] = value
                             }
                         }
                         if (guestPosters) return@async
@@ -300,6 +321,17 @@ class AulamaAuthRepository(
                     } catch (error: CancellationException) { throw error }
                     catch (_: Exception) { /* Retain previously cached scores while offline. */ }
                 } }.awaitAll()
+            }
+        }
+        if (englishPosters) {
+            if (_session.value != null) return items
+            return items.map { item ->
+                val cover = posters[item.id] ?: return@map item
+                if (item.sourceId != EnglishSource.ID) return@map item
+                if (cover == item.imageUrl && alternatives[item.id].isNullOrEmpty()) return@map item
+                val english = (listOf(item.imageUrl) + item.posterAlternates.orEmpty())
+                    .map(RecommendationParser::normalizePoster).filter(::isEnglishCover)
+                item.copy(imageUrl = cover, posterAlternates = posterBackups(cover, alternatives[item.id].orEmpty() + english))
             }
         }
         return items.map { item ->

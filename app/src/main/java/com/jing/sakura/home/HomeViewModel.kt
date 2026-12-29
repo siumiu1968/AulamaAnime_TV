@@ -598,12 +598,11 @@ class HomeViewModel(
             }
             publish(native + links.map { it.displayed })
         }
-        if (source != EnglishSource.ID) {
-            val entries = _syncedRows.value.firstOrNull { it.name == HOME_UP_NEXT_TITLE }?.value ?: return
-            val updated = authRepository.withCatalogRatings(entries, refreshPosters = true)
-            if (authRepository.session.value == null && source == currentSourceId)
-                _syncedRows.value = listOf(NamedValue(HOME_UP_NEXT_TITLE, updated))
-        }
+        if (authRepository.session.value != null || source != currentSourceId) return
+        val entries = _syncedRows.value.firstOrNull { it.name == HOME_UP_NEXT_TITLE }?.value ?: return
+        val updated = authRepository.withCatalogRatings(entries, refreshPosters = true)
+        if (authRepository.session.value == null && source == currentSourceId)
+            _syncedRows.value = listOf(NamedValue(HOME_UP_NEXT_TITLE, updated))
     }
 
     private fun clearSyncedContent() {

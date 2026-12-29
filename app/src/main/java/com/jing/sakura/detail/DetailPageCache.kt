@@ -2,9 +2,14 @@ package com.jing.sakura.detail
 
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimeDetailPageData
+import com.jing.sakura.data.EnglishCatalog
 import com.jing.sakura.data.EnglishRelease
 import com.jing.sakura.http.isEditorialPosterUrl
+import com.jing.sakura.http.isEnglishCover
+import com.jing.sakura.http.posterBackups
+import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.repo.EnglishSource
 import okio.ByteString.Companion.decodeBase64
 import okio.ByteString.Companion.encodeUtf8
@@ -188,9 +193,9 @@ class DetailPageCache(
         }
     }
 
-    // Old English details contain unverified AniList relations. Keep other catalogues and history.
+    // Previous English cards did not retain alternate covers. Keep other catalogues and history.
     private fun detailKey(sourceId: String, animeId: String) =
-        key(if (sourceId == EnglishSource.ID) "detail-v6" else "detail-v4", sourceId, animeId)
+        key(if (sourceId == EnglishSource.ID) "detail-v7" else "detail-v4", sourceId, animeId)
 
     private fun key(kind: String, scope: String, animeId: String): String =
         MessageDigest.getInstance("SHA-256").digest("$kind\u0000$scope\u0000$animeId".toByteArray())
@@ -212,10 +217,30 @@ internal fun AnimeDetailPageData.releaseChanged(release: EnglishRelease?): Boole
     release != null && release != englishRelease
 
 // A newly loaded card can replace or remove an edit before the detail cache expires.
-internal fun AnimeDetailPageData.withCardPoster(cardUrl: String): AnimeDetailPageData =
-    if (cardUrl.isNotBlank() && cardUrl != imageUrl && (isEditorialPosterUrl(cardUrl) || isEditorialPosterUrl(imageUrl))) {
-        copy(imageUrl = cardUrl)
-    } else this
+internal fun AnimeDetailPageData.withCardPoster(cardUrl: String): AnimeDetailPageData {
+    if (cardUrl.isBlank() || cardUrl == imageUrl) return this
+    if (EnglishSource.pair(animeId) != null) {
+        if (EnglishCatalog.isAllowedCover(cardUrl)) {
+            return copy(imageUrl = cardUrl, posterAlternates = posterBackups(cardUrl,
+                posterAlternates.orEmpty().filter(::isEnglishCover) + listOf(imageUrl).filter(::isEnglishCover)))
+        }
+        if (isEnglishCover(cardUrl) && !isEditorialPosterUrl(imageUrl) && imageUrl.isNotBlank()) {
+            return copy(posterAlternates = posterBackups(imageUrl, posterAlternates.orEmpty() + cardUrl))
+        }
+    }
+    return if (isEditorialPosterUrl(cardUrl) || isEditorialPosterUrl(imageUrl) || imageUrl.isBlank())
+        copy(imageUrl = cardUrl) else this
+}
+
+internal fun AnimeDetailPageData.withCatalogPoster(item: AnimeData?): AnimeDetailPageData {
+    if (item == null || item.imageUrl.isBlank()) return this
+    if (EnglishSource.pair(animeId) == null) return copy(imageUrl = preferredPosterUrl(imageUrl, item.imageUrl))
+    if (item.id != animeId || item.sourceId != EnglishSource.ID) return this
+    if (!EnglishCatalog.isAllowedCover(item.imageUrl) && !isEnglishCover(item.imageUrl)) return this
+    val previousEnglish = (listOf(imageUrl) + posterAlternates.orEmpty()).filter(::isEnglishCover)
+    return copy(imageUrl = item.imageUrl, posterAlternates = posterBackups(item.imageUrl,
+        item.posterAlternates.orEmpty() + previousEnglish))
+}
 
 // Older builds cached some forthcoming titles with a single placeholder from a backup source.
 private const val ANNOUNCED = -1

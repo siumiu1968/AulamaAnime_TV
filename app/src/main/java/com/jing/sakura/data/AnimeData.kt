@@ -12,5 +12,7 @@ data class AnimeData(
     val year: String = "",
     val newEpisodeBadge: String = "",
     val favoriteAddedAtEpochMs: Long = 0L,
-    val rating: String = ""
+    val rating: String = "",
+    // Ordered public covers for this edition only. Old disk entries have no alternatives.
+    val posterAlternates: List<String>? = null
 )

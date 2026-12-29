@@ -15,7 +15,8 @@ data class AnimeDetailPageData(
     // A finished title can also have no available streams. Only an explicit announcement is upcoming.
     val upcoming: Boolean = false,
     // Public per-line availability only. Older cache entries have no release snapshot.
-    val englishRelease: EnglishRelease? = null
+    val englishRelease: EnglishRelease? = null,
+    val posterAlternates: List<String>? = null
 ) {
     val hasEpisodes: Boolean get() = playLists.any { it.episodeList.isNotEmpty() }
 }
