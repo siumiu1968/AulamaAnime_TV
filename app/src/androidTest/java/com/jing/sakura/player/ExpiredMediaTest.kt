@@ -19,12 +19,12 @@ import java.util.concurrent.TimeUnit
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class ExpiredMediaTest {
-    @Test fun onlyGoneResponsesRefreshAnExpiredUrl() {
+    @Test fun goneAndInvalidRangeRefreshTheUrlWhileOtherHttpFailuresUseSourceIo() {
         val spec = DataSpec.Builder().setUri("memory:///fixture.mp4").build()
         fun status(code: Int) = PlaybackRecovery.cause(java.io.IOException("wrapped",
             HttpDataSource.InvalidResponseCodeException(code, null, null, emptyMap(), spec, byteArrayOf())))
-        assertEquals(PlaybackRecovery.Failure.EXPIRED_SOURCE, status(410))
-        for (other in listOf(401, 403, 404, 429, 503)) assertNull(status(other))
+        for (code in listOf(410, 416)) assertEquals("HTTP $code", PlaybackRecovery.Failure.EXPIRED_SOURCE, status(code))
+        for (code in listOf(401, 403, 404, 429, 503)) assertEquals("HTTP $code", PlaybackRecovery.Failure.SOURCE_IO, status(code))
     }
 
     @Test fun expiredMediaRecoversAtThePausedPosition() {
