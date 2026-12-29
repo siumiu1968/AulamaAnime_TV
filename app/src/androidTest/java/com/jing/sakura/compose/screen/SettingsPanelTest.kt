@@ -1,5 +1,6 @@
 package com.jing.sakura.compose.screen
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,8 @@ import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvPreviewPreferences
 import com.jing.sakura.home.PreviewTimer
 import com.jing.sakura.player.PlaybackLinePreference
+import com.jing.sakura.repo.CycaniSource
+import com.jing.sakura.repo.EnglishSource
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -229,6 +232,64 @@ class SettingsPanelTest {
                 TvOptions.playbackLine = line
                 TvOptions.introPrompt = intro
                 TvOptions.outroPrompt = outro
+                prefs.setPreviewEnabled(preview)
+            }
+        }
+    }
+
+    @Test fun englishDefaultSourceCyclesWithTheRemoteAndStaysIndependentWhenChangingLanguage() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = TvPreviewPreferences.get(context)
+        val storage = context.getSharedPreferences("cinema", Context.MODE_PRIVATE)
+        val preview = prefs.previewEnabled.value
+        val chinese = TvOptions.playbackLine
+        val english = TvOptions.englishPlaybackLine
+        val rawChinese = storage.getString("playback_line", null)
+        val rawEnglish = storage.getString("playback_line_en", null)
+        val language = mutableStateOf(TvLanguage.English)
+        try {
+            prefs.setPreviewEnabled(false)
+            TvOptions.playbackLine = PlaybackLinePreference.CYC
+            TvOptions.englishPlaybackLine = PlaybackLinePreference.AUTO
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides language.value) {
+                    Preferences(null, false, {}, {}, {}, {}, {}, null, {})
+                }
+            }
+            val group = compose.onNodeWithText("Previews & playback")
+            val picker = compose.onNodeWithText("Default source")
+            group.performTouchInput { click() }
+            compose.onNodeWithText("Autoplay previews").assertIsOff().performKeyInput { pressKey(Key.DirectionDown) }
+            picker.assertIsFocused().assertTextContains("Auto").performKeyInput { pressKey(Key.DirectionRight) }
+            picker.assertTextContains("English Sub").performKeyInput { pressKey(Key.DirectionRight) }
+            picker.assertTextContains("Backup").performKeyInput { pressKey(Key.DirectionRight) }
+            picker.assertTextContains("Auto").performKeyInput { repeat(2) { pressKey(Key.DirectionRight) } }
+            picker.assertIsFocused().assertTextContains("Backup")
+            compose.onNodeWithText("Back to settings").performTouchInput { click() }
+            group.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            picker.assertTextContains("Backup")
+            compose.runOnIdle {
+                assertEquals("en2", storage.getString("playback_line_en", null))
+                assertEquals("cycani", storage.getString("playback_line", null))
+                assertEquals(PlaybackLinePreference.ENGLISH_BACKUP, TvOptions.playbackLineFor(EnglishSource.ID))
+                assertEquals(PlaybackLinePreference.CYC, TvOptions.playbackLineFor(CycaniSource.SOURCE_ID))
+                language.value = TvLanguage.Traditional
+            }
+            compose.onNodeWithText("自動播放預覽").performKeyInput { pressKey(Key.DirectionDown) }
+            compose.onNodeWithText("預設線路").assertIsFocused().assertTextContains("cyc線路")
+                .performKeyInput { pressKey(Key.DirectionLeft) }
+            compose.onNodeWithText("預設線路").assertTextContains("自動")
+            compose.runOnIdle { language.value = TvLanguage.English }
+            picker.assertTextContains("Backup")
+            compose.runOnIdle {
+                assertEquals("auto", storage.getString("playback_line", null))
+                assertEquals("en2", storage.getString("playback_line_en", null))
+            }
+        } finally {
+            compose.runOnIdle {
+                TvOptions.playbackLine = chinese
+                TvOptions.englishPlaybackLine = english
+                storage.edit().putString("playback_line", rawChinese).putString("playback_line_en", rawEnglish).apply()
                 prefs.setPreviewEnabled(preview)
             }
         }

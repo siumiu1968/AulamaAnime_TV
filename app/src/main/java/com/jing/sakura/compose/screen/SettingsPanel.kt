@@ -366,11 +366,17 @@ internal fun Preferences(
                                             }
                                             Spacer(appearRow(6).padding(horizontal = 14.dp, vertical = 3.dp)
                                                 .height(1.dp).background(Color.White.copy(alpha = .18f)))
-                                            if (LocalTvLanguage.current != TvLanguage.English) ChoiceSetting(
-                                                words("預設線路", cn = "默认线路", en = "Default source"), PlaybackLinePreference.entries,
-                                                TvOptions.playbackLine, row(6),
-                                                optionLabel = { localizedText(it.shortLabel) }
-                                            ) { TvAudio.effect(); TvOptions.playbackLine = it }
+                                            val english = LocalTvLanguage.current == TvLanguage.English
+                                            fun selectedLine() = if (english) TvOptions.englishPlaybackLine else TvOptions.playbackLine
+                                            ChoiceSetting(
+                                                words("預設線路", cn = "默认线路", en = "Default source"),
+                                                if (english) PlaybackLinePreference.englishChoices else PlaybackLinePreference.chineseChoices,
+                                                selectedLine(), row(6),
+                                                optionLabel = { localizedText(it.shortLabel) }, selection = ::selectedLine
+                                            ) {
+                                                TvAudio.effect()
+                                                if (english) TvOptions.englishPlaybackLine = it else TvOptions.playbackLine = it
+                                            }
                                             SettingSwitch(words("跳過片頭提示", cn = "跳过片头提示", en = "Show \"Skip intro\""),
                                                 TvOptions.introPrompt, row(7)) { TvOptions.introPrompt = it }
                                             SettingSwitch(words("跳過片尾提示", cn = "跳过片尾提示", en = "Show \"Skip ending\""),

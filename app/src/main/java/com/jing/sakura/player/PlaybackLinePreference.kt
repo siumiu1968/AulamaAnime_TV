@@ -2,16 +2,19 @@ package com.jing.sakura.player
 
 import com.jing.sakura.data.AnimePlayList
 import com.jing.sakura.data.AnimePlayListEpisode
+import com.jing.sakura.repo.EnglishSource
 
 /** Stored independently of the order in which a title's providers happen to arrive. */
-internal enum class PlaybackLinePreference(val key: String, val label: String) {
+internal enum class PlaybackLinePreference(val key: String, val label: String, val subtitleServer: Int? = null) {
     AUTO("auto", "自動"),
     CYC("cycani", "cyc線路"),
     GG_TRADITIONAL("girigiri_cht", "gg線路（繁中）"),
     GG_SIMPLIFIED("girigiri_chs", "gg線路（簡中）"),
     XF("xifan", "xf線路"),
     BACKUP_A("sakura", "後備 A"),
-    BACKUP_B("age", "後備 B");
+    BACKUP_B("age", "後備 B"),
+    ENGLISH_SUB("en1", "English Sub", 1),
+    ENGLISH_BACKUP("en2", "Backup", 2);
 
     val shortLabel get() = when (this) {
         GG_TRADITIONAL -> "gg 繁中"
@@ -20,8 +23,29 @@ internal enum class PlaybackLinePreference(val key: String, val label: String) {
     }
 
     /** For a resume, a matching episode is required. Never transfer a position by list index. */
-    fun pick(lines: List<AnimePlayList>, episode: AnimePlayListEpisode? = null): PlaybackSourceFallback? {
+    fun pick(
+        lines: List<AnimePlayList>, episode: AnimePlayListEpisode? = null, animeId: String? = null
+    ): PlaybackSourceFallback? {
         if (this == AUTO) return null
+        if (subtitleServer != null) {
+            // Fresh playback starts at the chosen server's first release, including episode zero.
+            // A resume must instead match the same cut, even when it lives in a separate playlist.
+            val wanted = if (episode == null) {
+                val (ani, mal) = EnglishSource.pair(animeId ?: return null) ?: return null
+                EnglishEpisode(ani, mal, 1, server = subtitleServer)
+            } else EnglishStream.decode(episode.episodeId)?.subtitleOn(subtitleServer)
+            if (wanted == null || (animeId != null && wanted.showId != animeId)) return null
+            val id = wanted.id
+            var match: PlaybackSourceFallback? = null
+            for ((lineIndex, line) in lines.withIndex()) {
+                for ((index, candidate) in line.episodeList.withIndex()) {
+                    if (candidate.episodeId != id) continue
+                    if (match != null) return null
+                    match = PlaybackSourceFallback(lineIndex, line.name, index)
+                }
+            }
+            return match
+        }
         val preferred = lines.indexOfFirst {
             it.episodeList.isNotEmpty() && (it.name == label || (this == CYC && it.name.startsWith("cyc線路（")))
         }
@@ -32,6 +56,10 @@ internal enum class PlaybackLinePreference(val key: String, val label: String) {
     }
 
     companion object {
-        fun fromKey(key: String?): PlaybackLinePreference = entries.firstOrNull { it.key == key } ?: AUTO
+        val chineseChoices = entries.filter { it.subtitleServer == null }
+        val englishChoices = listOf(AUTO, ENGLISH_SUB, ENGLISH_BACKUP)
+
+        fun fromKey(key: String?, english: Boolean = false): PlaybackLinePreference =
+            (if (english) englishChoices else chineseChoices).firstOrNull { it.key == key } ?: AUTO
     }
 }
