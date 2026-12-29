@@ -1,6 +1,7 @@
 package com.jing.sakura.auth
 
 import com.jing.sakura.repo.EnglishSource
+import com.jing.sakura.repo.CycaniSource
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -69,6 +70,71 @@ class EnglishRecommendationTest {
             it.header("Authorization") == null && it.header("X-Aulama-TV-Trial") == null })
     }
 
+    @Test fun guestAndSignedInDetailPicksUseTheirOwnCatalogueAndExcludeTheCurrentSeason() = runBlocking {
+        val chinese = """{"ok":true,"recommendations":[{"id":"cw:195","title":"目前作品"},
+            {"id":"3712","title":"推薦作品","providerEpisodeCounts":{"cycani":15,"girigiri_cht":0}},
+            {"id":"3712","title":"重複"},{"id":"11","title":"隱藏","hidden":true},
+            {"id":"12","title":"未上架","catalogOnly":true},{"id":"13","title":"利維坦號戰記"},
+            {"id":"14","title":"沒有線路","providerEpisodeCounts":{"cycani":0,"en1":12}},
+            {"id":"bad","title":"無效"},null,${card(work)}]}"""
+        for (signedIn in listOf(false, true)) {
+            val requests = mutableListOf<Request>()
+            val repo = repository(signedIn) { request ->
+                requests += request
+                200 to when (request.url.encodedPath.removePrefix("/anime/api/")) {
+                    "en/recommendations" -> """{"ok":true,"recommendations":[${card(work)},${card(sequel)},${card(third, "{}")}]}"""
+                    "recommendations" -> chinese
+                    else -> error("Unexpected route")
+                }
+            }
+            assertEquals(listOf(sequel), repo.fetchDetailPicks(work, EnglishSource.ID).map { it.id })
+            assertEquals(listOf("3712"), repo.fetchDetailPicks("cw:195", CycaniSource.SOURCE_ID).map { it.id })
+            assertTrue(repo.fetchDetailPicks("cw:195", EnglishSource.ID).isEmpty())
+            assertTrue(repo.fetchDetailPicks(work, CycaniSource.SOURCE_ID).isEmpty())
+            assertEquals(listOf(work, "cw:195"), requests.map { it.url.queryParameter("exclude") })
+            assertTrue(requests.all { it.header("Authorization") == if (signedIn) "Bearer test-a" else null })
+        }
+    }
+
+    @Test fun guestChineseRelatedAcceptsCompactCardsButNeverCachesPersonalPicksOrAnotherSeason() = runBlocking {
+        val body = """{"ok":true,"item":{"id":"cw:195","title":"本季","relatedReady":true,
+            "related":[{"id":"275","title":"續集"},{"id":"cw:195","title":"本季"},${card(work)}],
+            "recommendations":[{"id":"3712","title":"個人推介"}],"personalizedRecommendations":true}}"""
+        val repo = repository(false) { request ->
+            assertEquals("/anime/api/detail/cw:195", request.url.encodedPath)
+            assertEquals("related", request.url.queryParameter("sections"))
+            assertNull(request.header("Authorization"))
+            assertNull(request.header("X-Aulama-TV-Trial"))
+            200 to body
+        }
+        val result = repo.fetchDetailRelated("cw:195", CycaniSource.SOURCE_ID)!!
+        assertEquals(listOf("275"), result.related.map { it.id })
+        assertTrue(result.recommendations.isEmpty())
+        assertFalse(result.personalizedRecommendations)
+        assertNull(chineseDetailRelated(body, "cw:196"))
+        assertNull(chineseDetailRelated(body.replace("relatedReady\":true", "relatedReady\":false"), "cw:195"))
+        assertNull(repo.fetchDetailRelated("cw:195", EnglishSource.ID))
+        assertNull(repo.fetchDetailRelated(work, CycaniSource.SOURCE_ID))
+    }
+
+    @Test fun announcementsMayHaveRelatedTitlesButCannotBeRecommendedOrOpenTheFinale() {
+        val subject = card(work, """{"en1":0,"en2":0}""").dropLast(1) + ""","catalogOnly":true}"""
+        val english = """{"ok":true,"item":{${subject.drop(1).dropLast(1)},"relatedReady":true,
+            "related":[$subject,${card(sequel)},${card(third, "{}")}],"episodes":[]}}"""
+        assertEquals(listOf(sequel), EnglishRecommendationParser.detail(english, work, null)!!.related.map { it.id })
+        assertNull(EnglishRecommendationParser.detail(english, work, "en1:21087:30276:1"))
+        assertNull(EnglishRecommendationParser.detail(english, sequel, null))
+        assertNull(EnglishRecommendationParser.detail(english.replace("\"catalogOnly\":true", "\"hidden\":true"), work, null))
+        assertTrue(EnglishRecommendationParser.home("""{"ok":true,"recommendations":[$subject]}""")!!.isEmpty())
+        val chinese = """{"ok":true,"item":{"id":"cw:4039","title":"第二季","catalogOnly":true,
+            "providerEpisodeCounts":{"cycani":0},"relatedReady":true,"related":[
+            {"id":"cw:11","title":"第一季"},{"id":"cw:12","title":"預告","catalogOnly":true},
+            {"id":"cw:13","title":"無線路","providerEpisodeCounts":{"cycani":0}}]}}"""
+        assertEquals(listOf("cw:11"), chineseDetailRelated(chinese, "cw:4039")!!.related.map { it.id })
+        assertNull(chineseDetailRelated(chinese, "cw:11"))
+        assertNull(chineseDetailRelated(chinese.replace("\"catalogOnly\":true", "\"hidden\":true"), "cw:4039"))
+    }
+
     @Test fun detailPreviewRefreshesTheSameEpisodeCountWithoutFetchingPlaylists() = runBlocking {
         val paths = mutableListOf<String>()
         var finished = false
@@ -124,6 +190,15 @@ class EnglishRecommendationTest {
         assertEquals(listOf(third), repo.fetchEnglishRecommendations()!!.map { it.id })
     }
 
+    @Test fun detailFallbackNeverPublishesAPreviousViewersPicks() = runBlocking {
+        lateinit var repo: AulamaAuthRepository
+        repo = repository(true) {
+            repo.clearSession()
+            200 to home
+        }
+        assertTrue(repo.fetchDetailPicks(work, EnglishSource.ID).isEmpty())
+    }
+
     @Test fun rejectsUnplayableMixedWrongSeasonAndMalformedCardsWithoutLosingValidRows() {
         val body = """{"ok":true,"recommendations":[null,{"id":"cw:195","title":"Wrong language"},
             ${card(work, """{"en1":0,"cycani":12}""")},${card(work).replace("\"malId\":30276", "\"malId\":34134")},
@@ -166,6 +241,63 @@ class EnglishRecommendationTest {
         assertNull(repo.fetchEnglishRecommendations())
         assertEquals(3, calls)
         assertNotNull(repo.session.value)
+    }
+
+    @Test fun datedAnnouncementsAppearOnlyInScheduleAndNeverInPlayablePicks() {
+        val upcoming = card(third, "{}").replace("\"catalogEpisodeCount\":2",
+            "\"catalogOnly\":true,\"catalogEpisodeCount\":0,\"status\":\"Coming soon · Wed 22:00 HKT\"")
+        val days = (1..7).joinToString(",") { day ->
+            val items = if (day == 3) upcoming else ""
+            """{"day":$day,"items":[$items]}"""
+        }
+        val body = """{"ok":true,"days":[$days],"recommendations":[$upcoming]}"""
+        val week = EnglishRecommendationParser.schedule(body, 0)!!
+        assertEquals(third, week.timeline[2].second.single().id)
+        assertTrue(EnglishRecommendationParser.home(body)!!.isEmpty())
+        assertNull(EnglishRecommendationParser.schedule(body.replace("22:00 HKT", "22:00"), 0))
+    }
+
+    @Test fun scheduleOnlyAnnouncementsStayUnplayableAcrossDetailOutagesAndAccountChangesUntilRelease() = runBlocking {
+        val pending = card(third, "{}").replace("\"catalogEpisodeCount\":2",
+            """"catalogOnly":true,"catalogEpisodeCount":0,"status":"Awaiting English release · Thu 21:00 HKT",
+                "summary":"Public synopsis","format":"TV","progress":83,"favorite":true,
+                "completion":{"expectedEpisodes":18},"recommendations":[${card(work)}]""")
+        val days = (1..7).joinToString(",") { day ->
+            """{"day":$day,"items":[${if (day == 4) pending else ""}]}"""
+        }
+        var released = false
+        val requests = mutableListOf<String>()
+        val repo = repository(true) { request ->
+            val path = request.url.encodedPath.removePrefix("/anime/api/en/")
+            requests.add(path)
+            when {
+                path == "schedule" -> 200 to """{"ok":true,"days":[$days]}"""
+                path == "detail/$third" && released -> 200 to """{"ok":true,"item":{
+                    ${card(third, """{"en2":2}""").drop(1).dropLast(1)},"episodes":[
+                    {"id":"en2:153800:52807:1","episodeIndex":0},{"id":"en2:153800:52807:2","episodeIndex":1}]}}"""
+                else -> 503 to "Unavailable"
+            }
+        }
+        val source = EnglishSource(repo)
+        assertEquals(third, repo.fetchEnglishSchedule()!!.timeline[3].second.single().id)
+        val announcement = source.fetchDetailPage(third)
+        assertEquals(listOf("schedule", "detail/$third", "preview/$third"), requests)
+        assertTrue(announcement.upcoming)
+        assertFalse(announcement.hasEpisodes)
+        assertEquals("Public synopsis", announcement.description)
+        assertTrue(announcement.otherAnimeList.isEmpty())
+        assertEquals(0 to 0, announcement.lastPlayEpisodePosition)
+        assertTrue(source.fetchVideoUrl(third, "en1:153800:52807:1") is com.jing.sakura.data.Resource.Error)
+        repo.clearSession()
+        val guest = EnglishSource(repo)
+        assertEquals(announcement, guest.fetchDetailPage(third))
+        assertNull(repository(false) { error("Unexpected network request") }.englishAnnouncements[third])
+        released = true
+        val live = guest.fetchDetailPage(third)
+        assertFalse(live.upcoming)
+        assertEquals(listOf("en2:153800:52807:1", "en2:153800:52807:2"),
+            live.playLists.single().episodeList.map { it.episodeId })
+        assertNull(repo.englishAnnouncements[third])
     }
 
     @Test fun scheduleUsesTheSharedWeekAndOnlyPlayableTitles() = runBlocking {

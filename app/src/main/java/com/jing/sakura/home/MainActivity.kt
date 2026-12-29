@@ -13,7 +13,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,6 +41,8 @@ import com.jing.sakura.compose.screen.RegionBlockedScreen
 import com.jing.sakura.compose.theme.setAulamaTvContent
 import com.jing.sakura.compose.screen.SetupSoundtrack
 import com.jing.sakura.compose.screen.rememberWelcomeSlide
+import com.jing.sakura.compose.screen.welcomeVersion
+import com.jing.sakura.compose.screen.words
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.update.TvUpdate
 import com.jing.sakura.update.TvUpdateDialog
@@ -104,15 +105,16 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             val authState = authViewModel.state.collectAsState().value
             val guestPrompt = authViewModel.guestPrompt.collectAsState().value
             val regionBlock = authRepository.regionBlock.collectAsState().value
-            var audience by rememberSaveable { mutableStateOf(initialAudience) }
+            // The store, not a restored 4.0 Activity bundle, owns the current setup route.
+            var audience by remember { mutableStateOf(initialAudience) }
             val enteredApp = authState is AuthUiState.Guest || authState is AuthUiState.Authenticated
-            var canReturnToIntro by rememberSaveable(enteredApp) { mutableStateOf(false) }
+            var canReturnToIntro by remember(enteredApp) { mutableStateOf(false) }
             val unobstructed = regionBlock == null && downloadState is TvUpdateDownloadState.Idle
             var guidePending by remember { mutableStateOf(supportStore.playerGuidePending) }
             val showGuide = guidePending && audience == null && enteredApp && unobstructed && guestPrompt == null
             val signingIn = !enteredApp && authState !is AuthUiState.Checking
             SetupSoundtrack(
-                enabled = unobstructed && (audience != null || signingIn),
+                enabled = unobstructed && (audience == SupportAudience.NewInstall || (audience == null && signingIn)),
                 active = active
             )
             var openingDone by remember { mutableStateOf(!shouldShowOpening()) }
@@ -127,7 +129,7 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
                         markOpeningHandled()
                     }
                     // The cue has a 320 ms silent lead to let cold audio outputs settle.
-                    if (unobstructed) TvAudio.playOpening()
+                    if (unobstructed && audience != SupportAudience.Upgrade) TvAudio.playOpening()
                 }
             }
             val reload = { restartFromSettings(viewModel) }
@@ -175,12 +177,30 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             }
             val setup = audience
             if (setup != null && unobstructed) {
-                FirstLaunchSetup(setup, onExit = ::finish) {
-                    supportStore.markSeen()
+                fun completeSetup(skipGuide: Boolean) {
+                    supportStore.markSeen(skipGuide)
+                    if (skipGuide) guidePending = false
                     canReturnToIntro = setup == SupportAudience.NewInstall
                     audience = null
                 }
+                FirstLaunchSetup(setup, onExit = {
+                    if (setup == SupportAudience.Upgrade) completeSetup(skipGuide = true) else finish()
+                }) { completeSetup(skipGuide = false) }
                 return@setAulamaTvContent
+            }
+            // With no evidence of the previous version, leave focus and navigation untouched.
+            if (active && !opening && unobstructed && (enteredApp || authState is AuthUiState.Welcome) &&
+                guestPrompt == null && availableUpdate.value == null && supportStore.updateHintPending) {
+                val hint = words(
+                    "已更新至 $welcomeVersion，播放教學在設定內",
+                    "已更新到 $welcomeVersion，播放教學喺設定入面",
+                    "已更新至 $welcomeVersion，播放教程在设置中",
+                    en = "Updated to $welcomeVersion. Find the player guide in Settings."
+                )
+                LaunchedEffect(Unit) {
+                    showShortToast(hint)
+                    supportStore.markSeen()
+                }
             }
             // Fetch as soon as the session is known. Only mount a new screen when the
             // opening can keep drawing independently, or once the pen has stopped.

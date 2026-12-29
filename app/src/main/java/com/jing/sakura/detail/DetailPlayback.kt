@@ -39,5 +39,6 @@ internal fun PreviewEpisodeSelection.detailPlayerArg(
     // Explicit zero starts a successor from the beginning even if it has older local progress.
     resumePositionMs = if (index == playIndex) startPositionMs else NavigateToPlayerArg.NO_REMOTE_RESUME_POSITION,
     playlists = detail.playLists, playlistIndex = playlistIndex,
-    resumeSourceEpisodeId = resumeSourceEpisodeId?.takeIf { index == playIndex && startPositionMs > 0 }
+    resumeSourceEpisodeId = resumeSourceEpisodeId?.takeIf { index == playIndex && startPositionMs > 0 },
+    pinResumeLine = pinned && index == playIndex
 )

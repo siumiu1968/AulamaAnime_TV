@@ -7,6 +7,7 @@ import com.jing.sakura.data.NamedValue
 import com.jing.sakura.data.Resource
 import com.jing.sakura.data.UpdateTimeLine
 import com.jing.sakura.auth.AulamaAuthRepository
+import com.jing.sakura.history.LocalEpisodeLinks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -16,8 +17,10 @@ import com.jing.sakura.compose.common.TvLanguage
 class WebPageRepository(
     private val okHttpClient: OkHttpClient,
     private val authRepository: AulamaAuthRepository? = null,
+    cacheDirectory: java.io.File? = null,
     private val language: () -> TvLanguage = { TvLanguage.Traditional }
 ) {
+    internal val episodeLinks = LocalEpisodeLinks(cacheDirectory) { authRepository?.catalogBody(it) }
     private fun createSources() = listOf<AnimationSource>(CycaniSource(okHttpClient, authRepository), EnglishSource(authRepository))
         .associateBy { it.sourceId }
     internal val activeSourceId get() = sourceFor(language())

@@ -7,6 +7,7 @@ import com.jing.sakura.auth.AulamaAuthRepository
 import com.jing.sakura.auth.AulamaAuthStorage
 import com.jing.sakura.auth.AuthSession
 import com.jing.sakura.data.Resource
+import com.jing.sakura.home.previewEpisode
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -79,6 +80,57 @@ class CycaniCatalogPlaybackTest {
         assertEquals("cw:3939", detail.animeId)
         assertEquals(3, detail.playLists.first().episodeList.size)
         assertEquals("core", takeRequest().requestUrl?.queryParameter("stage"))
+    }
+
+    @Test
+    fun announcedDetailsKeepMetadataButNeverOpenPlaceholderBackupEpisodes() = runBlocking {
+        val announcement = """{"ok":true,"item":{"id":"cw:4039","title":"拉麵赤貓 第二季",
+            "year":"2027","summary":"拉麵店的故事。","poster":"https://img.example/cats.jpg",
+            "status":"即將放送","completion":{"sourceStatus":"即将放送","finished":false,"expectedEpisodes":12},
+            "catalogOnly":true,"episodes":[],"playLists":[],"providerEpisodeCounts":{"cycani":0},
+            "related":[{"id":"cw:11","title":"拉麵赤貓"},{"id":"cw:12","title":"不公開","hidden":true},
+                {"id":"cw:13","title":"未上架","catalogOnly":true},{"id":"en:1:2","title":"Other catalogue"}]}}"""
+        enqueue(announcement)
+        enqueue(announcement.replace("\"cycani\":0", "\"cycani\":0,\"age\":1")
+            .replace("\"episodes\":[]", """ "episodes":[{"id":"age-0","label":"第01集"}]"""))
+        repeat(2) {
+            val detail = source.fetchDetailPage("cw:4039")
+            assertEquals("拉麵赤貓 第二季", detail.animeName)
+            assertEquals("拉麵店的故事。", detail.description)
+            assertEquals("https://img.example/cats.jpg", detail.imageUrl)
+            assertEquals("cw:11", detail.otherAnimeList.single().id)
+            assertTrue(detail.upcoming)
+            assertEquals(false, detail.seriesFinished)
+            assertTrue(detail.playLists.isEmpty())
+            assertEquals(null, previewEpisode(detail, null, null))
+        }
+        enqueue(currentDetail("cw:4039"))
+        val released = source.fetchDetailPage("cw:4039")
+        assertFalse(released.upcoming)
+        assertTrue(released.hasEpisodes)
+        assertEquals(3, released.playLists.first().episodeList.size)
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun finishedWithoutStreamsIsNotAnAnnouncementAndErrorsStillRequireRetry() = runBlocking {
+        val noLines = """{"ok":true,"item":{"id":"cw:11","title":"已完結作品","status":"已完結",
+            "completion":{"finished":true,"expectedEpisodes":12},"episodes":[],"providerEpisodeCounts":{"cycani":0}}}"""
+        enqueue(noLines)
+        val finished = source.fetchDetailPage("cw:11")
+        assertTrue(finished.seriesFinished == true)
+        assertFalse(finished.upcoming)
+        assertFalse(finished.hasEpisodes)
+        for (invalid in listOf(noLines.replace("cw:11", "cw:22"), noLines.replace("\"ok\":true", "\"ok\":false"),
+            noLines.replace("\"title\":", "\"hidden\":true,\"title\":"),
+            """{"ok":true,"item":{"id":"cw:11","title":"缺少分集欄位"}}""", "malformed")) {
+            enqueue(invalid)
+            assertTrue(runCatching { source.fetchDetailPage("cw:11") }.isFailure)
+        }
+        server.enqueue(MockResponse().setResponseCode(503).setBody(noLines))
+        assertTrue(runCatching { source.fetchDetailPage("cw:11") }.isFailure)
+        enqueue(currentDetail("cw:11"))
+        assertTrue(source.fetchDetailPage("cw:11").hasEpisodes)
     }
 
     @Test

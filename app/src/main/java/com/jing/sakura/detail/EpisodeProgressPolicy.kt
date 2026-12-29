@@ -48,7 +48,10 @@ internal fun buildEpisodeProgress(
     remoteHistory?.let { item ->
         item.calendarEpisodes.forEach(::checkpoint)
         checkpoint(item)
-        item.episodeProgress.forEach { (index, ratio) -> if (index + 1 !in dated) record(index + 1, ratio) }
+        item.episodeProgress.forEach { (index, ratio) ->
+            val time = item.episodeWatchedAt[index] ?: 0L
+            if (time > 0L || index + 1 !in dated) record(index + 1, ratio, time)
+        }
     }
     return progress
 }

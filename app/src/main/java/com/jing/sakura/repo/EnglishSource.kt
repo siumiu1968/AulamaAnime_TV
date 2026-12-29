@@ -23,7 +23,10 @@ import java.io.IOException
 import java.util.Calendar
 
 /** English metadata, episode numbering and streams share a verified AniList/MAL pair. */
-internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : AnimationSource {
+internal class EnglishSource(
+    private val auth: AulamaAuthRepository? = null,
+    private val catalog: EnglishWebCatalog? = auth?.let { EnglishWebCatalog(it.englishAnnouncements, it::catalogBody) }
+) : AnimationSource, ProgressiveHomePageSource {
     override val sourceId = ID
     override val name = "English"
     override val pageSize = 24
@@ -52,7 +55,10 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
         }
     }
 
-    override suspend fun fetchHomePageData(): HomePageData {
+    override suspend fun fetchHomePageData(): HomePageData = fetchHomePageDataProgressively { }
+
+    override suspend fun fetchHomePageDataProgressively(onPartial: suspend (HomePageData) -> Unit): HomePageData {
+        catalog?.home(onPartial)?.let { return it }
         val data = query("""{
             hot:Page(perPage:16){media($FILTER,sort:TRENDING_DESC){$FIELDS}}
             popular:Page(perPage:16){media($FILTER,sort:POPULARITY_DESC){$FIELDS}}
@@ -68,6 +74,7 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
 
     override suspend fun fetchDetailPage(animeId: String): AnimeDetailPageData {
         val id = pair(animeId)?.first ?: throw IOException("Unknown English title")
+        catalog?.detail(animeId)?.let { return it }
         val media = query("""query(${'$'}id:Int!){Media(id:${'$'}id,type:ANIME,isAdult:false){
             $FIELDS airingSchedule(notYetAired:false,perPage:1){pageInfo{total}}
         }}""", JsonObject().apply { addProperty("id", id) }).obj("Media") ?: throw IOException("Title unavailable")
@@ -78,6 +85,7 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
         val episode = EnglishStream.decode(episodeId)
         if (episode == null || episode.showId != animeId) return Resource.Error("Unknown English episode")
         val selected = episode.copy(dub = false)
+        if (catalog?.allows(selected) == false) return Resource.Error("This episode is unavailable on this source.")
         val route = EnglishEditions.playback(selected) ?: return Resource.Error("Unknown English episode")
         return coroutineScope {
             // Only the season/episode keys go to Aulama. Never pass playback URLs,
@@ -116,9 +124,15 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
 
     override suspend fun searchAnimation(keyword: String, page: Int): AnimePageData {
         val term = keyword.trim()
-        if (page != 1 || term.isEmpty()) return browse(page, term, "", "")
+        val official = catalog?.page(page, pageSize, search = term)
+        if (page != 1 || term.isEmpty() || !official?.animeList.isNullOrEmpty())
+            return official ?: browse(page, term, "", "")
         val editions = withContext(Dispatchers.IO) { EnglishEditions.load(SakuraApplication.context) }
         val matches = editions.matches(term)
+        if (official != null) {
+            if (matches.isEmpty() || matches.size > 50) return official
+            return official.copy(animeList = catalog?.previews(matches).orEmpty())
+        }
         if (matches.isEmpty() || matches.size > 50) return browse(page, term, "", "")
         // An alias can be a collection. Return each verified edition separately and
         // still let a normal text search find other seasons or an unrelated namesake.
@@ -146,7 +160,11 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
 
     override suspend fun queryByCategory(categories: List<NamedValue<String>>, page: Int): AnimePageData {
         val choices = categories.associate { it.name to it.value }
-        return browse(page, "", choices["genre"].orEmpty(), choices["format"].orEmpty())
+        val genre = choices["genre"].orEmpty()
+        val format = choices["format"].orEmpty()
+        return withContext(Dispatchers.IO) {
+            catalog?.page(page, pageSize, genre = genre, format = format) ?: browse(page, "", genre, format)
+        }
     }
 
     private suspend fun browse(page: Int, search: String, genre: String, format: String): AnimePageData {
@@ -229,12 +247,16 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
             return poster ?: cover?.text("extraLarge").orEmpty().ifBlank { cover?.text("large").orEmpty() }
         }
 
-        internal fun card(media: JsonObject): AnimeData? {
+        internal fun card(media: JsonObject): AnimeData? = catalogCard(media, allowUpcoming = false)
+
+        private fun catalogCard(media: JsonObject, allowUpcoming: Boolean): AnimeData? {
+            val upcoming = allowUpcoming && media.text("status") == "NOT_YET_RELEASED"
             if (media.text("isAdult") == "true" || media.text("type") !in listOf("", "ANIME") ||
-                media.text("status") !in listOf("FINISHED", "RELEASING")) return null
+                (!upcoming && media.text("status") !in listOf("FINISHED", "RELEASING"))) return null
             val ani = media.text("id").toIntOrNull() ?: return null
-            val mal = EnglishEditions.malFor(ani, media.text("idMal").toIntOrNull(),
-                media.text("format"), released(media)) ?: return null
+            val rawMal = media.text("idMal").toIntOrNull()
+            val mal = (if (upcoming) rawMal else EnglishEditions.malFor(ani, rawMal, media.text("format"), released(media)))
+                ?: return null
             val id = "en:$ani:$mal"
             val ids = pair(id) ?: return null
             val names = media.obj("title") ?: return null
@@ -261,15 +283,26 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
         }
 
         internal fun detail(media: JsonObject, expected: String): AnimeDetailPageData {
-            val item = card(media)?.takeIf { it.id == expected } ?: throw IOException("English title mismatch")
+            val item = catalogCard(media, allowUpcoming = true)?.takeIf { it.id == expected && !isSuppressedAnime(it) }
+                ?: throw IOException("English title mismatch")
+            return editionDetail(item, released(media), media.text("format"),
+                finished = media.text("status") == "FINISHED",
+                upcoming = media.text("status") == "NOT_YET_RELEASED" ||
+                    (media.text("status") == "RELEASING" && media.obj("nextAiringEpisode")?.text("episode") == "1"))
+        }
+
+        internal fun editionDetail(
+            item: AnimeData, count: Int, format: String, finished: Boolean, upcoming: Boolean,
+            availableIds: Set<String>? = null, preferredServer: Int = 1
+        ): AnimeDetailPageData {
             val (ani, mal) = requireNotNull(pair(item.id))
-            val count = released(media)
-            val isSingleMovie = media.text("format") == "MOVIE" && count == 1
+            val isSingleMovie = format == "MOVIE" && count == 1
             fun line(
-                label: String, server: Int, defaultLine: Boolean = false,
+                label: String, server: Int,
                 range: IntRange = 1..EnglishEditions.lineCount(ani, mal, server, count)
-            ) = AnimePlayList(label, range.map { n ->
+            ) = AnimePlayList(label, range.mapNotNull { n ->
                 val episode = EnglishEpisode(ani, mal, n, server = server)
+                if (availableIds != null && episode.id !in availableIds) return@mapNotNull null
                 val name = when {
                     server == 2 && episode.backupDoubleBills > 0 -> "Ep ${n * 2 - 1}–${n * 2}"
                     EnglishEditions.fullSpecial(episode) -> "Full special (1–5)"
@@ -284,22 +317,29 @@ internal class EnglishSource(private val auth: AulamaAuthRepository? = null) : A
                     else -> "Ep $n"
                 }
                 AnimePlayListEpisode(name, episode.id)
-            }, defaultPlayList = defaultLine)
+            })
             val lines = if (count == 0) emptyList() else if (count == 5 && EnglishEditions.fullSpecial(EnglishEpisode(ani, mal, 1))) {
                 // Completing the whole film must not autoplay part two.
                 listOf(
-                    line("Full special", 1, defaultLine = true, range = 1..1),
+                    line("Full special", 1, range = 1..1),
                     line("Full special (Backup)", 2, range = 1..1),
                     line("Parts 2–5", 1, range = 2..5),
                     line("Parts 2–5 (Backup)", 2, range = 2..5)
                 )
             } else listOf(
-                line("English Sub", server = 1, defaultLine = true),
+                line("English Sub", server = 1),
                 line("English Sub (Backup)", server = 2)
             )
-            return AnimeDetailPageData(item.id, item.title, item.description, item.imageUrl, playLists = lines,
-                seriesFinished = media.text("status") == "FINISHED",
-                infoList = listOf(item.year, media.text("format"), item.tags).filter { it.isNotBlank() })
+            val visible = lines.filter { it.episodeList.isNotEmpty() }
+            if (count > 0 && visible.isEmpty()) throw IOException("No verified English episodes")
+            val default = visible.indexOfFirst {
+                EnglishStream.decode(it.episodeList.first().episodeId)?.server == preferredServer
+            }.coerceAtLeast(0)
+            return AnimeDetailPageData(item.id, item.title, item.description, item.imageUrl,
+                defaultPlayListIndex = default,
+                playLists = visible.mapIndexed { index, playlist -> playlist.copy(defaultPlayList = index == default) },
+                seriesFinished = finished, upcoming = upcoming,
+                infoList = listOf(item.year, format, item.tags).filter { it.isNotBlank() })
         }
     }
 }

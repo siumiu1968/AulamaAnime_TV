@@ -29,10 +29,10 @@ interface VideoHistoryDao {
     )
     fun queryRecentHistory(accountKey: String, limit: Int): List<VideoHistoryEntity>
 
-    @Query("select * from video_history where accountKey = :accountKey and animeId in (:id, :prefixed) and sourceId = :source order by updateTime desc limit 1")
+    @Query("select * from video_history where accountKey = :accountKey and animeId collate nocase in (:id, :prefixed) and sourceId = :source order by updateTime desc limit 1")
     fun queryLatestForPreview(accountKey: String, id: String, prefixed: String, source: String): VideoHistoryEntity?
 
-    @Query("""select * from video_history where accountKey = :accountKey and animeId in (:id, :prefixed)
+    @Query("""select * from video_history where accountKey = :accountKey and animeId collate nocase in (:id, :prefixed)
         and sourceId = :source order by updateTime desc, rowid desc""")
     fun observeDetailHistory(accountKey: String, id: String, prefixed: String, source: String): Flow<List<VideoHistoryEntity>>
 

@@ -254,14 +254,13 @@ internal val InPanel = staticCompositionLocalOf { false }
 ) {
     var focus by remember { mutableStateOf(false) }
     val pop by animateFloatAsState(if (focus) 1f else 0f, tween(motion(125)), label = "poster")
-    val ring = if (focus && accentUrl != null) artworkColor(accentUrl) else Color.White
     val origin = LocalCardOrigin.current
     val button = remember { CardOrigin() }
     val target = if (onLongClick != null) modifier.onGloballyPositioned { button.bounds = it.boundsInWindow() } else modifier
     val border = when {
         !focus -> Modifier
-        accentUrl != null -> Modifier.selectionRing(ring, shape)
-        else -> Modifier.border(2.5.dp, ring, shape)
+        accentUrl != null -> Modifier.selectionRing(artworkColorState(accentUrl), shape)
+        else -> Modifier.border(2.5.dp, Color.White, shape)
     }
     Box(target.onFocusChanged { focus = it.isFocused; if (focus) onFocus() }
         // Keep focus geometry independent of the animated image bounds.
@@ -297,8 +296,11 @@ internal val InPanel = staticCompositionLocalOf { false }
                 .joinToString(" · ") else episode
         }
         val hasSubtitle = badge.isNotBlank() || status.isNotBlank()
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            (if (hasSubtitle) .41f else .55f) to Color.Transparent, .88f to Color.Black.copy(.77f), 1f to Color.Black.copy(.94f))))
+        val shade = remember(hasSubtitle) {
+            Brush.verticalGradient((if (hasSubtitle) .41f else .55f) to Color.Transparent,
+                .88f to Color.Black.copy(.77f), 1f to Color.Black.copy(.94f))
+        }
+        Box(Modifier.fillMaxSize().background(shade))
         PosterRatingBadge(anime.rating, Modifier.align(Alignment.TopStart).padding(8.dp))
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 9.dp, vertical = 9.dp)) {
             Heading(anime.englishEntry()?.title ?: anime.title, 13, Modifier.fillMaxWidth(), focused || marquee)
@@ -463,9 +465,12 @@ internal fun ArtworkTitle(
     }
 }
 
-@Composable internal fun artworkColor(url: String, animate: Boolean = true): Color {
-    val base = com.jing.sakura.compose.common.rememberArtworkAccent(url, interactive(), animate)
-    return readableArtworkAccent(base)
+@Composable internal fun artworkColor(url: String, animate: Boolean = true): Color =
+    artworkColorState(url, animate).value
+
+@Composable internal fun artworkColorState(url: String, animate: Boolean = true): State<Color> {
+    val base = com.jing.sakura.compose.common.rememberArtworkAccentState(url, interactive(), animate)
+    return remember(base) { derivedStateOf { readableArtworkAccent(base.value) } }
 }
 
 internal fun readableArtworkAccent(base: Color) =

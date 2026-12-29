@@ -94,6 +94,15 @@ class LibraryRefreshTest {
     private fun waitFor(text: String) {
         compose.waitUntil(5000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
+    @Test fun switchingAccountsRemovesThePreviousLibraryBeforeTheNextRequest() {
+        show(false)
+        waitFor("作品A")
+        compose.runOnIdle { auth.clearSession() }
+        compose.waitUntil(5000) {
+            compose.onAllNodesWithText("作品A", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+        }
+    }
+
     @Test fun remoteHistoryInsertsOneThenManyAndKeepsTheButtonFocused() {
         show(false)
         refresh().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)

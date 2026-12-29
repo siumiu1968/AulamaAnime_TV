@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.withSave
+import com.jing.sakura.BuildConfig
 import com.jing.sakura.R
 import com.jing.sakura.SetupMusic
 import com.jing.sakura.TvAudio
@@ -68,6 +69,8 @@ import com.jing.sakura.home.SupportAudience
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+
+internal val welcomeVersion = BuildConfig.VERSION_NAME.substringBefore('-')
 
 // Keeps a single playing track across the welcome, support and device pairing screens.
 @Composable
@@ -96,8 +99,14 @@ internal fun FirstLaunchSetup(
     languages: TvLanguagePreferences = TvLanguagePreferences.get(LocalContext.current),
     onDismiss: () -> Unit
 ) {
-    val upgrade = audience == SupportAudience.Upgrade
-    var choosing by rememberSaveable(audience) { mutableStateOf(upgrade || !languages.hasSelection) }
+    // A pre-4.0 upgrade is one dismissible page. Never mount the new-install support page.
+    if (audience == SupportAudience.Upgrade) {
+        BackHandler(onBack = onExit)
+        FirstLaunchPages(choosing = true, audience = audience, onDismiss = onExit, animate = false,
+            onUpgradeLanguage = languages::setLanguage) { onDismiss() }
+        return
+    }
+    var choosing by rememberSaveable(audience) { mutableStateOf(!languages.hasSelection) }
     var introduced by rememberSaveable(audience) { mutableStateOf(!choosing) }
     BackHandler {
         if (choosing) onExit() else {
@@ -115,11 +124,10 @@ internal fun FirstLaunchSetup(
                 TvAudio.effect(R.raw.tv_star)
                 onDismiss()
             }
-        }, skipIntro = introduced && choosing, initialMillis = initialMillis,
-            onUpgradeLanguage = languages::setLanguage) { choice ->
+        }, skipIntro = introduced && choosing, initialMillis = initialMillis) { choice ->
             if (choosing) {
                 TvAudio.effect(R.raw.tv_language)
-                if (!upgrade) languages.setLanguage(choice)
+                languages.setLanguage(choice)
                 introduced = true
                 choosing = false
             }
@@ -182,6 +190,7 @@ internal fun FirstLaunchPages(
             SetupScene(choosing, time, audience, onDismiss, animatePull = animate && pull) {
                 FirstLanguageScreen(time, peek, choosing, animate, ready,
                     upgrade = audience == SupportAudience.Upgrade && !changingLanguage,
+                    skipUpgrade = { if (ready && choosing) onDismiss() },
                     changeLanguage = {
                         if (ready && choosing) {
                             TvAudio.effect()
@@ -206,12 +215,18 @@ internal fun FirstLaunchPages(
 
 @Composable
 private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: Boolean, animate: Boolean,
-                                ready: Boolean, upgrade: Boolean, changeLanguage: () -> Unit, onChoose: (TvLanguage) -> Unit) {
+                                ready: Boolean, upgrade: Boolean, skipUpgrade: () -> Unit,
+                                changeLanguage: () -> Unit, onChoose: (TvLanguage) -> Unit) {
     val selected = LocalTvLanguage.current
     var preview by remember(selected, choosing, upgrade) { mutableStateOf(selected) }
     val previewFont = remember(preview) { animeDisplayFontFamily(preview) }
     Box(Modifier.fillMaxSize()) {
         IntroArtwork(time)
+        if (!upgrade) {
+            Text(welcomeVersion, Modifier.padding(start = 211.dp, top = 63.dp).graphicsLayer {
+                alpha = progress(time(), CHOICES_START, 430)
+            }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xffc3c5eb))
+        }
         Row(Modifier.fillMaxSize().padding(start = 78.dp, end = 218.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 val welcome = if (upgrade) words("歡迎回來", "歡迎返嚟", "欢迎回来", en = "Welcome back") else when (preview) {
@@ -241,7 +256,7 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                val prompt = if (upgrade) words("4.0 更新亮點", "4.0 有咩新嘢？", "4.0 更新亮点", en = "New in 4.0") else when (preview) {
+                val prompt = if (upgrade) words("$welcomeVersion 更新亮點", "$welcomeVersion 有咩新嘢？", "$welcomeVersion 更新亮点", en = "New in $welcomeVersion") else when (preview) {
                     TvLanguage.Cantonese -> "請揀語言"
                     TvLanguage.Traditional -> "請選擇語言"
                     TvLanguage.Simplified -> "请选择语言"
@@ -257,7 +272,7 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
                 alpha = shown
                 translationX = (1f - shown) * 24.dp.toPx()
             }
-            if (upgrade) UpgradeHighlights(panel, choosing, time, changeLanguage) { onChoose(selected) }
+            if (upgrade) UpgradeHighlights(panel, choosing, time, changeLanguage, skipUpgrade) { onChoose(selected) }
             else LanguageChoices(selected, preview, choosing, panel, onPreview = { preview = it }, onChoose = onChoose)
         }
         if (choosing && ready) {
@@ -270,14 +285,14 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
 
 @Composable
 private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () -> Float,
-                              changeLanguage: () -> Unit, next: () -> Unit) {
+                              changeLanguage: () -> Unit, skip: () -> Unit, next: () -> Unit) {
     val focus = remember { FocusRequester() }
     val items = listOf(
         Triple(Icons.Rounded._4k, Color(0xffffd080), words("4K 畫質增強", cn = "4K 画质增强", en = "4K upscaling")),
         Triple(if (LocalTvLanguage.current == TvLanguage.English) Icons.Rounded.Subtitles else Icons.Rounded.ChatBubbleOutline,
             Color(0xffff9bc8), words("新增彈幕功能", "加入彈幕功能", "新增弹幕功能", en = "English subtitles")),
-        Triple(Icons.Rounded.ViewCarousel, Color(0xff6cecff), words("更流暢的介面", "更流暢嘅介面", "更流畅的界面", en = "Smoother UI")),
-        Triple(Icons.Rounded.PlayCircle, Color(0xffc8adff), words("全新優化的播放器", "全新優化嘅播放器", "全新优化的播放器", en = "New player"))
+        Triple(Icons.Rounded.ViewCarousel, Color(0xff6cecff), words("中英文片庫", cn = "中英文片库", en = "Chinese & English")),
+        Triple(Icons.Rounded.PlayCircle, Color(0xffc8adff), words("長按 OK 加速", "撳實 OK 加速", "长按 OK 加速", en = "Hold OK for 2×"))
     )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         items.forEachIndexed { index, (image, tint, text) ->
@@ -297,6 +312,7 @@ private fun UpgradeHighlights(modifier: Modifier, choosing: Boolean, time: () ->
                 Icons.AutoMirrored.Rounded.ArrowForward, onClick = next)
             Action(words("語言 / Language", cn = "语言 / Language", en = "Language"), button,
                 Icons.Rounded.Language, onClick = changeLanguage)
+            Action(words("跳過教學", cn = "跳过教程", en = "Skip guide"), button, onClick = skip)
         }
     }
     if (choosing) TakeFocus(focus)

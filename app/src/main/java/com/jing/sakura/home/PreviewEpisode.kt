@@ -3,7 +3,10 @@ package com.jing.sakura.home
 import com.jing.sakura.auth.SharedEpisodeRoute
 import com.jing.sakura.auth.historyRoute
 import com.jing.sakura.data.AnimeDetailPageData
+import com.jing.sakura.data.AnimePlayList
 import com.jing.sakura.data.AnimePlayListEpisode
+import com.jing.sakura.history.LOCAL_PAIR_PREFIX
+import com.jing.sakura.history.localPairRoute
 import com.jing.sakura.room.VideoHistoryEntity
 import com.jing.sakura.player.EnglishStream
 import com.jing.sakura.player.PlaybackSourceFallbackPolicy
@@ -49,6 +52,21 @@ private fun List<AnimePlayListEpisode>.successor(index: Int): Int? {
     return null
 }
 
+// Only a confirmed pair of ordinary, adjacent episodes can extend an exhausted English line.
+private fun AnimePlayList.nextAfter(watched: AnimePlayListEpisode): Int? {
+    fun regular(episode: AnimePlayListEpisode) = EnglishStream.decode(episode.episodeId)?.takeIf {
+        !it.dub && !EnglishEditions.requiresEditionKey(it) &&
+            PlaybackSourceFallbackPolicy.episodeKey(episode.episode) == it.number.toString()
+    }
+    val source = regular(watched) ?: return null
+    val match = PlaybackSourceFallbackPolicy.matchingEpisode(this, watched) ?: return null
+    val anchor = regular(episodeList[match])?.takeIf { it.server != source.server } ?: return null
+    val next = episodeList.successor(match)?.takeIf { it == match + 1 } ?: return null
+    val candidate = regular(episodeList[next]) ?: return null
+    if (candidate != anchor.copy(number = anchor.number + 1)) return null
+    return next.takeIf { PlaybackSourceFallbackPolicy.matchingEpisode(this, episodeList[next]) == next }
+}
+
 /** A stale cloud snapshot must not undo a more recent local pause. */
 internal fun previewEpisode(
     detail: AnimeDetailPageData,
@@ -62,11 +80,16 @@ internal fun previewEpisode(
         ?: lines.indexOfFirst { it.defaultPlayList && it.episodeList.isNotEmpty() }.takeIf { it >= 0 }
         ?: lines.indexOfFirst { it.episodeList.isNotEmpty() }.takeIf { it >= 0 } ?: return null
     val current = if (local != null && (remote == null || local.updateTime > remote.updatedAtMs)) {
+        // Only the verified provider and physical slot can own this projected playhead.
+        // A stale or damaged marker must never fall through to the generic label search.
+        val route = if (local.episodeId.startsWith(LOCAL_PAIR_PREFIX)) {
+            local.localPairRoute(detail) ?: return null
+        } else null
         HeroPreviewHistory(local.animeId, local.sourceId, local.episodeId,
             if (local.episodeId.startsWith("cloud:")) local.episodeId.substringAfter(':').toIntOrNull() ?: -1 else -1,
             local.lastPlayTime,
             local.updateTime, local.lastEpisodeName,
-            PlaybackCompletionPolicy.isComplete(local.lastPlayTime, local.videoDuration))
+            PlaybackCompletionPolicy.isComplete(local.lastPlayTime, local.videoDuration), route = route)
     } else remote
     val position = current?.positionMs?.coerceAtLeast(0) ?: 0L
     fun selected(line: Int, index: Int): PreviewEpisodeSelection {
@@ -76,10 +99,26 @@ internal fun previewEpisode(
         val target = next ?: index
         val start = if (completed) 0L else position
         val base = PreviewEpisodeSelection(line, episodes, target, start)
-        val preferred = chosenLine ?: preference.pick(lines)?.playlistIndex ?: return base
+        if (current?.completed == true && index == episodes.lastIndex && line != default && chosenLine == null &&
+            preference == PlaybackLinePreference.AUTO && !current.guardedNext && current.pairedNext == null &&
+            current.episodeId == episodes[index].episodeId) {
+            if (current.episodeLabel.isNotBlank() && PlaybackSourceFallbackPolicy.episodeKey(current.episodeLabel) !=
+                PlaybackSourceFallbackPolicy.episodeKey(episodes[index].episode)) return base
+            val other = lines[default]
+            val continuation = other.nextAfter(episodes[index]) ?: return base
+            return PreviewEpisodeSelection(default, other.episodeList, continuation, 0L)
+        }
+        val choice = if (chosenLine == null) {
+            preference.pick(lines, episodes[target].takeIf { current != null }, detail.animeId)
+        } else null
+        val preferred = chosenLine ?: choice?.playlistIndex ?: return base
         if (preferred == line) return base
         val other = lines.getOrNull(preferred)?.takeIf { it.episodeList.isNotEmpty() } ?: return base
-        val match = if (current == null) 0 else PlaybackSourceFallbackPolicy.matchingEpisode(other, episodes[target])
+        val match = when {
+            choice != null -> choice.episodeIndex
+            current == null -> 0
+            else -> PlaybackSourceFallbackPolicy.matchingEpisode(other, episodes[target])
+        }
         if (match != null) {
             // One provider may already have released the successor while the saved line hasn't.
             val alternate = if (completed && next == null) other.episodeList.successor(match) ?: match else match

@@ -453,7 +453,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             val active by remember(reveal) { derivedStateOf { reveal.value > .02f } }
             val expansion by animateFloatAsState(if (expanded) 1f else 0f,
                 tween(motion(235),easing=FastOutSlowInEasing), label="feature")
-            val accent = artworkColor(item.imageUrl, animate = carouselReady)
+            // Read the changing colour only in the title and indicators, never across the shelves.
+            val accent = artworkColorState(item.imageUrl, animate = carouselReady)
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - expansion) * (1f - reveal.value) }.background(
                 Brush.verticalGradient(.44f to Color.Transparent,.59f to Ink.copy(.55f), .79f to Ink)))
             // Keep the greeting outside the carousel so title changes do not restart it.
@@ -487,14 +488,16 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                     }, label = "featured title"
                 ) { frame ->
                     val shown = frame.item
-                    val tint = if (shown == item) accent else artworkColor(shown.imageUrl)
+                    val frameAccent = if (shown == item) accent else artworkColorState(shown.imageUrl)
                     val english = shown.englishEntry()
                     val info = english?.summary ?: resolveHeroDescription(shown.description, descriptions[homeDescriptionKey(shown)])
+                    val synopsis = remember(info, shown.tags) { info.ifBlank { shown.tags }.replace('\n', ' ') }
                     val meta = remember(shown) { buildHeroMetadata(shown.year, shown.currentEpisode, shown.tags) }
                     val span = remember(shown.imageUrl) { mutableStateOf(copyWidth) }
                     if (frame == current) SideEffect { span.value = copyWidth }
                     val width = if (frame.compact) minOf(span.value, 288.dp) else span.value
                     HeroTextContrast(frame.featured) {
+                        val tint = frameAccent.value
                         Column(Modifier.width(516.dp)) {
                             Row(Modifier.height(25.dp).enterHome(arrival, HomeLayer.Feature).graphicsLayer { alpha = expansion }, verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(21.dp, 3.dp).background(tint, RoundedCornerShape(50)))
@@ -515,7 +518,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                                 if (shown.rating.isNotBlank()) Caption("★  " + shown.rating, color = Color(0xfff6cb65))
                             }
                             Spacer(Modifier.height(11.dp))
-                            Caption(info.ifBlank { shown.tags }.replace('\n',' '), Modifier.height(68.dp).width(width)
+                            Caption(synopsis, Modifier.height(68.dp).width(width)
                                 .enterHome(arrival, HomeLayer.Synopsis).graphicsLayer { alpha = 1f - reveal.value }, 3, 15)
                         }
                     }
@@ -816,10 +819,10 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
 }
 
 /** Only the indicator redraws while moving. The row and the detail button stay still. */
-@Composable private fun FeatureDots(count: Int, index: Int, tint: Color) {
+@Composable private fun FeatureDots(count: Int, index: Int, tint: State<Color>) {
     if (count < 2) return
     val duration = motion(if (TvOptions.constrained) 150 else 235)
-    val color = animateColorAsState(tint, tween(duration), label = "feature color")
+    val color = animateColorAsState(tint.value, tween(duration), label = "feature color")
     val weights = List(count) { n ->
         key(n) {
             animateFloatAsState(if (n == index) 1f else 0f, tween(duration, easing = FastOutSlowInEasing),

@@ -28,8 +28,8 @@ android {
         val macPreview = providers.gradleProperty("macPreview").orNull == "true"
         manifestPlaceholders["appLabel"] = if (macPreview) "Aulama Anime TV · Mac" else "@string/app_name"
         if (macPreview) applicationIdSuffix = ".macpreview"
-        versionCode = 1053
-        versionName = "4.0.0"
+        versionCode = 1054
+        versionName = "4.1.0"
         buildConfigField("boolean", "TV_SR_PACKAGED", (!tvNdk.isNullOrEmpty()).toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -75,6 +75,16 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        if (providers.gradleProperty("englishPreview").orNull == "true") {
+            create("preview") {
+                initWith(getByName("release"))
+                matchingFallbacks += "release"
+                signingConfig = signingConfigs.getByName("debug")
+                applicationIdSuffix = ".englishpreview"
+                versionNameSuffix = "-preview.20261229"
+                manifestPlaceholders["appLabel"] = "Aulama Anime TV · English"
+            }
         }
     }
 

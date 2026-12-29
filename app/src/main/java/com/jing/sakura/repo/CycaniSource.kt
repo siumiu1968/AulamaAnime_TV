@@ -23,6 +23,7 @@ import com.jing.sakura.data.NamedValue
 import com.jing.sakura.data.Resource
 import com.jing.sakura.data.UpdateTimeLine
 import com.jing.sakura.detail.detailFinished
+import com.jing.sakura.detail.isUpcomingStatus
 import com.jing.sakura.extend.TraditionalChinese
 import com.jing.sakura.extend.getDocument
 import com.jing.sakura.extend.getHtml
@@ -217,7 +218,7 @@ class CycaniSource(
             throw IllegalStateException("請先登入 Aulama ID 再載入此動畫")
         }
         val detail = repository.fetchTvAnimeDetail(animeId, coreOnly = true)
-        val item = detail.catalogItem
+        val item = detail.catalogItem?.takeIf { it.sourceId == SOURCE_ID && !isSuppressedAnime(it) }
             ?: throw IllegalStateException("暫時未能載入動畫詳情")
         val mainPlayLists = detail.cycaniPlayLists.mapIndexed { index, line ->
             AnimePlayList(
@@ -275,8 +276,8 @@ class CycaniSource(
                 defaultPlayList = mainPlayLists.isEmpty() && index == 0
             )
         }
-        val playLists = mainPlayLists + externalPlayLists
-        if (playLists.isEmpty()) {
+        val playLists = if (detail.catalogOnly) emptyList() else mainPlayLists + externalPlayLists
+        if (playLists.isEmpty() && !detail.catalogOnly) {
             throw IllegalStateException("此動畫暫時未有可播放線路")
         }
         return AnimeDetailPageData(
@@ -288,6 +289,7 @@ class CycaniSource(
             playLists = playLists,
             otherAnimeList = detail.related,
             seriesFinished = detail.completion.detailFinished(),
+            upcoming = detail.catalogOnly && !detail.completion.finished && isUpcomingStatus(detail.completion.sourceStatus),
             infoList = buildList {
                 item.year.takeIf(String::isNotBlank)?.let { add("年份：${localizeText(it)}") }
                 item.tags.takeIf(String::isNotBlank)?.let { add("類型：${localizeText(it)}") }
@@ -497,14 +499,19 @@ class CycaniSource(
             }
         }
 
-        if (playLists.isEmpty()) {
+        val upcoming = playLists.isEmpty() && detail.string("vod_isend") != "1" &&
+            isUpcomingStatus(detail.string("vod_remarks"))
+        if (playLists.isEmpty() && !upcoming) {
             throw RuntimeException(trad("未找到播放列表"))
         }
 
-        val related = apiGetDataArray(
-            "$API_BASE_URL/video/prefer",
-            linkedMapOf("vod_id" to animeId)
-        ).asJsonObjects().map { parseAnimeItem(it) }.filterNot(::isSuppressedAnime)
+        val related = try {
+            apiGetDataArray("$API_BASE_URL/video/prefer", linkedMapOf("vod_id" to animeId))
+                .asJsonObjects().map { parseAnimeItem(it) }.filterNot(::isSuppressedAnime)
+        } catch (error: Exception) {
+            if (error is CancellationException || !upcoming) throw error
+            emptyList()
+        }
 
         val infoList = buildList {
             addInfo("地區", trad(detail.string("vod_area")))
@@ -527,6 +534,7 @@ class CycaniSource(
             imageUrl = imageUrl,
             playLists = playLists,
             otherAnimeList = related.filter { it.id != animeId },
+            upcoming = upcoming,
             seriesFinished = SeriesCompletion(detail.string("vod_remarks"), detail.string("vod_isend") == "1")
                 .detailFinished(),
             infoList = infoList

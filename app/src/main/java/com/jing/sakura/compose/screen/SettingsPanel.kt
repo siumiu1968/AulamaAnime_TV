@@ -337,21 +337,9 @@ internal fun Preferences(
                                         Section.Account -> Unit
                                         Section.Interface -> {
                                             val languages = TvLanguagePreferences.get(LocalContext.current)
-                                            val lang = LocalTvLanguage.current
-                                            val options = TvLanguage.entries
-                                            ChoiceSetting(
-                                                label = words("介面語言", cn = "界面语言", en = "Language"),
-                                                options = options,
-                                                selected = lang,
-                                                modifier = full,
-                                                optionLabel = { it.nativeName }
-                                            ) { next ->
-                                                TvAudio.effect()
-                                                languages.setLanguage(next)
-                                                if ((lang == TvLanguage.English) != (next == TvLanguage.English)) {
-                                                    refresh()
-                                                    close()
-                                                }
+                                            LanguageSetting(full, languages::setLanguage) {
+                                                refresh()
+                                                close()
                                             }
                                             SettingSwitch(words("介面音效", cn = "界面音效", en = "Sound effects"), TvOptions.effects, row(2), playSound = false) {
                                                 TvOptions.effects = it
@@ -378,11 +366,17 @@ internal fun Preferences(
                                             }
                                             Spacer(appearRow(6).padding(horizontal = 14.dp, vertical = 3.dp)
                                                 .height(1.dp).background(Color.White.copy(alpha = .18f)))
-                                            if (LocalTvLanguage.current != TvLanguage.English) ChoiceSetting(
-                                                words("預設線路", cn = "默认线路", en = "Default source"), PlaybackLinePreference.entries,
-                                                TvOptions.playbackLine, row(6),
-                                                optionLabel = { localizedText(it.shortLabel) }
-                                            ) { TvAudio.effect(); TvOptions.playbackLine = it }
+                                            val english = LocalTvLanguage.current == TvLanguage.English
+                                            fun selectedLine() = if (english) TvOptions.englishPlaybackLine else TvOptions.playbackLine
+                                            ChoiceSetting(
+                                                words("預設線路", cn = "默认线路", en = "Default source"),
+                                                if (english) PlaybackLinePreference.englishChoices else PlaybackLinePreference.chineseChoices,
+                                                selectedLine(), row(6),
+                                                optionLabel = { localizedText(it.shortLabel) }, selection = ::selectedLine
+                                            ) {
+                                                TvAudio.effect()
+                                                if (english) TvOptions.englishPlaybackLine = it else TvOptions.playbackLine = it
+                                            }
                                             SettingSwitch(words("跳過片頭提示", cn = "跳过片头提示", en = "Show \"Skip intro\""),
                                                 TvOptions.introPrompt, row(7)) { TvOptions.introPrompt = it }
                                             SettingSwitch(words("跳過片尾提示", cn = "跳过片尾提示", en = "Show \"Skip ending\""),
@@ -682,6 +676,53 @@ private fun SettingSwitch(
     }
 }
 
+// A catalogue switch replaces the activity. Keep the selection local until the viewer
+// stops browsing. Leaving this settings page cancels the effect without saving a choice.
+@Composable
+internal fun LanguageSetting(modifier: Modifier, save: (TvLanguage) -> Unit, reload: () -> Unit) {
+    val language = LocalTvLanguage.current
+    var choice by remember(language) { mutableStateOf(language) }
+    val window = LocalWindowInfo.current
+    val onSave by rememberUpdatedState(save)
+    val onReload by rememberUpdatedState(reload)
+    var held by remember { mutableStateOf(false) }
+    LaunchedEffect(language, choice, held, window.isWindowFocused) {
+        if (!window.isWindowFocused) {
+            choice = language
+            held = false
+            return@LaunchedEffect
+        }
+        val target = choice
+        if (held || (language == TvLanguage.English) == (target == TvLanguage.English)) return@LaunchedEffect
+        delay(3_000)
+        if (choice == target && window.isWindowFocused && !held) {
+            onSave(target)
+            onReload()
+        }
+    }
+    ChoiceSetting(
+        label = words("介面語言", cn = "界面语言", en = "Language"),
+        options = TvLanguage.entries,
+        selected = choice,
+        modifier = modifier.onFocusChanged {
+            if (!it.isFocused) {
+                choice = language
+                held = false
+            }
+        }.onPreviewKeyEvent {
+            if (it.key == Key.DirectionLeft || it.key == Key.DirectionRight || it.key == Key.DirectionCenter ||
+                it.key == Key.Enter || it.key == Key.NumPadEnter) held = it.type == KeyEventType.KeyDown
+            false
+        },
+        optionLabel = { it.nativeName },
+        selection = { choice }
+    ) { next ->
+        TvAudio.effect()
+        choice = next
+        if (next != TvLanguage.English && language != TvLanguage.English) onSave(next)
+    }
+}
+
 @Composable
 private fun <T> ChoiceSetting(
     label: String,
@@ -689,6 +730,7 @@ private fun <T> ChoiceSetting(
     selected: T,
     modifier: Modifier,
     optionLabel: @Composable (T) -> String,
+    selection: () -> T = { selected },
     onSelect: (T) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -711,7 +753,7 @@ private fun <T> ChoiceSetting(
         else lerp(Color.White.copy(.09f), Color.White, highlight)
     val step by rememberUpdatedState { delta: Int ->
         if (options.size <= 1) return@rememberUpdatedState
-        val idx = options.indexOf(selected).coerceAtLeast(0)
+        val idx = options.indexOf(selection()).coerceAtLeast(0)
         val next = options[(idx + delta + options.size) % options.size]
         direction = if (delta >= 0) 1 else -1
         nudgeDir = direction

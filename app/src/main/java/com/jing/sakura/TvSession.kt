@@ -2,6 +2,7 @@ package com.jing.sakura
 
 import android.app.Activity
 import com.jing.sakura.player.PlaybackLinePreference
+import com.jing.sakura.repo.EnglishSource
 import android.content.*
 import android.os.*
 import androidx.fragment.app.FragmentActivity
@@ -157,6 +158,16 @@ object TvOptions {
     internal var playbackLine: PlaybackLinePreference
         get() = lineState.value
         set(v) { lineState.value = v; prefs.edit().putString("playback_line", v.key).apply() }
+    private val englishLineState by lazy {
+        androidx.compose.runtime.mutableStateOf(PlaybackLinePreference.fromKey(prefs.getString("playback_line_en", null), english = true))
+    }
+    internal var englishPlaybackLine: PlaybackLinePreference
+        get() = englishLineState.value
+        set(v) { englishLineState.value = v; prefs.edit().putString("playback_line_en", v.key).apply() }
+
+    internal fun playbackLineFor(sourceId: String) =
+        if (sourceId == EnglishSource.ID) englishPlaybackLine else playbackLine
+
     private val introState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("intro_prompt", true)) }
     var introPrompt: Boolean
         get() = introState.value

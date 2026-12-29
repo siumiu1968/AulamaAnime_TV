@@ -26,10 +26,11 @@ internal fun Modifier.posterCorners() = clip(PosterShape).graphicsLayer {
 }
 
 // Use the same curve for the image and its outline, so they share one moving edge.
-internal fun Modifier.selectionRing(tint: Color, shape: RoundedCornerShape, intensity: State<Float>? = null) = drawWithCache {
+internal fun Modifier.selectionRing(tint: State<Color>, shape: RoundedCornerShape, intensity: State<Float>? = null) = drawWithCache {
     val radius = shape.topStart.toPx(size, this)
     val poster = shape == PosterShape
-    val brush = if (poster) artworkRim(tint, size) else SolidColor(tint)
+    // Invalidate the brush, not the poster composition, while its artwork colour settles.
+    val brush = if (poster) artworkRim(tint.value, size) else SolidColor(tint.value)
     val line = if (poster) 2.7.dp.toPx() else 2.5.dp.toPx()
     // Straddle the clipped edge by at least one physical pixel to hide the antialias seam.
     val overlap = .62.dp.toPx().coerceAtLeast(1f)

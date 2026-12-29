@@ -7,10 +7,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -81,28 +80,33 @@ private object ArtworkAccentCache {
 @Composable
 fun rememberArtworkAccent(
     imageUrl: String, enabled: Boolean = true, animate: Boolean = true, posterWidthPx: Int = 320
-): Color {
+): Color = rememberArtworkAccentState(imageUrl, enabled, animate, posterWidthPx).value
+
+@Composable
+internal fun rememberArtworkAccentState(
+    imageUrl: String, enabled: Boolean, animate: Boolean, posterWidthPx: Int = 320
+): State<Color> {
     val context = LocalContext.current
-    val fallback = remember(imageUrl) { initialArtworkAccent(imageUrl) }
-    var accent by remember(imageUrl) { mutableStateOf(fallback) }
+    val accent = remember(imageUrl) { mutableStateOf(initialArtworkAccent(imageUrl)) }
 
     LaunchedEffect(imageUrl, enabled, posterWidthPx) {
         if (!enabled || imageUrl.isBlank()) return@LaunchedEffect
-        loadArtworkAccent(context, imageUrl, posterWidthPx)?.let { accent = it }
+        loadArtworkAccent(context, imageUrl, posterWidthPx)?.let { accent.value = it }
     }
 
     if (!animate) return accent
     return animateColorAsState(
-        targetValue = accent,
+        targetValue = accent.value,
         animationSpec = tween(durationMillis = 240),
         label = "artwork-accent"
-    ).value
+    )
 }
 
 internal fun initialArtworkAccent(url: String) = ArtworkAccentCache.peek(url) ?: fallbackArtworkAccent(url)
 
 internal suspend fun loadArtworkAccent(context: Context, imageUrl: String, posterWidthPx: Int = 320): Color? {
     if (imageUrl.isBlank()) return null
+    ArtworkAccentCache.peek(imageUrl)?.let { return it }
     withContext(Dispatchers.IO) { ArtworkAccentCache.get(context, imageUrl) }?.let { return it }
     // Reuse the card's on-disk image. The small palette must not replace the display bitmap.
     val request = posterImageRequest(context, imageUrl, posterWidthPx).newBuilder()

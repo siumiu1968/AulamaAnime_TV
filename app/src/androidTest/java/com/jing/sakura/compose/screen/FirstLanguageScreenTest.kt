@@ -18,6 +18,7 @@ import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvLanguagePreferences
 import com.jing.sakura.home.FirstLaunchSupportStore
 import com.jing.sakura.home.SupportAudience
+import com.jing.sakura.home.SetupOrigin
 import com.jing.sakura.home.GuidePage
 import com.jing.sakura.auth.AuthUiState
 import com.jing.sakura.auth.DeviceCode
@@ -57,6 +58,7 @@ class FirstLanguageScreenTest {
                 else DeviceLoginScreen(page, { page = AuthUiState.RequestingCode }, {}, {}, {}, null)
             }
         }
+        compose.onNodeWithText("4.1.0").assertIsDisplayed()
         compose.onNodeWithText("English").assertIsDisplayed().performTouchInput { click() }
         compose.onNodeWithText("Enjoying Aulama Anime TV?").assertIsDisplayed()
         compose.onNodeWithText("Next").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
@@ -72,10 +74,17 @@ class FirstLanguageScreenTest {
 
     @Test fun upgradeCanPreviewCancelThenSaveEnglishWithoutSkippingHighlights() = withLanguageStore { local, languages ->
         languages.setLanguage(TvLanguage.Traditional)
+        local.getSharedPreferences("first_launch_support_notice", Context.MODE_PRIVATE).edit().putBoolean("seen", true).apply()
+        val store = FirstLaunchSupportStore(local)
+        var setup by mutableStateOf(store.pending())
         showActiveSetup {
             val current by languages.language.collectAsState()
             CompositionLocalProvider(LocalTvLanguage provides current) {
-                FirstLaunchSetup(SupportAudience.Upgrade, { error("Unexpected exit") }, languages) {}
+                val pending = setup
+                if (pending != null) FirstLaunchSetup(pending, { error("Unexpected exit") }, languages) {
+                    store.markSeen()
+                    setup = null
+                } else DeviceLoginScreen(AuthUiState.Welcome, {}, {}, {}, {}, null)
             }
         }
         fun previewEnglish() {
@@ -91,10 +100,41 @@ class FirstLanguageScreenTest {
         previewEnglish()
         compose.onNodeWithText("English").performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithContentDescription("Welcome back Aulama Anime TV").assertExists()
+        compose.onNodeWithContentDescription("New in 4.1.0").assertExists()
         compose.onNodeWithText("English subtitles").assertIsDisplayed()
         compose.onNodeWithText("Next").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
-        compose.onNodeWithText("Got it").assertIsFocused()
+        compose.onNodeWithText("GitHub").assertDoesNotExist()
+        compose.onNodeWithText("Sign in").assertIsFocused()
         assertEquals(TvLanguage.English, TvLanguagePreferences(local).language.value)
+        val afterRestart = FirstLaunchSupportStore(local)
+        assertEquals(null, afterRestart.pending())
+        assertEquals(true, afterRestart.playerGuidePending)
+    }
+
+    @Test fun oldUpgradeCanSkipTheGuideAndGoStraightHome() = withLanguageStore { local, languages ->
+        languages.setLanguage(TvLanguage.English)
+        local.getSharedPreferences("first_launch_support_notice", Context.MODE_PRIVATE).edit()
+            .putBoolean("github_star_dismissed", true).apply()
+        val store = FirstLaunchSupportStore(local)
+        var setup by mutableStateOf(store.pending())
+        showActiveSetup {
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.English) {
+                val pending = setup
+                if (pending != null) FirstLaunchSetup(pending, onExit = {
+                    store.markSeen(skipGuide = true)
+                    setup = null
+                }, languages = languages) { error("Skip should not request the guide") }
+                else Row { HomeTools(null, onSearch = {}, onSettings = {}) }
+            }
+        }
+        compose.onNodeWithText("Next").assertIsFocused().performKeyInput { repeat(2) { pressKey(Key.DirectionDown) } }
+        compose.onNodeWithText("Skip guide").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("GitHub").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Settings").assertExists()
+        val afterRestart = FirstLaunchSupportStore(local)
+        assertEquals(null, afterRestart.pending())
+        assertEquals(false, afterRestart.playerGuidePending)
+        assertEquals(false, afterRestart.updateHintPending)
     }
 
     @Test fun onlyColdLaunchHoldsTheDockedLogoAndMissingArtworkCannotBlockIt() {
@@ -358,15 +398,15 @@ class FirstLanguageScreenTest {
             for (locale in TvLanguage.entries) {
                 compose.runOnIdle { language = locale }
                 val highlights = when (locale) {
-                    TvLanguage.Cantonese -> listOf("4K 畫質增強", "加入彈幕功能", "更流暢嘅介面", "全新優化嘅播放器")
-                    TvLanguage.English -> listOf("4K upscaling", "English subtitles", "Smoother UI", "New player")
-                    TvLanguage.Traditional -> listOf("4K 畫質增強", "新增彈幕功能", "更流暢的介面", "全新優化的播放器")
-                    TvLanguage.Simplified -> listOf("4K 画质增强", "新增弹幕功能", "更流畅的界面", "全新优化的播放器")
+                    TvLanguage.Cantonese -> listOf("4K 畫質增強", "加入彈幕功能", "中英文片庫", "撳實 OK 加速")
+                    TvLanguage.English -> listOf("4K upscaling", "English subtitles", "Chinese & English", "Hold OK for 2×")
+                    TvLanguage.Traditional -> listOf("4K 畫質增強", "新增彈幕功能", "中英文片庫", "長按 OK 加速")
+                    TvLanguage.Simplified -> listOf("4K 画质增强", "新增弹幕功能", "中英文片库", "长按 OK 加速")
                 }
                 highlights.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
-                compose.onNodeWithText("2×", substring = true).assertDoesNotExist()
+                compose.onNodeWithText(if (locale == TvLanguage.English) "previous speed" else "3 秒", substring = true).assertDoesNotExist()
                 compose.onNodeWithText(if (locale == TvLanguage.English) "Next" else "下一步").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
-                compose.onNodeWithText(if (locale == TvLanguage.English) "Got it" else "我知道了").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+                compose.onNodeWithText("GitHub").assertDoesNotExist()
                 compose.onNodeWithText("macOS", substring = true).assertDoesNotExist()
                 compose.onNodeWithText(if (locale == TvLanguage.English) "Player controls" else "播放器操作").assertDoesNotExist()
             }
@@ -417,19 +457,42 @@ class FirstLanguageScreenTest {
         }
     }
 
-    @Test fun previousGuideViewersSeeTheNewControlsOnceWithoutRepeatingWelcome() {
-        val app = compose.activity.applicationContext
-        val prefs = app.getSharedPreferences("test-player-guide", Context.MODE_PRIVATE)
-        val local = object : ContextWrapper(app) {
-            override fun getApplicationContext(): Context = this
-            override fun getSharedPreferences(name: String, mode: Int) = prefs
+    @Test fun fourMarkersSuppressAllAutomaticSetupEvenIfTheGuideWasInterrupted() = withLanguageStore { local, _ ->
+        val prefs = local.getSharedPreferences("first_launch_support_notice", Context.MODE_PRIVATE)
+        for (key in listOf("welcome_v4_finished", "welcome_v4_links", "welcome_v5_finished", "welcome_v5_page",
+            "player_guide_v1_finished", "player_guide_v2_page", "player_guide_v2_finished")) {
+            prefs.edit().clear().putBoolean("seen", true).apply {
+                if (key.endsWith("_page")) putString(key, "Mac") else putBoolean(key, true)
+            }.apply()
+            repeat(2) {
+                val store = FirstLaunchSupportStore(local)
+                assertEquals(key, null, store.pending())
+                assertEquals(key, false, store.playerGuidePending)
+                assertEquals(key, false, store.updateHintPending)
+            }
         }
-        try {
-            prefs.edit().clear().putBoolean("welcome_v5_finished", true)
-                .putBoolean("player_guide_v1_finished", true).apply()
+    }
+
+    @Test fun markerlessExternalUpdateHintDoesNotRepeatOnColdStart() = withLanguageStore { local, _ ->
+        local.getSharedPreferences("first_launch_support_notice", Context.MODE_PRIVATE).edit()
+            .putString("setup_410_origin", SetupOrigin.UnknownUpgrade.name).apply()
+        val store = FirstLaunchSupportStore(local)
+        assertEquals(null, store.pending())
+        assertEquals(false, store.playerGuidePending)
+        assertEquals(true, store.updateHintPending)
+        store.markSeen()
+        assertEquals(false, FirstLaunchSupportStore(local).updateHintPending)
+    }
+
+    @Test fun firstInstallAndOlderUpgradeResumeOnlyTheirOwnGuideAfterRestart() = withLanguageStore { local, _ ->
+        val prefs = local.getSharedPreferences("first_launch_support_notice", Context.MODE_PRIVATE)
+        for (origin in listOf(SetupOrigin.NewInstall, SetupOrigin.LegacyUpgrade)) {
+            prefs.edit().clear().putString("setup_410_origin", origin.name).apply()
             val store = FirstLaunchSupportStore(local)
-            assertEquals(null, store.pending())
-            assertEquals(true, store.playerGuidePending)
+            assertEquals(origin.audience, store.pending())
+            store.markSeen()
+            assertEquals(null, FirstLaunchSupportStore(local).pending())
+            assertEquals(true, FirstLaunchSupportStore(local).playerGuidePending)
             assertEquals(GuidePage.Playback, store.pendingGuidePage)
             for (page in listOf(GuidePage.Mac, GuidePage.Links, GuidePage.Mac)) {
                 store.rememberGuidePage(page)
@@ -438,12 +501,6 @@ class FirstLanguageScreenTest {
             store.finishPlayerGuide()
             assertEquals(false, FirstLaunchSupportStore(local).playerGuidePending)
             assertEquals(GuidePage.Playback, store.pendingGuidePage)
-            prefs.edit().clear().putString("welcome_v5_page", "Links").apply()
-            val interrupted = FirstLaunchSupportStore(local)
-            assertEquals(null, interrupted.pending())
-            assertEquals(GuidePage.Playback, interrupted.pendingGuidePage)
-        } finally {
-            prefs.edit().clear().apply()
         }
     }
 
