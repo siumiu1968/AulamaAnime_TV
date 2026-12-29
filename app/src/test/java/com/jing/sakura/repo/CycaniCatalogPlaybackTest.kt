@@ -6,9 +6,14 @@ import com.jing.sakura.auth.AulamaAccount
 import com.jing.sakura.auth.AulamaAuthRepository
 import com.jing.sakura.auth.AulamaAuthStorage
 import com.jing.sakura.auth.AuthSession
+import com.jing.sakura.data.NamedValue
 import com.jing.sakura.data.Resource
+import com.jing.sakura.home.CategoryViewModel
 import com.jing.sakura.home.previewEpisode
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -31,12 +36,14 @@ class CycaniCatalogPlaybackTest {
     @Before
     fun setUp() {
         server = MockWebServer()
-        server.start()
+        // Keep a cancelled request from redirecting the next read to a different localhost address.
+        server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
         client = OkHttpClient.Builder()
             .callTimeout(5, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val original = chain.request()
                 val localUrl = server.url("/").newBuilder()
+                    .host("127.0.0.1")
                     .encodedPath(original.url.encodedPath)
                     .encodedQuery(original.url.encodedQuery)
                     .build()
@@ -62,6 +69,38 @@ class CycaniCatalogPlaybackTest {
         val genres = source.getVideoCategories().single { it.key == "class" } as VideoCategoryGroup.DynamicCategoryGroup
         val values = genres.categoriesProvider(emptyList()).categories.map { it.value }
         assertEquals(listOf("", "原創", "奇幻"), values)
+    }
+
+    @Test
+    fun slowFiltersAllowDiscoveryToOpenAndDoNotReplaceRealFilters() = runBlocking {
+        enqueue("""{"total":1,"items":[{"id":"cw:1","title":"首集"}]}""")
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setBodyDelay(300, TimeUnit.MILLISECONDS)
+            .setBody("""{"categories":[{"id":"20","name":"TV"},{"id":"21","name":"劇場",
+            "classes":[{"value":"青春"}],"years":[{"value":"2027"}]}]}"""))
+        val repo = WebPageRepository(client, AulamaAuthRepository(client, SignedInStorage()))
+        val model = CategoryViewModel(repo, CycaniSource.SOURCE_ID)
+        val groups = withTimeout(2_000) { model.categories.first { it.isSuccess() }.getOrNull()!! }
+        assertEquals(0, server.requestCount)
+        val types = groups.first().group
+        assertEquals(listOf("20", "21"), types.categories.map { it.value })
+        val page = repo.queryByCategory(listOf(NamedValue("type_id", "20")), 1, CycaniSource.SOURCE_ID)
+        assertEquals("cw:1", page.animeList.single().id)
+        assertEquals("/anime/api/list", takeRequest().requestUrl?.encodedPath)
+        model.refreshMissingFilters()
+        assertEquals("/anime/api/categories", takeRequest().requestUrl?.encodedPath)
+        val refresh = async { model.refreshMissingFilters() }
+        kotlinx.coroutines.yield()
+        model.onUserSelect("type_id", "21")
+        model.refreshMissingFilters()
+        refresh.await()
+        val restored = model.categories.value.getOrNull()!!.associate { it.group.key to it.group.categories.map { c -> c.value } }
+        assertEquals(listOf("", "青春"), restored["class"])
+        assertEquals(listOf("", "2027"), restored["year"])
+        assertEquals("21", model.userSelectedCategories.value["type_id"])
+        assertEquals("20", model.selectedCategories.value["type_id"])
+        model.refreshMissingFilters()
+        assertEquals(3, server.requestCount)
     }
 
     @Test

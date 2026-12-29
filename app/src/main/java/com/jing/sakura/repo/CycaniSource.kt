@@ -49,7 +49,7 @@ class CycaniSource(
     private val authRepository: AulamaAuthRepository? = null
 ) : AnimationSource, ProgressiveHomePageSource {
 
-    private var navCache: List<NavItem>? = null
+    @Volatile private var navCache: List<NavItem>? = null
     private val webPlaybackResolver by lazy { playbackResolver(forceRefresh = false) }
 
     private fun playbackResolver(forceRefresh: Boolean) =
@@ -741,8 +741,17 @@ class CycaniSource(
         }
     }
 
-    override suspend fun getVideoCategories(): List<VideoCategoryGroup> {
-        val navItems = fetchNavItems()
+    private fun basicNavigation() = listOf(NavItem("20", "TV番組", emptyList(), emptyList()),
+        NavItem("21", "劇場番組", emptyList(), emptyList()))
+
+    // The current catalogue has stable type IDs. Its optional genre and year lists can arrive later.
+    internal fun initialDiscoveryGroups(): List<VideoCategoryGroup>? =
+        if (authRepository != null && (authRepository.session.value != null || authRepository.trialActive))
+            categoryGroups(navCache ?: basicNavigation()) else null
+
+    override suspend fun getVideoCategories() = categoryGroups(fetchNavItems())
+
+    private fun categoryGroups(navItems: List<NavItem>): List<VideoCategoryGroup> {
         if (navItems.isEmpty()) return emptyList()
 
         val typeCategories = navItems.map {
@@ -800,7 +809,7 @@ class CycaniSource(
         if (!params.containsKey("type_id")) {
             fetchNavItems().firstOrNull()?.let { params["type_id"] = it.typeId }
         }
-        return fetchQueryPage(page = page, params = params)
+        return fetchQueryPage(page = page, params = params, forDiscovery = true)
     }
 
     private suspend fun fetchOfficialHomeGroups(): List<NamedValue<List<AnimeData>>> {
@@ -835,10 +844,11 @@ class CycaniSource(
 
     private suspend fun fetchQueryPage(
         page: Int,
-        params: LinkedHashMap<String, String>
+        params: LinkedHashMap<String, String>,
+        forDiscovery: Boolean = false
     ): AnimePageData {
         if (authRepository != null && (authRepository.session.value != null || authRepository.trialActive)) {
-            val syncedPage = authRepository.fetchCatalogPage(params, page, pageSize)
+            val syncedPage = authRepository.fetchCatalogPage(params, page, pageSize, forDiscovery)
                 ?: throw IllegalStateException("暫時未能載入最新發現頁內容")
             return syncedPage.copy(
                 animeList = syncedPage.animeList.filterNot(::isSuppressedAnime)
@@ -905,8 +915,7 @@ class CycaniSource(
                 return categories
             }
             // A failed filter request must not prevent the list request, or poison the cache.
-            return listOf(NavItem("20", "TV番組", emptyList(), emptyList()),
-                NavItem("21", "劇場番組", emptyList(), emptyList()))
+            return basicNavigation()
         }
 
         val data = apiGetDataArray("$API_BASE_URL/index/nav")

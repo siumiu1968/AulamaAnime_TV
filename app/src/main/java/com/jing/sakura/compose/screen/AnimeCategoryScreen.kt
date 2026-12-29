@@ -103,6 +103,10 @@ import com.jing.sakura.repo.WebPageRepository
         }.flow
     }
     val pagingItems = pagerFlow.collectAsLazyPagingItems()
+    val hasResults = pagingItems.itemCount > 0
+    LaunchedEffect(viewModel, hasResults) {
+        if (hasResults) viewModel.refreshMissingFilters()
+    }
     val filters = remember { DiscoverFilter() }
     var show by remember { mutableStateOf(false) }
     val summary = categoryGroups.mapNotNull { wrapper ->
@@ -129,6 +133,7 @@ import com.jing.sakura.repo.WebPageRepository
     }
     TakeFocus(filters.button)
     if (show) {
+        LaunchedEffect(viewModel) { viewModel.refreshMissingFilters() }
         val apply = remember { FocusRequester() }
         TvDialog({ show = false }) {
             ClearVideoDim()
