@@ -7,6 +7,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import com.jing.sakura.TvOptions
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
@@ -28,6 +30,57 @@ import org.junit.Test
 @OptIn(ExperimentalTestApi::class)
 class SettingsPanelTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun onlyTheLastLanguageCommitsAfterThreeSecondsAndLeavingCancelsIt() {
+        val language = mutableStateOf(TvLanguage.English)
+        val visible = mutableStateOf(true)
+        val saved = mutableListOf<TvLanguage>()
+        var reloads = 0
+        val focus = FocusRequester()
+        compose.setContent {
+            CompositionLocalProvider(LocalTvLanguage provides language.value) {
+                if (visible.value) LanguageSetting(Modifier.focusRequester(focus), {
+                    saved.add(it)
+                    language.value = it
+                }) { reloads++ }
+            }
+        }
+        compose.runOnIdle { focus.requestFocus() }
+        compose.mainClock.autoAdvance = false
+        try {
+            fun step(key: Key) {
+                compose.onNode(isFocused()).performKeyInput { pressKey(key) }
+                compose.mainClock.advanceTimeBy(300)
+            }
+            step(Key.DirectionRight)
+            compose.mainClock.advanceTimeBy(2100)
+            step(Key.DirectionRight)
+            compose.mainClock.advanceTimeBy(2100)
+            compose.onNode(isFocused()).assertTextContains("繁體中文")
+            compose.runOnIdle { assertEquals(emptyList<TvLanguage>(), saved) }
+            compose.mainClock.advanceTimeBy(900)
+            compose.runOnIdle {
+                assertEquals(listOf(TvLanguage.Traditional), saved)
+                assertEquals(1, reloads)
+            }
+            step(Key.DirectionRight)
+            compose.runOnIdle { assertEquals(TvLanguage.Simplified, saved.last()) }
+            step(Key.DirectionRight)
+            step(Key.DirectionRight)
+            compose.mainClock.advanceTimeBy(3200)
+            compose.runOnIdle {
+                assertEquals(TvLanguage.Cantonese, saved.last())
+                assertEquals(1, reloads)
+            }
+            step(Key.DirectionLeft)
+            compose.runOnIdle { visible.value = false }
+            compose.mainClock.advanceTimeBy(3500)
+            compose.runOnIdle {
+                assertEquals(1, reloads)
+                assertEquals(false, TvLanguage.English in saved)
+            }
+        } finally { compose.mainClock.autoAdvance = true }
+    }
 
     @Test fun englishSettingsExposeLanguageAndCommentControls() {
         compose.setContent {
