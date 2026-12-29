@@ -3,6 +3,7 @@ package com.jing.sakura.detail
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.jing.sakura.data.AnimeDetailPageData
+import com.jing.sakura.data.EnglishRelease
 import com.jing.sakura.http.isEditorialPosterUrl
 import com.jing.sakura.repo.EnglishSource
 import okio.ByteString.Companion.decodeBase64
@@ -28,8 +29,13 @@ class DetailPageCache(
             detail.otherAnimeList.isEmpty() || enrichedAt <= 0 || nowMs < enrichedAt ||
                 nowMs - enrichedAt >= ENRICHMENT_AGE_MS
 
-        fun isBehind(expectedEpisodes: Int): Boolean = expectedEpisodes == ANNOUNCED ||
-            expectedEpisodes > (detail.playLists.getOrNull(detail.defaultPlayListIndex)?.episodeList?.size ?: 0)
+        fun isBehind(expectedEpisodes: Int, release: EnglishRelease? = null): Boolean {
+            if (expectedEpisodes == ANNOUNCED || detail.releaseChanged(release)) return true
+            // A missing slot or a deliberately shorter default line need not mean a stale menu.
+            val published = detail.englishRelease?.count
+                ?: detail.playLists.getOrNull(detail.defaultPlayListIndex)?.episodeList?.size ?: 0
+            return expectedEpisodes > published
+        }
 
         fun isStaleRevision(remoteRevision: String?): Boolean =
             !remoteRevision.isNullOrBlank() && remoteRevision != revision
@@ -201,6 +207,9 @@ class DetailPageCache(
         private const val RATING_AGE_MS = 15L * 60L * 1_000L
     }
 }
+
+internal fun AnimeDetailPageData.releaseChanged(release: EnglishRelease?): Boolean =
+    release != null && release != englishRelease
 
 // A newly loaded card can replace or remove an edit before the detail cache expires.
 internal fun AnimeDetailPageData.withCardPoster(cardUrl: String): AnimeDetailPageData =

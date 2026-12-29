@@ -70,8 +70,15 @@ class DetailPageViewModel constructor(
 ) : ViewModel() {
 
     private val historyOwner = authRepository.session.value.historyKey
+    private val englishSource: EnglishSource?
+        get() = if (sourceId == EnglishSource.ID && repository.activeSourceId == sourceId)
+            repository.requireAnimationSource(sourceId) as? EnglishSource else null
+
+    private fun DetailPageCache.Entry.needsRefresh() =
+        isBehind(expectedEpisodes, englishSource?.knownRelease(animeId))
+
     private var _detailPageData = MutableStateFlow<Resource<AnimeDetailPageData>>(
-        detailCache.peek(sourceId, animeId)?.takeUnless { it.isBehind(expectedEpisodes) }
+        detailCache.peek(sourceId, animeId)?.takeUnless { it.needsRefresh() }
             ?.let { Resource.Success(it.detail.withCardPoster(initialImageUrl)) } ?: Resource.Loading
     )
 
@@ -157,8 +164,8 @@ class DetailPageViewModel constructor(
         val core = viewModelScope.launch(Dispatchers.IO) {
             val startedAt = System.nanoTime()
             val cached = detailCache.get(sourceId, animeId)
-            val needsCoreRefresh = cached == null || cached.isBehind(expectedEpisodes)
-            var visibleData = if (cached?.isBehind(expectedEpisodes) == true) null
+            val needsCoreRefresh = cached == null || cached.needsRefresh()
+            var visibleData = if (cached != null && needsCoreRefresh) null
                 else cached?.detail?.withCardPoster(initialImageUrl) ?: _detailPageData.value.getOrNull()
             if (visibleData != null) _detailPageData.emit(Resource.Success(visibleData))
             else _detailPageData.emit(Resource.Loading)
@@ -176,8 +183,8 @@ class DetailPageViewModel constructor(
                 } else null
                 val freshSourceData = if (needsCoreRefresh) repository.fetchDetailPage(animeId, sourceId)
                     else checkNotNull(cached).detail
-                freshSeriesStatus = needsCoreRefresh && sourceId == CycaniSource.SOURCE_ID &&
-                    freshSourceData.seriesFinished != null
+                freshSeriesStatus = needsCoreRefresh && freshSourceData.seriesFinished != null &&
+                    (sourceId == CycaniSource.SOURCE_ID || freshSourceData.englishRelease != null)
                 val coreCheckedAt = if (needsCoreRefresh) System.currentTimeMillis() else checkNotNull(cached).savedAt
                 val merged = cached?.mergeCore(freshSourceData, sourceId) ?: freshSourceData
                 val sourceData = if (needsCoreRefresh) merged.copy(
@@ -277,13 +284,23 @@ class DetailPageViewModel constructor(
         var checkNow = returning || (!freshSeriesStatus && _detailPageData.value.getOrNull()?.hasEpisodes == true)
         while (initialLoad === loadDataJob) {
             val data = _detailPageData.value.getOrNull() ?: return
-            if (checkNow && !data.hasEpisodes) {
-                // A preview can tell us the season ended, but only the full detail supplies playable IDs.
-                val fresh = withContext(Dispatchers.IO) {
+            if (!samePlaybackOwner() || repository.activeSourceId != sourceId) return
+            val english = englishSource
+            val preview = if (checkNow && english != null) withContext(Dispatchers.IO) {
+                english.refreshRelease(animeId)
+            } else null
+            if (initialLoad !== loadDataJob || !samePlaybackOwner() || english !== englishSource) return
+            val release = if (preview != null) english?.knownRelease(animeId) else null
+            if (checkNow && (data.releaseChanged(release) || (!data.hasEpisodes && preview == null))) {
+                // A confirmed withdrawal can clear the menu immediately. Only core supplies new episodes.
+                val fresh = if (release?.count == 0) data.copy(
+                    playLists = emptyList(), defaultPlayListIndex = 0, seriesFinished = false,
+                    upcoming = true, englishRelease = release
+                ) else withContext(Dispatchers.IO) {
                     runCatching { repository.fetchDetailPage(animeId, sourceId) }
                         .onFailure { if (it is CancellationException) throw it }.getOrNull()
                 }
-                if (initialLoad !== loadDataJob || repository.activeSourceId != sourceId) return
+                if (initialLoad !== loadDataJob || repository.activeSourceId != sourceId || !samePlaybackOwner()) return
                 if (fresh != null) {
                     val updated = _detailPageData.updateAndGet { state ->
                         val current = state.getOrNull() ?: return@updateAndGet state
@@ -292,10 +309,14 @@ class DetailPageViewModel constructor(
                             otherAnimeList = mergeRelatedAnime(current.otherAnimeList, fresh.otherAnimeList, sourceId)
                         ))
                     }.getOrNull() ?: return
-                    if (updated.hasEpisodes) withContext(Dispatchers.IO) { detailCache.put(sourceId, updated) }
+                    withContext(Dispatchers.IO) {
+                        val enrichedAt = detailCache.peek(sourceId, animeId)?.enrichedAt ?: 0L
+                        detailCache.put(sourceId, updated, enrichedAt)
+                    }
                 }
-            } else if (checkNow) {
-                val finished = authRepository.fetchSeriesCompletion(animeId)?.detailFinished()
+            } else if (checkNow && data.hasEpisodes) {
+                val completion = if (english != null) preview else authRepository.fetchSeriesCompletion(animeId)
+                val finished = completion?.detailFinished()
                 if (initialLoad !== loadDataJob) return
                 if (finished != null && finished != data.seriesFinished) {
                     _detailPageData.update { latest ->
