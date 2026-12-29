@@ -51,8 +51,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 import com.jing.sakura.detail.DetailPageViewModel
+import com.jing.sakura.detail.DetailSuggestionRow
 import com.jing.sakura.detail.detailMetadata
 import com.jing.sakura.detail.detailPlayerArg
+import com.jing.sakura.detail.detailSuggestionRow
 import com.jing.sakura.detail.relatedAnimeKey
 import com.jing.sakura.extend.showShortToast
 import com.jing.sakura.auth.favoriteEpisodeNumber
@@ -118,7 +120,10 @@ fun DetailScreen(
     val panelFocus = remember { FocusRequester() }
     var showEpisodes by remember { mutableStateOf(false) }
     var reverse by remember { mutableStateOf(false) }
-    var related by remember { mutableStateOf<AnimeData?>(null) }
+    val picks by viewModel.detailPicks.collectAsState()
+    var browsing by remember(viewModel) { mutableStateOf<DetailSuggestionRow?>(null) }
+    val suggestions = detailSuggestionRow(data?.otherAnimeList.orEmpty(), picks, browsing)
+    val related = suggestions.selected
     val preview by viewModel.relatedPreviewState.collectAsState()
     val summaries by viewModel.relatedDescriptions.collectAsState()
     val expansion = remember(data?.animeId) { DetailExpansion() }
@@ -220,7 +225,7 @@ fun DetailScreen(
         episodeEntrance.play()
         episodeEntrance.finish()
     }
-    val recommendations = data.otherAnimeList
+    val recommendations = suggestions.items
     val rail = remember { FocusRequester() }
     val more = remember { FocusRequester() }
     val showing = related != null && recommendations.isNotEmpty()
@@ -236,12 +241,15 @@ fun DetailScreen(
     val description = english?.summary ?: data.description.ifBlank { initialDescription }
     val pick = related
     fun returnToEpisodes() {
-        related = null
+        browsing = null
         when {
             singleMovie -> expansion.line.requestFocus()
             episodes.isNotEmpty() -> rail.requestFocus()
             else -> focus.requestFocus()
         }
+    }
+    LaunchedEffect(browsing != null && related == null) {
+        if (browsing != null && related == null) returnToEpisodes()
     }
     BackHandler(showing && !showEpisodes && !expansion.active) { returnToEpisodes() }
     val revealRelated = Modifier.onPreviewKeyEvent { event ->
@@ -354,15 +362,19 @@ fun DetailScreen(
                         if (showing) returnToEpisodes() else more.requestFocus()
                     }, verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.ExpandMore, null, Modifier.graphicsLayer { rotationZ = 180f * rel.value }, tint = accent)
-                    Heading(words("相關作品", "你可能都鍾意", en = "Related titles"), 20, Modifier.padding(start = 5.dp))
+                    val title = if (suggestions.forYou) words("為你推介", cn = "为你推荐", en = "For you")
+                        else words("相關作品", en = "Related titles")
+                    Heading(title, 20, Modifier.padding(start = 5.dp))
                 }
                 PosterRail(recommendations, RailPosterWidth, RailPosterHeight, Modifier.focusRequester(more).onPreviewKeyEvent { e ->
                     if (e.key == Key.DirectionUp) {
                         if (e.type == KeyEventType.KeyDown) returnToEpisodes()
                         true
                     } else false
-                }, preview = playingPreview, entrance = posterEntrance, focus = { related = it }) { anime ->
-                    DetailActivity.startActivity(context, anime, anime.sourceId.ifBlank { viewModel.sourceId })
+                }, preview = playingPreview, entrance = posterEntrance, focus = { browsing = suggestions.copy(selected = it) }) { anime ->
+                    if (!suggestions.forYou || viewModel.samePlaybackOwner()) {
+                        DetailActivity.startActivity(context, anime, anime.sourceId.ifBlank { viewModel.sourceId })
+                    }
                 }
             }
         }

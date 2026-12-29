@@ -1,6 +1,7 @@
 package com.jing.sakura.auth
 
 import com.jing.sakura.repo.EnglishSource
+import com.jing.sakura.repo.CycaniSource
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -69,6 +70,53 @@ class EnglishRecommendationTest {
             it.header("Authorization") == null && it.header("X-Aulama-TV-Trial") == null })
     }
 
+    @Test fun guestAndSignedInDetailPicksUseTheirOwnCatalogueAndExcludeTheCurrentSeason() = runBlocking {
+        val chinese = """{"ok":true,"recommendations":[{"id":"cw:195","title":"目前作品"},
+            {"id":"3712","title":"推薦作品","providerEpisodeCounts":{"cycani":15,"girigiri_cht":0}},
+            {"id":"3712","title":"重複"},{"id":"11","title":"隱藏","hidden":true},
+            {"id":"12","title":"未上架","catalogOnly":true},{"id":"13","title":"利維坦號戰記"},
+            {"id":"14","title":"沒有線路","providerEpisodeCounts":{"cycani":0,"en1":12}},
+            {"id":"bad","title":"無效"},null,${card(work)}]}"""
+        for (signedIn in listOf(false, true)) {
+            val requests = mutableListOf<Request>()
+            val repo = repository(signedIn) { request ->
+                requests += request
+                200 to when (request.url.encodedPath.removePrefix("/anime/api/")) {
+                    "en/recommendations" -> """{"ok":true,"recommendations":[${card(work)},${card(sequel)},${card(third, "{}")}]}"""
+                    "recommendations" -> chinese
+                    else -> error("Unexpected route")
+                }
+            }
+            assertEquals(listOf(sequel), repo.fetchDetailPicks(work, EnglishSource.ID).map { it.id })
+            assertEquals(listOf("3712"), repo.fetchDetailPicks("cw:195", CycaniSource.SOURCE_ID).map { it.id })
+            assertTrue(repo.fetchDetailPicks("cw:195", EnglishSource.ID).isEmpty())
+            assertTrue(repo.fetchDetailPicks(work, CycaniSource.SOURCE_ID).isEmpty())
+            assertEquals(listOf(work, "cw:195"), requests.map { it.url.queryParameter("exclude") })
+            assertTrue(requests.all { it.header("Authorization") == if (signedIn) "Bearer test-a" else null })
+        }
+    }
+
+    @Test fun guestChineseRelatedAcceptsCompactCardsButNeverCachesPersonalPicksOrAnotherSeason() = runBlocking {
+        val body = """{"ok":true,"item":{"id":"cw:195","title":"本季","relatedReady":true,
+            "related":[{"id":"275","title":"續集"},{"id":"cw:195","title":"本季"},${card(work)}],
+            "recommendations":[{"id":"3712","title":"個人推介"}],"personalizedRecommendations":true}}"""
+        val repo = repository(false) { request ->
+            assertEquals("/anime/api/detail/cw:195", request.url.encodedPath)
+            assertEquals("related", request.url.queryParameter("sections"))
+            assertNull(request.header("Authorization"))
+            assertNull(request.header("X-Aulama-TV-Trial"))
+            200 to body
+        }
+        val result = repo.fetchDetailRelated("cw:195", CycaniSource.SOURCE_ID)!!
+        assertEquals(listOf("275"), result.related.map { it.id })
+        assertTrue(result.recommendations.isEmpty())
+        assertFalse(result.personalizedRecommendations)
+        assertNull(chineseDetailRelated(body, "cw:196"))
+        assertNull(chineseDetailRelated(body.replace("relatedReady\":true", "relatedReady\":false"), "cw:195"))
+        assertNull(repo.fetchDetailRelated("cw:195", EnglishSource.ID))
+        assertNull(repo.fetchDetailRelated(work, CycaniSource.SOURCE_ID))
+    }
+
     @Test fun detailPreviewRefreshesTheSameEpisodeCountWithoutFetchingPlaylists() = runBlocking {
         val paths = mutableListOf<String>()
         var finished = false
@@ -122,6 +170,15 @@ class EnglishRecommendationTest {
         }
         assertNull(repo.fetchEnglishRecommendations())
         assertEquals(listOf(third), repo.fetchEnglishRecommendations()!!.map { it.id })
+    }
+
+    @Test fun detailFallbackNeverPublishesAPreviousViewersPicks() = runBlocking {
+        lateinit var repo: AulamaAuthRepository
+        repo = repository(true) {
+            repo.clearSession()
+            200 to home
+        }
+        assertTrue(repo.fetchDetailPicks(work, EnglishSource.ID).isEmpty())
     }
 
     @Test fun rejectsUnplayableMixedWrongSeasonAndMalformedCardsWithoutLosingValidRows() {

@@ -42,9 +42,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -107,6 +110,13 @@ class DetailPageViewModel constructor(
 
     private var favoriteJob: Job? = null
 
+    // Viewer-specific picks stay out of AnimeDetailPageData and its shared disk cache.
+    private var suggestionJob: Job? = null
+    private val viewerPicks = MutableStateFlow<List<AnimeData>>(emptyList())
+    internal val detailPicks = combine(viewerPicks, authRepository.session) { picks, session ->
+        if (session.historyKey == historyOwner) picks else emptyList()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     private val _relatedDescriptions = MutableStateFlow<Map<String, String>>(emptyMap())
     val relatedDescriptions: StateFlow<Map<String, String>> = _relatedDescriptions
     private val requestedRelatedDescriptions =
@@ -137,8 +147,9 @@ class DetailPageViewModel constructor(
 
     fun loadData() {
         loadDataJob?.cancel()
+        suggestionJob?.cancel()
         freshSeriesStatus = false
-        loadDataJob = viewModelScope.launch(Dispatchers.IO) {
+        val core = viewModelScope.launch(Dispatchers.IO) {
             val startedAt = System.nanoTime()
             val cached = detailCache.get(sourceId, animeId)
             val needsCoreRefresh = cached == null || cached.isBehind(expectedEpisodes)
@@ -147,15 +158,6 @@ class DetailPageViewModel constructor(
             if (visibleData != null) _detailPageData.emit(Resource.Success(visibleData))
             else _detailPageData.emit(Resource.Loading)
             try {
-                val cloudDetailJob = async {
-                    when {
-                        cached?.needsEnrichment(System.currentTimeMillis()) == false -> null
-                        sourceId == EnglishSource.ID -> authRepository.fetchEnglishRelated(animeId)
-                        authRepository.session.value == null && !authRepository.trialActive -> null
-                        else -> runCatching { authRepository.fetchTvAnimeDetail(animeId) }.getOrNull()
-                            ?.takeIf { it.catalogItem != null }
-                    }
-                }
                 val revisionJob = if (sourceId == CycaniSource.SOURCE_ID &&
                     (authRepository.session.value != null || authRepository.trialActive)
                 ) {
@@ -185,33 +187,11 @@ class DetailPageViewModel constructor(
                 }
                 visibleData = sourceData
                 _detailPageData.emit(Resource.Success(sourceData))
-                val cloudDetail = cloudDetailJob.await()
-                val cloudFinished = cloudDetail?.completion?.detailFinished()
-                if (cloudFinished != null) freshSeriesStatus = true
-                val enrichedAt = if (cloudDetail != null && cloudDetail.related.isNotEmpty()) {
-                    System.currentTimeMillis()
-                } else {
-                    cached?.enrichedAt ?: 0L
-                }
-                val data = if (cloudDetail == null) sourceData else sourceData.copy(
-                    seriesFinished = cloudFinished ?: sourceData.seriesFinished,
-                    imageUrl = preferredPosterUrl(sourceData.imageUrl, cloudDetail.catalogItem?.imageUrl.orEmpty()),
-                    otherAnimeList = if (sourceId == EnglishSource.ID) cloudDetail.related else mergeRelatedAnime(
-                        cloud = cloudDetail.related,
-                        source = if (cloudDetail.related.isEmpty()) sourceData.otherAnimeList
-                            else if (needsCoreRefresh) freshSourceData.otherAnimeList else emptyList(),
-                        fallbackSourceId = sourceId
-                    )
-                )
-                if (cloudDetail != null) {
-                    detailCache.put(sourceId, data, enrichedAt, coreCheckedAt, cached?.revision)
-                }
-                visibleData = data
-                _detailPageData.emit(Resource.Success(data))
+                val enrichedAt = cached?.enrichedAt ?: 0L
                 val remoteRevision = revisionJob?.await()
                 if (!remoteRevision.isNullOrBlank()) {
                     if (needsCoreRefresh) {
-                        detailCache.put(sourceId, data, enrichedAt, coreCheckedAt, remoteRevision)
+                        detailCache.put(sourceId, sourceData, enrichedAt, coreCheckedAt, remoteRevision)
                     } else if (cached?.isStaleRevision(remoteRevision) == true) {
                         val refreshedCore = runCatching { repository.fetchDetailPage(animeId, sourceId) }
                             .onFailure { if (it is CancellationException) throw it }
@@ -220,9 +200,9 @@ class DetailPageViewModel constructor(
                             if (refreshedCore.seriesFinished != null) freshSeriesStatus = true
                             val refreshedAt = System.currentTimeMillis()
                             val refreshed = refreshedCore.copy(
-                                seriesFinished = refreshedCore.seriesFinished ?: data.seriesFinished,
-                                imageUrl = preferredPosterUrl(refreshedCore.imageUrl, data.imageUrl),
-                                otherAnimeList = mergeRelatedAnime(data.otherAnimeList, refreshedCore.otherAnimeList, sourceId)
+                                seriesFinished = refreshedCore.seriesFinished ?: sourceData.seriesFinished,
+                                imageUrl = preferredPosterUrl(refreshedCore.imageUrl, sourceData.imageUrl),
+                                otherAnimeList = mergeRelatedAnime(sourceData.otherAnimeList, refreshedCore.otherAnimeList, sourceId)
                             )
                             detailCache.put(sourceId, refreshed, enrichedAt, refreshedAt, remoteRevision)
                             visibleData = refreshed
@@ -240,6 +220,45 @@ class DetailPageViewModel constructor(
                 if (visibleData == null) _detailPageData.emit(Resource.Error(message))
             }
         }
+        loadDataJob = core
+        suggestionJob = viewModelScope.launch(Dispatchers.IO) {
+            val page = _detailPageData.first { !it.isLoading() }.getOrNull() ?: return@launch
+            if (detailCache.peek(sourceId, animeId)?.needsEnrichment(System.currentTimeMillis()) == false) return@launch
+            val fallback = if (page.otherAnimeList.isEmpty()) launch {
+                delay(750L)
+                loadDetailPicks()
+            } else null
+            val cloud = authRepository.fetchDetailRelated(animeId, sourceId) ?: return@launch
+            // Wait in this direction only. A slow ranking must not delay episode or status refreshes.
+            core.join()
+            if (core !== loadDataJob || repository.activeSourceId != sourceId) return@launch
+            if (cloud.related.isNotEmpty()) fallback?.cancel()
+            val cached = detailCache.peek(sourceId, animeId)
+            val updated = _detailPageData.updateAndGet { state ->
+                val current = state.getOrNull() ?: return@updateAndGet state
+                Resource.Success(current.copy(
+                    seriesFinished = current.seriesFinished ?: cloud.completion.detailFinished(),
+                    imageUrl = preferredPosterUrl(current.imageUrl, cloud.catalogItem?.imageUrl.orEmpty()),
+                    otherAnimeList = if (sourceId == EnglishSource.ID) cloud.related else mergeRelatedAnime(
+                        cloud.related,
+                        if (cloud.related.isEmpty() || cached?.enrichedAt == 0L) current.otherAnimeList else emptyList(),
+                        sourceId
+                    )
+                ))
+            }.getOrNull() ?: return@launch
+            if (cached != null) {
+                val enrichedAt = if (cloud.related.isNotEmpty()) System.currentTimeMillis() else cached.enrichedAt
+                detailCache.put(sourceId, updated, enrichedAt, cached.savedAt, cached.revision)
+            }
+            if (fallback == null && updated.otherAnimeList.isEmpty()) loadDetailPicks()
+        }
+    }
+
+    private suspend fun loadDetailPicks() {
+        if (!samePlaybackOwner() || repository.activeSourceId != sourceId ||
+            _detailPageData.value.getOrNull()?.otherAnimeList?.isEmpty() != true) return
+        val picks = authRepository.fetchDetailPicks(animeId, sourceId)
+        if (samePlaybackOwner() && repository.activeSourceId == sourceId) viewerPicks.value = picks
     }
 
     /** Owned by the visible detail screen. The catalogue can end a season without changing its revision. */
@@ -257,7 +276,9 @@ class DetailPageViewModel constructor(
                 val finished = authRepository.fetchSeriesCompletion(animeId)?.detailFinished()
                 if (initialLoad !== loadDataJob) return
                 if (finished != null && finished != data.seriesFinished) {
-                    _detailPageData.value = Resource.Success(data.copy(seriesFinished = finished))
+                    _detailPageData.update { latest ->
+                        latest.getOrNull()?.let { Resource.Success(it.copy(seriesFinished = finished)) } ?: latest
+                    }
                     withContext(Dispatchers.IO) {
                         detailCache.updateSeriesFinished(sourceId, animeId, finished)
                     }

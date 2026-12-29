@@ -360,6 +360,27 @@ class AulamaAuthRepository(
         catalogBody("$API_BASE/en/recommendations".toHttpUrl())
             ?.let(EnglishRecommendationParser::home)
 
+    internal suspend fun fetchDetailPicks(animeId: String, sourceId: String): List<AnimeData> {
+        val path = when {
+            sourceId == EnglishSource.ID && EnglishSource.pair(animeId) != null -> "en/recommendations"
+            sourceId == CycaniSource.SOURCE_ID && isChineseCatalogId(animeId) -> "recommendations"
+            else -> return emptyList()
+        }
+        val url = "$API_BASE/$path".toHttpUrl().newBuilder().addQueryParameter("exclude", animeId).build()
+        val body = catalogBody(url) ?: return emptyList()
+        return if (sourceId == EnglishSource.ID) {
+            EnglishRecommendationParser.home(body).orEmpty().filterNot { it.id == animeId }
+        } else chineseDetailPicks(body, animeId)
+    }
+
+    internal suspend fun fetchDetailRelated(animeId: String, sourceId: String): TvAnimeDetailPayload? {
+        if (sourceId == EnglishSource.ID) return fetchEnglishRelated(animeId)
+        if (sourceId != CycaniSource.SOURCE_ID || !isChineseCatalogId(animeId)) return null
+        val url = "$API_BASE/detail".toHttpUrl().newBuilder().addPathSegment(animeId)
+            .addQueryParameter("sections", "related").build()
+        return catalogBody(url)?.let { chineseDetailRelated(it, animeId) }
+    }
+
     internal suspend fun fetchEnglishRelated(
         animeId: String,
         finalEpisodeId: String? = null
@@ -384,7 +405,9 @@ class AulamaAuthRepository(
         return catalogBody(url)?.let { TvLibraryParser.previewCompletion(it, animeId) }
     }
 
-    private suspend fun catalogBody(url: okhttp3.HttpUrl): String? = withTimeoutOrNull(5_000L) {
+    internal suspend fun catalogBody(url: okhttp3.HttpUrl): String? = withTimeoutOrNull(
+        if (url.queryParameter("sections") == "related") 45_000L else 5_000L
+    ) {
         val viewer = _session.value
         if (viewer?.isExpired() == true) return@withTimeoutOrNull null
         // Public browsing also works without a TV trial. Discard late responses after re-pairing.
