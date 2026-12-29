@@ -62,6 +62,7 @@ android {
         debug {
             if (providers.gradleProperty("englishPreview").orNull == "true") {
                 applicationIdSuffix = ".englishpreview"
+                versionNameSuffix = "-preview.20261229"
                 manifestPlaceholders["appLabel"] = "Aulama Anime TV · English"
             }
         }
