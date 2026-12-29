@@ -14,11 +14,13 @@ import kotlin.math.roundToInt
 internal object PlayerProgressStyleSpec {
     const val SIDE_INSET_DP = 8
 
+    const val REMAINING = 0x388B96A7
+    const val BUFFERED = 0x45D5E2F0
     val gradientColors = intArrayOf(
-        0xFF49D6FF.toInt(),
-        0xFF6A74FF.toInt(),
-        0xFFD753FF.toInt(),
-        0xFFFF4E8B.toInt()
+        0xD08BDEFF.toInt(),
+        0xB83DAEFF.toInt(),
+        0xAC247BFA.toInt(),
+        0xBE2866E5.toInt()
     )
 }
 
@@ -95,22 +97,25 @@ internal object PlayerProgressStyler {
     }
 
     private fun applyGradient(seekBar: SeekBar, width: Float) {
-        if (width <= 0f) return
+        if (width <= 0f || seekBar.height == 0) return
+        seekBar.setProgressColor(PlayerProgressStyleSpec.gradientColors[1])
+        seekBar.secondaryProgressColor = PlayerProgressStyleSpec.BUFFERED
+        // Leanback has no public setters for the track background or shader.
+        // Both focus heights share a centre line, so the highlight stays put.
         runCatching {
-            val field = SeekBar::class.java.getDeclaredField("mProgressPaint").apply {
+            fun paint(name: String) = SeekBar::class.java.getDeclaredField(name).run {
                 isAccessible = true
+                get(seekBar) as Paint
             }
-            val paint = field.get(seekBar) as Paint
-            paint.shader = LinearGradient(
-                0f,
-                0f,
-                width,
-                0f,
-                PlayerProgressStyleSpec.gradientColors,
-                null,
-                Shader.TileMode.CLAMP
-            )
-            seekBar.invalidate()
-        } // If the library changes its paint implementation, retain its native colours.
+            paint("mBackgroundPaint").color = PlayerProgressStyleSpec.REMAINING
+            val center = seekBar.height / 2f
+            val radius = seekBar.resources.getDimension(R.dimen.lb_playback_transport_progressbar_active_bar_height) / 2f
+            paint("mProgressPaint").apply {
+                alpha = 255 // Alpha is in the stops, not applied again to the whole shader.
+                shader = LinearGradient(0f, center - radius, 0f, center + radius,
+                    PlayerProgressStyleSpec.gradientColors, null, Shader.TileMode.CLAMP)
+            }
+        }
+        seekBar.invalidate()
     }
 }

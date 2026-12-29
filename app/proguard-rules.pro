@@ -62,3 +62,9 @@
 
 # Optional. For using GSON @Expose annotation
 -keepattributes AnnotationDefault,RuntimeVisibleAnnotations
+
+# Leanback exposes progress colours but not the background or the gradient.
+-keepclassmembers class androidx.leanback.widget.SeekBar {
+    android.graphics.Paint mBackgroundPaint;
+    android.graphics.Paint mProgressPaint;
+}

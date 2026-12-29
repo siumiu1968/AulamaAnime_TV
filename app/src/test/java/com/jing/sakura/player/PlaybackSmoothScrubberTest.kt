@@ -73,6 +73,31 @@ class PlaybackSmoothScrubberTest {
         assertEquals(prevPos, released.commitSeekMs)
     }
 
+    @Test fun heldDirectionsRequestThrottledPicturesUntilTheExactTargetIsSelected() {
+        for (direction in listOf(-1, 1)) {
+            val scrub = PlaybackSmoothScrubber()
+            scrub.onKeyDown(direction, 0, 0, 0, 180_000, duration, 0)
+            val pictures = mutableListOf<Pair<Long, Long>>()
+            for (now in 16L..1_600L step 16L) {
+                val frame = requireNotNull(scrub.onFrame(now))
+                frame.previewMs?.let {
+                    assertEquals(frame.visualPositionMs, it)
+                    pictures += now to it
+                }
+            }
+            assertTrue(pictures.size in 6..9)
+            for ((a, b) in pictures.zipWithNext()) {
+                assertTrue(b.first - a.first >= PlaybackSmoothScrubber.PREVIEW_INTERVAL_MS)
+                assertTrue((b.second - a.second) * direction > 0)
+            }
+            val position = scrub.currentVisualPositionMs
+            assertEquals(position, scrub.onKeyUp(direction, 0, 1601, 1601)?.commitSeekMs)
+            scrub.freezeSelection()
+            assertNull(scrub.onFrame(1_900))
+            assertEquals(position, scrub.finishAndConsumeFinalSeek(false, deferred = true))
+        }
+    }
+
     @Test fun cecPulseBurstGlidesContinuouslyBetweenPulsesAndStopsAfterGrace() {
         val scrubber = PlaybackSmoothScrubber()
         var t = 500L

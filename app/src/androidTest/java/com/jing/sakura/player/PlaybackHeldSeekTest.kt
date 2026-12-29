@@ -41,11 +41,12 @@ class PlaybackHeldSeekTest {
             val context = ContextThemeWrapper(instrumentation.targetContext, androidx.leanback.R.style.Theme_Leanback)
             val adapter = SeekAdapter()
             var mac = false
+            val preview = mutableListOf<Long>()
             var scrubbing = false
             val glue = ProgressTransportControlGlue(context, Activity(), adapter,
                 updateProgress = {}, openComments = {}, chooseEpisode = {},
                 playPreviousEpisode = {}, playNextEpisode = {}, open4kModePicker = {}, openSpeedPicker = {},
-                deferSeek = { mac })
+                previewSeek = { position, _ -> if (mac) preview += position else adapter.seekTo(position) })
             val seekHost = SeekHost()
             glue.isSeekEnabled = true
             glue.host = seekHost
@@ -68,8 +69,8 @@ class PlaybackHeldSeekTest {
                     client.onSeekStarted()
                 }
                 override fun onSeekFinished(cancelled: Boolean) {
-                    client.onSeekFinished(cancelled)
-                    glue.finishSmoothProgressSeek(cancelled)
+                    val handled = glue.finishSmoothProgressSeek(cancelled)
+                    client.onSeekFinished(cancelled && !handled)
                     scrubbing = false
                 }
             })
@@ -111,6 +112,7 @@ class PlaybackHeldSeekTest {
                 assertTrue(adapter.seeks.isEmpty())
             }
             finish(KeyEvent.KEYCODE_DPAD_CENTER)
+            assertEquals(listOf(105_000L, 110_000L), preview)
             assertEquals(listOf(110_000L), adapter.seeks)
             send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 9_000, down = 9_000)
             send(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT, 9_050, down = 9_000)
