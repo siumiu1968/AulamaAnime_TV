@@ -471,7 +471,7 @@ class VideoPlayerViewModel(
             if (authRepository.session.value != viewer ||
                 (englishPlayback && _playList.lastOrNull()?.episodeId != episodeId)) return@launch
             val catalogItem = detail.catalogItem
-            seasonFinale = SeasonFinaleContent(
+            val prepared = SeasonFinaleContent(
                 animeId = anime.animeId,
                 title = anime.animeName.ifBlank { catalogItem?.title.orEmpty() },
                 posterUrl = preferredPosterUrl(anime.coverUrl, catalogItem?.imageUrl.orEmpty()),
@@ -484,6 +484,23 @@ class VideoPlayerViewModel(
                 ),
                 catalogItem = catalogItem
             )
+            seasonFinale = prepared
+            // Some detail responses contain only this show or no usable artwork.
+            // Prepare the same recommendations as Home without holding up the end event.
+            if (prepared.nextWatch.isEmpty() && SeasonFinalePolicy.seriesHasFinished(detail.completion)) {
+                val picks = withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (englishPlayback) authRepository.fetchEnglishRecommendations()
+                        else authRepository.fetchRecommendations()
+                    }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+                }.orEmpty()
+                if (seasonFinale === prepared && authRepository.session.value == viewer &&
+                    _playList.lastOrNull()?.episodeId == episodeId && picks.isNotEmpty()) {
+                    seasonFinale = prepared.copy(nextWatch = SeasonFinalePolicy.nextWatchCandidates(
+                        anime.animeId, emptyList(), picks
+                    ))
+                }
+            }
         }
     }
 
@@ -513,7 +530,8 @@ class VideoPlayerViewModel(
         }
         if (!stillCurrent()) return null
         seasonFinaleShownEpisodeId = episodeId
-        return content.copy(savedRating = rating).also { seasonFinale = it }
+        val ready = seasonFinale?.takeIf { it.animeId == content.animeId } ?: content
+        return ready.copy(savedRating = rating).also { seasonFinale = it }
     }
 
     suspend fun saveSeasonRating(score: Int): Boolean {

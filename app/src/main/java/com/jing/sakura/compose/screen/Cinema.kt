@@ -276,14 +276,21 @@ internal val InPanel = staticCompositionLocalOf { false }
 @Composable internal fun Poster(
     anime: AnimeData, modifier: Modifier = Modifier, badge: String = anime.newEpisodeBadge,
     onFocus: () -> Unit = {}, onLongClick: (() -> Unit)? = null, marquee: Boolean = false,
-    showYear: Boolean = false, onClick: () -> Unit
+    showYear: Boolean = false, fadeOnLoad: Boolean = false, onClick: () -> Unit
 ) {
     Frame(modifier, onFocus, onClick, onLongClick, shape = PosterShape, accentUrl = anime.imageUrl) { focused ->
-        val request = rememberPosterImageRequest(anime.imageUrl, 320, 468, fadeMs = motion(180))
+        val request = rememberPosterImageRequest(anime.imageUrl, 320, 468, fadeMs = if (fadeOnLoad) 0 else motion(180))
         var waiting by remember(request) { mutableStateOf(anime.imageUrl.isNotBlank()) }
-        AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+        // Coil skips its crossfade for memory hits. Reveal just the artwork, keeping
+        // the title and focus ring usable while a slower image is still loading.
+        val image = if (fadeOnLoad) key(request) {
+            val opacity = animateFloatAsState(if (waiting) 0f else 1f,
+                tween(motion(280), easing = LinearOutSlowInEasing), label = "poster artwork")
+            Modifier.graphicsLayer { alpha = opacity.value }
+        } else Modifier
+        AsyncImage(request, null, Modifier.fillMaxSize().then(image), contentScale = ContentScale.Crop,
             onSuccess = { waiting = false }, onError = { waiting = false })
-        if (waiting) LoadingArtwork(Modifier.align(Alignment.Center).size(78.dp, 38.dp))
+        if (waiting && !fadeOnLoad) LoadingArtwork(Modifier.align(Alignment.Center).size(78.dp, 38.dp))
         val status = remember(anime.currentEpisode, anime.year, showYear) {
             val episode = posterStatus(anime.currentEpisode)
             if (showYear) listOfNotNull(normalizeHeroYear(anime.year), episode.takeIf(String::isNotBlank))

@@ -3012,7 +3012,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
             )
         }
-        host.post { host.requestFocus() }
+        host.post {
+            if (seasonFinaleVisible && host.isAttachedToWindow && !host.hasFocus()) host.requestFocus()
+        }
     }
 
     private fun playbackStateName(playbackState: Int): String = when (playbackState) {
