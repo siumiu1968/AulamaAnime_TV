@@ -161,7 +161,12 @@ class DetailPageViewModel constructor(
         loadDataJob?.cancel()
         suggestionJob?.cancel()
         // On retry, neither the screen nor the related-title loader should consume the previous failure.
-        if (_detailPageData.value.isError()) _detailPageData.value = Resource.Loading
+        if (_detailPageData.value.isError()) {
+            _detailPageData.value = Resource.Loading
+            // A failed core lookup can coincide with an unavailable account service.
+            // Retry only the failed reads, never an active request or a favorite change.
+            if (samePlaybackOwner() && authRepository.session.value != null) fetchHistory(retryOnly = true)
+        }
         freshSeriesStatus = false
         // Start only after checking the disk cache. This is a sibling of the core load so
         // even a slow ranking cannot hold up the episode menu or its release observer.
@@ -481,8 +486,12 @@ class DetailPageViewModel constructor(
         }
     }
 
-    fun fetchHistory() {
-        if (favoriteJob?.isActive != true) loadFavoriteState()
+    fun fetchHistory(retryOnly: Boolean = false) {
+        if (favoriteJob?.isActive != true && (!retryOnly || _favoriteUiState.value.loadFailed)) loadFavoriteState()
+        if (retryOnly) {
+            if (historyRefreshJob?.isActive == true || !remoteHistory.value.isError()) return
+            remoteHistory.value = Resource.Loading
+        }
         historyRefreshJob?.cancel()
         editionJob?.cancel()
         val session = authRepository.session.value
@@ -511,19 +520,20 @@ class DetailPageViewModel constructor(
                     }
                 }
                     .onFailure { if (it is CancellationException) throw it }
-                    .getOrNull()
             }
             // A slow sync must not block the whole page. Keep listening after the initial wait.
             if (remoteHistory.value.isLoading() &&
                 withTimeoutOrNull(INITIAL_HISTORY_WAIT_MS) { request.join() } == null) {
                 remoteHistory.value = Resource.Success(null)
             }
-            val remote = request.await()
+            val result = request.await()
             ensureActive()
-            if (authRepository.session.value.historyKey != historyOwner) return@launch
+            if (!samePlaybackOwner()) return@launch
             val previous = remoteHistory.value.getOrNull()
-            if (previous == null || remote != null && remote.updatedAtEpochMs >= previous.updatedAtEpochMs)
-                remoteHistory.value = Resource.Success(remote)
+            val remote = result.getOrNull()
+            if (previous == null || remote != null && remote.updatedAtEpochMs >= previous.updatedAtEpochMs) {
+                remoteHistory.value = if (result.isFailure) Resource.Error("history") else Resource.Success(remote)
+            }
         }
     }
 
@@ -633,7 +643,7 @@ class DetailPageViewModel constructor(
                 )
                 return@launch
             }
-            _favoriteUiState.value = FavoriteUiState(isLoading = true)
+            _favoriteUiState.update { it.copy(isLoading = true, loadFailed = false) }
             runCatching { authRepository.fetchFavorites(sourceId) }
                 .onSuccess { favorites ->
                     if (authRepository.session.value.historyKey != historyOwner || repository.activeSourceId != sourceId) return@launch
@@ -645,7 +655,7 @@ class DetailPageViewModel constructor(
                 .onFailure {
                     if (it is CancellationException) throw it
                     if (authRepository.session.value.historyKey != historyOwner || repository.activeSourceId != sourceId) return@launch
-                    _favoriteUiState.value = FavoriteUiState(isLoading = false)
+                    _favoriteUiState.update { state -> state.copy(isLoading = false, loadFailed = true) }
                     favoriteErrorChannel.send("未能讀取收藏狀態，請稍後再試")
                 }
         }
@@ -744,5 +754,6 @@ data class DetailRatingState(
 data class FavoriteUiState(
     val isFavorite: Boolean = false,
     val isLoading: Boolean = true,
-    val isUpdating: Boolean = false
+    val isUpdating: Boolean = false,
+    val loadFailed: Boolean = false
 )
