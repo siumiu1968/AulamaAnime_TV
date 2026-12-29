@@ -1,7 +1,5 @@
 package com.jing.sakura.compose.screen
 
-import android.view.SoundEffectConstants
-import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
@@ -9,8 +7,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -35,17 +31,9 @@ class CatalogNavigationTest {
         try {
             TvOptions.effects = true
             compose.setContent {
-                val context = LocalContext.current
                 val entry = remember { FocusRequester() }
-                val view = remember {
-                    object : View(context) {
-                        override fun playSoundEffect(soundConstant: Int) { sounds.add(soundConstant) }
-                    }
-                }
-                CompositionLocalProvider(LocalView provides view) {
-                    PosterRail(covers, 98.dp, 152.dp, Modifier.focusRequester(entry), loop = false,
-                        entrance = rememberPosterEntrance(6), focus = {}, open = {})
-                }
+                PosterRail(covers, 98.dp, 152.dp, Modifier.focusRequester(entry), loop = false,
+                    playMove = { sounds.add(it) }, entrance = rememberPosterEntrance(6), focus = {}, open = {})
                 TakeFocus(entry)
             }
             compose.onRoot().performKeyInput {
@@ -55,7 +43,7 @@ class CatalogNavigationTest {
             }
             compose.onNodeWithContentDescription("Cover 8").assertIsFocused()
             compose.runOnIdle {
-                assertEquals(List(8) { SoundEffectConstants.NAVIGATION_RIGHT } + SoundEffectConstants.NAVIGATION_LEFT, sounds)
+                assertEquals(List(8) { 1 } + -1, sounds)
             }
             compose.onRoot().performKeyInput {
                 keyDown(Key.DirectionRight)
