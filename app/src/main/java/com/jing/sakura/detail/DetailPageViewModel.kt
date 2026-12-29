@@ -10,6 +10,7 @@ import com.jing.sakura.auth.AulamaAuthRepository
 import com.jing.sakura.auth.historyKey
 import com.jing.sakura.auth.FavoritePayload
 import com.jing.sakura.auth.GuestLibraryStore
+import com.jing.sakura.auth.TvAnimeDetailPayload
 import com.jing.sakura.auth.TvHistoryItem
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimeDetailPageData
@@ -31,6 +32,7 @@ import com.jing.sakura.repo.WebPageRepository
 import com.jing.sakura.room.VideoHistoryDao
 import com.jing.sakura.room.VideoHistoryEntity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -161,9 +163,21 @@ class DetailPageViewModel constructor(
         // On retry, neither the screen nor the related-title loader should consume the previous failure.
         if (_detailPageData.value.isError()) _detailPageData.value = Resource.Loading
         freshSeriesStatus = false
+        // Start only after checking the disk cache. This is a sibling of the core load so
+        // even a slow ranking cannot hold up the episode menu or its release observer.
+        val englishRelated = if (sourceId == EnglishSource.ID) {
+            viewModelScope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
+                authRepository.fetchDetailRelated(animeId, sourceId)
+            }
+        } else null
         val core = viewModelScope.launch(Dispatchers.IO) {
             val startedAt = System.nanoTime()
             val cached = detailCache.get(sourceId, animeId)
+            ensureActive()
+            if (englishRelated != null && cached?.needsEnrichment(System.currentTimeMillis()) != false &&
+                repository.activeSourceId == sourceId && samePlaybackOwner()) {
+                englishRelated.start()
+            }
             val needsCoreRefresh = cached == null || cached.needsRefresh()
             var visibleData = if (cached != null && needsCoreRefresh) null
                 else cached?.detail?.withCardPoster(initialImageUrl) ?: _detailPageData.value.getOrNull()
@@ -197,8 +211,12 @@ class DetailPageViewModel constructor(
                     // Let the first artwork loading screen settle; cached visits skip it entirely.
                     delay((450L - (System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0L))
                 }
-                visibleData = sourceData
-                _detailPageData.emit(Resource.Success(sourceData))
+                // If the ranking arrived during loading, publish both in the first frame.
+                val ready = englishRelated?.takeIf {
+                    it.isCompleted && !it.isCancelled && repository.activeSourceId == sourceId && samePlaybackOwner()
+                }?.await()
+                visibleData = ready?.let { sourceData.withSuggestions(it, cached?.enrichedAt) } ?: sourceData
+                _detailPageData.emit(Resource.Success(visibleData))
                 val enrichedAt = cached?.enrichedAt ?: 0L
                 val remoteRevision = revisionJob?.await()
                 if (!remoteRevision.isNullOrBlank()) {
@@ -235,36 +253,45 @@ class DetailPageViewModel constructor(
         loadDataJob = core
         suggestionJob = viewModelScope.launch(Dispatchers.IO) {
             val page = _detailPageData.first { !it.isLoading() }.getOrNull() ?: return@launch
+            if (englishRelated != null && (repository.activeSourceId != sourceId || !samePlaybackOwner())) return@launch
             if (detailCache.peek(sourceId, animeId)?.needsEnrichment(System.currentTimeMillis()) == false) return@launch
             val fallback = if (page.otherAnimeList.isEmpty()) launch {
                 delay(750L)
                 loadDetailPicks()
             } else null
-            val cloud = authRepository.fetchDetailRelated(animeId, sourceId) ?: return@launch
+            val cloud = (if (englishRelated != null) englishRelated.await()
+                else authRepository.fetchDetailRelated(animeId, sourceId)) ?: return@launch
             // Wait in this direction only. A slow ranking must not delay episode or status refreshes.
             core.join()
-            if (core !== loadDataJob || repository.activeSourceId != sourceId) return@launch
+            if (core !== loadDataJob || repository.activeSourceId != sourceId ||
+                (englishRelated != null && !samePlaybackOwner())) return@launch
             if (cloud.related.isNotEmpty()) fallback?.cancel()
             val cached = detailCache.peek(sourceId, animeId)
             val updated = _detailPageData.updateAndGet { state ->
                 val current = state.getOrNull() ?: return@updateAndGet state
-                Resource.Success(current.copy(
-                    seriesFinished = current.seriesFinished ?: cloud.completion.detailFinished(),
-                    imageUrl = preferredPosterUrl(current.imageUrl, cloud.catalogItem?.imageUrl.orEmpty()),
-                    otherAnimeList = if (sourceId == EnglishSource.ID) cloud.related else mergeRelatedAnime(
-                        cloud.related,
-                        if (cloud.related.isEmpty() || cached?.enrichedAt == 0L) current.otherAnimeList else emptyList(),
-                        sourceId
-                    )
-                ))
+                Resource.Success(current.withSuggestions(cloud, cached?.enrichedAt))
             }.getOrNull() ?: return@launch
             if (cached != null) {
                 val enrichedAt = if (cloud.related.isNotEmpty()) System.currentTimeMillis() else cached.enrichedAt
                 detailCache.put(sourceId, updated, enrichedAt, cached.savedAt, cached.revision)
             }
             if (fallback == null && updated.otherAnimeList.isEmpty()) loadDetailPicks()
+        }.also { job ->
+            // Also stop an unused lazy request on a cache hit, a failed core load or a retry.
+            job.invokeOnCompletion { englishRelated?.cancel() }
         }
     }
+
+    private fun AnimeDetailPageData.withSuggestions(cloud: TvAnimeDetailPayload, enrichedAt: Long?) =
+        withCatalogPoster(cloud.catalogItem).copy(
+            seriesFinished = seriesFinished ?: cloud.completion.detailFinished(),
+            otherAnimeList = if (sourceId == EnglishSource.ID) cloud.related.ifEmpty { otherAnimeList }
+            else mergeRelatedAnime(
+                cloud.related,
+                if (cloud.related.isEmpty() || enrichedAt == 0L) otherAnimeList else emptyList(),
+                sourceId
+            )
+        )
 
     private suspend fun loadDetailPicks() {
         if (!samePlaybackOwner() || repository.activeSourceId != sourceId ||

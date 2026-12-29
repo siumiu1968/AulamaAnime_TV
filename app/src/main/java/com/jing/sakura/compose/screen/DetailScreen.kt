@@ -80,7 +80,7 @@ fun DetailScreen(
     viewModel: DetailPageViewModel, initialTitle: String = "", initialImageUrl: String = "",
     initialDescription: String = "", initialTags: String = "", initialEpisodeInfo: String = "",
     initialResumeEpisode: String = "", initialTitleTop: Float = -1f, fromFeatured: Boolean = false,
-    initialTitleWidth: Float = -1f
+    initialTitleWidth: Float = -1f, initialPosterAlternates: List<String>? = null
 ) {
     val context = LocalContext.current
     var returnCount by remember { mutableIntStateOf(0) }
@@ -136,7 +136,7 @@ fun DetailScreen(
     if (data == null || history == null) {
         if (state is Resource.Error || initialTitle.isBlank()) ProgressScreen(state is Resource.Error, retry = viewModel::loadData)
         else Box(Modifier.fillMaxSize().background(Ink)) {
-            CinematicArt(initialImageUrl, Modifier.fillMaxSize()) { copyWidth = it }
+            CinematicArt(initialImageUrl, Modifier.fillMaxSize(), posterAlternates = initialPosterAlternates) { copyWidth = it }
             val accent = artworkColor(initialImageUrl)
             val initialMeta = remember(initialEpisodeInfo, initialTags) {
                 listOf(detailMetadata(emptyList(), initialEpisodeInfo, null), initialTags)
@@ -263,6 +263,8 @@ fun DetailScreen(
     }
     Box(Modifier.fillMaxSize().background(Ink)) {
         val reveal = CinematicArt(pick?.imageUrl ?: image, Modifier.fillMaxSize(), preview, pick?.id.orEmpty(), armed,
+            posterAlternates = if (pick != null) pick.posterAlternates
+                else data.posterAlternates ?: initialPosterAlternates.takeIf { initialImageUrl == image },
             nearby = remember(recommendations, pick) {
                 if (pick != null) recommendations.nearbyCovers(pick) else listOfNotNull(recommendations.firstOrNull()?.imageUrl)
             }) {

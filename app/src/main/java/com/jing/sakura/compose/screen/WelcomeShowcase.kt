@@ -41,7 +41,8 @@ private const val POSTER_INTERVAL = 4500L
 internal data class WelcomeSlide(val item: AnimeData, val image: ImageBitmap, val blend: ImageBitmap, val width: Int)
 
 private suspend fun loadSlide(context: Context, anime: AnimeData): WelcomeSlide? {
-    val request = posterImageRequest(context, anime.imageUrl, if (TvOptions.constrained) 720 else 1100, 1580)
+    val request = posterImageRequest(context, anime.imageUrl, if (TvOptions.constrained) 720 else 1100, 1580,
+        posterAlternates = anime.posterAlternates)
         .newBuilder().allowHardware(false)
         .apply { if (anime.sourceId == EnglishSource.ID) precision(Precision.INEXACT) }
         .build()

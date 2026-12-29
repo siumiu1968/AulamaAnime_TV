@@ -2,6 +2,7 @@ package com.jing.sakura.data
 
 import android.content.Context
 import com.jing.sakura.http.isPublicPosterUrl
+import com.jing.sakura.http.isCatalogCover
 import androidx.annotation.Keep
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -34,7 +35,7 @@ internal class EnglishCatalog private constructor(private val items: Map<String,
         val matches = byProviderIds[ani to mal]?.filter { expected == null || it.year == null || it.year == expected }
             ?: return null
         val best = matches.firstOrNull { it.poster?.let(::isPublicPosterUrl) == true }
-            ?: matches.firstOrNull { it.poster?.matches(otherCover) == true }
+            ?: matches.firstOrNull { it.poster?.let(::isCatalogCover) == true }
         val metadata = matches.firstOrNull { !it.summary.isNullOrBlank() } ?: matches.firstOrNull()
         return metadata?.copy(poster = best?.poster)
     }
@@ -85,8 +86,7 @@ internal class EnglishCatalog private constructor(private val items: Map<String,
     }
 
     companion object {
-        internal fun isAllowedCover(url: String) = isPublicPosterUrl(url) || otherCover.matches(url)
-        private val otherCover = Regex("""https://(?:jpg\.girigirilove\.com/upload/vod/[0-9-]+|i0\.hdslb\.com/bfs/album)/[a-zA-Z0-9_-]+\.(?:webp|jpe?g|png)""")
+        internal fun isAllowedCover(url: String) = isCatalogCover(url)
         private val cjk = Regex("[゠-ヿぁ-ゟ㐀-鿿豈-﫿]")
         val empty = EnglishCatalog(emptyMap())
         @Volatile private var loaded: EnglishCatalog? = null

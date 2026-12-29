@@ -32,6 +32,7 @@ import com.jing.sakura.auth.SecureAuthStorage
 import com.jing.sakura.auth.SearchHistorySyncQueue
 import com.jing.sakura.auth.SearchHistorySyncScheduler
 import com.jing.sakura.compose.common.ChineseText
+import com.jing.sakura.compose.common.PosterAlternatesInterceptor
 import com.jing.sakura.compose.screen.clearLegacySetupFilms
 import com.jing.sakura.detail.DetailPageViewModel
 import com.jing.sakura.detail.DetailPageCache
@@ -418,7 +419,10 @@ class SakuraApplication : Application(), ImageLoaderFactory {
                 .build()
         }
         .diskCache { posterDisk }
-        .components { add(posterCache) }
+        .components {
+            add(PosterAlternatesInterceptor)
+            add(posterCache)
+        }
         .build()
 
     enum class KoinOkHttpClient {

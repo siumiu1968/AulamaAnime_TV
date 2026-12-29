@@ -192,7 +192,7 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                 rows.firstOrNull { row -> row.value.any { it === a } }?.value?.nearbyCovers(a).orEmpty()
             }
             val reveal = CinematicArt(info.imageUrl, Modifier.fillMaxSize(), preview, info.id, armed,
-                hasHeader = true, nearby = nearby) { copyWidth = it }
+                hasHeader = true, nearby = nearby, posterAlternates = info.posterAlternates) { copyWidth = it }
             val watching by remember(reveal) { derivedStateOf { reveal.value > .02f } }
             val accent = artworkColor(info.imageUrl)
             val detail = { DetailActivity.startActivity(context, info, resumeEpisode = h?.lastEpisodeName.orEmpty()) }

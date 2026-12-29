@@ -5,6 +5,7 @@ import com.jing.sakura.SakuraApplication
 import com.jing.sakura.auth.AulamaAuthRepository
 import com.google.gson.JsonParser
 import com.jing.sakura.data.*
+import com.jing.sakura.http.posterBackups
 import com.jing.sakura.player.EnglishEpisode
 import com.jing.sakura.player.EnglishPlaybackTiming
 import kotlinx.coroutines.CancellationException
@@ -281,8 +282,10 @@ internal class EnglishSource(
                 available > 0 -> "Ep $available"
                 else -> ""
             }
+            val poster = coverUrl(media, artwork.cover(ids.first, ids.second, year, translated?.poster))
             return AnimeData(id, "", name, badge,
-                imageUrl = coverUrl(media, artwork.cover(ids.first, ids.second, year, translated?.poster)),
+                imageUrl = poster,
+                posterAlternates = posterBackups(poster, listOf(coverUrl(media, null))),
                 description = summary,
                 tags = media.get("genres")?.takeIf { it.isJsonArray }?.asJsonArray?.take(3)
                     ?.joinToString(", ") { it.asString }.orEmpty(),
@@ -344,6 +347,7 @@ internal class EnglishSource(
                 EnglishStream.decode(it.episodeList.first().episodeId)?.server == preferredServer
             }.coerceAtLeast(0)
             return AnimeDetailPageData(item.id, item.title, item.description, item.imageUrl,
+                posterAlternates = item.posterAlternates,
                 defaultPlayListIndex = default,
                 playLists = visible.mapIndexed { index, playlist -> playlist.copy(defaultPlayList = index == default) },
                 seriesFinished = finished, upcoming = upcoming,

@@ -445,7 +445,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
         }
         val reveal = if (item != null) CinematicArt(item.imageUrl, Modifier.fillMaxSize(),
             preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true,
-            nearby = if (carouselReady) nearby else emptyList()) {
+            nearby = if (carouselReady) nearby else emptyList(), posterAlternates = item.posterAlternates) {
             copyWidth = it
             heroArtReady = true
         } else null

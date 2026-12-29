@@ -101,7 +101,7 @@ internal fun englishAiringLabel(label: String, use24HourClock: Boolean): String 
         var copyWidth by remember(selected?.imageUrl) { mutableStateOf(362.dp) }
         val reveal = if (selected != null) CinematicArt(selected.imageUrl, Modifier.fillMaxSize(), preview, selected.id, armed,
             hasHeader = true, nearby = remember(list, selected) { list.nearbyCovers(selected) },
-            coverModifier = coverModifier) {
+            coverModifier = coverModifier, posterAlternates = selected.posterAlternates) {
             copyWidth = it
         } else null
         val playingPreview by remember(reveal) { derivedStateOf { (reveal?.value ?: 0f) > .02f } }

@@ -45,3 +45,23 @@ internal fun isPublicPosterUrl(url: String): Boolean {
     return source.toString() == url && source.query == null && source.fragment == null &&
         reviewedPosterImageUrl(source) == source
 }
+
+// Only public, unsigned catalogue images may become additional network requests.
+private val englishCover = Regex(
+    """https://(?:s4?\.anilist\.co/(?:img|file/anilistcdn/media)/anime/cover/|cdn\.myanimelist\.net/images/anime/)[a-zA-Z0-9_/-]+\.(?:jpe?g|png|webp|avif)"""
+)
+
+internal fun isEnglishCover(url: String): Boolean = englishCover.matches(url)
+
+private val otherCover = Regex("""https://(?:jpg\.girigirilove\.com/upload/vod/[0-9-]+|i0\.hdslb\.com/bfs/album)/[a-zA-Z0-9_-]+\.(?:webp|jpe?g|png)""")
+internal fun isCatalogCover(url: String) = isPublicPosterUrl(url) || otherCover.matches(url)
+
+internal fun posterBackups(primary: String, candidates: List<String>): List<String>? {
+    val urls = candidates.asSequence().filter { it != primary && it.length in 1..1024 }
+        .filter { isEnglishCover(it) || isCatalogCover(it) }
+        .distinct().sortedBy(::isEnglishCover).toList()
+    // A row may contain several Chinese mirrors. Keep a slot for a different provider.
+    val firstEnglish = urls.firstOrNull(::isEnglishCover)
+    return if (firstEnglish != null && firstEnglish !in urls.take(3)) urls.take(2) + firstEnglish
+        else urls.take(3).ifEmpty { null }
+}

@@ -22,6 +22,8 @@ import com.jing.sakura.home.previewEpisode
 import com.jing.sakura.home.previewSpec
 import com.jing.sakura.home.preparePreviewWithRetry
 import com.jing.sakura.home.resolveHeroDescription
+import com.jing.sakura.detail.withCardPoster
+import com.jing.sakura.http.posterBackups
 import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.repo.WebPageRepository
 import com.jing.sakura.repo.CycaniSource
@@ -166,6 +168,19 @@ class HistoryViewModel(
                             }
                         }
                     }
+                    if (isGuest && activeSource == EnglishSource.ID) {
+                        // Paint local rows first, then refresh the visible shelf in one batched pass.
+                        // Include translated history without rewriting any Room or favourite entries.
+                        val cards = if (favoritesOnly) payload.library.favorites else
+                            (payload.library.continueWatching + guestLinks.map { it.displayed.toGuestAnimeData() })
+                                .distinctBy { it.id }
+                        val refreshed = authRepository.withCatalogRatings(cards, refreshPosters = true)
+                        val library = if (favoritesOnly) payload.library.copy(favorites = refreshed)
+                            else payload.library.copy(continueWatching = refreshed)
+                        publishRefreshState(generation) {
+                            _content.value = _content.value.copy(library = library)
+                        }
+                    }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -250,8 +265,10 @@ class HistoryViewModel(
         val key = libraryKey(anime.id, anime.sourceId)
         // Share the detail request already running for the focused poster.
         synchronized(detailRequestLock) { focusedDetailJob?.takeIf { focusedDetailKey == key } }?.join()
-        return synchronized(detailCache) { detailCache[key] }
+        val detail = synchronized(detailCache) { detailCache[key] }
             ?: repository.fetchDetailPage(anime.id, anime.sourceId).also { synchronized(detailCache) { detailCache[key] = it } }
+        return if (anime.sourceId == EnglishSource.ID && anime.id == detail.animeId)
+            detail.withCardPoster(anime.imageUrl) else detail
     }
 
     private fun selection(detail: AnimeDetailPageData, record: VideoHistoryEntity?) =
@@ -390,9 +407,13 @@ class HistoryViewModel(
             original = detail.description.ifBlank { anime.description },
             cachedLocalized = synopsisCache.get(anime.sourceId, anime.id)
         )
+        val art = if (anime.sourceId == EnglishSource.ID && anime.id == detail.animeId)
+            detail.withCardPoster(anime.imageUrl) else null
         val enriched = anime.copy(
             title = detail.animeName.ifBlank { anime.title },
-            imageUrl = preferredPosterUrl(detail.imageUrl, anime.imageUrl),
+            imageUrl = art?.imageUrl ?: preferredPosterUrl(detail.imageUrl, anime.imageUrl),
+            posterAlternates = if (art == null) anime.posterAlternates else
+                posterBackups(art.imageUrl, art.posterAlternates.orEmpty() + anime.posterAlternates.orEmpty()),
             description = description,
             tags = anime.tags.ifBlank { detailTags }
         )

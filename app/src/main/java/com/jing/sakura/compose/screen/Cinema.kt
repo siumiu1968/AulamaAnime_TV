@@ -278,7 +278,8 @@ internal val InPanel = staticCompositionLocalOf { false }
     showYear: Boolean = false, fadeOnLoad: Boolean = false, onClick: () -> Unit
 ) {
     Frame(modifier, onFocus, onClick, onLongClick, shape = PosterShape, accentUrl = anime.imageUrl) { focused ->
-        val request = rememberPosterImageRequest(anime.imageUrl, 320, 468, fadeMs = if (fadeOnLoad) 0 else motion(180))
+        val request = rememberPosterImageRequest(anime.imageUrl, 320, 468,
+            fadeMs = if (fadeOnLoad) 0 else motion(180), posterAlternates = anime.posterAlternates)
         var waiting by remember(request) { mutableStateOf(anime.imageUrl.isNotBlank()) }
         // Coil skips its crossfade for memory hits. Reveal just the artwork, keeping
         // the title and focus ring usable while a slower image is still loading.
@@ -324,6 +325,7 @@ private fun LoadingArtwork(modifier: Modifier) {
 @Composable internal fun CinematicArt(
     url: String, modifier: Modifier = Modifier, preview: HeroPreviewState? = null, titleId: String = "", armed: Boolean = false,
     hasHeader: Boolean = false, nearby: List<String> = emptyList(), coverModifier: Modifier = Modifier,
+    posterAlternates: List<String>? = null,
     onCopyWidth: ((Dp) -> Unit)? = null
 ): State<Float> {
     val reduced = motion(285)
@@ -337,7 +339,7 @@ private fun LoadingArtwork(modifier: Modifier) {
     Box(modifier.background(Ink)) {
         var viewport by remember { mutableStateOf(IntSize.Zero) }
         val density = LocalDensity.current
-        val cover by rememberCoverFrame(url, nearby, viewport, resumed)
+        val cover by rememberCoverFrame(url, nearby, viewport, resumed, posterAlternates)
         val shown = cover
         if (onCopyWidth != null && shown != null && shown.url == url) {
             val available = with(density) { viewport.width.toDp() }
