@@ -51,10 +51,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 import com.jing.sakura.detail.DetailPageViewModel
+import com.jing.sakura.detail.DetailWatchState
 import com.jing.sakura.detail.DetailSuggestionRow
 import com.jing.sakura.detail.detailMetadata
 import com.jing.sakura.detail.detailPlayerArg
 import com.jing.sakura.detail.detailSuggestionRow
+import com.jing.sakura.detail.isUpcomingStatus
 import com.jing.sakura.detail.relatedAnimeKey
 import com.jing.sakura.extend.showShortToast
 import com.jing.sakura.auth.favoriteEpisodeNumber
@@ -129,7 +131,8 @@ fun DetailScreen(
     val expansion = remember(data?.animeId) { DetailExpansion() }
     val armed = PreviewRequest(related?.takeIf { !showEpisodes && !expansion.active }, viewModel::prepareRelatedPreview, viewModel::cancelRelatedPreview)
     LaunchedEffect(related, active) { if (active) { delay(160); related?.let(viewModel::loadRelatedDescription) } }
-    val history = watch
+    // No resume choice is needed to read an announcement or save it.
+    val history = watch ?: if (data?.hasEpisodes == false) remember { DetailWatchState() } else null
     if (data == null || history == null) {
         if (state is Resource.Error || initialTitle.isBlank()) ProgressScreen(state is Resource.Error, retry = viewModel::loadData)
         else Box(Modifier.fillMaxSize().background(Ink)) {
@@ -172,7 +175,7 @@ fun DetailScreen(
     }
     val lines = data.playLists
     var chosen by remember(data.animeId) { mutableIntStateOf(-1) }
-    val preference = TvOptions.playbackLine
+    val preference = TvOptions.playbackLineFor(viewModel.sourceId)
     val selection = remember(lines, data.defaultPlayListIndex, chosen, preference, history, initialResumeEpisode) {
         history.selection(data, preference, chosen, initialResumeEpisode)
     }
@@ -214,7 +217,7 @@ fun DetailScreen(
         }
     }
     // Key only the drawing clocks: the rail cursors, focus and chosen source survive a return.
-    val episodeEntrance = remember(entrance) {
+    val episodeEntrance = remember(entrance, episodes.isNotEmpty()) {
         if (durationMs == 0 || episodes.isEmpty() || singleMovie) null else PosterEntrance(
             minOf(10, episodes.size), delayMs = if (returning) 0 else 240, stepMs = 41, duration = 260
         )
@@ -236,7 +239,7 @@ fun DetailScreen(
     val image = data.imageUrl.ifBlank { initialImageUrl }
     val accent = artworkColor(image)
     val meta = remember(data.infoList, initialEpisodeInfo, data.seriesFinished) {
-        detailMetadata(data.infoList, initialEpisodeInfo, data.seriesFinished)
+        detailMetadata(data.infoList, initialEpisodeInfo.takeUnless(::isUpcomingStatus).orEmpty(), data.seriesFinished)
     }
     val description = english?.summary ?: data.description.ifBlank { initialDescription }
     val pick = related
@@ -276,7 +279,9 @@ fun DetailScreen(
                 fromFeatured = fromFeatured, expansion = expansion, homeWidth = homeWidth)
             Row(Modifier.padding(start = Margin).arrive(0).belowExpansion(expansion).graphicsLayer {
                 alpha = actionOpacity.value
-            }.onFocusChanged { actionsFocused = it.hasFocus }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            }.onFocusChanged { actionsFocused = it.hasFocus }
+                .then(if (episodes.isEmpty()) revealRelated else Modifier).focusGroup(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (episodes.isNotEmpty()) {
                     val playing = (selection?.startPositionMs ?: 0L) > 0L
                     val label = if (singleMovie) {
@@ -291,9 +296,13 @@ fun DetailScreen(
                 DetailTriggers(expansion, rating)
             }
             Spacer(Modifier.height(19.dp))
-            SlidingRow(Modifier.padding(start = Margin).arrive(1).belowExpansion(expansion)
-                .then(if (episodes.isEmpty() || singleMovie) revealRelated else Modifier).focusGroup(), verticalAlignment = Alignment.CenterVertically) {
-                if (episodes.isNotEmpty()) {
+            if (episodes.isEmpty()) {
+                Caption(if (data.upcoming) words("即將放送", "即將開播", "即将放送", en = "Coming soon")
+                    else words("暫無可播放集數", "暫時未有得播", "暂无可播放集数", en = "No episodes available"),
+                    Modifier.padding(start = Margin).arrive(1).belowExpansion(expansion))
+            } else {
+                SlidingRow(Modifier.padding(start = Margin).arrive(1).belowExpansion(expansion)
+                    .then(if (singleMovie) revealRelated else Modifier).focusGroup(), verticalAlignment = Alignment.CenterVertically) {
                     Action(lines[line].name, Modifier.focusRequester(expansion.line).focusProperties {
                         up = focus
                         if (!singleMovie) down = rail
@@ -302,7 +311,7 @@ fun DetailScreen(
                         Action(if (reverse) words("倒序", en = "Newest first") else words("正序", en = "Oldest first"), icon = Icons.Rounded.SwapVert, compact = true) { reverse = !reverse }
                         Action(words("全部集數  ${episodes.size}", en = "Episodes (${episodes.size})"), compact = true) { showEpisodes = true }
                     }
-                } else Caption(words("暫無可播放集數","未有得播", en = "No episodes available"))
+                }
             }
             Spacer(Modifier.height(5.dp))
             if (episodes.isNotEmpty() && !singleMovie) key(line) {
@@ -335,12 +344,16 @@ fun DetailScreen(
                             scaleX = 1f + .035f * emphasis.value
                             scaleY = scaleX
                         }.clip(RoundedCornerShape(50))
+                            .then(if (fraction > 0f) Modifier.progressSemantics(fraction) else Modifier)
                             .drawBehind { drawRect(lerp(Tile, accent, emphasis.value)) }
                             .clickable(remember { MutableInteractionSource() }, null) { play(idx) }) {
                             Caption(ep.episode, Modifier.align(Alignment.Center).padding(horizontal = 6.dp),
                                 color = lerp(if (idx == resume) accent else Color.White, Ink, emphasis.value))
-                            if (fraction > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(fraction)
-                                .height(4.dp).background(if (current) Ink.copy(.6f) else accent))
+                            if (fraction > 0f) Box(Modifier.align(Alignment.BottomCenter)
+                                .fillMaxWidth().padding(start = 13.dp, end = 13.dp, bottom = 3.dp)) {
+                                Box(Modifier.fillMaxWidth(fraction).height(3.dp)
+                                    .background(if (current) Ink.copy(.75f) else accent, RoundedCornerShape(50)))
+                            }
                         }
                     }
                 }

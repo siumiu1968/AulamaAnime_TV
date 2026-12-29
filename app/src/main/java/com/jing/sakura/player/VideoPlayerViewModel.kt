@@ -81,6 +81,7 @@ class VideoPlayerViewModel(
     private var _saveHistoryJob: Job? = null
 
     private var lastRemoteSyncAt = 0L
+    private var lastLinkedEpisode: String? = null
 
     private var playSessionId = UUID.randomUUID().toString()
 
@@ -569,13 +570,14 @@ class VideoPlayerViewModel(
     internal fun sourceFallbackCandidates(
         excludedPlaylistIndexes: Set<Int> = emptySet()
     ): List<PlaybackSourceFallback> {
-        val episode = _playList.getOrNull(_playIndex.value) ?: return emptyList()
+        val index = _playIndex.value
+        val episode = _playList.getOrNull(index) ?: return emptyList()
         return PlaybackSourceFallbackPolicy.candidates(
             playlists = playbackPlaylists,
             currentPlaylistIndex = currentPlaylistIndex,
             currentEpisode = episode,
             excludedPlaylistIndexes = excludedPlaylistIndexes
-        )
+        ).filter { anime.allowsLineTransfer(currentPlaylistIndex, index, it) }
     }
 
     internal fun switchToSourceFallback(
@@ -591,6 +593,9 @@ class VideoPlayerViewModel(
         val pending = pendingStart?.takeIf { it.episodeId == previousEpisode?.episodeId }
         pendingStart = when {
             resumePositionMs == null -> null
+            // Manual changes remain available, without transplanting the verified playhead to another cut.
+            !anime.allowsLineTransfer(currentPlaylistIndex, previousIndex, fallback) ->
+                PendingStart(targetEpisode.episodeId, 0L, resumePlaying)
             pending != null -> pending.copy(episodeId = targetEpisode.episodeId)
             playingEpisode?.episodeId == previousEpisode?.episodeId ->
                 PendingStart(
@@ -666,6 +671,14 @@ class VideoPlayerViewModel(
             }
         }
         videoHistoryDao.saveHistory(snapshot.entity)
+        if (snapshot.entity.episodeId != lastLinkedEpisode) {
+            lastLinkedEpisode = snapshot.entity.episodeId
+            viewModelScope.launch(Dispatchers.IO) {
+                if (authRepository.session.value.historyKey == historyOwner) {
+                    repository.episodeLinks.rememberEpisode(snapshot.entity)
+                }
+            }
+        }
     }
 
     private fun buildHistorySnapshot(forceCompleted: Boolean = false): HistorySnapshot? {

@@ -117,7 +117,8 @@ private suspend fun WebPageRepository.resolvePreviewCandidate(
             sourceId = sourceId,
             resumePositionMs = startPosition,
             playlists = detail.playLists,
-            playlistIndex = candidate.playlistIndex
+            playlistIndex = candidate.playlistIndex,
+            pinResumeLine = candidate.pinned
         )
         val nextResolver: (suspend () -> HeroPreviewSpec?)? = if (index + 1 < candidates.size) {
             {

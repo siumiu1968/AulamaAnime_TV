@@ -31,7 +31,13 @@ class DetailSeriesRefreshTest {
         val db = Room.inMemoryDatabaseBuilder(app, SakuraDatabase::class.java).build()
         val requests = CopyOnWriteArrayList<String>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
-            requests += chain.request().url.encodedPath
+            val url = chain.request().url
+            if (url.queryParameter("sections") == "related" || url.pathSegments.last() == "recommendations") {
+                // Ranking is requested independently of the two status checks.
+                return@addInterceptor Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("fixture").body("""{"ok":true,"recommendations":[]}""".toResponseBody()).build()
+            }
+            requests += url.encodedPath
             val finished = requests.size > 1
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
                 .body("""{"ok":true,"item":{"id":"11","currentEpisode":"2",

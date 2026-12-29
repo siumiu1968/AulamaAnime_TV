@@ -82,11 +82,14 @@ class DetailPageViewModel constructor(
     private val historyId = animeIdentity(animeId)
     private val prefixedId = if (sourceId == CycaniSource.SOURCE_ID) "cycani:$historyId" else historyId
     private val remoteHistory = MutableStateFlow<Resource<TvHistoryItem?>>(Resource.Loading)
+    private val otherEdition = MutableStateFlow<List<VideoHistoryEntity>>(emptyList())
+    private var editionJob: Job? = null
     internal val watchState = combine(
         videoHistoryDao.observeDetailHistory(historyOwner, historyId, prefixedId, sourceId).distinctUntilChanged(),
-        remoteHistory, authRepository.session
-    ) { rows, cloud, session ->
+        remoteHistory, authRepository.session, otherEdition
+    ) { native, cloud, session, linked ->
         if (session.historyKey != historyOwner) return@combine DetailWatchState()
+        val rows = if (linked.isEmpty()) native else (native + linked).sortedByDescending { it.updateTime }
         // Don't briefly offer episode one while an account's only checkpoint is still in flight.
         if (rows.isEmpty() && cloud.isLoading()) return@combine null
         val remote = cloud.getOrNull()
@@ -148,6 +151,8 @@ class DetailPageViewModel constructor(
     fun loadData() {
         loadDataJob?.cancel()
         suggestionJob?.cancel()
+        // On retry, neither the screen nor the related-title loader should consume the previous failure.
+        if (_detailPageData.value.isError()) _detailPageData.value = Resource.Loading
         freshSeriesStatus = false
         val core = viewModelScope.launch(Dispatchers.IO) {
             val startedAt = System.nanoTime()
@@ -269,10 +274,27 @@ class DetailPageViewModel constructor(
         val returning = detailWasVisible
         detailWasVisible = true
         initialLoad.join()
-        var checkNow = returning || !freshSeriesStatus
+        var checkNow = returning || (!freshSeriesStatus && _detailPageData.value.getOrNull()?.hasEpisodes == true)
         while (initialLoad === loadDataJob) {
             val data = _detailPageData.value.getOrNull() ?: return
-            if (checkNow) {
+            if (checkNow && !data.hasEpisodes) {
+                // A preview can tell us the season ended, but only the full detail supplies playable IDs.
+                val fresh = withContext(Dispatchers.IO) {
+                    runCatching { repository.fetchDetailPage(animeId, sourceId) }
+                        .onFailure { if (it is CancellationException) throw it }.getOrNull()
+                }
+                if (initialLoad !== loadDataJob || repository.activeSourceId != sourceId) return
+                if (fresh != null) {
+                    val updated = _detailPageData.updateAndGet { state ->
+                        val current = state.getOrNull() ?: return@updateAndGet state
+                        Resource.Success(fresh.copy(
+                            imageUrl = preferredPosterUrl(fresh.imageUrl, current.imageUrl),
+                            otherAnimeList = mergeRelatedAnime(current.otherAnimeList, fresh.otherAnimeList, sourceId)
+                        ))
+                    }.getOrNull() ?: return
+                    if (updated.hasEpisodes) withContext(Dispatchers.IO) { detailCache.put(sourceId, updated) }
+                }
+            } else if (checkNow) {
                 val finished = authRepository.fetchSeriesCompletion(animeId)?.detailFinished()
                 if (initialLoad !== loadDataJob) return
                 if (finished != null && finished != data.seriesFinished) {
@@ -284,7 +306,8 @@ class DetailPageViewModel constructor(
                     }
                 }
             }
-            if (_detailPageData.value.getOrNull()?.seriesFinished == true) return
+            val current = _detailPageData.value.getOrNull() ?: return
+            if (current.hasEpisodes && current.seriesFinished == true) return
             delay(SERIES_STATUS_REFRESH_MS)
             checkNow = true
         }
@@ -399,7 +422,7 @@ class DetailPageViewModel constructor(
         generation: Long
     ): HeroPreviewSpec = withContext(Dispatchers.IO) {
         val detail = repository.fetchDetailPage(anime.id, relatedSourceId)
-        val selection = previewEpisode(detail, null, null, TvOptions.playbackLine)
+        val selection = previewEpisode(detail, null, null, TvOptions.playbackLineFor(relatedSourceId))
             ?: throw RelatedPreviewPreparationException("未有可播放集數")
         try {
             repository.previewSpec(anime, detail, selection, requestKey, generation, sourceId = relatedSourceId)
@@ -413,14 +436,32 @@ class DetailPageViewModel constructor(
     fun fetchHistory() {
         if (favoriteJob?.isActive != true) loadFavoriteState()
         historyRefreshJob?.cancel()
+        editionJob?.cancel()
         val session = authRepository.session.value
+        if (session.historyKey == historyOwner) editionJob = viewModelScope.launch(Dispatchers.IO) {
+            val records = videoHistoryDao.queryAllHistoryRecords(historyOwner)
+            val aliasRequest = async { repository.episodeLinks.aliasesFor(records, historyOwner, sourceId, historyId) }
+            var projected = emptyList<VideoHistoryEntity>()
+            repository.episodeLinks.resolve(records, historyOwner, sourceId, historyId) { links ->
+                ensureActive()
+                projected = links.map { it.displayed }
+                if (samePlaybackOwner()) otherEdition.value = projected
+            }
+            val aliases = aliasRequest.await()
+            if (samePlaybackOwner()) otherEdition.value = aliases + projected
+        }
         if (session == null || session.historyKey != historyOwner) {
             remoteHistory.value = Resource.Success(null)
             return
         }
         historyRefreshJob = viewModelScope.launch {
             val request = async(Dispatchers.IO) {
-                runCatching { authRepository.fetchTvHistoryItem(historyId) }
+                runCatching {
+                    val id = repository.episodeLinks.canonical(historyId)
+                    authRepository.fetchTvHistoryItem(id)?.let {
+                        if (id == historyId) it else it.copy(animeId = historyId, anime = it.anime.copy(id = historyId))
+                    }
+                }
                     .onFailure { if (it is CancellationException) throw it }
                     .getOrNull()
             }

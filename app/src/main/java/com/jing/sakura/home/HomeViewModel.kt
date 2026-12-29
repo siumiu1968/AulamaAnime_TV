@@ -75,6 +75,7 @@ class HomeViewModel(
     )
     private val _heroPreviewState = MutableStateFlow<HeroPreviewState>(HeroPreviewState.Idle)
     private val remoteHeroPreviewHistory = ConcurrentHashMap<String, HeroPreviewHistory>()
+    private val guestResume = ConcurrentHashMap<String, VideoHistoryEntity>()
 
     private val _sp = SakuraApplication.context.getSharedPreferences("source", Context.MODE_PRIVATE)
 
@@ -467,8 +468,11 @@ class HomeViewModel(
         sourceId: String
     ): PreviewEpisodeSelection {
         val id = animeIdentity(animeId)
-        val local = videoHistoryDao.queryLatestForPreview(authRepository.session.value.historyKey, id, "cycani:$id", sourceId)
-        return previewEpisode(detail, remoteHeroPreviewHistory[previewRequestKey(animeId, sourceId)], local, TvOptions.playbackLine)
+        val owner = authRepository.session.value.historyKey
+        val saved = videoHistoryDao.queryLatestForPreview(owner, id, "cycani:$id", sourceId)
+        val linked = if (owner == GUEST_HISTORY) guestResume[previewRequestKey(animeId, sourceId)] else null
+        val local = listOfNotNull(saved, linked).maxByOrNull { it.updateTime }
+        return previewEpisode(detail, remoteHeroPreviewHistory[previewRequestKey(animeId, sourceId)], local, TvOptions.playbackLineFor(sourceId))
             ?: throw PreviewPreparationException("未有可播放集數")
     }
 
@@ -562,26 +566,43 @@ class HomeViewModel(
     ) {
         val source = currentSourceId
         replaceRemoteHeroPreviewHistory(emptyList())
+        guestResume.clear()
         val schedule = if (favorites.isNotEmpty() && englishWeek != null) englishWeek.await() else loadHomeRows()
         val localHistory = videoHistoryDao.queryAllHistoryRecords(GUEST_HISTORY)
-        val recent = videoHistoryDao.queryRecentHistory(GUEST_HISTORY, GUEST_CONTINUE_WATCHING_LIMIT)
-            .map(VideoHistoryEntity::toLocalAnimeData)
-        val favoriteAnime = applyFavoriteNewEpisodeBadges(
-            favorites = favorites.map { it.toAnimeData() },
-            schedule = schedule,
-            remoteHistory = emptyList(),
-            localHistory = localHistory
-        )
-        val entries = buildHomeUpNext(
-            inProgress = recent,
-            favorites = favoriteAnime,
-            lastWatchedAt = lastWatchedLookup(emptyList(), localHistory)
-        ).filter { it.sourceId == currentSourceId }
-        val upNext = if (currentSourceId == EnglishSource.ID) entries
-            else authRepository.withCatalogRatings(entries, refreshPosters = true)
-        if (authRepository.session.value != null || source != currentSourceId) return
-        _syncedRows.value = buildList {
-            if (upNext.isNotEmpty()) add(NamedValue(HOME_UP_NEXT_TITLE, upNext))
+        val native = localHistory.filter { it.sourceId == source }
+        fun publish(records: List<VideoHistoryEntity>) {
+            val recent = records.sortedByDescending { it.updateTime }.distinctBy { animeIdentity(it.animeId) }
+                .take(GUEST_CONTINUE_WATCHING_LIMIT)
+                .map(VideoHistoryEntity::toLocalAnimeData)
+            val favoriteAnime = applyFavoriteNewEpisodeBadges(
+                favorites = favorites.map { it.toAnimeData() },
+                schedule = schedule,
+                remoteHistory = emptyList(),
+                localHistory = records
+            )
+            val entries = buildHomeUpNext(
+                inProgress = recent,
+                favorites = favoriteAnime,
+                lastWatchedAt = lastWatchedLookup(emptyList(), records)
+            ).filter { it.sourceId == currentSourceId }
+            if (authRepository.session.value != null || source != currentSourceId) return
+            _syncedRows.value = buildList {
+                if (entries.isNotEmpty()) add(NamedValue(HOME_UP_NEXT_TITLE, entries))
+            }
+        }
+        publish(native)
+        repository.episodeLinks.resolve(localHistory, GUEST_HISTORY, source, latestOnly = true) { links ->
+            if (authRepository.session.value != null || source != currentSourceId) return@resolve
+            for (entry in links) with(entry.displayed) {
+                guestResume.putIfAbsent(previewRequestKey(animeId, sourceId), this)
+            }
+            publish(native + links.map { it.displayed })
+        }
+        if (source != EnglishSource.ID) {
+            val entries = _syncedRows.value.firstOrNull { it.name == HOME_UP_NEXT_TITLE }?.value ?: return
+            val updated = authRepository.withCatalogRatings(entries, refreshPosters = true)
+            if (authRepository.session.value == null && source == currentSourceId)
+                _syncedRows.value = listOf(NamedValue(HOME_UP_NEXT_TITLE, updated))
         }
     }
 
