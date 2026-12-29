@@ -52,7 +52,9 @@ import com.jing.sakura.compose.common.rememberReducedMotion
 import com.jing.sakura.data.*
 import com.jing.sakura.detail.DetailActivity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 import com.jing.sakura.auth.AulamaAccount
 import com.jing.sakura.home.*
@@ -259,6 +261,28 @@ private fun ShelfPosition(
 // Bind the text layout to the displayed artwork, including while a shelf pick settles.
 private data class HomeHero(val item: AnimeData, val featured: Boolean, val compact: Boolean = false)
 
+@Composable
+internal fun rememberHeroRotation(
+    position: Int, count: Int, manual: Boolean, enabled: Boolean, englishFeatureId: String?,
+    onAdvance: () -> Unit
+): MutableState<Boolean>? {
+    val advance by rememberUpdatedState(onAdvance)
+    val reading = if (enabled && englishFeatureId != null) {
+        remember(position, englishFeatureId) { mutableStateOf(false) }
+    } else null
+    LaunchedEffect(position, enabled, count, manual, reading) {
+        if (!enabled) return@LaunchedEffect
+        if (manual) delay(HERO_MANUAL_RESUME_DELAY_MS)
+        delay(HERO_ROTATION_INTERVAL_MS)
+        // Wait for the actual final frame and reading pause, with a guard for an interrupted layout.
+        if (reading?.value == true) withTimeoutOrNull(HERO_TITLE_MAX_SCROLL_MS + HERO_TITLE_END_PAUSE_MS) {
+            snapshotFlow { reading.value }.first { !it }
+        }
+        advance()
+    }
+    return reading
+}
+
 @Composable fun HomeScreen(
     viewModel: HomeViewModel, account: AulamaAccount?, isCheckingForUpdate: Boolean,
     onCheckForUpdate: () -> Unit, onLogin: () -> Unit, onLogout: () -> Unit, onReload: () -> Unit,
@@ -336,13 +360,6 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     }
     val motionEnabled = motion() > 0
     val rotateOn = top && !overlayOpen && notice == null && overlaysAllowed && selected == null && featured.size > 1 && motionEnabled
-    LaunchedEffect(position, rotateOn, featured.size, manual) {
-        if (rotateOn) {
-            if (manual) delay(HERO_MANUAL_RESUME_DELAY_MS)
-            delay(HERO_ROTATION_INTERVAL_MS)
-            rotate(1, byUser = false)
-        }
-    }
     val feature = featured.getOrNull(position)
     val expanded = selected == null
     val target = (selected ?: feature)?.let { HomeHero(it, expanded) }
@@ -401,6 +418,11 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     var input by remember { mutableIntStateOf(0) }
     var entering by remember { mutableStateOf(opening && motionEnabled) }
     val carouselReady = drawHome && !opening && !entering
+    val canRotate = rotateOn && (!englishSource ||
+        carouselReady && displayed?.featured == true && item?.id == feature?.id)
+    val reading = rememberHeroRotation(position, featured.size, manual, canRotate, feature?.id.takeIf { englishSource }) {
+        rotate(1, byUser = false)
+    }
     val visit = if (top && carouselReady && overlaysAllowed && !overlayOpen && notice == null && item != null) {
         rememberHomeVisit(heroFocused && expanded, input)
     } else null
@@ -511,7 +533,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                                         titleTop = it.boundsInWindow().top / density.density
                                         titleWidth = width.value
                                     }
-                                }, moving = carouselReady && frame == current)
+                                }, moving = carouselReady && frame == current,
+                                featuredReading = reading.takeIf { frame == current && frame.featured })
                             Spacer(Modifier.height(10.dp))
                             Row(Modifier.height(23.dp).enterHome(arrival, HomeLayer.Metadata), horizontalArrangement = Arrangement.spacedBy(17.dp)) {
                                 meta.forEachIndexed { i, value -> EpisodeCaption(value, color = if (i == 0) tint else Color.White) }

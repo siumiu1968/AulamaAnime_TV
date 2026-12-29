@@ -9,6 +9,28 @@ import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.NamedValue
 
 class HomeUxPolicyTest {
+    @Test fun featuredTitlesOnlyMoveForActualOverflowAtEveryResolution() {
+        assertEquals(0, featuredTitleScrollMillis(370, 396, 1f))
+        assertEquals(0, featuredTitleScrollMillis(396, 396, 1f))
+        assertEquals(0, featuredTitleScrollMillis(575, 0, 1f))
+        assertEquals(0, featuredTitleScrollMillis(575, 396, Float.NaN))
+        val duration = featuredTitleScrollMillis(900, 396, 1f)
+        assertEquals(duration, featuredTitleScrollMillis(1_200, 528, 4f / 3f))
+        assertEquals(duration, featuredTitleScrollMillis(1_800, 792, 2f))
+        assertEquals(duration, featuredTitleScrollMillis(792, 288, 1f))
+        assertTrue(duration > HERO_ROTATION_INTERVAL_MS)
+        assertTrue(featuredTitleScrollMillis(430, 396, 1f) < 1_500)
+    }
+
+    @Test fun veryLongTitlesPickUpSpeedAndCannotStallTheCarousel() {
+        val medium = featuredTitleScrollMillis(620, 320, 1f)
+        val long = featuredTitleScrollMillis(920, 320, 1f)
+        assertTrue(long > medium)
+        assertTrue(long < medium * 2)
+        assertTrue(long >= 600_000 / 64)
+        assertEquals(HERO_TITLE_MAX_SCROLL_MS, featuredTitleScrollMillis(Int.MAX_VALUE, 320, 1f))
+    }
+
     @Test fun focusedEnglishCardDoesNotTreatPlaceholderAsPlotOrMaskFetchedSynopsis() {
         val pending = AnimeData("en:209709:63901", "", "Sirotan", sourceId = "english")
         val missing = "No English synopsis available."

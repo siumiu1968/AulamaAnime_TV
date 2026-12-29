@@ -413,7 +413,7 @@ internal fun HomeArtworkSynopsis(value: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun HomeArtworkTitle(
     title: String, fitWidth: Dp, accent: Color, featured: Boolean,
-    modifier: Modifier = Modifier, moving: Boolean = true
+    modifier: Modifier = Modifier, moving: Boolean = true, featuredReading: MutableState<Boolean>? = null
 ) {
     // Keep the usual 44 dp slot. Let the marquee measure the full face (1.160 em ascent
     // and 0.288 em descent) with its extra space above the capitals, clear of the Q tail.
@@ -422,7 +422,7 @@ internal fun HomeArtworkTitle(
         ArtworkTitle(title, fitWidth, accent, Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true),
             large = if (featured) 35 else 31, small = HomeTitleMinSp, lineHeightMultiplier = 1.5f,
             moving = moving,
-            velocity = if (featured) 30.dp else 24.dp)
+            velocity = if (featured) 30.dp else 24.dp, featuredReading = featuredReading)
     }
 }
 
@@ -430,7 +430,7 @@ internal fun HomeArtworkTitle(
 internal fun ArtworkTitle(
     value: String, width: Dp, accent: Color, modifier: Modifier = Modifier,
     large: Int = 35, small: Int = 29, moving: Boolean = true, velocity: Dp = 24.dp,
-    lineHeightMultiplier: Float = 1.25f
+    lineHeightMultiplier: Float = 1.25f, featuredReading: MutableState<Boolean>? = null
 ) {
     val text = localizedText(value)
     val layout = rememberTextMeasurer(cacheSize = 2)
@@ -448,7 +448,8 @@ internal fun ArtworkTitle(
     val motionMs = motion()
     val isInteractive = interactive()
     if (moving && motionMs > 0 && isInteractive) {
-        AutoMarqueeText(text, modifier.fillMaxWidth(), Color.Unspecified, titleStyle, velocity = velocity)
+        AutoMarqueeText(text, modifier.fillMaxWidth(), Color.Unspecified, titleStyle, velocity = velocity,
+            featuredReading = featuredReading)
     } else Text(text, modifier.fillMaxWidth(), style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
