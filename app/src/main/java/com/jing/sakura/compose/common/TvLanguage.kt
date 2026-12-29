@@ -8,6 +8,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.core.os.ConfigurationCompat
 import com.github.houbb.opencc4j.util.ZhConverterUtil
+import com.jing.sakura.home.FirstLaunchSupportStore
+import com.jing.sakura.home.SetupOrigin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.LinkedHashMap
@@ -19,6 +21,15 @@ enum class TvLanguage(val storageValue: String, val nativeName: String) {
     Traditional("zh-Hant", "繁體中文"),
     Simplified("zh-Hans", "简体中文"),
     English("en", "English");
+
+    // Earlier releases did not save the default. Adding a language must not
+    // move an existing viewer to a different catalogue without their choice.
+    internal fun defaultFor(origin: SetupOrigin?): TvLanguage = when {
+        origin == null || origin == SetupOrigin.NewInstall -> this
+        this == English -> Traditional
+        this == Cantonese && origin == SetupOrigin.LegacyUpgrade -> Traditional
+        else -> this
+    }
 
     companion object {
         internal fun fromSystemLanguageTag(languageTag: String): TvLanguage {
@@ -52,7 +63,7 @@ class TvLanguagePreferences internal constructor(context: Context) {
                 .get(0)
                 ?.toLanguageTag()
                 .orEmpty()
-        )
+        ).defaultFor(FirstLaunchSupportStore(context).origin)
     )
     val language: StateFlow<TvLanguage> = _language
     val hasSelection: Boolean get() = savedLanguage != null

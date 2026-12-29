@@ -32,7 +32,7 @@ internal class FirstLaunchSupportStore(context: Context) {
 
     // Persist the original route before 4.1 itself writes any welcome or guide keys.
     // A cold start, including an APK replacement, can then resume an interrupted first run.
-    private val origin by lazy {
+    val origin by lazy {
         val saved = preferences.getString(ORIGIN, null)
         SetupOrigin.entries.firstOrNull { it.name == saved } ?: detectOrigin()?.also {
             preferences.edit().putString(ORIGIN, it.name).apply()
