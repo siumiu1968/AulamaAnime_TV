@@ -29,6 +29,21 @@ import org.junit.Test
 class SettingsPanelTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun englishSettingsExposeLanguageAndCommentControls() {
+        compose.setContent {
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.English) {
+                Preferences(null, false, {}, {}, {}, {}, {}, null, {})
+            }
+        }
+        compose.onNodeWithText("Interface and sound").performTouchInput { click() }
+        compose.onNodeWithText("Language").assertIsFocused().assertTextContains("English")
+        compose.onNodeWithText("Back to settings").performTouchInput { click() }
+        compose.onNodeWithText("Interface and sound").assertIsFocused().performKeyInput { repeat(2) { pressKey(Key.DirectionDown) } }
+        compose.onNodeWithText("Comments").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("Show comments").assertIsFocused().assertIsToggleable()
+        listOf("Text size", "Opacity", "Rows").forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+    }
+
     @Test fun pictureNoticeAllowsContinueAndDelaysOnlyTheOptOut() {
         val choices = mutableListOf<Boolean>()
         compose.mainClock.autoAdvance = false

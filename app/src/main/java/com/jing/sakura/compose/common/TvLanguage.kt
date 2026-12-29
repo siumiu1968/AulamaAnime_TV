@@ -37,15 +37,17 @@ enum class TvLanguage(val storageValue: String, val nativeName: String) {
     }
 }
 
-class TvLanguagePreferences private constructor(context: Context) {
+class TvLanguagePreferences internal constructor(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
         PREFERENCES_NAME,
         Context.MODE_PRIVATE
     )
+    private val savedLanguage: TvLanguage? get() {
+        val value = preferences.getString(KEY_LANGUAGE, null) ?: return null
+        return TvLanguage.entries.firstOrNull { it.storageValue == value }
+    }
     private val _language = MutableStateFlow(
-        TvLanguage.entries.firstOrNull {
-            it.storageValue == preferences.getString(KEY_LANGUAGE, null)
-        } ?: TvLanguage.fromSystemLanguageTag(
+        savedLanguage ?: TvLanguage.fromSystemLanguageTag(
             ConfigurationCompat.getLocales(context.resources.configuration)
                 .get(0)
                 ?.toLanguageTag()
@@ -53,7 +55,7 @@ class TvLanguagePreferences private constructor(context: Context) {
         )
     )
     val language: StateFlow<TvLanguage> = _language
-    val hasSelection: Boolean get() = preferences.contains(KEY_LANGUAGE)
+    val hasSelection: Boolean get() = savedLanguage != null
 
     fun setLanguage(language: TvLanguage) {
         if (_language.value == language && hasSelection) return

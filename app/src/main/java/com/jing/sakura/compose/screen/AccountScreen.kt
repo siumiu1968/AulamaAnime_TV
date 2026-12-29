@@ -41,6 +41,7 @@ import org.koin.compose.koinInject
 import com.jing.sakura.auth.AvatarTier
 import com.jing.sakura.auth.GuestModeStorage
 import com.jing.sakura.compose.common.AulamaAccountAvatar
+import com.jing.sakura.compose.common.displayName
 import com.jing.sakura.compose.common.localizedText
 import com.jing.sakura.player.mac.MacPairingStore
 import com.jing.sakura.player.mac.MacPairStatus
@@ -309,7 +310,7 @@ internal fun AccountScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(
-                                        account?.name ?: words("訪客模式", en = "Guest mode"),
+                                        account?.displayName() ?: words("訪客模式", en = "Guest mode"),
                                         Modifier.weight(1f, fill = false),
                                         color = Color.White,
                                         fontSize = 25.sp,

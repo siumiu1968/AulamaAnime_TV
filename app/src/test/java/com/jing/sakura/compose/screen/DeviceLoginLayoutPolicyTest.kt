@@ -57,6 +57,18 @@ class DeviceLoginLayoutPolicyTest {
     }
 
     @Test
+    fun englishErrorsKeepStatusCodesAndHandleUntranslatedLoginResponses() {
+        assertEquals("Couldn't read the sign-in code. Try again.", englishSignInError("登入代碼格式不正確"))
+        assertEquals("Couldn't confirm sign-in. Try again.", englishSignInError("登入回應格式不正確"))
+        assertEquals("Request failed (503)", englishSignInError("請求失敗（503）"))
+        assertEquals("Couldn't load the video (404)", englishLabel("播放地址請求失敗（404）"))
+        assertEquals("Couldn't sign in. Try again.", englishSignInError("服務暫時不可用"))
+        assertEquals("Sign-in was declined. Try again.", englishSignInError("access_denied"))
+        assertEquals("Try again tomorrow.", englishSignInError("Try again tomorrow."))
+        assertEquals("片名（123）", englishLabel("片名（123）"))
+    }
+
+    @Test
     fun welcomeCopyUsesNativeSimplifiedAndTraditionalPhrasing() {
         assertEquals("What's on tonight?", welcomeCopy(TvLanguage.English).slogan)
         val simplified = welcomeCopy(TvLanguage.Simplified)

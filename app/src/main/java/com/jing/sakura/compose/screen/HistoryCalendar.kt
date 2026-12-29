@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jing.sakura.compose.common.localizedText
 import com.jing.sakura.compose.theme.TvDialog
 import com.jing.sakura.history.LibraryShelf
 import com.jing.sakura.history.WatchCalendar
@@ -131,7 +132,7 @@ internal fun HistoryCalendar(dates: WatchCalendar, selected: Int?, marked: Set<I
                                 Box(Modifier.size(50.dp, 41.dp), contentAlignment = Alignment.Center) {
                                     if (number in 1..month.days) {
                                         if (key > dates.today) Text("$number", color = Fog.copy(.33f), fontSize = 16.sp)
-                                        else DateButton(key, key in marked, key == selected, watchDate(key) +
+                                        else DateButton(key, key in marked, key == selected, localizedText(watchDate(key)) +
                                             if (key in marked) " $watched" else "",
                                             if (key == initial) Modifier.focusRequester(focus) else Modifier) { choose(key) }
                                     }

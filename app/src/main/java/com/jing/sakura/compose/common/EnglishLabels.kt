@@ -3,6 +3,7 @@ package com.jing.sakura.compose.common
 // Keep server labels intact for episode matching, saved preferences and history.
 private val episodeLabel = Regex("""(?:更新至\s*)?第\s*(\d+(?:\.\d+)?)\s*[集話话]""")
 private val totalLabel = Regex("""全\s*(\d+)\s*[集話话]""")
+private val failedRequest = Regex("""(.+失敗)（(\d{3})）""")
 private val watchDateLabel = Regex("""(\d{4})年(\d{1,2})月(?:(\d{1,2})日)?""")
 private val monthNames = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 private val airTime = Regex("""(?:星期|周|週)([一二三四五六日天])\s*(\d{1,2}:\d{2})?(?:後|后)?""")
@@ -49,6 +50,18 @@ private val englishLabels = mapOf(
     "目前已是最新版本" to "You're on the latest version.",
     "檢查更新失敗，請稍後再試" to "Could not check for updates. Try again later.",
     "網絡連線失敗，請稍後再試" to "Couldn't connect. Check your internet connection and try again.",
+    "登入代碼格式不正確" to "Couldn't read the sign-in code. Try again.",
+    "登入回應格式不正確" to "Couldn't confirm sign-in. Try again.",
+    "Aulama 帳戶" to "Aulama account",
+    "請求失敗" to "Request failed",
+    "播放地址請求失敗" to "Couldn't load the video",
+    "同步請求失敗" to "Couldn't sync your library",
+    "搜尋紀錄同步失敗" to "Couldn't sync recent searches",
+    "時間表請求失敗" to "Couldn't load the schedule",
+    "劇場版目錄請求失敗" to "Couldn't load movies",
+    "目前網絡區域未能使用時間表" to "The schedule is unavailable in your region.",
+    "此線路暫時無法播放，請切換其他線路" to "This source is unavailable. Try another source.",
+    "此線路暫時未能提供本集" to "This episode is unavailable on this source.",
     "未能同步片庫" to "Could not sync library",
     "收藏更新失敗，請稍後再試" to "Could not update favorites. Try again later.",
     "未能將收藏儲存到此裝置，請稍後再試" to "Could not save favorite on this TV. Try again later.",
@@ -75,6 +88,10 @@ private fun normalizeEnglishPunctuation(value: String): String = value
 internal fun englishLabel(text: String): String {
     englishLabels[text]?.let { return it }
     if (text.none { it in '\u3400'..'\u9fff' }) return normalizeEnglishPunctuation(text)
+    if (text.endsWith('）')) failedRequest.matchEntire(text)?.let {
+        val (error, code) = it.destructured
+        englishLabels[error]?.let { label -> return "$label ($code)" }
+    }
     airTime.matchEntire(text)?.let {
         val day = days["一二三四五六日天".indexOf(it.groupValues[1])]
         return day + it.groupValues[2].let { time -> if (time.isEmpty()) "" else " $time" }
