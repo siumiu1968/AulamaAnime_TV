@@ -76,6 +76,16 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+        if (providers.gradleProperty("englishPreview").orNull == "true") {
+            create("preview") {
+                initWith(getByName("release"))
+                matchingFallbacks += "release"
+                signingConfig = signingConfigs.getByName("debug")
+                applicationIdSuffix = ".englishpreview"
+                versionNameSuffix = "-preview.20261229"
+                manifestPlaceholders["appLabel"] = "Aulama Anime TV · English"
+            }
+        }
     }
 
 
