@@ -64,6 +64,25 @@ class DetailPageCacheTest {
         assertFalse(restored.needsEnrichment(now))
     }
 
+    @Test fun announcementsBypassOldPlaceholderLinesAndNeverMaskANewRelease() {
+        for ((source, id) in listOf("cycani" to "cw:4039", "english" to "en:123:456")) {
+            val store = cache()
+            store.put(source, detail(id))
+            val old = store.get(source, id)!!
+            for (status in listOf("即將放送", "即将放送", "Coming soon")) {
+                assertTrue(old.isBehind(detailExpectedEpisodeCount(status)))
+            }
+            assertFalse(old.isBehind(detailExpectedEpisodeCount("已完結")))
+            store.put(source, detail(id, episodes = 0).copy(upcoming = true))
+            assertNull(store.peek(source, id))
+            assertNull(cache().get(source, id))
+            store.put(source, detail(id).copy(playLists = emptyList(), upcoming = true))
+            assertNull(cache().get(source, id))
+            store.put(source, detail(id, episodes = 2))
+            assertEquals(2, cache().get(source, id)!!.detail.playLists.single().episodeList.size)
+        }
+    }
+
     @Test fun emptyRecommendationsRemainRetryableAfterRestart() {
         cache().put("cycani", detail().copy(otherAnimeList = emptyList()), now)
         assertTrue(cache().get("cycani", "cw:3963")!!.needsEnrichment(now))
@@ -118,6 +137,30 @@ class DetailPageCacheTest {
             playLists = old.detail.playLists + detail(episodes = 2).playLists
         ))
         assertTrue(primaryBehind.isBehind(2))
+    }
+
+    @Test fun englishCardsRefreshAStoredShorterSeasonWithoutCountingTheAirtimeOrAnnouncedTotal() {
+        val id = "en:205907:59637"
+        fun line(server: Int, count: Int) = AnimePlayList("English $server", (1..count).map {
+            AnimePlayListEpisode("Ep $it", "en$server:205907:59637:$it")
+        }, defaultPlayList = server == 2)
+        cache().put("english", detail(id).copy(defaultPlayListIndex = 1, playLists = listOf(line(1, 2), line(2, 6))))
+        val saved = cache().get("english", id)!!
+        for (badge in listOf("Ep 7", "Ep. 07 · Sun 22:00 HKT", "Episode 7", "EP 7 · Airing", "7 eps")) {
+            assertEquals(7, detailExpectedEpisodeCount(badge))
+            assertTrue(saved.isBehind(detailExpectedEpisodeCount(badge)))
+        }
+        for (badge in listOf("Ep 6", "Ep. 6 · Thu 21:30 HKT", "Episode 6 of 18")) {
+            assertEquals(6, detailExpectedEpisodeCount(badge))
+            assertFalse(saved.isBehind(detailExpectedEpisodeCount(badge)))
+        }
+        for (badge in listOf("Tue 21:30 HKT", "21:30 HKT", "Ep 6.5", "Episode 1–2", "Airing")) {
+            assertEquals(0, detailExpectedEpisodeCount(badge))
+        }
+        for (badge in listOf("Coming soon · Wed 22:00 HKT", "Awaiting English release",
+            "Awaiting English release · Mon 19:00 HKT")) {
+            assertTrue(saved.isBehind(detailExpectedEpisodeCount(badge)))
+        }
     }
 
     @Test fun titleSourcesAndViewerRatingsAreIsolatedAndRatingsExpire() {

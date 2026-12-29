@@ -201,6 +201,7 @@ internal fun homeShelves(
     shelf(picks, if (english) recommendations else recommendations.ifEmpty { pool })
     personal.forEach { shelf(it.name, it.value) }
     if (english) {
+        shelf("Airing today", updates.filter { it.sourceId == "english" })
         catalog.forEach { shelf(it.name, it.value) }
         return@buildList
     }

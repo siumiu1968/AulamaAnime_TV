@@ -28,7 +28,7 @@ class DetailPageCache(
             detail.otherAnimeList.isEmpty() || enrichedAt <= 0 || nowMs < enrichedAt ||
                 nowMs - enrichedAt >= ENRICHMENT_AGE_MS
 
-        fun isBehind(expectedEpisodes: Int): Boolean = expectedEpisodes > 0 &&
+        fun isBehind(expectedEpisodes: Int): Boolean = expectedEpisodes == ANNOUNCED ||
             expectedEpisodes > (detail.playLists.getOrNull(detail.defaultPlayListIndex)?.episodeList?.size ?: 0)
 
         fun isStaleRevision(remoteRevision: String?): Boolean =
@@ -53,7 +53,7 @@ class DetailPageCache(
         val entry = runCatching {
             read(key, Entry::class.java)?.takeIf {
                 validAge(it.savedAt, DETAIL_AGE_MS) && it.detail.animeId == animeId &&
-                    it.detail.animeName.isNotBlank() && it.detail.playLists.isNotEmpty()
+                    it.detail.animeName.isNotBlank() && it.detail.hasEpisodes
             }
         }.getOrNull() ?: return null
         remember(key, entry)
@@ -68,8 +68,14 @@ class DetailPageCache(
         checkedAt: Long = now(),
         revision: String? = null
     ) {
-        if (detail.animeId.isBlank() || detail.playLists.isEmpty()) return
+        if (detail.animeId.isBlank()) return
         val key = detailKey(sourceId, detail.animeId)
+        if (!detail.hasEpisodes) {
+            // A catalogue announcement is valid now but cannot stand in for tomorrow's release.
+            memory.remove(key)
+            runCatching { File(directory, "$key.json").delete() }
+            return
+        }
         val entry = Entry(detail.copy(otherAnimeList = detail.otherAnimeList.take(24),
             lastPlayEpisodePosition = 0 to 0), checkedAt, enrichedAt, revision)
         remember(key, entry)
@@ -202,6 +208,16 @@ internal fun AnimeDetailPageData.withCardPoster(cardUrl: String): AnimeDetailPag
         copy(imageUrl = cardUrl)
     } else this
 
-internal fun detailExpectedEpisodeCount(episodeInfo: String): Int =
-    Regex("""^\s*(?:更新至\s*第?|全|第)?\s*(\d{1,4})(?:集|\s|[·・•|]|$)""")
-        .find(episodeInfo)?.groupValues?.get(1)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+// Older builds cached some forthcoming titles with a single placeholder from a backup source.
+private const val ANNOUNCED = -1
+private val releasedEpisode = Regex(
+    """^\s*(?:更新至\s*第?|全|第|ep(?:isode)?\.?)?\s*(\d{1,4})(?:集|\s|[·・•|]|$)""",
+    RegexOption.IGNORE_CASE
+)
+
+internal fun detailExpectedEpisodeCount(episodeInfo: String): Int {
+    // The English schedule appends the broadcast day and time to the public release status.
+    val status = episodeInfo.substringBefore('·').trim()
+    if (isUpcomingStatus(status) || status.equals("Awaiting English release", ignoreCase = true)) return ANNOUNCED
+    return releasedEpisode.find(episodeInfo)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+}

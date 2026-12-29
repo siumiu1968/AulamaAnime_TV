@@ -3,6 +3,11 @@ package com.jing.sakura.detail
 import com.jing.sakura.auth.SeriesCompletion
 import com.jing.sakura.player.SeasonFinalePolicy
 
+private val upcomingStatuses = setOf("即將放送", "即将放送", "尚未播出", "待播", "即將上線", "即将上线",
+    "即將開播", "即将开播", "coming soon", "upcoming", "not_yet_released")
+
+internal fun isUpcomingStatus(status: String) = status.trim().lowercase() in upcomingStatuses
+
 /** Use the catalogue flag or an explicit status. Episode totals and watch progress are unrelated. */
 internal fun SeriesCompletion.detailFinished(): Boolean? = when {
     finished -> true

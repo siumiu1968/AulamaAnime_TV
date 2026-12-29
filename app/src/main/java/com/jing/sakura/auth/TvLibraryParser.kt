@@ -61,7 +61,8 @@ object TvLibraryParser {
         body: String,
         includeCalendar: Boolean = false,
         includeHidden: Boolean = false,
-        onlyAnimeId: String? = null
+        onlyAnimeId: String? = null,
+        targetSource: String? = null
     ): List<TvHistoryItem> {
         val root = runCatching { JsonParser.parseString(body) }
             .getOrNull()
@@ -69,7 +70,18 @@ object TvLibraryParser {
             ?.asJsonObject
             ?: return emptyList()
         return root.array("items").mapNotNull { element ->
-            val item = element.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
+            val original = element.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
+            if (!includeHidden && original.primitiveString("hiddenFromHistoryAt").isNotBlank()) return@mapNotNull null
+            // A later unpaired extra stays in its original edition. The service supplies a
+            // separate verified regular-episode checkpoint for the other edition.
+            val projection = original.objectOrNull("detailProjection")
+            val item = projection?.takeIf {
+                val id = it.primitiveString("animeId")
+                val en = EnglishSource.pair(id) != null
+                val originalId = original.primitiveString("animeId").ifBlank { original.primitiveString("id") }
+                (en || isChineseCatalogId(id)) && en != (EnglishSource.pair(originalId) != null) &&
+                    (if (onlyAnimeId != null) id == onlyAnimeId else targetSource != null && en == (targetSource == EnglishSource.ID))
+            } ?: original
             if (onlyAnimeId != null && item.primitiveString("animeId").ifBlank { item.primitiveString("id") } != onlyAnimeId)
                 return@mapNotNull null
             if (!includeHidden && item.primitiveString("hiddenFromHistoryAt").isNotBlank()) return@mapNotNull null
@@ -88,7 +100,27 @@ object TvLibraryParser {
                 sourceTypeId = item.primitiveString("sourceTypeId")
             ).withCheckpoint(item)
             val ratios = mutableMapOf<Int, Float>()
+            val timestamps = mutableMapOf<Int, Long>()
             val calendar = mutableListOf<TvHistoryItem>()
+            val providerProgress = item.objectOrNull("providerProgress")
+            val shiftedFrom = providerProgress?.primitiveString("from")?.toIntOrNull()
+                ?.takeIf { it in 0..9999 } ?: Int.MAX_VALUE
+            fun record(number: Int, point: JsonObject) {
+                if (number !in 1..10000) return
+                val watched = CloudTimestamp.parseEpochMs(point.primitiveString("clientUpdatedAt"))
+                    .takeIf { it > 0L } ?: CloudTimestamp.parseEpochMs(point.primitiveString("updatedAt"))
+                val key = number - 1
+                if ((timestamps[key] ?: 0L) > watched) return
+                val duration = point.nonNegativeDouble("duration")
+                if (!point.boolean("completed") && duration <= 0.0) {
+                    // Legacy receipts identify a watched slot without a seek position.
+                    ratios.putIfAbsent(key, 0f)
+                    return
+                }
+                timestamps[key] = watched
+                ratios[key] = if (point.boolean("completed")) 1f
+                    else (point.nonNegativeDouble("currentTime") / duration).toFloat().coerceIn(0f, 1f)
+            }
             for ((key, value) in item.objectOrNull("episodeProgress")?.entrySet().orEmpty()) {
                 if (!value.isJsonObject) continue
                 val point = value.asJsonObject
@@ -96,21 +128,25 @@ object TvLibraryParser {
                     ?.takeIf { it in 0..9999 } ?: continue
                 if (point.has("episodeIndex") && point.primitiveString("episodeIndex").toIntOrNull() != slot) continue
                 val label = point.primitiveString("pairedNumber").ifBlank { point.primitiveString("episodeLabel") }
-                val number = if (label.isBlank()) slot + 1 else favoriteEpisodeNumber(label)
-                if (number > 0) {
-                    val duration = point.nonNegativeDouble("duration")
-                    ratios[number - 1] = when {
-                        point.boolean("completed") -> 1f
-                        duration > 0.0 -> (point.nonNegativeDouble("currentTime") / duration).toFloat().coerceIn(0f, 1f)
-                        else -> 0f
-                    }
-                }
+                if (label.isNotBlank() || slot < shiftedFrom)
+                    record(if (label.isBlank()) slot + 1 else favoriteEpisodeNumber(label), point)
                 if (!includeCalendar || slot == latest.episodeIndex || point.primitiveString("diaryOwner").isNotBlank()) continue
                 val entry = latest.withCheckpoint(point, slot)
                 if (entry.episodeId.isNotBlank() && entry.updatedAtEpochMs > 0L &&
                     (entry.completed || entry.currentTimeSeconds > 0.0 || entry.durationSeconds > 0.0)) calendar.add(entry)
             }
-            latest.copy(viewedEpisodeIndexes = ratios.keys, episodeProgress = ratios, calendarEpisodes = calendar)
+            // After an inserted recap the same playlist slot can refer to two different episodes.
+            // The verified name travels with the checkpoint and is independent of that slot.
+            for ((_, line) in providerProgress?.objectOrNull("lines")?.entrySet().orEmpty()) {
+                if (!line.isJsonObject) continue
+                for ((key, value) in line.asJsonObject.entrySet()) {
+                    if (!value.isJsonObject || (key.toIntOrNull() ?: -1) !in shiftedFrom..9999) continue
+                    val point = value.asJsonObject
+                    record(favoriteEpisodeNumber(point.primitiveString("episodeLabel")), point)
+                }
+            }
+            latest.copy(viewedEpisodeIndexes = ratios.keys, episodeProgress = ratios,
+                calendarEpisodes = calendar, episodeWatchedAt = timestamps)
         }.sortedWith(compareByDescending<TvHistoryItem> { it.updatedAtEpochMs }
             .thenByDescending { CloudTimestamp.parseEpochMs(it.updatedAt) })
             .distinctBy { it.anime.id }
@@ -164,7 +200,7 @@ object TvLibraryParser {
         )
     }
 
-    fun parseAnimeDetail(body: String): TvAnimeDetailPayload {
+    fun parseAnimeDetail(body: String, requestedId: String? = null): TvAnimeDetailPayload {
         val root = runCatching { JsonParser.parseString(body) }
             .getOrNull()
             ?.takeIf(JsonElement::isJsonObject)
@@ -174,6 +210,7 @@ object TvLibraryParser {
             ?.takeIf(JsonElement::isJsonObject)
             ?.asJsonObject
             ?: root
+        if ((root.has("ok") && !root.boolean("ok")) || item.boolean("hidden")) return TvAnimeDetailPayload()
         val catalogItem = runCatching { RecommendationParser.mapItem(item) }.getOrNull()
         val episodeLabels = item.array("episodes")
             .mapNotNull { element ->
@@ -228,9 +265,17 @@ object TvLibraryParser {
             if (labels.size() != count || count == 0) return@mapNotNull null
             id to labels.map { it.takeIf(JsonElement::isJsonPrimitive)?.asString?.trim().orEmpty() }
         }.toMap()
+        // Empty episodes are valid catalogue data. A missing or malformed response is not.
+        val catalogOnly = item.boolean("catalogOnly") ||
+            (item["episodes"]?.let { it.isJsonArray && it.asJsonArray.size() == 0 } == true &&
+                providerEpisodeCounts.values.none { it > 0 })
+        if (catalogOnly && requestedId != null && catalogItem?.id != requestedId &&
+            (item.primitiveString("requestedAlias") != requestedId || item.primitiveString("canonicalId") != catalogItem?.id)
+        ) return TvAnimeDetailPayload()
         val info = item.objectOrNull("info")
         return TvAnimeDetailPayload(
             catalogItem = catalogItem,
+            catalogOnly = catalogOnly,
             episodeLabels = episodeLabels,
             cycaniPlayLists = parseCycaniPlayLists(item),
             providerEpisodeCounts = providerEpisodeCounts,
@@ -241,7 +286,8 @@ object TvLibraryParser {
                 addInfo("導演", info?.primitiveString("director").orEmpty())
                 addInfo("編劇", info?.primitiveString("writer").orEmpty())
             },
-            related = RecommendationParser.parseItems(item.array("related")),
+            related = if (catalogOnly) item.chineseDetailCards("related", catalogItem?.id.orEmpty())
+                .filterNot { it.id == requestedId } else RecommendationParser.parseItems(item.array("related")),
             recommendations = RecommendationParser.parseItems(item.array("recommendations")),
             personalizedRecommendations = item.boolean("personalizedRecommendations"),
             completion = seriesCompletion(item, catalogItem?.currentEpisode.orEmpty())

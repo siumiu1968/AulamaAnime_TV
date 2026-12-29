@@ -22,6 +22,10 @@ class HomeUxPolicyTest {
         assertEquals(listOf("For you", "Up next", "Trending", "Movies"), ranked.map { it.name })
         assertEquals(listOf(second, first), ranked.first().value)
         assertEquals(personal + catalog, ranked.drop(1))
+        val today = homeShelves("For you", emptyList(), listOf(first, second, first,
+            first.copy(id = "195", sourceId = "cycani")), emptyList(), personal, catalog, emptyList(), english = true)
+        assertEquals(listOf("Up next", "Airing today", "Trending", "Movies"), today.map { it.name })
+        assertEquals(listOf(first, second), today[1].value)
     }
 
     @Test fun sharedTitlesDoNotEraseGuestRowsWhenListsArriveSeparately() {

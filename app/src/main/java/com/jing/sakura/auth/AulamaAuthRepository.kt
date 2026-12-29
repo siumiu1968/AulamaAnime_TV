@@ -63,6 +63,7 @@ class AulamaAuthRepository(
         storage.loadSession()?.takeUnless(AuthSession::isExpired)
     )
     val session: StateFlow<AuthSession?> = _session
+    internal val englishAnnouncements = com.jing.sakura.repo.EnglishWebCatalog.Announcements()
     private val _regionBlock = MutableStateFlow<RegionBlockState?>(null)
     val regionBlock: StateFlow<RegionBlockState?> = _regionBlock
     private val regionProbeMutex = Mutex()
@@ -353,7 +354,7 @@ class AulamaAuthRepository(
         val body = catalogBody("$API_BASE/en/schedule".toHttpUrl()) ?: return null
         val weekday = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Hong_Kong"))
             .get(Calendar.DAY_OF_WEEK)
-        return EnglishRecommendationParser.schedule(body, (weekday + 5) % 7)
+        return EnglishRecommendationParser.schedule(body, (weekday + 5) % 7, englishAnnouncements::remember)
     }
 
     internal suspend fun fetchEnglishRecommendations(): List<AnimeData>? =
@@ -406,7 +407,8 @@ class AulamaAuthRepository(
     }
 
     internal suspend fun catalogBody(url: okhttp3.HttpUrl): String? = withTimeoutOrNull(
-        if (url.queryParameter("sections") == "related") 45_000L else 5_000L
+        if (url.queryParameter("sections") == "related" || url.encodedPath.startsWith("/anime/api/en/detail/"))
+            45_000L else 5_000L
     ) {
         val viewer = _session.value
         if (viewer?.isExpired() == true) return@withTimeoutOrNull null
@@ -535,7 +537,7 @@ class AulamaAuthRepository(
                 withTimeoutOrNull(3_500L) { authenticatedBody(history) }
             } else authenticatedBody(history)
             body?.let { TvLibraryParser.parseHistoryItems(it, includeCalendar = page == LibraryPage.History,
-                includeHidden = page == LibraryPage.Favorites) }
+                includeHidden = page == LibraryPage.Favorites, targetSource = sourceId) }
                 ?.filter { it.playbackSourceId == sourceId && !isSuppressedAnime(it.anime) }
                 .orEmpty()
         }
@@ -580,7 +582,7 @@ class AulamaAuthRepository(
             }
             .build()
         suspend fun fetch(): TvAnimeDetailPayload =
-            viewingBody(url)?.let(TvLibraryParser::parseAnimeDetail) ?: TvAnimeDetailPayload()
+            viewingBody(url)?.let { TvLibraryParser.parseAnimeDetail(it, animeId) } ?: TvAnimeDetailPayload()
         val detail = try {
             fetch()
         } catch (error: java.io.IOException) {
@@ -1227,7 +1229,7 @@ class AulamaAuthRepository(
 
     companion object {
         internal const val ENGLISH_ARTWORK_URL = "https://aulama.org/anime/tv/artwork/v1.json"
-        private const val API_BASE = "https://aulama.org/anime/api"
+        internal const val API_BASE = "https://aulama.org/anime/api"
         private const val NETWORK_ERROR_MESSAGE = "網絡連線失敗，請稍後再試"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
