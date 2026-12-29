@@ -2,6 +2,7 @@ package com.jing.sakura.compose.screen
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.*
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.jing.sakura.TvSession
 import com.jing.sakura.TvOptions
 import androidx.test.filters.SdkSuppress
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import com.jing.sakura.compose.common.ChineseText
 import com.jing.sakura.compose.common.LocalTvLanguage
@@ -30,23 +32,44 @@ import org.junit.Test
 class FirstLanguageScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private fun withLanguageStore(test: (Context, TvLanguagePreferences) -> Unit) {
+    private fun withLanguageStore(
+        legacyKey: String? = null,
+        locale: Locale? = null,
+        test: (Context, TvLanguagePreferences) -> Unit
+    ) {
         val app = compose.activity.applicationContext
         val prefs = app.getSharedPreferences("test-setup-language", Context.MODE_PRIVATE)
-        val local = object : ContextWrapper(app) {
+        val base = if (locale == null) app else app.createConfigurationContext(
+            Configuration(app.resources.configuration).apply { setLocale(locale) }
+        )
+        val local = object : ContextWrapper(base) {
             override fun getApplicationContext(): Context = this
             override fun getSharedPreferences(name: String, mode: Int) = prefs
         }
         val motion = TvOptions.simpleMotion
         try {
             TvOptions.simpleMotion = true
-            prefs.edit().clear().apply()
+            prefs.edit().clear().apply {
+                if (legacyKey != null) putBoolean(legacyKey, true)
+            }.apply()
             test(local, TvLanguagePreferences(local))
         } finally {
             prefs.edit().clear().apply()
             TvOptions.simpleMotion = motion
         }
     }
+
+    @Test fun englishTvPreservesImplicitChineseUntilAnExplicitSwitch() =
+        withLanguageStore("seen", Locale.US) { local, languages ->
+            assertEquals(SupportAudience.Upgrade, FirstLaunchSupportStore(local).pending())
+            assertEquals(TvLanguage.Traditional, languages.language.value)
+            assertEquals(false, languages.hasSelection)
+            FirstLaunchSupportStore(local).markSeen(skipGuide = true)
+            assertEquals(TvLanguage.Traditional, TvLanguagePreferences(local).language.value)
+            languages.setLanguage(TvLanguage.English)
+            assertEquals(TvLanguage.English, TvLanguagePreferences(local).language.value)
+            assertEquals(null, FirstLaunchSupportStore(local).pending())
+        }
 
     @Test fun firstInstallKeepsEnglishThroughSupportAndSignIn() = withLanguageStore { local, languages ->
         var setup by mutableStateOf(true)
@@ -72,9 +95,8 @@ class FirstLanguageScreenTest {
         assertEquals(TvLanguage.English, TvLanguagePreferences(local).language.value)
     }
 
-    @Test fun upgradeCanPreviewCancelThenSaveEnglishWithoutSkippingHighlights() = withLanguageStore { local, languages ->
+    @Test fun upgradeCanPreviewCancelThenSaveEnglishWithoutSkippingHighlights() = withLanguageStore("seen") { local, languages ->
         languages.setLanguage(TvLanguage.Traditional)
-        local.getSharedPreferences("first_launch_support_notice", Context.MODE_PRIVATE).edit().putBoolean("seen", true).apply()
         val store = FirstLaunchSupportStore(local)
         var setup by mutableStateOf(store.pending())
         showActiveSetup {
@@ -111,10 +133,8 @@ class FirstLanguageScreenTest {
         assertEquals(true, afterRestart.playerGuidePending)
     }
 
-    @Test fun oldUpgradeCanSkipTheGuideAndGoStraightHome() = withLanguageStore { local, languages ->
+    @Test fun oldUpgradeCanSkipTheGuideAndGoStraightHome() = withLanguageStore("github_star_dismissed") { local, languages ->
         languages.setLanguage(TvLanguage.English)
-        local.getSharedPreferences("first_launch_support_notice", Context.MODE_PRIVATE).edit()
-            .putBoolean("github_star_dismissed", true).apply()
         val store = FirstLaunchSupportStore(local)
         var setup by mutableStateOf(store.pending())
         showActiveSetup {
