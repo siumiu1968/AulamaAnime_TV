@@ -34,6 +34,9 @@ internal class EnglishSource(
     override fun supportSearchByCategory() = true
     override fun supportTimeline() = true
 
+    fun knownRelease(id: String) = catalog?.knownRelease(id)
+    suspend fun refreshRelease(id: String) = catalog?.refreshRelease(id)
+
     private suspend fun query(document: String, variables: JsonObject = JsonObject()) = withContext(Dispatchers.IO) {
         // The first home request can finish before the UI has loaded the shared poster index.
         try {
@@ -153,32 +156,37 @@ internal class EnglishSource(
     override suspend fun getVideoCategories(): List<VideoCategoryGroup> {
         fun group(name: String, key: String, options: List<String>) = VideoCategoryGroup.NormalCategoryGroup(
             name, key, "", listOf(VideoCategory("All", "")) + options.map { VideoCategory(it, it) })
-        return listOf(group("Format", "format", listOf("TV", "Movie", "OVA", "ONA", "Special")),
+        val years = catalog?.years().orEmpty()
+        return listOfNotNull(group("Format", "format", listOf("TV", "TV Short", "Movie", "OVA", "ONA", "Special")),
             group("Genre", "genre", listOf("Action", "Adventure", "Comedy", "Drama", "Fantasy", "Horror",
-                "Mystery", "Romance", "Sci-Fi", "Slice of Life", "Sports", "Thriller")))
+                "Mystery", "Romance", "Sci-Fi", "Slice of Life", "Sports", "Thriller")),
+            years.takeIf { it.isNotEmpty() }?.let { group("Year", "year", it) })
     }
 
     override suspend fun queryByCategory(categories: List<NamedValue<String>>, page: Int): AnimePageData {
         val choices = categories.associate { it.name to it.value }
         val genre = choices["genre"].orEmpty()
-        val format = choices["format"].orEmpty()
+        val format = choices["format"].orEmpty().replace(' ', '_')
+        val year = choices["year"]?.toIntOrNull()?.takeIf { it in 1900..2999 }
         return withContext(Dispatchers.IO) {
-            catalog?.page(page, pageSize, genre = genre, format = format) ?: browse(page, "", genre, format)
+            catalog?.page(page, pageSize, genre = genre, format = format, year = year?.toString().orEmpty())
+                ?: browse(page, "", genre, format, year)
         }
     }
 
-    private suspend fun browse(page: Int, search: String, genre: String, format: String): AnimePageData {
+    private suspend fun browse(page: Int, search: String, genre: String, format: String, year: Int? = null): AnimePageData {
         val args = JsonObject().apply {
             addProperty("page", page)
             if (search.isNotBlank()) addProperty("q", search)
             if (genre.isNotBlank()) addProperty("genre", genre)
             if (format.isNotBlank()) addProperty("format", format.uppercase())
+            if (year != null) addProperty("year", year)
         }
         // AniList's SEARCH_MATCH often promotes obscure promos/CMs ahead of the main anime.
         val order = "POPULARITY_DESC"
-        val list = query("""query(${'$'}page:Int!,${'$'}q:String,${'$'}genre:String,${'$'}format:MediaFormat){
+        val list = query("""query(${'$'}page:Int!,${'$'}q:String,${'$'}genre:String,${'$'}format:MediaFormat,${'$'}year:Int){
           Page(page:${'$'}page,perPage:$pageSize){pageInfo{hasNextPage}
-            media($FILTER,search:${'$'}q,genre:${'$'}genre,format:${'$'}format,sort:$order){$FIELDS}}
+            media($FILTER,search:${'$'}q,genre:${'$'}genre,format:${'$'}format,seasonYear:${'$'}year,sort:$order){$FIELDS}}
         }""", args).obj("Page") ?: throw IOException("Search unavailable")
         return AnimePageData(page, list.obj("pageInfo")?.text("hasNextPage") == "true",
             list.objects("media").mapNotNull(::card))

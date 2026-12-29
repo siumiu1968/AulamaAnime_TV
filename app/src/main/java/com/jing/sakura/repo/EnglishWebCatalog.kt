@@ -5,9 +5,13 @@ import com.google.gson.JsonParser
 import com.jing.sakura.auth.AulamaAuthRepository
 import com.jing.sakura.auth.EnglishRecommendationParser
 import com.jing.sakura.auth.RecommendationParser
+import com.jing.sakura.auth.SeriesCompletion
+import com.jing.sakura.auth.TvLibraryParser
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.data.AnimePageData
+import com.jing.sakura.data.EnglishRelease
+import com.jing.sakura.data.EnglishRelease.Line
 import com.jing.sakura.data.HomePageData
 import com.jing.sakura.data.NamedValue
 import com.jing.sakura.player.EnglishEpisode
@@ -33,17 +37,16 @@ internal class EnglishWebCatalog(
         private val pending = ConcurrentHashMap<String, AnimeDetailPageData>()
         fun remember(item: AnimeData, format: String) {
             pending[item.id] = EnglishSource.editionDetail(item, 0, format, false, true)
+                .copy(englishRelease = EnglishRelease.Pending)
         }
         fun released(id: String) { pending.remove(id) }
         operator fun get(id: String) = pending[id]
     }
 
     private val base = "${AulamaAuthRepository.API_BASE}/en".toHttpUrl()
-    private val nextPages = ConcurrentHashMap<Pair<String, String>, Pair<Int, Int>>()
-    private data class Line(val size: Int, val gaps: Set<Int>) {
-        operator fun contains(index: Int) = index in 0 until size && index !in gaps
-    }
-    private val limits = ConcurrentHashMap<String, List<Line>>()
+    private val nextPages = ConcurrentHashMap<Triple<String, String, String>, Pair<Int, Int>>()
+    @Volatile private var homeYears: List<String> = emptyList()
+    private val limits = ConcurrentHashMap<String, EnglishRelease>()
     private val verified = object : LinkedHashMap<String, Set<String>>(32, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Set<String>>?) = size > 32
     }
@@ -53,7 +56,7 @@ internal class EnglishWebCatalog(
         if (episode.dub || episode.server !in 1..2 || episode.number <= 0 || announcements[episode.showId] != null)
             return false
         val index = if (episode.hasBackupPrologue && episode.server == 1) episode.number else episode.number - 1
-        val line = limits[episode.showId]?.get(episode.server - 1)
+        val line = limits[episode.showId]?.lines?.get(episode.server - 1)
         if (line != null && index !in line) return false
         return synchronized(verified) { verified[episode.showId]?.contains(episode.id) != false }
     }
@@ -73,6 +76,33 @@ internal class EnglishWebCatalog(
 
     private fun JsonObject.count(): Int? = if (text("catalogOnly") == "true") 0
         else text("catalogEpisodeCount").toIntOrNull()?.takeIf { it in 0..9999 }
+
+    fun knownRelease(id: String): EnglishRelease? = announcements[id]?.englishRelease ?: limits[id]
+
+    // Use the same lightweight status request even when the episode badge has not changed.
+    suspend fun refreshRelease(id: String): SeriesCompletion? {
+        if (EnglishSource.pair(id) == null) return null
+        val row = read(url("preview").addPathSegment(id).build())?.obj("item")
+            ?.takeIf { it.text("id") == id } ?: return null
+        val count = row.count() ?: return null
+        // A partial status response without provider counts cannot withdraw a verified menu.
+        val item = if (count == 0) card(row) else EnglishRecommendationParser.card(row)?.also {
+            limits[id] = row.release(count)
+            announcements.released(id)
+        }
+        if (item == null) return null
+        return TvLibraryParser.seriesCompletion(row, item.currentEpisode)
+    }
+
+    private fun JsonObject.release(count: Int): EnglishRelease {
+        if (count == 0) return EnglishRelease.Pending
+        val preferred = when (text("defaultPlaybackProvider")) {
+            "en1" -> 1
+            "en2" -> 2
+            else -> 0
+        }
+        return EnglishRelease(count, preferred, lines(count))
+    }
 
     private fun JsonObject.lines(count: Int): List<Line> {
         val providers = when {
@@ -101,7 +131,7 @@ internal class EnglishWebCatalog(
         if (row.text("hidden") == "true" || row.text("isAdult") == "true" ||
             row.text("anilistId") != ani.toString() || row.text("malId") != mal.toString()) return null
         val count = row.count() ?: return null
-        limits[id] = row.lines(count)
+        limits[id] = row.release(count)
         val item = if (count == 0) RecommendationParser.mapItem(row)?.takeUnless(::isSuppressedAnime)
             else EnglishRecommendationParser.card(row)
         if (item == null) return null
@@ -118,6 +148,17 @@ internal class EnglishWebCatalog(
         data
     }.getOrNull()
 
+    private fun JsonObject.catalogYears(): List<String> = rows("categories")
+        .flatMap { it.rows("years") }
+        .map { it.text("value") }
+        .filter { it.length == 4 && it.toIntOrNull() in 1900..2999 }
+        .distinct().sortedDescending()
+
+    suspend fun years(): List<String> = homeYears.ifEmpty {
+        // Reuse the home response when available. A missing filter must not block browsing.
+        withTimeoutOrNull(2_500L) { read(url("categories").build())?.catalogYears() }.orEmpty()
+    }
+
     suspend fun home(onPartial: suspend (HomePageData) -> Unit): HomePageData? = coroutineScope {
         val front = async { read(url("home").build()) }
         val rows = mutableListOf<NamedValue<List<AnimeData>>>()
@@ -128,6 +169,7 @@ internal class EnglishWebCatalog(
         if (rows.isNotEmpty()) onPartial(HomePageData(EnglishSource.ID, rows.toList()))
         // The shared home cache must never contain the account's recommendations.
         front.await()?.let { root ->
+            homeYears = root.catalogYears()
             val items = root.rows("items")
             val trending = items.mapNotNull(::card).take(16)
             val featured = trending.mapTo(mutableSetOf()) { it.id }
@@ -140,18 +182,19 @@ internal class EnglishWebCatalog(
     }
 
     suspend fun page(
-        page: Int, size: Int, search: String = "", genre: String = "", format: String = ""
+        page: Int, size: Int, search: String = "", genre: String = "", format: String = "", year: String = ""
     ): AnimePageData? {
         val kind = format.uppercase()
         val type = when (kind) {
             "TV" -> "20"
+            "TV_SHORT" -> "20"
             "MOVIE" -> "21"
             "OVA", "SPECIAL" -> "22"
             "ONA" -> "23"
             "" -> null
             else -> return null
         }
-        val key = kind to genre
+        val key = Triple(kind, genre, year)
         val first = if (page > 1 && type != null) nextPages[key]?.takeIf { it.first == page }?.second ?: page else page
         var offset = first
         while (true) {
@@ -159,11 +202,13 @@ internal class EnglishWebCatalog(
                 .addQueryParameter("page", offset.toString()).addQueryParameter("limit", size.toString())
             if (search.isNotBlank()) request.addQueryParameter("q", search)
             if (genre.isNotBlank()) request.addQueryParameter("class", genre)
+            if (year.isNotBlank()) request.addQueryParameter("year", year)
             if (type != null) request.addQueryParameter("type_id", type).addQueryParameter("format", kind)
             val root = read(request.build()) ?: return null
             if (root["items"]?.isJsonArray != true || root.text("page").toIntOrNull() != offset) return null
             val rows = root.rows("items")
-            val matching = rows.filter { type == null || it.text("format") == kind }
+            val matching = rows.filter { (type == null || it.text("format") == kind) &&
+                (year.isBlank() || it.text("year") == year) }
             val hits = matching.mapNotNull(::card).distinctBy { it.id }
             val more = root.text("hasMore") == "true" && rows.isNotEmpty() && offset < 5000
             // Older lists group OVAs and specials together. Discover stops at the first empty page.
@@ -210,20 +255,21 @@ internal class EnglishWebCatalog(
         val row = record.obj("item")?.takeIf { it.text("id") == id } ?: throw IOException("English title mismatch")
         val item = card(row) ?: throw IOException("Invalid English title")
         val count = row.count() ?: throw IOException("Unknown release count")
+        val release = row.release(count)
         if (count == 0) return EnglishSource.editionDetail(item, 0, row.text("format"), false, true)
-        val ids = episodeIds(row, id, count, preview)
+            .copy(englishRelease = release)
+        val ids = episodeIds(row, id, release, preview)
         synchronized(verified) { verified[id] = ids }
-        val preferred = when (row.text("defaultPlaybackProvider")) {
-            "en1" -> 1
-            "en2" -> 2
-            else -> if (ids.count { it.startsWith("en2:") } > ids.count { it.startsWith("en1:") }) 2 else 1
+        val preferred = release.preferredServer.takeIf { it != 0 } ?: run {
+            if (ids.count { it.startsWith("en2:") } > ids.count { it.startsWith("en1:") }) 2 else 1
         }
         return EnglishSource.editionDetail(item, count, row.text("format"),
             finished = row.obj("completion")?.text("finished") == "true", upcoming = false,
-            availableIds = ids, preferredServer = preferred)
+            availableIds = ids, preferredServer = preferred).copy(englishRelease = release)
     }
 
-    private fun episodeIds(row: JsonObject, id: String, count: Int, preview: Boolean): Set<String> {
+    private fun episodeIds(row: JsonObject, id: String, release: EnglishRelease, preview: Boolean): Set<String> {
+        val count = release.count
         val (ani, mal) = requireNotNull(EnglishSource.pair(id))
         val episodes = row.rows("episodes")
         val rawSize = row.get("episodes")?.takeIf { it.isJsonArray }?.asJsonArray?.size()
@@ -247,7 +293,7 @@ internal class EnglishWebCatalog(
             }
         }
         val allowed = mutableSetOf<String>()
-        for ((offset, line) in row.lines(count).withIndex()) {
+        for ((offset, line) in release.lines.withIndex()) {
             val server = offset + 1
             for (index in 0 until line.size) {
                 if (index !in line) continue
