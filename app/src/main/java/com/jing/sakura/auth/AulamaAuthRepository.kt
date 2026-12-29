@@ -58,7 +58,18 @@ class AulamaAuthRepository(
     private data class RegionRouteTransport(
         val client: OkHttpClient,
         val generation: Long
-    )
+    ) {
+        // Disable OkHttp's automatic 408 and zero-delay 503 follow-ups on
+        // library reads only. Other API calls retain the original client.
+        val libraryClient by lazy {
+            client.newBuilder().retryOnConnectionFailure(false).addNetworkInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                if (response.code == 503 && response.header("Retry-After")?.toLongOrNull() == 0L) {
+                    response.newBuilder().removeHeader("Retry-After").build()
+                } else response
+            }.build()
+        }
+    }
 
     private data class RegionRouteTag(val generation: Long)
 
@@ -545,12 +556,14 @@ class AulamaAuthRepository(
 
     // Read the same edition as the website. Keep writes in the native TV store
     // so older clients and queued uploads retain their original episode IDs.
-    private fun libraryPath(path: String, sourceId: String) =
-        if (sourceId == EnglishSource.ID) "/en/$path" else "/$path?edition=zh"
+    private suspend fun libraryBody(path: String, sourceId: String): String? {
+        val route = if (sourceId == EnglishSource.ID) "/en/$path" else "/$path?edition=zh"
+        return authenticatedBody("$API_BASE$route".toHttpUrl(), retryLibraryRead = true)
+    }
 
     /** A detail page only needs history; favorites and catalog scores must not delay it. */
     suspend fun fetchTvHistoryItem(animeId: String): TvHistoryItem? =
-        authenticatedBody(libraryPath("history", if (EnglishSource.pair(animeId) != null) EnglishSource.ID else CycaniSource.SOURCE_ID))
+        libraryBody("history", if (EnglishSource.pair(animeId) != null) EnglishSource.ID else CycaniSource.SOURCE_ID)
             ?.let { TvLibraryParser.parseHistoryItems(it, includeCalendar = true, includeHidden = true, onlyAnimeId = animeId) }
             ?.firstOrNull()
 
@@ -559,15 +572,14 @@ class AulamaAuthRepository(
         sourceId: String = CycaniSource.SOURCE_ID
     ): TvLibraryPayload = coroutineScope {
         val viewer = currentSession() ?: return@coroutineScope TvLibraryPayload()
-        val history = libraryPath("history", sourceId)
         // A failed optional section must not make the other page look empty.
         val saved = async {
             if (page == LibraryPage.History) Result.success(emptyList()) else libraryResult { fetchFavorites(sourceId) }
         }
         val recent = libraryResult {
             val body = if (page == LibraryPage.Favorites) {
-                withTimeoutOrNull(3_500L) { authenticatedBody(history) }
-            } else authenticatedBody(history)
+                withTimeoutOrNull(3_500L) { libraryBody("history", sourceId) }
+            } else libraryBody("history", sourceId)
             body?.let { TvLibraryParser.parseHistoryItems(it, includeCalendar = page == LibraryPage.History,
                 includeHidden = page == LibraryPage.Favorites, targetSource = sourceId) }
                 ?.filter { it.playbackSourceId == sourceId && !isSuppressedAnime(it.anime) }
@@ -804,7 +816,7 @@ class AulamaAuthRepository(
     }
 
     suspend fun fetchFavorites(sourceId: String): List<AnimeData> =
-        authenticatedBody(libraryPath("favorites", sourceId))
+        libraryBody("favorites", sourceId)
             ?.let(TvLibraryParser::parseFavorites)
             ?.filter { it.sourceId == sourceId && !isSuppressedAnime(it) }
             .orEmpty()
@@ -1127,10 +1139,12 @@ class AulamaAuthRepository(
         return authenticatedBody("$API_BASE$path".toHttpUrl())
     }
 
-    private suspend fun authenticatedBody(url: okhttp3.HttpUrl): String? {
+    private suspend fun authenticatedBody(url: okhttp3.HttpUrl, retryLibraryRead: Boolean = false): String? {
         val session = currentSession() ?: return null
         val request = authenticatedRequest(url.toString(), session).get().build()
-        return executeResponseOnIo(request) { response, responseBody ->
+        suspend fun read(allowRetry: Boolean) = executeResponseOnIo(
+            request, libraryRead = retryLibraryRead
+        ) { response, responseBody ->
             if (currentSession() != session) return@executeResponseOnIo null
             if (response.code == 401) {
                 clearSessionFor(request)
@@ -1140,12 +1154,26 @@ class AulamaAuthRepository(
                 return@executeResponseOnIo null
             }
             if (!response.isSuccessful) {
+                if (allowRetry && response.code in 502..504) {
+                    val retryAfter = response.header("Retry-After")
+                    val waitMs = if (retryAfter == null || retryAfter == "0") 600L else {
+                        val seconds = DeviceAuthParser.parseRetryAfter(retryAfter, System.currentTimeMillis())
+                        seconds.takeIf { it <= 2L }?.times(1_000L)
+                    }
+                    if (waitMs != null) throw RetryableLibraryReadException(waitMs)
+                }
                 if (response.code == 424 && url.encodedPath.endsWith("/playback/provider")) {
                     throw IllegalStateException("此線路暫時無法播放，請切換其他線路")
                 }
                 throw IllegalStateException("同步請求失敗（${response.code}）")
             }
             responseBody
+        }
+        return try {
+            read(retryLibraryRead)
+        } catch (retry: RetryableLibraryReadException) {
+            delay(retry.waitMs)
+            if (currentSession() === session) read(false) else null
         }
     }
 
@@ -1195,13 +1223,17 @@ class AulamaAuthRepository(
 
     private suspend fun <T> executeResponseOnIo(
         request: Request,
+        libraryRead: Boolean = false,
         handler: (okhttp3.Response, String) -> T
     ): T {
         val transport = regionRouteTransport
         return withContext(Dispatchers.IO) {
-            val client = if (request.url.queryParameter("sections") == "related")
-                transport.client.newBuilder().readTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
-            else transport.client
+            val client = when {
+                libraryRead -> transport.libraryClient
+                request.url.queryParameter("sections") == "related" ->
+                    transport.client.newBuilder().readTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
+                else -> transport.client
+            }
             client.executeWithCoroutine(
                 request.withAulamaApiSession(_session.value).taggedFor(transport)
             ).use { response ->
@@ -1297,6 +1329,7 @@ internal object CycaniPlaybackUrlRetryPolicy {
 }
 
 private class RetryableCycaniPlaybackUrlException(val statusCode: Int) : Exception()
+private class RetryableLibraryReadException(val waitMs: Long) : Exception()
 
 internal fun parseCycaniPlaybackUrlPayload(body: String): CycaniPlaybackUrl? = runCatching {
     val root = JsonParser.parseString(body).asJsonObject
