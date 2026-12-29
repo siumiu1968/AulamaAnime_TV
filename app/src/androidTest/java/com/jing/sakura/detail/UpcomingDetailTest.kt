@@ -31,6 +31,7 @@ import org.junit.Test
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalTestApi::class)
 class UpcomingDetailTest {
@@ -43,14 +44,15 @@ class UpcomingDetailTest {
         val cache = DetailPageCache(directory, usableSpace = { 0L })
         val source = CycaniSource.SOURCE_ID
         val id = "cw:4039"
-        val first = AtomicBoolean(true)
+        val coreAttempts = AtomicInteger()
         val released = AtomicBoolean(false)
         val saved = AtomicBoolean(false)
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val url = request.url
             val core = url.pathSegments.last() == id && url.queryParameter("stage") == "core"
-            val failed = core && first.getAndSet(false)
+            // Keep the outage through the signed-in client's automatic retry.
+            val failed = core && coreAttempts.incrementAndGet() <= 2
             val body = when {
                 failed -> "Unavailable"
                 core && released.get() -> """{"ok":true,"item":{"id":"$id","title":"新一季",
@@ -88,8 +90,10 @@ class UpcomingDetailTest {
                 compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
             }
             waitFor("重新嘗試")
+            assertTrue(coreAttempts.get() == 2)
             compose.onNodeWithText("重新嘗試").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
             waitFor("即將放送")
+            assertTrue(coreAttempts.get() == 3)
             waitFor("相關作品")
             compose.onNodeWithText("播放", substring = true).assertDoesNotExist()
             compose.onNodeWithText("後備 B").assertDoesNotExist()

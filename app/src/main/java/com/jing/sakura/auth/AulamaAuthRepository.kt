@@ -27,6 +27,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import com.jing.sakura.SakuraApplication
 import kotlinx.coroutines.delay
@@ -38,14 +39,21 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 internal enum class LibraryPage { Home, History, Favorites }
 
@@ -68,6 +76,10 @@ class AulamaAuthRepository(
                     response.newBuilder().removeHeader("Retry-After").build()
                 } else response
             }.build()
+        }
+        // Give a cold Discover page time to finish without resending the same slow query.
+        val discoveryClient by lazy {
+            libraryClient.newBuilder().readTimeout(22, TimeUnit.SECONDS).callTimeout(24, TimeUnit.SECONDS).build()
         }
     }
 
@@ -645,14 +657,16 @@ class AulamaAuthRepository(
     }
 
     internal suspend fun fetchCatalogCategories(): JsonArray {
-        val body = viewingBody("$API_BASE/categories".toHttpUrl()) ?: return JsonArray()
+        val body = withTimeoutOrNull(15_000L) { viewingBody("$API_BASE/categories".toHttpUrl()) }
+            ?: return JsonArray()
         return JsonParser.parseString(body).asJsonObject.getAsJsonArray("categories") ?: JsonArray()
     }
 
     suspend fun fetchCatalogPage(
         filters: Map<String, String>,
         page: Int,
-        limit: Int
+        limit: Int,
+        forDiscovery: Boolean = false
     ): AnimePageData? {
         val url = API_BASE.toHttpUrl().newBuilder()
             .addPathSegment("list")
@@ -665,7 +679,10 @@ class AulamaAuthRepository(
                 addQueryParameter("limit", limit.coerceAtLeast(1).toString())
             }
             .build()
-        val body = viewingBody(url) ?: return null
+        val body = if (forDiscovery) {
+            withTimeoutOrNull(25_000L) { viewingBody(url, retryList = true) }
+        } else viewingBody(url)
+        if (body == null) return null
         val root = JsonParser.parseString(body).asJsonObject
         val total = root.get("total")?.asInt ?: 0
         val items = RecommendationParser.parseItems(
@@ -1128,11 +1145,12 @@ class AulamaAuthRepository(
         return Request.Builder().url(url).header("Accept", "application/json").header("X-Aulama-TV-Trial",header)
     }
 
-    private suspend fun viewingBody(url: okhttp3.HttpUrl): String? {
-        if (_session.value != null) return authenticatedBody(url, retryLibraryRead =
-            url.encodedPath.startsWith("/anime/api/detail/") && url.queryParameter("stage") == "core")
-        val request = trialRequest(url) ?: return null
-        return executeResponseOnIo(request.get().build()) { response, body ->
+    private suspend fun viewingBody(url: okhttp3.HttpUrl, retryList: Boolean = false): String? {
+        if (_session.value != null) return authenticatedBody(url, retryLibraryRead = retryList ||
+            (url.encodedPath.startsWith("/anime/api/detail/") && url.queryParameter("stage") == "core"))
+        val request = trialRequest(url)?.get()?.build() ?: return null
+        return executeViewerRead(request, viewer = null, retry = retryList) { response, body ->
+            if (retryList && !trialActive) return@executeViewerRead null
             if (response.code == 403) recordRegionBlock(response, body)
             body.takeIf { response.isSuccessful }
         }
@@ -1170,22 +1188,33 @@ class AulamaAuthRepository(
         request: Request, viewer: AuthSession?, retry: Boolean,
         handler: (okhttp3.Response, String) -> String?
     ): String? {
-        if (!retry || viewer == null || request.method != "GET") return executeResponseOnIo(request, handler = handler)
+        if (!retry || request.method != "GET") return executeResponseOnIo(request, handler = handler)
+        val discovery = request.url.encodedPath == "/anime/api/list"
+        if (viewer == null && (!discovery || !trialActive)) return null
         val route = regionRouteTransport
+        val start = System.nanoTime()
         var waitMs: Long? = null
-        val first = executeResponseOnIo(request, libraryRead = true) { response, body ->
-            if (response.code in 502..504) {
-                val retryAfter = response.header("Retry-After")
-                waitMs = if (retryAfter == null || retryAfter == "0") 600L else {
-                    val seconds = DeviceAuthParser.parseRetryAfter(retryAfter, System.currentTimeMillis())
-                    seconds.takeIf { it <= 2L }?.times(1_000L)
+        val first = try {
+            executeResponseOnIo(request, libraryRead = true) { response, body ->
+                if (response.code in 502..504) {
+                    val retryAfter = response.header("Retry-After")
+                    waitMs = if (retryAfter == null || retryAfter == "0") 600L else {
+                        val seconds = DeviceAuthParser.parseRetryAfter(retryAfter, System.currentTimeMillis())
+                        seconds.takeIf { it <= 2L }?.times(1_000L)
+                    }
                 }
+                if (waitMs != null) null else handler(response, body)
             }
-            if (waitMs != null) null else handler(response, body)
+        } catch (error: IOException) {
+            if (!discovery || (error !is SocketTimeoutException && error !is ConnectException)) throw error
+            waitMs = 600L
+            null
         }
         val pause = waitMs ?: return first
+        // A fresh attempt needs time to complete inside the shared 25 s budget.
+        if (discovery && System.nanoTime() - start >= TimeUnit.SECONDS.toNanos(15)) return null
         delay(pause)
-        if (currentSession() !== viewer || regionRouteTransport !== route) return null
+        if (currentSession() !== viewer || regionRouteTransport !== route || (viewer == null && !trialActive)) return null
         return executeResponseOnIo(request, libraryRead = true, handler = handler)
     }
 
@@ -1240,19 +1269,42 @@ class AulamaAuthRepository(
     ): T {
         val transport = regionRouteTransport
         return withContext(Dispatchers.IO) {
+            val discoverList = libraryRead && request.url.encodedPath == "/anime/api/list"
             val client = when {
+                discoverList -> transport.discoveryClient
                 libraryRead -> transport.libraryClient
                 request.url.queryParameter("sections") == "related" ->
                     transport.client.newBuilder().readTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
                 else -> transport.client
             }
-            client.executeWithCoroutine(
-                request.withAulamaApiSession(_session.value).taggedFor(transport)
-            ).use { response ->
+            val scoped = if (request.header("X-Aulama-TV-Trial") != null) request
+                else request.withAulamaApiSession(_session.value)
+            val tagged = scoped.taggedFor(transport)
+            if (discoverList || request.url.encodedPath == "/anime/api/categories") {
+                val (response, body) = client.newCall(tagged).readDiscoveryResponse()
+                return@withContext handler(response, body)
+            }
+            client.executeWithCoroutine(tagged).use { response ->
                 handler(response, response.body?.string().orEmpty())
             }
         }
     }
+
+    // Keep cancellation attached until the body is read. Headers alone are not a usable page.
+    private suspend fun Call.readDiscoveryResponse(): Pair<Response, String> =
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { cancel() }
+            enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) =
+                    continuation.resumeWith(Result.failure(e))
+
+                override fun onResponse(call: Call, response: Response) {
+                    continuation.resumeWith(runCatching {
+                        response.use { it to it.body?.string().orEmpty() }
+                    })
+                }
+            })
+        }
 
     private fun Request.taggedFor(transport: RegionRouteTransport): Request = newBuilder()
         .tag(RegionRouteTag::class.java, RegionRouteTag(transport.generation))
