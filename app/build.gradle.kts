@@ -28,8 +28,8 @@ android {
         val macPreview = providers.gradleProperty("macPreview").orNull == "true"
         manifestPlaceholders["appLabel"] = if (macPreview) "Aulama Anime TV · Mac" else "@string/app_name"
         if (macPreview) applicationIdSuffix = ".macpreview"
-        versionCode = 1053
-        versionName = "4.0.0"
+        versionCode = 1054
+        versionName = "4.1.0"
         buildConfigField("boolean", "TV_SR_PACKAGED", (!tvNdk.isNullOrEmpty()).toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

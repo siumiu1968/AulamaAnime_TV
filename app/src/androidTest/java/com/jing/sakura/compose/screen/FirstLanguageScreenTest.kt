@@ -57,6 +57,7 @@ class FirstLanguageScreenTest {
                 else DeviceLoginScreen(page, { page = AuthUiState.RequestingCode }, {}, {}, {}, null)
             }
         }
+        compose.onNodeWithText("4.1.0").assertIsDisplayed()
         compose.onNodeWithText("English").assertIsDisplayed().performTouchInput { click() }
         compose.onNodeWithText("Enjoying Aulama Anime TV?").assertIsDisplayed()
         compose.onNodeWithText("Next").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
@@ -91,6 +92,7 @@ class FirstLanguageScreenTest {
         previewEnglish()
         compose.onNodeWithText("English").performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithContentDescription("Welcome back Aulama Anime TV").assertExists()
+        compose.onNodeWithContentDescription("New in 4.1.0").assertExists()
         compose.onNodeWithText("English subtitles").assertIsDisplayed()
         compose.onNodeWithText("Next").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithText("Got it").assertIsFocused()
@@ -425,7 +427,7 @@ class FirstLanguageScreenTest {
             override fun getSharedPreferences(name: String, mode: Int) = prefs
         }
         try {
-            prefs.edit().clear().putBoolean("welcome_v5_finished", true)
+            prefs.edit().clear().putBoolean("setup_410_checked", true).putBoolean("welcome_v5_finished", true)
                 .putBoolean("player_guide_v1_finished", true).apply()
             val store = FirstLaunchSupportStore(local)
             assertEquals(null, store.pending())

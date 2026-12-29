@@ -42,6 +42,19 @@ internal class TvUpdateFiles(context: Context) {
         return current == 0L || before == current
     }
 
+    // The package receiver and first activity can run in either order. Keep the previous
+    // build with the replacement timestamp before discarding the download record.
+    internal fun previousBuild(current: Long): Int? = synchronized(lock) {
+        val before = preferences.getLong("downloader_install_time", 0L)
+        val code = preferences.getInt("downloader_version_code", -1)
+        when {
+            before > 0L && current > before && code > 0 -> code
+            current > 0L && preferences.getLong("replacement_time", 0L) == current ->
+                preferences.getInt("previous_build", -1).takeIf { it > 0 }
+            else -> null
+        }
+    }
+
     // The installer may kill the process without returning a result. Treat a changed
     // installed build as the receipt, never the fact that the installer was opened.
     fun prune() = synchronized(lock) {
@@ -49,6 +62,12 @@ internal class TvUpdateFiles(context: Context) {
         if (sameInstallation() && pendingId >= 0L && name != null && updateApkName.matches(name)) {
             pruneUpdateFiles(directory, name)
         } else {
+            if (pendingId >= 0L) {
+                val current = installTime()
+                previousBuild(current)?.let { previous ->
+                    preferences.edit().putLong("replacement_time", current).putInt("previous_build", previous).apply()
+                }
+            }
             discard()
         }
     }

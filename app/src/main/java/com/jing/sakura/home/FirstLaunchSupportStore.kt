@@ -1,6 +1,7 @@
 package com.jing.sakura.home
 
 import android.content.Context
+import com.jing.sakura.update.TvUpdateFiles
 
 internal enum class SupportAudience { NewInstall, Upgrade }
 internal enum class GuidePage { Playback, Mac, Links }
@@ -12,10 +13,24 @@ internal class FirstLaunchSupportStore(context: Context) {
     fun pending(): SupportAudience? {
         val info = runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0) }
             .getOrNull() ?: return null
+        val legacy = preferences.getBoolean("seen", false) || preferences.getBoolean("github_star_dismissed", false)
+        if (!preferences.getBoolean(MIGRATED_410, false)) {
+            val updated = info.firstInstallTime > 0 && info.lastUpdateTime > info.firstInstallTime
+            val skip = updated && skipReturningSetup(
+                TvUpdateFiles(appContext).previousBuild(info.lastUpdateTime),
+                hasCurrentSetup = preferences.contains(WELCOME_FINISHED) || preferences.contains(GUIDE_PAGE) ||
+                    preferences.contains(PLAYER_GUIDE_FINISHED) || preferences.contains(LEGACY_WELCOME_PAGE) || pastIntro,
+                legacyNoticeSeen = legacy
+            )
+            // Only auto-dismiss on migration. A fresh 4.1 install can still resume an interrupted guide.
+            preferences.edit().putBoolean(MIGRATED_410, true).apply {
+                if (skip) putBoolean(WELCOME_FINISHED, true).putBoolean(PLAYER_GUIDE_FINISHED, true)
+                    .remove(LEGACY_WELCOME_PAGE).remove(GUIDE_PAGE)
+            }.apply()
+        }
         return pendingSupportAudience(
             dismissed = preferences.getBoolean(WELCOME_FINISHED, false) || pastIntro,
-            legacyNoticeSeen = preferences.getBoolean("seen", false) ||
-                preferences.getBoolean("github_star_dismissed", false),
+            legacyNoticeSeen = legacy,
             firstInstallTime = info.firstInstallTime,
             lastUpdateTime = info.lastUpdateTime
         )
@@ -49,6 +64,7 @@ internal class FirstLaunchSupportStore(context: Context) {
     }
 
     private companion object {
+        const val MIGRATED_410 = "setup_410_checked"
         // The first guide did not explain how to enable or adjust on-screen comments.
         const val PLAYER_GUIDE_FINISHED = "player_guide_v2_finished"
         const val GUIDE_PAGE = "player_guide_v2_page"
@@ -56,6 +72,11 @@ internal class FirstLaunchSupportStore(context: Context) {
         const val LEGACY_WELCOME_PAGE = "welcome_v5_page"
     }
 }
+
+// Android does not expose the previous version after a sideload. Prefer the updater's
+// receipt. Without it, only offer highlights when the old support notice is the sole marker.
+internal fun skipReturningSetup(previousBuild: Int?, hasCurrentSetup: Boolean, legacyNoticeSeen: Boolean) =
+    if (previousBuild != null) previousBuild >= 1053 else hasCurrentSetup || !legacyNoticeSeen
 
 internal fun pendingSupportAudience(
     dismissed: Boolean,

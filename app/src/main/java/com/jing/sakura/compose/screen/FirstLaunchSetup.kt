@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.withSave
+import com.jing.sakura.BuildConfig
 import com.jing.sakura.R
 import com.jing.sakura.SetupMusic
 import com.jing.sakura.TvAudio
@@ -68,6 +69,8 @@ import com.jing.sakura.home.SupportAudience
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+
+private val welcomeVersion = BuildConfig.VERSION_NAME.substringBefore('-')
 
 // Keeps a single playing track across the welcome, support and device pairing screens.
 @Composable
@@ -212,6 +215,11 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
     val previewFont = remember(preview) { animeDisplayFontFamily(preview) }
     Box(Modifier.fillMaxSize()) {
         IntroArtwork(time)
+        if (!upgrade) {
+            Text(welcomeVersion, Modifier.padding(start = 211.dp, top = 63.dp).graphicsLayer {
+                alpha = progress(time(), CHOICES_START, 430)
+            }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xffc3c5eb))
+        }
         Row(Modifier.fillMaxSize().padding(start = 78.dp, end = 218.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 val welcome = if (upgrade) words("歡迎回來", "歡迎返嚟", "欢迎回来", en = "Welcome back") else when (preview) {
@@ -241,7 +249,7 @@ private fun FirstLanguageScreen(time: () -> Float, peek: () -> Float, choosing: 
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                val prompt = if (upgrade) words("4.0 更新亮點", "4.0 有咩新嘢？", "4.0 更新亮点", en = "New in 4.0") else when (preview) {
+                val prompt = if (upgrade) words("$welcomeVersion 更新亮點", "$welcomeVersion 有咩新嘢？", "$welcomeVersion 更新亮点", en = "New in $welcomeVersion") else when (preview) {
                     TvLanguage.Cantonese -> "請揀語言"
                     TvLanguage.Traditional -> "請選擇語言"
                     TvLanguage.Simplified -> "请选择语言"

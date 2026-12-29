@@ -5,6 +5,16 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class FirstLaunchSupportStoreTest {
+    @Test fun updatingFromFourSkipsBothScreensEvenIfTheFirstGuideWasInterrupted() {
+        for (legacy in listOf(false, true)) for (current in listOf(false, true)) {
+            assertEquals(true, skipReturningSetup(1053, current, legacy))
+        }
+        assertEquals(true, skipReturningSetup(null, true, true))
+        assertEquals(true, skipReturningSetup(null, false, false))
+        assertEquals(false, skipReturningSetup(null, false, true))
+        assertEquals(false, skipReturningSetup(1048, false, false))
+    }
+
     @Test fun newInstallStartsWithLanguageSelection() {
         assertEquals(SupportAudience.NewInstall, pendingSupportAudience(false, false, 1000, 1000))
     }
