@@ -518,8 +518,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                                 if (shown.rating.isNotBlank()) Caption("★  " + shown.rating, color = Color(0xfff6cb65))
                             }
                             Spacer(Modifier.height(11.dp))
-                            Caption(synopsis, Modifier.height(68.dp).width(width)
-                                .enterHome(arrival, HomeLayer.Synopsis).graphicsLayer { alpha = 1f - reveal.value }, 3, 15)
+                            HomeArtworkSynopsis(synopsis, Modifier.width(width)
+                                .enterHome(arrival, HomeLayer.Synopsis).graphicsLayer { alpha = 1f - reveal.value })
                         }
                     }
                 }
