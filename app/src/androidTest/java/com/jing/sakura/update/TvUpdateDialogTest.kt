@@ -23,8 +23,8 @@ class TvUpdateDialogTest {
     private var visible by mutableStateOf(true)
     private var downloads = 0
 
-    private fun open(notes: String = "## 新增功能") {
-        val update = TvUpdate("5.0", null, "", "", notes)
+    private fun open(notes: String = "## 新增功能", translations: Map<String, String> = emptyMap()) {
+        val update = TvUpdate("5.0", null, "", "", notes, translations)
         compose.setContent {
             CompositionLocalProvider(LocalTvLanguage provides language) {
                 if (visible) TvUpdateDialog(update, state, onDownload = {
@@ -34,6 +34,23 @@ class TvUpdateDialogTest {
             }
         }
         compose.waitForIdle()
+    }
+
+    @Test fun releaseNotesFollowInterfaceLanguageWhileDialogIsOpen() {
+        val translations = mapOf(
+            "zh-Hant" to "更新內容。", "zh-Hans" to "更新内容。",
+            "yue-HK" to "加咗英文版。", "en" to "Added English support."
+        )
+        open("Default", translations)
+        for (selected in TvLanguage.entries) {
+            compose.runOnIdle { language = selected }
+            val text = translations.getValue(selected.storageValue)
+            compose.onNodeWithText(text).assertIsDisplayed()
+            (translations.values + "Default").filter { it != text }.forEach {
+                compose.onNodeWithText(it).assertDoesNotExist()
+            }
+        }
+        compose.onNodeWithText("Download update").assertIsFocused()
     }
 
     @Test fun fullButtonReturnsToInstallAndLaterWithoutStartingAnotherDownload() {

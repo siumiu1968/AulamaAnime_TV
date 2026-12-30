@@ -47,12 +47,13 @@ class TvUpdateCheckerTest {
     @Test
     fun prefersLocalizedNotesAndFallsBackToTheOriginalManifest() {
         val body = aulamaManifest("4.0.1", 1052).replace("\"notes\":", """
-            "notesI18n": {"yue-HK":"睇片","zh-Hant":"觀看","zh-Hans":"观看","unused":"extra"},
+            "notesI18n": {"yue-HK":"睇片","zh-Hant":"觀看","zh-Hans":"观看","en":"Watch","unused":"extra"},
             "notes":
         """)
         server.enqueue(jsonResponse(body))
         val update = (checker().checkForUpdateDetailed() as TvUpdateCheckResult.Available).update
-        assertEquals(3, update.localizedNotes.size)
+        assertEquals(4, update.localizedNotes.size)
+        assertEquals("Watch", update.notesFor(TvLanguage.English))
         assertEquals("睇片", update.notesFor(TvLanguage.Cantonese))
         assertEquals("觀看", update.notesFor(TvLanguage.Traditional))
         assertEquals("观看", update.notesFor(TvLanguage.Simplified))
