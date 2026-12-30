@@ -66,7 +66,7 @@ internal object MacStandby {
         returning = null
     }
 
-    private fun network(context: Context) = context.getSystemService(ConnectivityManager::class.java).activeNetwork
+    fun network(context: Context) = context.getSystemService(ConnectivityManager::class.java).activeNetwork
 
     // A successful renewal proves this exact TV still owns a live channel,
     // including with older Macs which reject status probes while streaming.

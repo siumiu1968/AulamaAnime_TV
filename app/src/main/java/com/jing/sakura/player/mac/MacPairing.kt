@@ -265,7 +265,7 @@ internal class MacPairing(private val auth: AulamaAuthRepository) {
         busy = false
     }
 
-    fun current() = auth.session.value?.takeUnless { it.isExpired() }?.accessToken
+    fun current() = auth.session.value?.takeUnless { it.isExpired() || auth.regionBlock.value != null }?.accessToken
 
     private fun store(context: Context) = MacPairingStore.store(context)
     private fun slot(email: String) = MacPairingStore.slot(email)

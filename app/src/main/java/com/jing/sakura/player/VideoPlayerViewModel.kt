@@ -254,17 +254,22 @@ class VideoPlayerViewModel(
 
     // The STARTED collector replays this value after the decoder has been released.
     // Resume the actual stream (including refreshed URLs) without claiming a preview twice.
-    internal fun rememberInterruptedPlayback(source: EpisodeUrlAndHistory, playWhenReady: Boolean) {
+    internal fun rememberInterruptedPlayback(
+        source: EpisodeUrlAndHistory, playWhenReady: Boolean, resumeMac: Boolean = false
+    ): EpisodeUrlAndHistory? {
         if (exiting || playingIndex != playIndex || playingPlaylistIndex != currentPlaylistIndex ||
             source.episode != playingEpisode || _videoUrl.value.getOrNull()?.episode != source.episode ||
             forcedCompletedEpisodeId == source.episode.episodeId || authRepository.session.value.historyKey != historyOwner
-        ) return
+        ) return null
         _videoUrl.value = Resource.Success(source.copy(
             lastPlayPosition = currentPlayPosition,
             videoDuration = videoDuration.takeIf { it > 0L } ?: source.videoDuration,
             sourceSwitchPlaying = playWhenReady,
-            previewHandoffId = null
+            previewHandoffId = null,
+            resumeMac = resumeMac
         ))
+        // StateFlow keeps the previous instance when the checkpoint is equal.
+        return _videoUrl.value.getOrNull()
     }
 
     fun init() {
