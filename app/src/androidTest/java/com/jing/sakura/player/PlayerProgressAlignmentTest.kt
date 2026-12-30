@@ -122,7 +122,7 @@ class PlayerProgressAlignmentTest {
                     val holder = presenter.onCreateViewHolder(host)
                     host.addView(holder.view)
                     val primary = glue.controlsRow.primaryActionsAdapter
-                    assertEquals(3, primary.size())
+                    assertEquals(4, primary.size())
                     assertTrue(primary[0] is PlaybackControlsRow.SkipPreviousAction)
                     assertTrue(primary[1] is PlaybackControlsRow.PlayPauseAction)
                     assertTrue(primary[2] is PlaybackControlsRow.SkipNextAction)
@@ -135,7 +135,7 @@ class PlayerProgressAlignmentTest {
                     fun bar(dockId: Int) = host.findViewById<ViewGroup>(dockId).findViewById<ViewGroup>(R.id.control_bar)
                     val buttons = bar(R.id.controls_dock)
                     val first = buttons.getChildAt(0) as ControlChip
-                    assertEquals(3, buttons.childCount)
+                    assertEquals(4, buttons.childCount)
                     for (i in 1 until buttons.childCount) {
                         val button = buttons.getChildAt(i)
                         val gap = button.left - buttons.getChildAt(i - 1).right
@@ -144,8 +144,8 @@ class PlayerProgressAlignmentTest {
                         assertEquals(first.bottom, button.bottom)
                         assertTrue(button.requestFocus())
                     }
-                    val last = bar(R.id.secondary_controls_dock).getChildAt(3) as ControlChip
-                    for (index in 0..3) {
+                    val last = bar(R.id.secondary_controls_dock).getChildAt(2) as ControlChip
+                    for (index in 0..2) {
                         val chip = bar(R.id.secondary_controls_dock).getChildAt(index) as ControlChip
                         val caption = chip.findViewById<TextView>(R.id.transport_caption)
                         assertTrue(chip.requestFocus())
@@ -173,7 +173,7 @@ class PlayerProgressAlignmentTest {
                     val label = last.findViewById<TextView>(R.id.transport_caption)
                     val neutral = last.background as GradientDrawable
                     val secondary = bar(R.id.secondary_controls_dock)
-                    val speed = secondary.getChildAt(2) as ControlChip
+                    val speed = buttons.getChildAt(3) as ControlChip
                     val density = context.resources.displayMetrics.density
                     for (quality in listOf("畫質・關閉", "Mac 4K HDR", "Mac 4K", "4K・畫質")) {
                         last.contentDescription = quality
@@ -188,8 +188,11 @@ class PlayerProgressAlignmentTest {
                             assertEquals("${rate}×", speed.findViewById<TextView>(R.id.transport_caption).text.toString())
                             val content = speed.getChildAt(0)
                             assertTrue(content.left >= 9 * density && speed.width - content.right >= 9 * density)
-                            assertTrue(speed.left - secondary.getChildAt(1).right >= 9 * density)
-                            assertTrue(last.left - speed.right >= 9 * density)
+                            assertEquals(View.VISIBLE, speed.findViewById<TextView>(R.id.transport_caption).visibility)
+                            assertEquals(8f * density, (speed.left - buttons.getChildAt(2).right).toFloat(), 2f)
+                            assertTrue(last.left - secondary.getChildAt(1).right >= 9 * density)
+                            assertTrue(requireNotNull(PlayerProgressStyler.restingTransportBounds(speed, host)).right <
+                                requireNotNull(PlayerProgressStyler.restingTransportBounds(secondary, host)).left)
                             assertEquals(seekLeft + track.right,
                                 requireNotNull(PlayerProgressStyler.restingTransportBounds(last, host)).right.toFloat(), 1f)
                         }

@@ -55,13 +55,15 @@ internal fun captionBottomInset(height: Int, obstructionTop: Int?): Int {
 
 /** Layout in a safe viewport so even explicitly positioned WebVTT cues clear the controls. */
 @UnstableApi
-internal fun SubtitleView.placeEnglishSubtitles(obstructionTop: Int?, panelWidth: Int = 0) {
+internal fun SubtitleView.placeEnglishSubtitles(obstructionTop: Int?, panelWidth: Int = 0, panelOnLeft: Boolean = false) {
     if (visibility != View.VISIBLE || height == 0) return
     val bottom = captionBottomInset(height, obstructionTop)
     val side = width / 20
-    val right = if (panelWidth > 0) panelWidth + width / 50 else side
-    if (paddingBottom != bottom || paddingLeft != side || paddingRight != right || paddingTop != height / 20)
-        setPadding(side, height / 20, right, bottom)
+    val inset = if (panelWidth > 0) panelWidth + width / 50 else side
+    val left = if (panelOnLeft) inset else side
+    val right = if (panelOnLeft) side else inset
+    if (paddingBottom != bottom || paddingLeft != left || paddingRight != right || paddingTop != height / 20)
+        setPadding(left, height / 20, right, bottom)
 }
 
 @UnstableApi

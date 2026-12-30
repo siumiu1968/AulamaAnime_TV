@@ -202,7 +202,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
             captions.placeEnglishSubtitles(
                 obstruction?.let { PlayerProgressStyler.restingTransportBounds(it, root)?.top },
-                if (menu == null) 0 else captionPanelWidth
+                if (menu == null) 0 else captionPanelWidth, panelOnLeft = menu == "speed"
             )
         }
         true
@@ -739,7 +739,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                         val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
                         com.jing.sakura.compose.screen.PlayerChoices("播放速度",
                             speeds.map { it.toString().removeSuffix(".0")+"×" },
-                            speeds.indexOf(player?.playbackParameters?.speed ?: 1f), close,
+                            speeds.indexOf(player?.playbackParameters?.speed ?: 1f), close, onLeft = true,
                             showControls = restoreControls, onPanelWidth = ::updateCaptionPanel) {
                             player?.setPlaybackSpeed(speeds[it])
                             glue?.updateSpeedAction(speeds[it])
@@ -1712,13 +1712,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
         applyCenterKeyAction(centerKeyController.cancel())
         cancelControlsAutoHide()
         // A menu shortcut and a pointer click need not focus the clicked chip.
-        val bar = view?.findViewById<ViewGroup>(LeanbackR.id.secondary_controls_dock)
+        val dock = if (name == "speed") LeanbackR.id.controls_dock else LeanbackR.id.secondary_controls_dock
+        val bar = view?.findViewById<ViewGroup>(dock)
             ?.findViewById<ViewGroup>(LeanbackR.id.control_bar)
         val slot = when (name) {
             "episode" -> 0
             "comments" -> 1
-            "speed" -> 2
-            else -> 3
+            else -> (bar?.childCount ?: 0) - 1
         }
         menuTrigger = bar?.getChildAt(slot) ?: activity?.currentFocus
         cancelAutoNextForRemoteInteraction()

@@ -40,10 +40,15 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
 ) : PlaybackTransportControlGlue<T>(context, impl) {
 
     private val appContext = context
+    private var primaryAdapter: ArrayObjectAdapter? = null
     private var secondaryActionsAdapter: ArrayObjectAdapter? = null
 
-    private val previousAction = SkipPreviousAction(context)
-    private val nextAction = SkipNextAction(context)
+    private val previousAction = SkipPreviousAction(context).apply {
+        icon = ContextCompat.getDrawable(context, R.drawable.ic_player_skip_previous)
+    }
+    private val nextAction = SkipNextAction(context).apply {
+        icon = ContextCompat.getDrawable(context, R.drawable.ic_player_skip_next)
+    }
     private val episodeListAction = Action(
         ACTION_EPISODE_LIST,
         if (movieSubtitles) "Subtitles" else context.getString(R.string.player_episode_list),
@@ -65,8 +70,18 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     )
     override fun onCreatePrimaryActions(primaryActionsAdapter: ArrayObjectAdapter) {
         super.onCreatePrimaryActions(primaryActionsAdapter)
+        primaryAdapter = primaryActionsAdapter
+        // Keep Leanback's original action so its playback state and accessibility labels stay in sync.
+        val playPause = primaryActionsAdapter[0] as PlayPauseAction
+        val state = playPause.index
+        playPause.setDrawables(arrayOf(
+            requireNotNull(ContextCompat.getDrawable(appContext, R.drawable.ic_player_play)),
+            requireNotNull(ContextCompat.getDrawable(appContext, R.drawable.ic_player_pause))
+        ))
+        playPause.index = state
         primaryActionsAdapter.add(0, previousAction)
         primaryActionsAdapter.add(nextAction)
+        primaryActionsAdapter.add(speedAction)
     }
 
     override fun onCreateSecondaryActions(secondaryActionsAdapter: ArrayObjectAdapter) {
@@ -74,7 +89,6 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         this.secondaryActionsAdapter = secondaryActionsAdapter
         secondaryActionsAdapter.add(episodeListAction)
         if (openComments != null) secondaryActionsAdapter.add(commentsAction)
-        secondaryActionsAdapter.add(speedAction)
         secondaryActionsAdapter.add(fast4kAction)
     }
 
@@ -320,7 +334,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
 
     fun updateSpeedAction(speed: Float) {
         speedAction.label1 = "播放速度 · ${speed.toString().removeSuffix(".0")}×"
-        secondaryActionsAdapter?.let { adapter ->
+        primaryAdapter?.let { adapter ->
             val index = adapter.indexOf(speedAction)
             if (index >= 0) adapter.notifyArrayItemRangeChanged(index, 1)
         }

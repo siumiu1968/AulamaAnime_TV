@@ -42,22 +42,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        // Leanback uses its secondary layout in both transport rows.
-        val dock = (parent as? android.view.View)?.parent as? android.view.View
-        transport = dock?.id == androidx.leanback.R.id.controls_dock
-        if (transport) {
-            caption?.visibility = GONE
-            val density = resources.displayMetrics.density
-            val diameter = (40f*density).toInt()
-            layoutParams = layoutParams.apply {
-                width = diameter
-                height = diameter
-                // Leanback spaces centres 80dp apart. Keep 8dp between the 40dp transport buttons.
-                (this as? ViewGroup.MarginLayoutParams)?.marginEnd = -(32f * density).toInt()
-            }
-            image?.let { it.layoutParams = it.layoutParams.apply { width = (23f*density).toInt(); height = width } }
-        }
-        sizeSecondaryPill()
+        sizeControl()
         paintState()
     }
 
@@ -88,17 +73,30 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             else -> full
         }
         caption?.text = ChineseText.convert(short, language)
-        sizeSecondaryPill()
-        if (quality != previousQuality) paintState()
+        val wasTransport = transport
+        sizeControl()
+        if (quality != previousQuality || transport != wasTransport) paintState()
         super.setContentDescription(ChineseText.convert(full, language))
     }
 
-    private fun sizeSecondaryPill() {
+    private fun sizeControl() {
         val row = parent as? ViewGroup ?: return
-        if (transport || (row.parent as? ViewGroup)?.id != R.id.secondary_controls_dock) return
+        val dock = (row.parent as? ViewGroup)?.id ?: return
+        val primary = dock == R.id.controls_dock
+        if (!primary && dock != R.id.secondary_controls_dock) return
         val index = row.indexOfChild(this)
         val label = caption ?: return
         val density = resources.displayMetrics.density
+        transport = primary && !speed
+        label.visibility = if (transport) GONE else VISIBLE
+        val iconSize = ((if (transport) 23f else 19f) * density).toInt()
+        image?.takeIf { it.layoutParams.width != iconSize }?.let { icon ->
+            icon.layoutParams = icon.layoutParams.apply {
+                width = iconSize
+                height = iconSize
+            }
+        }
+        val heightPx = ((if (primary) 40f else 35f) * density).toInt()
         val base = resources.getDimensionPixelSize(R.dimen.player_secondary_chip_width)
         val text = when {
             macQuality -> QualityPill.MAC_BOTH.caption
@@ -107,16 +105,20 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             else -> ""
         }
         // Icon 19dp, gap 5dp and 11dp of space on either side of the group.
-        val wanted = maxOf(base, kotlin.math.ceil(label.paint.measureText(text) + 46f * density).toInt())
-        if (layoutParams.width != wanted) {
+        val wanted = if (transport) heightPx else
+            maxOf(base, kotlin.math.ceil(label.paint.measureText(text) + 46f * density).toInt())
+        if (layoutParams.width != wanted || layoutParams.height != heightPx) {
             layoutParams.width = wanted
+            layoutParams.height = heightPx
             requestLayout()
         }
         // Leanback spaces centres. Both neighbours can grow independently.
         fun spaceBetween(left: ControlChip?, right: ControlChip?) {
             if (left == null || right == null) return
             val params = left.layoutParams as ViewGroup.MarginLayoutParams
-            val gap = (params.width + right.layoutParams.width) / 2 - base +
+            // An 80dp centre spacing minus 72dp leaves 8dp even when the rate label grows.
+            val inset = if (primary) (72f * density).toInt() else base
+            val gap = (params.width + right.layoutParams.width) / 2 - inset +
                 if (right.macQuality) (5f * density).toInt() else 0
             if (params.marginEnd != gap) {
                 params.marginEnd = gap
@@ -147,7 +149,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         // Keep the circular controls legible even over a white video frame.
         shape.setColor(when {
             focused -> Color.WHITE
-            transport -> 0xad11131d.toInt()
+            transport || speed -> 0xad11131d.toInt()
             else -> 0x70232630
         })
         image?.setColorFilter(when {
