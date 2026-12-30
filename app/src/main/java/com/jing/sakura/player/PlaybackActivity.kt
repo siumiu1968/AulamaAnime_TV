@@ -26,7 +26,6 @@ import com.jing.sakura.compose.screen.returnBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import com.jing.sakura.R
 import com.jing.sakura.TvOptions
@@ -174,7 +173,7 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
         lifecycleScope.launch {
             // Normally committed during the fold. With reduced motion, let Room finish before
             // the shelf resumes, without blocking the UI thread or waiting for the network.
-            withTimeoutOrNull(500L) { exitSave?.join() }
+            exitSave?.join()
             if (!isDestroyed && !isFinishing) {
                 setResult(RESULT_OK)
                 super.finish()

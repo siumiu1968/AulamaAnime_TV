@@ -85,6 +85,7 @@ class VideoPlayerViewModel(
     private var playingIndex = 0
     private var playingCount = 1
 
+    @Volatile
     private var lastRemoteSyncAt = 0L
     private var lastLinkedEpisode: String? = null
 
@@ -675,7 +676,7 @@ class VideoPlayerViewModel(
             // One uploader per account. A routine save must not cancel a slow request.
             if (!periodic || snapshot.capturedAt - lastRemoteSyncAt >= REMOTE_SYNC_INTERVAL_MS) {
                 PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context, periodicSave = periodic)
-                lastRemoteSyncAt = snapshot.capturedAt
+                if (periodic) lastRemoteSyncAt = snapshot.capturedAt
             }
         }
         if (periodic && snapshot.entity.episodeId != lastLinkedEpisode) {
