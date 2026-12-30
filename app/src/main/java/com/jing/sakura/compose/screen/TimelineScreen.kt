@@ -51,17 +51,29 @@ import com.jing.sakura.timeline.initialBrowseDay
 internal fun weekdayTabLabel(day: String, language: TvLanguage): String =
     if (language == TvLanguage.English) day.take(3) else day
 
-private val englishAiringTime = Regex("""(Ep \d+ · )([01]\d|2[0-3]):([0-5]\d)""")
+private val englishAiringTime = Regex("""((?:.+ · )?(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) )?)([01]\d|2[0-3]):([0-5]\d)""")
 
 internal fun englishAiringLabel(label: String, use24HourClock: Boolean): String {
     if (use24HourClock) return label
-    val (episode, hours, minutes) = englishAiringTime.matchEntire(label)?.destructured ?: return label
+    val (prefix, hours, minutes) = englishAiringTime.matchEntire(label)?.destructured ?: return label
     val hour = hours.toInt()
     val suffix = if (hour < 12) "AM" else "PM"
-    return "$episode${(hour + 11) % 12 + 1}:$minutes $suffix"
+    return "$prefix${(hour + 11) % 12 + 1}:$minutes $suffix"
 }
 
+// The card opens details with the released episode count, even when it advertises a future slot.
+internal fun AnimeData.withLocalAiringLabel(use24HourClock: Boolean): AnimeData =
+    copy(scheduledLabel = englishAiringLabel(scheduledLabel ?: currentEpisode, use24HourClock))
+
 @Composable fun TimelineScreen(viewModel: TimelineViewModel) {
+    val top = interactive()
+    val english = viewModel.sourceId == EnglishSource.ID
+    if (english) {
+        OnEnglishScheduleClockChange(top, viewModel::loadData)
+        LaunchedEffect(viewModel, top) {
+            if (top) viewModel.observeEnglishSchedule()
+        }
+    }
     val state by viewModel.timelines.collectAsState()
     val days = state.getOrNull()
     if (days == null || days.timeline.isEmpty()) {
@@ -73,20 +85,22 @@ internal fun englishAiringLabel(label: String, use24HourClock: Boolean): String 
     val synopses by viewModel.synopses.collectAsState()
     val preview by viewModel.previewState.collectAsState()
     val initialDay = days.initialBrowseDay(viewModel.sourceId)
-    var day by remember(days, initialDay) { mutableIntStateOf(initialDay) }
-    val english = viewModel.sourceId == EnglishSource.ID
+    val weekdays = days.timeline.map { it.first }
+    var day by remember(weekdays, initialDay) { mutableIntStateOf(initialDay) }
     val use24HourClock = !english || android.text.format.DateFormat.is24HourFormat(context)
     val entries = days.timeline[day].second
-    val list = remember(entries, use24HourClock) {
-        if (use24HourClock) entries
-        else entries.map { it.copy(currentEpisode = englishAiringLabel(it.currentEpisode, use24HourClock)) }
+    val list = remember(entries, english, use24HourClock) {
+        if (!english) entries
+        else entries.map { it.withLocalAiringLabel(use24HourClock) }
     }
-    val top = interactive()
-    val tabs = remember(days) { days.timeline.map { FocusRequester() } }
+    val tabs = remember(weekdays, initialDay) { weekdays.map { FocusRequester() } }
     val first = remember { FocusRequester() }
-    var item by remember(day, list) { mutableStateOf(list.firstOrNull()) }
-    val selected = item
+    var selectedId by remember(day) { mutableStateOf<String?>(null) }
+    val selected = list.firstOrNull { it.id == selectedId } ?: list.firstOrNull()
     var rail by remember { mutableStateOf(false) }
+    LaunchedEffect(list.isEmpty()) {
+        if (rail && list.isEmpty()) tabs[day].requestFocus()
+    }
     LaunchedEffect(day,top) {
         if (top) { delay(175); viewModel.prepareDay(day) }
     }
@@ -106,10 +120,11 @@ internal fun englishAiringLabel(label: String, use24HourClock: Boolean): String 
         } else null
         val playingPreview by remember(reveal) { derivedStateOf { (reveal?.value ?: 0f) > .02f } }
         if (selected != null && reveal != null) {
+            val label = selected.scheduledLabel ?: selected.currentEpisode
             HeroText(selected,synopses[selected.id].orEmpty().ifBlank { selected.description },
                 Modifier.padding(start = Margin, top = 75.dp).width(copyWidth).height(188.dp),
-                airing = if (selected.currentEpisode.startsWith("Ep ")) selected.currentEpisode
-                    else timelineDisplayStatus(selected.currentEpisode, selected.year).substringAfter(" · "))
+                airing = if (label.startsWith("Ep ")) label
+                    else timelineDisplayStatus(label, selected.year).substringAfter(" · "))
         } else Caption(if (days.fromCache) words("當日沒有離線資料","呢日冇離線資料", en = "No offline data for this day")
             else words("當日暫無更新","呢日暫時未有更新", en = "Nothing airing on this day"),Modifier.align(Alignment.Center),size = 19)
         SlidingRow(Modifier.padding(horizontal = Margin).height(headerHeight), large = true,
@@ -143,7 +158,7 @@ internal fun englishAiringLabel(label: String, use24HourClock: Boolean): String 
                 Heading(heading, 18, Modifier.padding(start = Margin))
                 PosterRail(list, RailPosterWidth, RailPosterHeight, Modifier.focusRequester(first).focusProperties { up = tabs[day] },
                     entrance = rememberPosterEntrance(minOf(list.size, 6)),
-                    preview = playingPreview, focus = { rail = true; item = it }) { DetailActivity.startActivity(context, it, viewModel.sourceId) }
+                    preview = playingPreview, focus = { rail = true; selectedId = it.id }) { DetailActivity.startActivity(context, it, viewModel.sourceId) }
             }
         }
         TakeFocus(tabs[initialDay], tabs)

@@ -20,6 +20,7 @@ import com.jing.sakura.data.Resource
 import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.repo.EnglishSegments
 import com.jing.sakura.repo.WebPageRepository
+import com.jing.sakura.history.webIndex
 import com.jing.sakura.room.VideoHistoryDao
 import com.jing.sakura.room.VideoHistoryEntity
 import kotlinx.coroutines.CancellationException
@@ -57,6 +58,20 @@ class VideoPlayerViewModel(
 
     private val englishPlayback = anime.sourceId == com.jing.sakura.repo.EnglishSource.ID
     internal val allowComments get() = authRepository.session.value != null || authRepository.trialActive
+    internal fun commentEpisode(index: Int): EnglishEpisode? {
+        if (!englishPlayback || !allowComments) return null
+        val episode = _playList.getOrNull(index) ?: return null
+        return EnglishStream.decode(episode.episodeId)?.takeIf { !it.dub && it.showId == anime.animeId }
+    }
+
+    internal suspend fun translationCandidates(episode: EnglishEpisode): List<Cue>? {
+        if (!allowComments || commentEpisode(playIndex) != episode) return null
+        val index = episode.webIndex() ?: return null
+        val body = authRepository.chineseDanmakuForTranslation(episode.showId, index, "en${episode.server}") ?: return null
+        // Keep raw comments out of the renderer. The backend already applied this line's offset.
+        return withContext(Dispatchers.Default) { parseTranslationCandidates(body) }
+    }
+
     internal suspend fun comments(index: Int, language: TvLanguage): List<Cue>? {
         if (!allowComments) return null
         val episode = _playList.getOrNull(index) ?: return null
@@ -808,21 +823,15 @@ class VideoPlayerViewModel(
     }
 
     fun playPreviousEpisodeIfExists() {
-        val prevIndex = EpisodePlaybackSequencePolicy.previousIndex(_playIndex.value)
-        if (prevIndex != null) {
-            playEpisodeOfIndex(prevIndex)
-        }
+        findPreviousEpisodeIndex()?.let(::playEpisodeOfIndex)
     }
 
     fun playNextEpisodeAdjacent() {
-        val nextIndex = EpisodePlaybackSequencePolicy.nextIndex(_playIndex.value, _playList.size)
-        if (nextIndex != null) {
-            playEpisodeOfIndex(nextIndex)
-        }
+        findNextEpisodeIndex()?.let(::playEpisodeOfIndex)
     }
 
-    fun hasNextEpisode(): Boolean =
-        EpisodePlaybackSequencePolicy.nextIndex(_playIndex.value, _playList.size) != null
+    fun hasPreviousEpisode(): Boolean = findPreviousEpisodeIndex() != null
+    fun hasNextEpisode(): Boolean = findNextEpisodeIndex() != null
 
     /** Persists a durable completed snapshot before the player leaves the current episode. */
     fun completeCurrentEpisode(onCompleted: () -> Unit = {}) {
@@ -845,6 +854,9 @@ class VideoPlayerViewModel(
             onCompleted()
         }
     }
+
+    private fun findPreviousEpisodeIndex(): Int? =
+        EpisodePlaybackSequencePolicy.previousIndex(_playIndex.value, _playList.size)
 
     private fun findNextEpisodeIndex(): Int? {
         return EpisodePlaybackSequencePolicy.nextIndex(_playIndex.value, _playList.size)

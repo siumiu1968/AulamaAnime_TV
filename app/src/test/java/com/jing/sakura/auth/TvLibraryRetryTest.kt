@@ -48,6 +48,28 @@ class TvLibraryRetryTest {
 
     private fun response(code: Int, body: String = "") = Response.Builder().code(code).body(body.toResponseBody())
 
+    @Test fun translationRequestsUseTheExactEnglishLineWithoutSendingAnEpisodeIdOrComments() = runBlocking {
+        val json = """{"ok":true,"items":[]}"""
+        val repo = fixture { response(200, json) }
+        assertEquals(json, repo.chineseDanmakuForTranslation(en, 7, "en2"))
+        val request = requests.single()
+        assertEquals("GET", request.method)
+        assertEquals("/anime/api/community/danmaku", request.url.encodedPath)
+        assertEquals(setOf("animeId", "episodeIndex", "provider", "translationSource"), request.url.queryParameterNames)
+        assertEquals(en, request.url.queryParameter("animeId"))
+        assertEquals("7", request.url.queryParameter("episodeIndex"))
+        assertEquals("en2", request.url.queryParameter("provider"))
+        assertEquals("zh", request.url.queryParameter("translationSource"))
+        assertEquals("Bearer a", request.header("Authorization"))
+        assertNull(request.body)
+        assertNull(repo.chineseDanmakuForTranslation(en, -1, "en1"))
+        assertNull(repo.chineseDanmakuForTranslation("cw:12", 0, "en1"))
+        assertNull(repo.chineseDanmakuForTranslation(en, 0, "cycani"))
+        repo.clearSession()
+        assertNull(repo.chineseDanmakuForTranslation(en, 0, "en1"))
+        assertEquals(1, requests.size)
+    }
+
     @Test fun homeRetriesOnlyTheFailedEnglishSectionAndKeepsProgress() = runBlocking {
         val repo = fixture { request ->
             if (request.url.encodedPath.endsWith("/favorites")) {

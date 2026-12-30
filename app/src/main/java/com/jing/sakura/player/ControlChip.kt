@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -21,7 +22,9 @@ import com.jing.sakura.compose.common.TvLanguagePreferences
 /** The transport presenter owns clicks, key events and action descriptions. */
 class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, attrs) {
     private val language = TvLanguagePreferences.get(context).language.value
-    private val shape = GradientDrawable().apply { cornerRadius = 32f * resources.displayMetrics.density }
+    private val shape = GradientDrawable().apply {
+        cornerRadius = resources.getDimension(R.dimen.player_control_chip_height) / 2f
+    }
     private var caption: TextView? = null
     private var image: ImageView? = null
     private var transport = false
@@ -45,6 +48,20 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         sizeControl()
         paintState()
     }
+
+    internal fun setActionAvailable(available: Boolean) {
+        if (isEnabled == available) return
+        if (!available && hasFocus()) {
+            // Request the stable play/pause target before Android can pick a different row.
+            ((parent as? ViewGroup)?.parent as? PrimaryControlsDock)?.playPause?.requestFocus()
+        }
+        isEnabled = available
+        isFocusable = available
+        isClickable = available
+        paintState()
+    }
+
+    override fun performClick(): Boolean = isEnabled && super.performClick()
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
@@ -89,24 +106,24 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         val density = resources.displayMetrics.density
         transport = primary && !speed
         label.visibility = if (transport) GONE else VISIBLE
-        val iconSize = ((if (transport) 23f else 19f) * density).toInt()
+        val iconSize = ((if (transport) 24f else 20f) * density).toInt()
         image?.takeIf { it.layoutParams.width != iconSize }?.let { icon ->
             icon.layoutParams = icon.layoutParams.apply {
                 width = iconSize
                 height = iconSize
             }
         }
-        val heightPx = ((if (primary) 40f else 35f) * density).toInt()
+        val heightPx = resources.getDimensionPixelSize(R.dimen.player_control_chip_height)
         val base = resources.getDimensionPixelSize(R.dimen.player_secondary_chip_width)
         val text = when {
             macQuality -> QualityPill.MAC_BOTH.caption
             quality != null -> ChineseText.convert("畫質", language)
-            speed -> label.text.toString()
-            else -> ""
+            else -> label.text.toString()
         }
-        // Icon 19dp, gap 5dp and 11dp of space on either side of the group.
+        // Reserve the widest caption for each quality mode, plus 12dp on either side.
         val wanted = if (transport) heightPx else
-            maxOf(base, kotlin.math.ceil(label.paint.measureText(text) + 46f * density).toInt())
+            maxOf(base, kotlin.math.ceil(maxOf(label.paint.measureText(text),
+                label.paint.measureText(label.text.toString())) + 48f * density).toInt())
         if (layoutParams.width != wanted || layoutParams.height != heightPx) {
             layoutParams.width = wanted
             layoutParams.height = heightPx
@@ -116,10 +133,11 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         fun spaceBetween(left: ControlChip?, right: ControlChip?) {
             if (left == null || right == null) return
             val params = left.layoutParams as ViewGroup.MarginLayoutParams
-            // An 80dp centre spacing minus 72dp leaves 8dp even when the rate label grows.
-            val inset = if (primary) (72f * density).toInt() else base
-            val gap = (params.width + right.layoutParams.width) / 2 - inset +
-                if (right.macQuality) (5f * density).toInt() else 0
+            // Offset Leanback's centre spacing so changing a caption keeps the same gap on both sides.
+            val centres = resources.getDimensionPixelSize(androidx.leanback.R.dimen.lb_control_icon_width) +
+                resources.getDimensionPixelSize(androidx.leanback.R.dimen.lb_playback_controls_child_margin_default)
+            val gap = (params.width + right.layoutParams.width) / 2 - centres +
+                resources.getDimensionPixelSize(R.dimen.player_control_chip_gap)
             if (params.marginEnd != gap) {
                 params.marginEnd = gap
                 left.requestLayout()
@@ -132,29 +150,23 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, rect: Rect?) {
         super.onFocusChanged(gainFocus, direction, rect)
         paintState()
-        val scale = if (gainFocus && !TvOptions.simpleMotion) 1.09f else 1f
+        val scale = if (gainFocus && !TvOptions.simpleMotion) 1.06f else 1f
         animate().scaleX(scale).scaleY(scale)
-            .translationY(if (gainFocus && !TvOptions.simpleMotion) -1.5f * resources.displayMetrics.density else 0f)
             .setInterpolator(android.view.animation.DecelerateInterpolator(1.7f))
             .setDuration(if (TvOptions.simpleMotion) 0L else if (gainFocus) 155L else 110L).start()
     }
 
     private fun paintState() {
-        val focused = isFocused
+        val focused = isEnabled && isFocused
         val ink = 0xff11121a.toInt()
         val enhanced = when (quality) {
             null, QualityPill.OFF, QualityPill.MAC_IDLE -> false
             else -> true
         }
-        // Keep the circular controls legible even over a white video frame.
-        shape.setColor(when {
-            focused -> Color.WHITE
-            transport || speed -> 0xad11131d.toInt()
-            else -> 0x70232630
-        })
+        shape.setColor(if (focused) 0xffbdeaff.toInt() else 0x44232630)
         image?.setColorFilter(when {
+            !isEnabled -> 0xff808692.toInt()
             focused -> ink
-            transport -> 0xffe9ecf3.toInt()
             else -> Color.WHITE
         })
         caption?.apply {
@@ -165,8 +177,11 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
                 LinearGradient(0f, 0f, paint.measureText(text, 0, text.length), 0f,
                     qualityColors, null, Shader.TileMode.CLAMP)
             } else null
-            if (focused || transport) setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
-            else setShadowLayer(3f, 0f, 1f, 0xa0000000.toInt())
+            when {
+                focused || transport -> setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                enhanced -> setShadowLayer(2.5f, 0f, 1.5f, 0xe011192b.toInt())
+                else -> setShadowLayer(3f, 0f, 1f, 0xa0000000.toInt())
+            }
         }
     }
     private companion object {
@@ -174,6 +189,22 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             0xff5ef5ef.toInt(), 0xff86caff.toInt(), 0xffccabff.toInt(),
             0xffff91cf.toInt(), 0xffffd88b.toInt()
         )
+    }
+}
+
+class PrimaryControlsDock(context: Context, attrs: AttributeSet) : FrameLayout(context, attrs) {
+    internal val playPause get() = (getChildAt(0) as? ViewGroup)?.getChildAt(1)
+
+    override fun addFocusables(views: ArrayList<View>, direction: Int, focusableMode: Int) {
+        val start = views.size
+        super.addFocusables(views, direction, focusableMode)
+        // Leanback's ControlBar adds its remembered child directly for vertical moves,
+        // even if a switch to a shorter line has since disabled that button.
+        if ((direction == FOCUS_DOWN || direction == FOCUS_UP) &&
+            views.size == start + 1 && !views[start].isFocusable) {
+            views.removeAt(start)
+            playPause?.addFocusables(views, direction, focusableMode)
+        }
     }
 }
 

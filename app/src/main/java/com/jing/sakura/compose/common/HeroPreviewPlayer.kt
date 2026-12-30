@@ -1,5 +1,6 @@
 package com.jing.sakura.compose.common
 
+import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -305,6 +306,7 @@ internal class HeroPreviewController(
                 addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeEnglishSubtitles(null) }
             }
         }
+        view.setTag(R.id.hero_preview_player, this)
         playerView = view
         if (started) {
             ensurePlayer()
@@ -444,11 +446,27 @@ internal class HeroPreviewController(
 
     /** Keeps the same buffered player; only its output surface changes in the playback activity. */
     internal fun continuePlayback() {
-        val current = player ?: return
-        val spec = pendingSpec ?: return
-        val selector = trackSelector ?: return
-        if (!started || handedOff || !continuationEnabled || !canContinuePlayback() || !playbackEnabled || !firstFrameDispatched ||
-            !current.isPlaying || current.playerError != null || loadedKey != spec.key) return
+        if (!continuationEnabled || !canContinuePlayback()) return
+        val arg = takePlayingPreview(pendingSpec?.navigateToPlayerArg ?: return) ?: return
+        try {
+            onContinuePlayback(arg)
+        } catch (error: RuntimeException) {
+            PreviewPlaybackHandoff.expire(arg.previewHandoffId)
+            onError(error.message ?: "播放器開啟失敗")
+        }
+    }
+
+    // A dedicated Play key can promote the active clip even when automatic entry is off.
+    internal fun takePlayingPreview(request: NavigateToPlayerArg): NavigateToPlayerArg? {
+        val current = player ?: return null
+        val spec = pendingSpec ?: return null
+        val selector = trackSelector ?: return null
+        if (!started || handedOff || !playbackEnabled || !firstFrameDispatched ||
+            !current.isPlaying || current.playerError != null || loadedKey != spec.key) return null
+        val shown = spec.navigateToPlayerArg
+        val episode = PreviewPlaybackHandoff.initialEpisodeId(shown)
+        if (request.animeId != shown.animeId || request.sourceId != shown.sourceId || episode.isBlank() ||
+            PreviewPlaybackHandoff.initialEpisodeId(request) != episode) return null
         handedOff = true
         handler.removeCallbacks(continuationTicker)
         current.removeListener(playerListener)
@@ -462,18 +480,13 @@ internal class HeroPreviewController(
             }
         }.getOrNull()
         val continuationLoadControl = loadControl
-        val arg = PreviewPlaybackHandoff.register(spec.navigateToPlayerArg, activeUrl.ifBlank { spec.url }, spec.headers,
+        val arg = PreviewPlaybackHandoff.register(request, activeUrl.ifBlank { spec.url }, spec.headers,
             current, selector, snapshot, control = continuationLoadControl, englishCaptions = spec.englishCaptions,
             englishSegments = spec.englishSegments) { previewView?.player = null }
         player = null
         trackSelector = null
         loadControl = null
-        try {
-            onContinuePlayback(arg)
-        } catch (error: RuntimeException) {
-            PreviewPlaybackHandoff.expire(arg.previewHandoffId)
-            onError(error.message ?: "播放器開啟失敗")
-        }
+        return arg
     }
 
     private companion object {
@@ -483,4 +496,13 @@ internal class HeroPreviewController(
         const val PLAYBACK_RETRY_DELAY_MS = 450L
         const val CONTINUATION_TICK_MS = 200L
     }
+}
+
+/** Keep manual entry local to the foreground activity. Never take a cast or a different episode. */
+@UnstableApi
+internal fun promotePlayingPreview(context: Context, arg: NavigateToPlayerArg): NavigateToPlayerArg {
+    if (arg.previewHandoffId != null || arg.castSender != null || arg.detailWarm) return arg
+    val preview = (context as? Activity)?.findViewById<PlayerView>(R.id.hero_preview_player) ?: return arg
+    val controller = preview.getTag(R.id.hero_preview_player) as? HeroPreviewController ?: return arg
+    return controller.takePlayingPreview(arg) ?: arg
 }

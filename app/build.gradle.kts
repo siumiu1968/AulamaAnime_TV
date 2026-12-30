@@ -151,6 +151,8 @@ dependencies {
     implementation("androidx.room:room-paging:$roomVersion")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.7.3")
+    implementation("com.google.mlkit:translate:17.0.3")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
 
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")

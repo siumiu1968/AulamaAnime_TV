@@ -14,5 +14,7 @@ data class AnimeData(
     val favoriteAddedAtEpochMs: Long = 0L,
     val rating: String = "",
     // Ordered public covers for this edition only. Old disk entries have no alternatives.
-    val posterAlternates: List<String>? = null
+    val posterAlternates: List<String>? = null,
+    // A weekly broadcast can be ahead of or behind the episodes available here.
+    val scheduledLabel: String? = null
 )

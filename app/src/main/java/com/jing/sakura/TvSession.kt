@@ -207,6 +207,15 @@ object TvOptions {
     var comments: Boolean
         get() = commentsState.value
         set(v) { commentsState.value = v; prefs.edit().putBoolean("comments", v).apply() }
+    // "comments" predates the English edition. It cannot be used as consent to download a model.
+    private val englishCommentsState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("comments_en", false)) }
+    internal fun commentsFor(english: Boolean) = if (english) englishCommentsState.value else comments
+    internal fun setCommentsFor(english: Boolean, enabled: Boolean) {
+        if (!english) comments = enabled else {
+            englishCommentsState.value = enabled
+            prefs.edit().putBoolean("comments_en", enabled).apply()
+        }
+    }
     private val opacityState by lazy { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("opacity", 85).coerceIn(1, 100)) }
     var opacity: Int
         get() = opacityState.intValue

@@ -52,6 +52,7 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.util.Calendar
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -406,10 +407,12 @@ class AulamaAuthRepository(
         }.orEmpty()
 
     internal suspend fun fetchEnglishSchedule(): UpdateTimeLine? {
-        val body = catalogBody("$API_BASE/en/schedule".toHttpUrl()) ?: return null
-        val weekday = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Hong_Kong"))
-            .get(Calendar.DAY_OF_WEEK)
-        return EnglishRecommendationParser.schedule(body, (weekday + 5) % 7, englishAnnouncements::remember)
+        val zone = TimeZone.getDefault()
+        val url = "$API_BASE/en/schedule".toHttpUrl().newBuilder()
+            .addQueryParameter("tz", zone.id).build()
+        val body = catalogBody(url) ?: return null
+        if (zone.id != TimeZone.getDefault().id) return null
+        return EnglishRecommendationParser.schedule(body, timeZone = zone, onSchedule = englishAnnouncements::recordSchedule)
     }
 
     internal suspend fun fetchEnglishRecommendations(): List<AnimeData>? =
@@ -1119,6 +1122,22 @@ class AulamaAuthRepository(
                 if (sectionId != null) addQueryParameter("episodeId", sectionId)
                 if (danmakuTrack != null) addQueryParameter("danmakuTrack", danmakuTrack)
             }.build()
+        return requestEpisodeDanmaku(url)
+    }
+
+    internal suspend fun chineseDanmakuForTranslation(id: String, index: Int, provider: String): String? {
+        if (com.jing.sakura.repo.EnglishSource.pair(id) == null || index !in 0..9999 ||
+            (provider != "en1" && provider != "en2")) return null
+        val url = "$API_BASE/community/danmaku".toHttpUrl().newBuilder()
+            .addQueryParameter("animeId", id)
+            .addQueryParameter("episodeIndex", index.toString())
+            .addQueryParameter("provider", provider)
+            .addQueryParameter("translationSource", "zh")
+            .build()
+        return requestEpisodeDanmaku(url)
+    }
+
+    private suspend fun requestEpisodeDanmaku(url: okhttp3.HttpUrl): String? {
         val session = _session.value
         // A single retry for a dropped connection or an unavailable gateway. Never
         // retry an access decision, empty episode, or a request from a previous login.
@@ -1131,6 +1150,7 @@ class AulamaAuthRepository(
                     response.code to body.takeIf { response.isSuccessful }
                 }
             } catch (_: java.io.IOException) { null }
+            if (_session.value != session || (session == null && !trialActive)) return null
             if (result != null && result.first !in 500..599) return result.second
             if (attempt == 0) delay(600)
         }
@@ -1280,7 +1300,8 @@ class AulamaAuthRepository(
             val scoped = if (request.header("X-Aulama-TV-Trial") != null) request
                 else request.withAulamaApiSession(_session.value)
             val tagged = scoped.taggedFor(transport)
-            if (discoverList || request.url.encodedPath == "/anime/api/categories") {
+            if (discoverList || request.url.encodedPath == "/anime/api/categories" ||
+                request.url.queryParameter("translationSource") == "zh") {
                 val (response, body) = client.newCall(tagged).readDiscoveryResponse()
                 return@withContext handler(response, body)
             }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.leanback.media.PlaybackTransportControlGlue
 import androidx.leanback.media.PlayerAdapter
@@ -14,6 +15,9 @@ import androidx.leanback.widget.PlaybackTransportRowPresenter
 import androidx.leanback.widget.SeekBar
 import androidx.leanback.widget.Action
 import androidx.leanback.widget.ArrayObjectAdapter
+import androidx.leanback.widget.ControlButtonPresenterSelector
+import androidx.leanback.widget.Presenter
+import androidx.leanback.widget.SinglePresenterSelector
 import androidx.leanback.widget.PlaybackControlsRow.PlayPauseAction
 import androidx.leanback.widget.PlaybackControlsRow.SkipNextAction
 import androidx.leanback.widget.PlaybackControlsRow.SkipPreviousAction
@@ -34,6 +38,8 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     private val playNextEpisode: () -> Unit,
     private val open4kModePicker: () -> Unit,
     private val openSpeedPicker: () -> Unit,
+    private val hasPreviousEpisode: () -> Boolean = { false },
+    private val hasNextEpisode: () -> Boolean = { false },
     movieSubtitles: Boolean = false,
     private val previewSeek: (Long, Boolean) -> Unit = { position, _ -> impl.seekTo(position) },
     private val confirmSeek: (Long) -> Unit = { impl.seekTo(it) }
@@ -82,6 +88,27 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         primaryActionsAdapter.add(0, previousAction)
         primaryActionsAdapter.add(nextAction)
         primaryActionsAdapter.add(speedAction)
+        // Leanback actions don't expose an enabled state. Keep its presenter for icons,
+        // accessibility and playback updates, then bind availability by action identity.
+        val buttons = (primaryActionsAdapter.presenterSelector as ControlButtonPresenterSelector).secondaryPresenter
+        primaryActionsAdapter.presenterSelector = SinglePresenterSelector(object : Presenter() {
+            override fun onCreateViewHolder(parent: ViewGroup) = buttons.onCreateViewHolder(parent)
+            override fun onUnbindViewHolder(viewHolder: ViewHolder) = buttons.onUnbindViewHolder(viewHolder)
+            override fun onBindViewHolder(viewHolder: ViewHolder, item: Any) {
+                buttons.onBindViewHolder(viewHolder, item)
+                (viewHolder.view as ControlChip).setActionAvailable(when (item) {
+                    previousAction -> hasPreviousEpisode()
+                    nextAction -> hasNextEpisode()
+                    else -> true
+                })
+            }
+        })
+    }
+
+    fun refreshEpisodeActions() {
+        val adapter = primaryAdapter ?: return
+        adapter.notifyArrayItemRangeChanged(adapter.indexOf(previousAction), 1)
+        adapter.notifyArrayItemRangeChanged(adapter.indexOf(nextAction), 1)
     }
 
     override fun onCreateSecondaryActions(secondaryActionsAdapter: ArrayObjectAdapter) {
@@ -277,8 +304,8 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
 
     override fun onActionClicked(action: Action) {
         when (action) {
-            previousAction -> playPreviousEpisode()
-            nextAction -> playNextEpisode()
+            previousAction -> if (hasPreviousEpisode()) playPreviousEpisode()
+            nextAction -> if (hasNextEpisode()) playNextEpisode()
             episodeListAction -> chooseEpisode()
             fast4kAction -> open4kModePicker()
             commentsAction -> openComments?.invoke()

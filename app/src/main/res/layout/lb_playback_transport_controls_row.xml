@@ -115,7 +115,7 @@
             android:layoutDirection="ltr" android:gravity="center_vertical"
             android:clipChildren="false" android:clipToPadding="false"
             android:orientation="horizontal">
-            <FrameLayout
+            <com.jing.sakura.player.PrimaryControlsDock
                 android:id="@+id/controls_dock"
                 android:clipChildren="false" android:clipToPadding="false"
                 android:layout_width="wrap_content" android:layout_height="wrap_content" />

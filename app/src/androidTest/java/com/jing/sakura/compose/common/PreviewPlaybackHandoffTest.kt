@@ -95,7 +95,11 @@ class PreviewPlaybackHandoffTest {
         }
     }
 
-    @Test fun transfersBufferedPlayerOnceAndPreviewCleanupDoesNotReleaseIt() {
+    @Test fun transfersBufferedPlayerOnceAndPreviewCleanupDoesNotReleaseIt() = transferBufferedPlayer(manual = false)
+
+    @Test fun manualPlayReusesTheExactVisibleEpisodeWithAutoEntryOff() = transferBufferedPlayer(manual = true)
+
+    private fun transferBufferedPlayer(manual: Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val bytes = instrumentation.context.assets.open("preview-prepared.mp4").use { it.readBytes() }
         val server = HeroPreviewPreparationTest.FixtureServer(bytes)
@@ -158,8 +162,18 @@ class PreviewPlaybackHandoffTest {
                 controller.setContinuationEnabled(false)
                 controller.continuePlayback()
                 assertNull(continued.get())
-                controller.setContinuationEnabled(true)
-                controller.continuePlayback()
+                if (manual) {
+                    val mismatch = arg.copy(playlist = listOf(episode.copy(episodeId = "other-line")))
+                    assertSame(mismatch, promotePlayingPreview(compose.activity, mismatch))
+                    val cast = arg.copy(castSender = "Remote")
+                    assertSame(cast, promotePlayingPreview(compose.activity, cast))
+                    val other = arg.copy(sourceId = "other-source")
+                    assertSame(other, promotePlayingPreview(compose.activity, other))
+                    continued.set(promotePlayingPreview(compose.activity, arg))
+                } else {
+                    controller.setContinuationEnabled(true)
+                    controller.continuePlayback()
+                }
                 val handoffArg = checkNotNull(continued.get()) {
                     "Missing transfer at ${initialPlayer.currentPosition}ms, state=${initialPlayer.playbackState} " +
                         "playing=${initialPlayer.isPlaying}, ready=${previewFrameReady.get()}, error=${error.get()}"
@@ -224,8 +238,13 @@ class PreviewPlaybackHandoffTest {
                 listOf(AnimePlayListEpisode("第 1 集", "fixture-episode")), "fixture")
             val ticket = PreviewPlaybackHandoff.register(arg, "file:///fixture.mp4", emptyMap(),
                 player, selector, bitmap) { detached.incrementAndGet() }
+            val root = compose.activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+            val originalCount = root.childCount
+            PreviewPlaybackHandoff.coverOutgoingWindow(compose.activity, ticket)
+            assertEquals(originalCount + 1, root.childCount)
             PreviewPlaybackHandoff.expire(ticket.previewHandoffId)
             PreviewPlaybackHandoff.expire(ticket.previewHandoffId)
+            assertEquals(originalCount, root.childCount)
             assertEquals(1, detached.get())
             assertTrue(bitmap.isRecycled)
             assertNull(PreviewPlaybackHandoff.claim(ticket))
