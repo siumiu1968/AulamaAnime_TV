@@ -1,5 +1,6 @@
 package com.jing.sakura.player
 
+import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -44,13 +45,15 @@ class VideoPlayerViewModel(
     private val repository: WebPageRepository,
     private val videoHistoryDao: VideoHistoryDao,
     private val authRepository: AulamaAuthRepository,
-    private val historySyncQueue: PlaybackHistorySyncQueue
+    private val historySyncQueue: PlaybackHistorySyncQueue,
+    restored: Bundle
 ) : ViewModel() {
 
     private val TAG = VideoPlayerViewModel::class.java.simpleName
     // An in-flight write always belongs to the player that started it, even after logout.
     private val playbackAccount = authRepository.session.value
     private val historyOwner = playbackAccount.historyKey
+    internal val ownerChanged = restored.containsKey("owner") && restored.getString("owner") != historyOwner
 
     private val englishPlayback = anime.sourceId == com.jing.sakura.repo.EnglishSource.ID
     internal val allowComments get() = authRepository.session.value != null || authRepository.trialActive
@@ -166,7 +169,9 @@ class VideoPlayerViewModel(
         val sourceOffsetMs: Long? = null,
         val sourceEpisodeId: String? = null,
         val sourceEpisodeIndex: Int? = null,
-        val sourceEnglishSegments: PlaybackSegments? = null
+        val sourceEnglishSegments: PlaybackSegments? = null,
+        // A restored playhead already belongs to the target stream, even if its offset is non-zero.
+        val restoredMac: Boolean? = null
     )
     private var pendingStart: PendingStart? = null
     private var previewSourceConsumed = false
@@ -236,7 +241,7 @@ class VideoPlayerViewModel(
                 }
             }
         }
-        init()
+        if (!ownerChanged) initPlayback(restored)
     }
 
     fun changePlayingEpisode(episode: AnimePlayListEpisode) {
@@ -252,15 +257,35 @@ class VideoPlayerViewModel(
         this.playingEpisode = episode
     }
 
+    private fun canResume(source: EpisodeUrlAndHistory) =
+        !exiting && playingIndex == playIndex && playingPlaylistIndex == currentPlaylistIndex &&
+            source.episode == playingEpisode && _videoUrl.value.getOrNull()?.episode == source.episode &&
+            forcedCompletedEpisodeId != source.episode.episodeId && authRepository.session.value.historyKey == historyOwner
+
+    // An Android task can outlive the process. Keep only coordinates into its immutable launch
+    // playlists, never a signed media URL, headers, preview token or decoder state.
+    internal fun playbackCheckpoint(play: Boolean?, resumeMac: Boolean?): Bundle? {
+        val source = _videoUrl.value.getOrNull()?.takeIf(::canResume) ?: return null
+        val playing = play ?: source.sourceSwitchPlaying ?: return null
+        return Bundle().apply {
+            putString("owner", historyOwner)
+            putString("anime", anime.animeId)
+            putString("source", anime.sourceId)
+            putInt("line", playingPlaylistIndex)
+            putInt("slot", playingIndex)
+            putString("label", source.episode.episode)
+            putLong("position", if (play == null) source.lastPlayPosition else currentPlayPosition)
+            putBoolean("playing", playing)
+            putBoolean("mac", resumeMac ?: source.resumeMac)
+        }
+    }
+
     // The STARTED collector replays this value after the decoder has been released.
     // Resume the actual stream (including refreshed URLs) without claiming a preview twice.
     internal fun rememberInterruptedPlayback(
         source: EpisodeUrlAndHistory, playWhenReady: Boolean, resumeMac: Boolean = false
     ): EpisodeUrlAndHistory? {
-        if (exiting || playingIndex != playIndex || playingPlaylistIndex != currentPlaylistIndex ||
-            source.episode != playingEpisode || _videoUrl.value.getOrNull()?.episode != source.episode ||
-            forcedCompletedEpisodeId == source.episode.episodeId || authRepository.session.value.historyKey != historyOwner
-        ) return null
+        if (!canResume(source)) return null
         _videoUrl.value = Resource.Success(source.copy(
             lastPlayPosition = currentPlayPosition,
             videoDuration = videoDuration.takeIf { it > 0L } ?: source.videoDuration,
@@ -272,8 +297,24 @@ class VideoPlayerViewModel(
         return _videoUrl.value.getOrNull()
     }
 
-    fun init() {
+    private fun initPlayback(restored: Bundle) {
         viewModelScope.launch {
+            if (restored.getString("anime") == anime.animeId && restored.getString("source") == anime.sourceId) {
+                val line = restored.getInt("line", -2)
+                val slot = restored.getInt("slot", -1)
+                val position = restored.getLong("position", -1L)
+                val list = if (line == -1) anime.playlist else playbackPlaylists.getOrNull(line)?.episodeList
+                val episode = list?.getOrNull(slot)
+                if (list != null && episode != null && position >= 0L && episode.episode == restored.getString("label")) {
+                    _playList = list
+                    currentPlaylistIndex = line
+                    previewSourceConsumed = true
+                    pendingStart = PendingStart(episode.episodeId, position, restored.getBoolean("playing"),
+                        sourceEpisodeId = episode.episodeId, sourceEpisodeIndex = slot, restoredMac = restored.getBoolean("mac"))
+                    _playIndex.emit(slot)
+                    return@launch
+                }
+            }
             val initialPlaylist = playbackPlaylists.getOrNull(anime.playlistIndex)
                 ?.episodeList
                 ?.takeIf { it.isNotEmpty() }
@@ -338,7 +379,7 @@ class VideoPlayerViewModel(
                     next != null -> Resource.Success(next.data)
                     else -> {
                         val needsLineOffsetAlign = start != null && start.playWhenReady != null &&
-                            !englishPlayback && episodeIndex >= 0
+                            !englishPlayback && episodeIndex >= 0 && start.restoredMac == null
                         if (needsLineOffsetAlign && start != null) {
                             coroutineScope {
                                 val resolvedDeferred = async {
@@ -403,7 +444,7 @@ class VideoPlayerViewModel(
                                     start.sourceEpisodeId, start.sourceEnglishSegments
                                 ) else resolved.data.copy(lastPlayPosition = start.positionMs,
                                     sourceSwitchPlaying = start.playWhenReady)
-                                Resource.Success(data)
+                                Resource.Success(data.copy(resumeMac = start.restoredMac == true))
                             } else resolved
                         }
                     }
@@ -627,7 +668,7 @@ class VideoPlayerViewModel(
             // Manual changes remain available, without transplanting the verified playhead to another cut.
             !anime.allowsLineTransfer(currentPlaylistIndex, previousIndex, fallback) ->
                 PendingStart(targetEpisode.episodeId, 0L, resumePlaying)
-            pending != null -> pending.copy(episodeId = targetEpisode.episodeId)
+            pending != null -> pending.copy(episodeId = targetEpisode.episodeId, restoredMac = null)
             playingEpisode?.episodeId == previousEpisode?.episodeId ->
                 PendingStart(
                     episodeId = targetEpisode.episodeId,
