@@ -141,6 +141,23 @@ class TvUpdateCheckerTest {
     }
 
     @Test
+    fun githubFallbackShowsOnlyTheChosenLanguageAndPreservesOldReleaseBodies() {
+        fun read(body: String): TvUpdate {
+            val release = githubRelease("4.1.0").replace("\"fallback notes\"", com.google.gson.JsonPrimitive(body).toString())
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.enqueue(jsonResponse(release))
+            return (checker().checkForUpdateDetailed() as TvUpdateCheckResult.Available).update
+        }
+        val notes = read("## English\r\nAdded English.\r\n\r\n## 繁體中文\n更新內容。\n## 廣東話\n更新咗。\n## 简体中文\n更新内容。")
+        assertEquals("Added English.", notes.notesFor(TvLanguage.English))
+        assertEquals("更新內容。", notes.notesFor(TvLanguage.Traditional))
+        assertEquals("更新咗。", notes.notesFor(TvLanguage.Cantonese))
+        assertEquals("更新内容。", notes.notesFor(TvLanguage.Simplified))
+        val old = "## 更新內容\n改進播放。"
+        assertEquals(old, read(old).notesFor(TvLanguage.English))
+    }
+
+    @Test
     fun fallsBackToGithubWithoutRetryingPermanentPrimaryFailure() {
         server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(jsonResponse(githubRelease("3.0.5")))
