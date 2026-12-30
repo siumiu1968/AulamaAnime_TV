@@ -1,6 +1,8 @@
 package com.jing.sakura.compose.screen
 
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.data.AnimeData
+import com.jing.sakura.detail.detailExpectedEpisodeCount
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.util.Calendar
@@ -19,6 +21,17 @@ class TimelineStatusPolicyTest {
         assertEquals("Ep 2 · Fri 17:00 HKT", englishAiringLabel("Ep 2 · Fri 17:00 HKT", false))
         assertEquals("Ep 4", englishAiringLabel("Ep 4", false))
         assertEquals("週三25:30後", englishAiringLabel("週三25:30後", false))
+    }
+
+    @Test fun localScheduleFormattingNeverChangesTheReleaseCountPassedToDetails() {
+        val show = AnimeData("en:21087:30276", "", "Show", "Ep 2 · Fri 17:00", sourceId = "english")
+        for (label in listOf("Ep 3 scheduled", "Ep 1")) {
+            val displayed = show.copy(scheduledLabel = "$label · Fri 17:00").withLocalAiringLabel(false)
+            assertEquals("$label · Fri 5:00 PM", displayed.scheduledLabel)
+            assertEquals(2, detailExpectedEpisodeCount(displayed.currentEpisode))
+        }
+        val pending = show.copy(currentEpisode = "Fri 17:00", scheduledLabel = "Ep 1 scheduled · Fri 17:00")
+        assertEquals(0, detailExpectedEpisodeCount(pending.withLocalAiringLabel(true).currentEpisode))
     }
 
     @Test

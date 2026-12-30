@@ -18,6 +18,7 @@ import com.jing.sakura.home.preparePreviewWithRetry
 import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.repo.CycaniSource
+import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.repo.WebPageRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.IOException
@@ -99,6 +101,21 @@ class TimelineViewModel(
                 ensureActive()
                 _timelines.emit(Resource.Error("載入失敗：${ex.message}"))
             }
+        }
+    }
+
+    // Only while visible. A slow background update must not replace a reload after a zone change.
+    internal suspend fun observeEnglishSchedule() {
+        if (sourceId != EnglishSource.ID) return
+        while (repository.activeSourceId == sourceId) {
+            delay(120_000L)
+            val previous = _timelines.value
+            if (!previous.isSuccess()) continue
+            if (repository.activeSourceId != sourceId) return
+            val source = repository.requireAnimationSource(sourceId) as? EnglishSource ?: return
+            val next = withContext(Dispatchers.IO) { source.publishedSchedule() } ?: continue
+            if (repository.activeSourceId != sourceId) return
+            _timelines.compareAndSet(previous, Resource.Success(next))
         }
     }
 

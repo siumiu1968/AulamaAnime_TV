@@ -291,8 +291,9 @@ internal val InPanel = staticCompositionLocalOf { false }
         AsyncImage(request, null, Modifier.fillMaxSize().then(image), contentScale = ContentScale.Crop,
             onSuccess = { waiting = false }, onError = { waiting = false })
         if (waiting && !fadeOnLoad) LoadingArtwork(Modifier.align(Alignment.Center).size(78.dp, 38.dp))
-        val status = remember(anime.currentEpisode, anime.year, showYear) {
-            val episode = posterStatus(anime.currentEpisode)
+        val posterLabel = anime.scheduledLabel ?: anime.currentEpisode
+        val status = remember(posterLabel, anime.year, showYear) {
+            val episode = posterStatus(posterLabel)
             if (showYear) listOfNotNull(normalizeHeroYear(anime.year), episode.takeIf(String::isNotBlank))
                 .joinToString(" · ") else episode
         }

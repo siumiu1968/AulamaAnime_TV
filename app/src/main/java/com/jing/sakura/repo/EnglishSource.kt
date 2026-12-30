@@ -194,8 +194,10 @@ internal class EnglishSource(
             list.objects("media").mapNotNull(::card))
     }
 
+    internal suspend fun publishedSchedule() = auth?.fetchEnglishSchedule()
+
     override suspend fun fetchUpdateTimeline(): UpdateTimeLine {
-        auth?.fetchEnglishSchedule()?.let { return it }
+        publishedSchedule()?.let { return it }
         // Keep the native local-time schedule as a fallback during an outage.
         val day = Calendar.getInstance()
         val today = (day.get(Calendar.DAY_OF_WEEK) + 5) % 7

@@ -17,7 +17,7 @@ internal object EnglishRecommendationParser {
 
     fun card(row: JsonObject): AnimeData? = parseCard(row, requirePlayback = true)
 
-    private fun parseCard(row: JsonObject, requirePlayback: Boolean): AnimeData? = runCatching {
+    private fun parseCard(row: JsonObject, requirePlayback: Boolean, limit: Int = 9999): AnimeData? = runCatching {
         val id = row["id"].asString
         val (ani, mal) = EnglishSource.pair(id) ?: return null
         if (row["anilistId"].asString != ani.toString() || row["malId"].asString != mal.toString() ||
@@ -25,7 +25,7 @@ internal object EnglishRecommendationParser {
         if (requirePlayback) {
             if (row["catalogOnly"]?.asBoolean == true) return null
             val counts = row.getAsJsonObject("providerEpisodeCounts") ?: return null
-            if (listOf("en1", "en2").none { (counts[it]?.asString?.toIntOrNull() ?: 0) in 1..9999 }) return null
+            if (listOf("en1", "en2").none { (counts[it]?.asString?.toIntOrNull() ?: 0) in 1..limit }) return null
         }
         // The shared schedule carries its release time in status. currentEpisode is only a count.
         val item = RecommendationParser.mapItem(row, episodeKeys = listOf("status", "currentEpisode", "episodeLabel", "subtitle"))
@@ -36,31 +36,32 @@ internal object EnglishRecommendationParser {
     private val localReleaseTime = Regex("""(?:^| · )(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:[01]\d|2[0-3]):[0-5]\d$""")
 
     private fun JsonObject.cards(
-        key: String, seen: MutableSet<String>, onAnnouncement: ((AnimeData, String) -> Unit)? = null,
+        key: String, seen: MutableSet<String>, onSchedule: ((AnimeData, String, Int) -> Unit)? = null,
         localSchedule: Boolean = false
     ): List<AnimeData> {
         val rows = get(key)?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
         return rows.mapNotNull { node ->
             val row = node.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
-            val announcement = onAnnouncement != null && runCatching {
+            val announcement = onSchedule != null && runCatching {
                 row["catalogOnly"]?.asBoolean == true && row["catalogEpisodeCount"]?.asString == "0" &&
                     row.getAsJsonObject("providerEpisodeCounts")?.size() == 0 &&
                     row["status"]?.asString?.let { status ->
                         if (localSchedule) localReleaseTime.containsMatchIn(status) else status.endsWith("HKT")
                     } == true
             }.getOrDefault(false)
-            val item = parseCard(row, requirePlayback = !announcement)?.takeIf { seen.add(it.id) }
-                ?: return@mapNotNull null
-            if (announcement) onAnnouncement?.invoke(item, row["format"]?.takeIf { it.isJsonPrimitive }?.asString.orEmpty())
-            val number = row["scheduledEpisode"]?.takeIf { localSchedule && it.isJsonPrimitive }
-                ?.asString?.toIntOrNull()?.takeIf { it in 1..9999 }
+            if (onSchedule == null) return@mapNotNull card(row)?.takeIf { seen.add(it.id) }
+            val count = row["catalogEpisodeCount"]?.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull()
+                ?.takeIf { it in 0..9999 } ?: return@mapNotNull null
+            val item = parseCard(row, requirePlayback = !announcement, limit = count)
+                ?.takeIf { seen.add(it.id) } ?: return@mapNotNull null
             val time = item.currentEpisode.substringAfterLast(" · ")
-            if (number != null && localReleaseTime.matches(time)) {
-                val pending = number > (row["catalogEpisodeCount"]?.takeIf { it.isJsonPrimitive }
-                    ?.asString?.toIntOrNull() ?: 0)
-                val label = if (pending) "Ep $number scheduled" else "Ep $number"
-                item.copy(scheduledLabel = "$label · $time")
-            } else item
+            val localTime = localSchedule && localReleaseTime.matches(time)
+            val released = if (localTime) item.copy(currentEpisode = if (count > 0) "Ep $count · $time" else time) else item
+            onSchedule(released, row["format"]?.takeIf { it.isJsonPrimitive }?.asString.orEmpty(), count)
+            val number = row["scheduledEpisode"]?.takeIf { localTime && it.isJsonPrimitive }
+                ?.asString?.toIntOrNull()?.takeIf { it in 1..9999 } ?: return@mapNotNull released
+            val label = if (number > count) "Ep $number scheduled" else "Ep $number"
+            released.copy(scheduledLabel = "$label · $time")
         }
     }
 
@@ -68,7 +69,7 @@ internal object EnglishRecommendationParser {
         body: String,
         nowEpochMs: Long = System.currentTimeMillis(),
         timeZone: TimeZone = TimeZone.getDefault(),
-        onAnnouncement: (AnimeData, String) -> Unit = { _, _ -> }
+        onSchedule: (AnimeData, String, Int) -> Unit = { _, _, _ -> }
     ): UpdateTimeLine? = runCatching {
         val data = root(body) ?: return null
         val responseZone = data["scheduleTimeZone"]?.asString
@@ -86,7 +87,7 @@ internal object EnglishRecommendationParser {
         val labels = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
         val week = labels.mapIndexed { i, label ->
             // A title can have releases on multiple local dates. Only collapse duplicates within a day.
-            label to byDay.getValue(i + 1).cards("items", legacySeen ?: mutableSetOf(), onAnnouncement,
+            label to byDay.getValue(i + 1).cards("items", legacySeen ?: mutableSetOf(), onSchedule,
                 localSchedule = responseZone != null)
         }
         if (week.all { it.second.isEmpty() }) return null

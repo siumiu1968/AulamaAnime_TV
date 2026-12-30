@@ -174,6 +174,21 @@ class EnglishWebCatalogTest {
         assertTrue(source.fetchVideoUrl(id, "en1:206272:61563:1") is com.jing.sakura.data.Resource.Error)
     }
 
+    @Test fun aniListFallbackCannotRestoreWithdrawnLinesMissingSlotsOrLaterEpisodes() = runBlocking {
+        val catalog = EnglishWebCatalog { url ->
+            if (url.pathSegments.last() == spirit) null
+            else page(item(count = 3, first = 0, second = 3, missing = """{"en2":[1]}"""))
+        }
+        val id = catalog.page(1, 24)!!.animeList.single().id
+        assertNull(catalog.detail(id))
+        val media = JsonParser.parseString("""{"id":219548,"idMal":65323,"format":"TV","status":"FINISHED",
+            "episodes":4,"title":{"english":"Spirit Circle"}}""").asJsonObject
+        val fallback = EnglishSource.detail(media, id)
+        assertEquals(listOf("en2:219548:65323:1", "en2:219548:65323:3"),
+            fallback.playLists.flatMap { line -> line.episodeList.map { it.episodeId } })
+        assertTrue(fallback.playLists.single().defaultPlayList)
+    }
+
     @Test fun backupOnlyShowsOneDefaultLineAndCannotSilentlyStartOrRetryOnA() = runBlocking {
         val catalog = EnglishWebCatalog { release(206272, 61563, "Wan Xiang Zhi Wang", 0, 3, "en2") }
         val show = catalog.detail("en:206272:61563")!!
@@ -365,6 +380,17 @@ class EnglishWebCatalogTest {
         val lines = catalog.detail("en:97767:34281")!!.playLists
         assertEquals(listOf("Ep 1", "Ep 2"), lines[0].episodeList.map { it.episode })
         assertEquals(listOf("Ep 0", "Ep 1", "Ep 2"), lines[1].episodeList.map { it.episode })
+    }
+
+    @Test fun newlyPublishedRowsCannotBorrowAnEpisodeFromAnotherSlotOnTheSameLine() = runBlocking {
+        val records = """[{"episodeIndex":0,"id":"en1:219548:65323:1","alternateId":"en2:219548:65323:1"},
+            {"episodeIndex":1,"id":"en1:219548:65323:3","alternateId":"en2:219548:65323:2"},
+            {"episodeIndex":2,"id":"en1:219548:65323:4","alternateId":"en2:219548:65323:3"}]"""
+        val catalog = EnglishWebCatalog { detail(item(count = 3, second = 3, episodes = records)) }
+        val show = catalog.detail(spirit)!!
+        assertEquals(listOf(1, 3), show.playLists.map { it.episodeList.size })
+        assertFalse(catalog.allows(EnglishEpisode(219548, 65323, 3)))
+        assertTrue(catalog.allows(EnglishEpisode(219548, 65323, 3, server = 2)))
     }
 
     @Test fun retiredIdsDubbedStreamsAndForeignSeasonsCannotCreateAnotherEnglishLine() = runBlocking {

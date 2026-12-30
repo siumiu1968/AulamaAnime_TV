@@ -325,6 +325,48 @@ class EnglishRecommendationTest {
         assertEquals("Ep 2 · Thu 19:30", earlier.currentEpisode)
     }
 
+    @Test fun aFirstReleaseUpdatesAnOpenScheduleBeforeItsMenuIsReachableWithoutInventingAnyEpisodes() = runBlocking {
+        val pending = card(work, "{}").replace("\"catalogEpisodeCount\":2",
+            """"catalogOnly":true,"catalogEpisodeCount":0,"scheduledEpisode":1,"status":"Thu 19:30","summary":"Synopsis." """)
+        val available = card(work, """{"en2":2}""").replace("\"catalogEpisodeCount\":2",
+            """"catalogEpisodeCount":2,"scheduledEpisode":3,"status":"Ep. 3 · Thu 19:30" """)
+        var row = pending
+        var core = false
+        val repo = repository(false) { request ->
+            when (request.url.encodedPath.removePrefix("/anime/api/en/")) {
+                "schedule" -> {
+                    val days = (1..7).joinToString(",") { """{"day":$it,"items":[${if (it == 4) row else ""}]}""" }
+                    200 to """{"ok":true,"scheduleTimeZone":"${request.url.queryParameter("tz")}","days":[$days]}"""
+                }
+                "detail/$work" -> if (!core) 503 to "Unavailable" else 200 to """{"ok":true,"item":{
+                    ${available.drop(1).dropLast(1)},"episodes":[
+                    {"id":"en2:21087:30276:1","episodeIndex":0},{"id":"en2:21087:30276:2","episodeIndex":1}]}}"""
+                else -> 503 to "Unavailable"
+            }
+        }
+        val source = EnglishSource(repo)
+        assertEquals("Ep 1 scheduled · Thu 19:30", source.publishedSchedule()!!.timeline[3].second.single().scheduledLabel)
+        assertTrue(source.fetchDetailPage(work).upcoming)
+        row = available.replace(""""en2":2""", """"en2":9""")
+        assertNull(source.publishedSchedule())
+        assertTrue(repo.englishAnnouncements[work]!!.upcoming)
+        row = available
+        val current = source.publishedSchedule()!!.timeline[3].second.single()
+        assertEquals("Ep 2 · Thu 19:30", current.currentEpisode)
+        assertEquals("Ep 3 scheduled · Thu 19:30", current.scheduledLabel)
+        val offline = source.fetchDetailPage(work)
+        assertFalse(offline.upcoming)
+        assertFalse(offline.hasEpisodes)
+        assertEquals("Synopsis.", offline.description)
+        assertTrue(source.fetchVideoUrl(work, "en2:21087:30276:1") is com.jing.sakura.data.Resource.Error)
+        core = true
+        val detail = source.fetchDetailPage(work)
+        assertNull(repo.englishAnnouncements[work])
+        assertEquals(listOf("en2:21087:30276:1", "en2:21087:30276:2"),
+            detail.playLists.single().episodeList.map { it.episodeId })
+        assertTrue(source.fetchVideoUrl(work, "en2:21087:30276:3") is com.jing.sakura.data.Resource.Error)
+    }
+
     @Test fun scheduleOnlyAnnouncementsStayUnplayableAcrossDetailOutagesAndAccountChangesUntilRelease() = runBlocking {
         val pending = card(third, "{}").replace("\"catalogEpisodeCount\":2",
             """"catalogOnly":true,"catalogEpisodeCount":0,"status":"Awaiting English release · Thu 21:00 HKT",

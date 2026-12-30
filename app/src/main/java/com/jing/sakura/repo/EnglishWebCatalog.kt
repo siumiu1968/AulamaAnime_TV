@@ -15,6 +15,7 @@ import com.jing.sakura.data.EnglishRelease
 import com.jing.sakura.data.EnglishRelease.Line
 import com.jing.sakura.data.HomePageData
 import com.jing.sakura.data.NamedValue
+import com.jing.sakura.history.webIndex
 import com.jing.sakura.player.EnglishEpisode
 import com.jing.sakura.player.EnglishStream
 import java.io.IOException
@@ -39,6 +40,13 @@ internal class EnglishWebCatalog(
         fun remember(item: AnimeData, format: String) {
             pending[item.id] = EnglishSource.editionDetail(item, 0, format, false, true)
                 .copy(englishRelease = EnglishRelease.Pending)
+        }
+        fun recordSchedule(item: AnimeData, format: String, count: Int) {
+            if (count == 0) return remember(item, format)
+            // A premiere has aired, but the schedule alone cannot verify episode IDs or line gaps.
+            // Keep the synopsis usable during a detail outage without claiming it is still upcoming.
+            val old = pending[item.id] ?: return
+            if (old.upcoming) pending.replace(item.id, old, old.copy(upcoming = false))
         }
         fun released(id: String) { pending.remove(id) }
         operator fun get(id: String) = pending[id]
@@ -140,10 +148,10 @@ internal class EnglishWebCatalog(
         if (row.text("hidden") == "true" || row.text("isAdult") == "true" ||
             row.text("anilistId") != ani.toString() || row.text("malId") != mal.toString()) return null
         val count = row.count() ?: return null
-        limits[id] = row.release(count)
         val item = if (count == 0) RecommendationParser.mapItem(row)?.takeUnless(::isSuppressedAnime)
             else EnglishRecommendationParser.card(row)
         if (item == null) return null
+        limits[id] = row.release(count)
         val format = row.text("format")
         val badge = when {
             count == 0 -> row.text("status").ifBlank { "Coming soon" }
@@ -313,7 +321,8 @@ internal class EnglishWebCatalog(
                     val entry = episodes[index]
                     if (entry.text("episodeIndex").toIntOrNull() != index) throw IOException("Invalid English episode order")
                     listOf(entry.text("id"), entry.text("alternateId")).mapNotNull(EnglishStream::decode)
-                        .singleOrNull { it.server == server && it.showId == id && !it.dub } ?: continue
+                        .singleOrNull { it.server == server && it.showId == id && !it.dub && it.webIndex() == index }
+                        ?: continue
                 }
                 if (episode.number > 0 && EnglishEditions.playback(episode) != null) allowed.add(episode.id)
             }

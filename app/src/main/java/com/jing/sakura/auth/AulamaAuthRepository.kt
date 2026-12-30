@@ -412,7 +412,7 @@ class AulamaAuthRepository(
             .addQueryParameter("tz", zone.id).build()
         val body = catalogBody(url) ?: return null
         if (zone.id != TimeZone.getDefault().id) return null
-        return EnglishRecommendationParser.schedule(body, timeZone = zone, onAnnouncement = englishAnnouncements::remember)
+        return EnglishRecommendationParser.schedule(body, timeZone = zone, onSchedule = englishAnnouncements::recordSchedule)
     }
 
     internal suspend fun fetchEnglishRecommendations(): List<AnimeData>? =
