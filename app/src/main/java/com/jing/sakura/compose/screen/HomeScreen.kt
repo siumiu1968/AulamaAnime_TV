@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -28,6 +29,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.platform.*
@@ -51,6 +53,7 @@ import com.jing.sakura.compose.common.rememberPosterImageRequest
 import com.jing.sakura.compose.common.rememberReducedMotion
 import com.jing.sakura.data.*
 import com.jing.sakura.detail.DetailActivity
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -589,30 +592,22 @@ internal fun rememberHeroRotation(
                 up = root
             }) { viewModel.loadData() }
         }
-        if (item != null || (ready && !opening)) SlidingRow(Modifier.fillMaxWidth().graphicsLayer {
+        if (item != null || (ready && !opening)) Row(Modifier.fillMaxWidth().graphicsLayer {
             compositingStrategy = CompositingStrategy.ModulateAlpha
             alpha = 1f - .72f * (reveal?.value ?: 0f)
         }.padding(horizontal = Margin).height(68.dp),
-            branded = true, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(NavigationGap)) {
             Box(Modifier.graphicsLayer { alpha = if (opening) 0f else 1f }) { Logo(HomeLogoWidth) }
             val navigation = Modifier.enterHome(arrival, HomeLayer.Navigation).focusProperties { down = heroButton }
-            NavDestination(words("首頁", en = "Home"), Icons.Rounded.Home, navigation.focusRequester(root)
-                .onFocusChanged { homeFocused = it.isFocused }, current = true) {
-                selected = null
-                heroButton.requestFocus()
-            }
-            NavDestination(words("發現","探索", en = "Discover"), Icons.Rounded.Explore, navigation) {
-                AnimeCategoryActivity.startActivity(context, viewModel.currentSourceId)
-            }
-            NavDestination(words("時間表", en = "Schedule"), Icons.Rounded.CalendarMonth, navigation) {
-                UpdateTimelineActivity.startActivity(context, viewModel.currentSourceId)
-            }
-            NavDestination(words("紀錄", cn = "记录", en = "History"), Icons.Rounded.History, navigation) {
-                HistoryActivity.startActivity(context)
-            }
-            NavDestination(words("收藏", en = "Favorites"), Icons.Rounded.Bookmark, navigation) {
-                HistoryActivity.startActivity(context, favoritesOnly = true)
-            }
+            HomeNavigation(navigation, Modifier.focusRequester(root).onFocusChanged { homeFocused = it.isFocused },
+                onHome = {
+                    selected = null
+                    heroButton.requestFocus()
+                },
+                onDiscover = { AnimeCategoryActivity.startActivity(context, viewModel.currentSourceId) },
+                onSchedule = { UpdateTimelineActivity.startActivity(context, viewModel.currentSourceId) },
+                onHistory = { HistoryActivity.startActivity(context) },
+                onFavorites = { HistoryActivity.startActivity(context, favoritesOnly = true) })
             Spacer(Modifier.weight(1f))
             val toolsOpacity by animateFloatAsState(if (settings) 0f else 1f, tween(motion(155)), label = "avatar")
             HomeTools(account, navigation.graphicsLayer {
@@ -808,36 +803,97 @@ internal fun rememberHeroRotation(
     }
 }
 
-@Composable private fun NavDestination(
-    name: String, icon: ImageVector, modifier: Modifier,
-    current: Boolean = false, onFocus: () -> Unit = {}, open: () -> Unit
+private val NavigationColors = listOf(Color(0xffbd205e), Color(0xff942375))
+private val NavigationEasing = CubicBezierEasing(.3f, .12f, .4f, 1f)
+private val NavigationInset = 12.dp
+private val NavigationIcon = 26.dp
+private val NavigationGap = 6.dp
+
+private fun Density.navigationStep() =
+    NavigationIcon.roundToPx() + 2 * NavigationInset.roundToPx() + NavigationGap.roundToPx()
+
+private class HomeTab(val name: String, val icon: ImageVector, val open: () -> Unit)
+
+@Composable internal fun HomeNavigation(
+    button: Modifier, home: Modifier, onHome: () -> Unit, onDiscover: () -> Unit,
+    onSchedule: () -> Unit, onHistory: () -> Unit, onFavorites: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val duration = motion(190)
-    val amount by animateFloatAsState(if (focused) 1f else 0f,
-        tween(duration, easing = FastOutSlowInEasing), label = "nav focus")
-    val tint = lerp(if (current) Rose else Color.White, Color.White, amount)
-    Row(modifier.trackPill(LocalPillTrack.current) {
-        focused = it
-        if (focused) onFocus()
-    }
-        .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = open)
-        .height(45.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, localizedText(name), Modifier.size(26.dp).graphicsLayer {
-            scaleX = 1f + amount * .08f
-            scaleY = scaleX
-        }, tint = tint)
-        androidx.compose.animation.AnimatedVisibility(
-            visible = focused,
-            enter = expandHorizontally(tween(duration), expandFrom = Alignment.Start) +
-                fadeIn(tween(duration * 3 / 5, delayMillis = duration * 2 / 5)) +
-                slideInHorizontally(tween(duration)) { -it / 5 },
-            exit = shrinkHorizontally(tween(duration), shrinkTowards = Alignment.Start) +
-                fadeOut(tween(duration / 2))
-        ) {
-            Text(localizedText(name), Modifier.clearAndSetSemantics {}.padding(start = 7.dp, end = 2.dp),
-                color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
+    val tabs = listOf(
+        HomeTab(words("首頁", en = "Home"), Icons.Rounded.Home, onHome),
+        HomeTab(words("發現", "探索", en = "Discover"), Icons.Rounded.Explore, onDiscover),
+        HomeTab(words("時間表", en = "Schedule"), Icons.Rounded.CalendarMonth, onSchedule),
+        HomeTab(words("紀錄", cn = "记录", en = "History"), Icons.Rounded.History, onHistory),
+        HomeTab(words("收藏", en = "Favorites"), Icons.Rounded.Bookmark, onFavorites)
+    )
+    var focused by remember { mutableIntStateOf(-1) }
+    val reveal = remember { List(tabs.size) { mutableFloatStateOf(0f) } }
+    val position = remember { mutableFloatStateOf(-1f) }
+    val duration = motion(210)
+    // When a key repeats, interpolate from the visible frame, including partially open labels.
+    // The destination is a collapsed icon slot, never the moving edge of an outgoing label.
+    val target = focused
+    LaunchedEffect(target, duration) {
+        val from = if (position.floatValue < 0f || target < 0) target.toFloat() else position.floatValue
+        val initial = FloatArray(tabs.size) { reveal[it].floatValue }
+        fun frame(t: Float) {
+            position.floatValue = from + (target - from) * t
+            for (i in initial.indices) {
+                val end = if (i == target) 1f else 0f
+                reveal[i].floatValue = initial[i] + (end - initial[i]) * t
+            }
         }
+        if (duration == 0 || (target < 0 && position.floatValue < 0f)) frame(1f)
+        else animate(0f, 1f, animationSpec = tween(duration, easing = NavigationEasing)) { t, _ -> frame(t) }
+    }
+    Row(Modifier.drawBehind {
+        if (position.floatValue < 0f) return@drawBehind
+        val step = navigationStep()
+        val left = position.floatValue * step
+        // The row has one icon per slot. All extra width belongs to the expanding label.
+        val width = size.width - (tabs.size - 1) * step
+        drawRoundRect(Brush.horizontalGradient(NavigationColors, left, left + width),
+            Offset(left, 0f), Size(width, size.height), CornerRadius(size.height / 2))
+    }, horizontalArrangement = Arrangement.spacedBy(NavigationGap)) {
+        tabs.forEachIndexed { i, tab ->
+            val modifier = if (i == 0) button.then(home) else button
+            NavDestination(tab, modifier.onFocusChanged {
+                if (it.isFocused) {
+                    if (focused >= 0 && focused != i) TvAudio.tick()
+                    focused = i
+                } else if (focused == i) focused = -1
+            }, i, position, reveal[i])
+        }
+    }
+}
+
+@Composable private fun NavDestination(
+    tab: HomeTab, modifier: Modifier, index: Int, position: FloatState, amount: FloatState
+) {
+    val name = localizedText(tab.name)
+    Row(modifier.clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = tab.open)
+        .height(45.dp).padding(horizontal = NavigationInset), verticalAlignment = Alignment.CenterVertically) {
+        Icon(tab.icon, name, Modifier.size(NavigationIcon).graphicsLayer {
+            scaleX = 1f + amount.floatValue * .08f
+            scaleY = scaleX
+        }, tint = if (index == 0) lerp(Rose, Color.White, amount.floatValue) else Color.White)
+        // Measure the full text once. Only its reveal window moves, so glyphs never reflow.
+        Text(name, Modifier.clearAndSetSemantics {}
+            .drawWithContent {
+                // A tab on the right travels left as the previous label closes.
+                // Keep its lettering inside the moving cap, even during key repeats.
+                val ahead = (index - position.floatValue).coerceAtLeast(0f) * navigationStep()
+                val end = size.width + NavigationInset.toPx() / 2 - ahead
+                if (end > 0f) clipRect(right = end) { this@drawWithContent.drawContent() }
+            }
+            .layout { measurable, constraints ->
+                val text = measurable.measure(constraints.copy(maxWidth = Constraints.Infinity))
+                val width = (text.width * amount.floatValue).roundToInt()
+                layout(width, text.height) { if (width > 0) text.placeRelative(0, 0) }
+            }.graphicsLayer {
+                alpha = ((amount.floatValue - .55f) / .45f).coerceIn(0f, 1f)
+                translationX = (amount.floatValue - 1f) * 5.dp.toPx()
+            }.padding(start = 7.dp, end = 2.dp),
+            color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
     }
 }
 

@@ -10,13 +10,11 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
@@ -53,11 +51,9 @@ internal fun Modifier.trackPill(track: PillTrack?, changed: (Boolean) -> Unit): 
         }
 }
 
-private val NavigationColors = listOf(Color(0xffbd205e), Color(0xff942375))
-
 /** One interrupted spring follows the focused control, including changes of width and direction. */
 @Composable
-internal fun SlidingActions(large: Boolean = false, branded: Boolean = false, content: @Composable (Modifier) -> Unit) {
+internal fun SlidingActions(large: Boolean = false, content: @Composable (Modifier) -> Unit) {
     val track = remember(large) { PillTrack(large) }
     val slot = track.active
     val target = slot?.bounds?.takeUnless { it.isEmpty }
@@ -65,16 +61,10 @@ internal fun SlidingActions(large: Boolean = false, branded: Boolean = false, co
     // Start at the focused button on entry. Only slide between buttons in this strip.
     val rect = if (target == null) null else animateRectAsState(
         targetValue = target,
-        animationSpec = if (reduced) snap() else spring(dampingRatio = 1f, stiffness = if (branded) 1350f else 850f),
+        animationSpec = if (reduced) snap() else spring(dampingRatio = 1f, stiffness = 850f),
         label = "focus pill"
     )
-    val indicator = if (rect == null) Modifier else if (branded) Modifier.drawBehind {
-        val r = rect.value
-        // The label is already animating its own width. A second spring would trail the text.
-        val width = maxOf(r.width, slot?.bounds?.width ?: r.width)
-        drawRoundRect(Brush.horizontalGradient(NavigationColors, r.left, r.left + width),
-            r.topLeft, r.size.copy(width = width), CornerRadius(r.height / 2))
-    } else Modifier.graphicsLayer {
+    val indicator = if (rect == null) Modifier else Modifier.graphicsLayer {
         // Isolate just the active strip. Text changes colour exactly where the pill passes over it.
         compositingStrategy = CompositingStrategy.Offscreen
     }.drawWithContent {
@@ -89,12 +79,12 @@ internal fun SlidingActions(large: Boolean = false, branded: Boolean = false, co
 
 @Composable
 internal fun SlidingRow(
-    modifier: Modifier = Modifier, large: Boolean = false, branded: Boolean = false,
+    modifier: Modifier = Modifier, large: Boolean = false,
     horizontalArrangement: Arrangement.Horizontal = Arrangement.Start,
     verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
     content: @Composable RowScope.() -> Unit
 ) {
-    SlidingActions(large, branded) { indicator ->
+    SlidingActions(large) { indicator ->
         Row(modifier.then(indicator), horizontalArrangement, verticalAlignment, content)
     }
 }
