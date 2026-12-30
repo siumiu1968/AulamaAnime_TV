@@ -105,10 +105,12 @@ internal fun previewCardAlpha(
     selected: Boolean,
     dimUnselected: Boolean,
     previewActive: Boolean,
-    previewEnabled: Boolean
+    previewEnabled: Boolean,
+    unfocused: Float = 1f
 ): Float = when {
-    !rowFocused || selected || !previewEnabled -> 1f
-    previewActive -> 0.10f
-    dimUnselected -> 0.28f
-    else -> 1f
+    !rowFocused -> unfocused
+    selected || !previewEnabled -> 1f
+    previewActive -> 0f
+    dimUnselected -> .24f
+    else -> .86f
 }

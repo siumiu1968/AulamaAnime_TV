@@ -15,6 +15,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
 import androidx.compose.ui.semantics.contentDescription
@@ -30,6 +31,7 @@ import com.jing.sakura.compose.common.virtualCarouselItemCount
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.home.PreviewTimer
 import com.jing.sakura.home.homeRowShouldLoop
+import com.jing.sakura.home.previewCardAlpha
 import com.jing.sakura.home.previewDimDelayMs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -137,7 +139,9 @@ internal fun PosterRail(
     playMove: (Int) -> Unit = TvAudio::movePoster,
     focus: (AnimeData) -> Unit, open: (AnimeData) -> Unit
 ) {
-    val dwell by TvPreviewPreferences.get(LocalContext.current).timing(PreviewTimer.Focus).collectAsState()
+    val preferences = TvPreviewPreferences.get(LocalContext.current)
+    val dwell by preferences.timing(PreviewTimer.Focus).collectAsState()
+    val previewEnabled by preferences.previewEnabled.collectAsState()
     val latestOpen = rememberUpdatedState(open)
     AnchoredRail(items.size, 0, width, height, 13.dp, modifier, loop, { items[it].title },
         { focus(items[it]) }, { open(items[it]) },
@@ -145,13 +149,7 @@ internal fun PosterRail(
         idleDelayMs = previewDimDelayMs(dwell), onMove = { if (TvOptions.effects) playMove(it) }
     ) { index, distance, focused, idle, m ->
         val current = distance == 0 && focused
-        val target = when {
-            current -> 1f
-            preview -> .07f
-            !focused -> unfocused
-            idle -> .24f
-            else -> .86f
-        }
+        val target = previewCardAlpha(focused, current, idle, preview, previewEnabled, unfocused)
         RailPoster(items[index], m, current, idle, target, latestOpen)
     }
 }
@@ -168,5 +166,10 @@ private fun RailPoster(
     val lit by remember { derivedStateOf { emphasis.value > 0f } }
     val rim = if (lit || current) Modifier.selectionRing(artworkColorState(anime.imageUrl), PosterShape, emphasis)
         else Modifier
-    Poster(anime, modifier.then(rim).graphicsLayer { alpha = opacity.value }, marquee = current) { open.value(anime) }
+    // Keep the image and its slot mounted for instant D-pad navigation. Alpha alone
+    // doesn't remove a hidden poster's touch or accessibility action.
+    val card = if (target == 0f) modifier.clearAndSetSemantics { } else modifier
+    Poster(anime, card.then(rim).graphicsLayer { alpha = opacity.value }, marquee = current) {
+        if (target > 0f && opacity.value > 0f) open.value(anime)
+    }
 }
