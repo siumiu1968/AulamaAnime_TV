@@ -121,6 +121,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private var player: ExoPlayer? = null
     private var resumeAfterPause = false
+    private var heldMacSource: EpisodeUrlAndHistory? = null
+    private var heldMacRelease: Job? = null
+    private var macNetwork: android.net.Network? = null
     private var adoptedPreviewHandoffId: String? = null
     private lateinit var bufferControl: PreviewHandoffLoadControl
     private var nextBuffer: NextEpisodeBuffer? = null
@@ -414,6 +417,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            // A parked decoder in error will be rebuilt from its checkpoint in onStart.
+            if (heldMacRelease != null) return
             (activity as? PlaybackActivity)?.clearPreviewSnapshot()
             Log.e(TAG, "playerError=${error.errorCodeName}: ${error.message}", error)
             val local = player
@@ -811,11 +816,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
             snapshotPlaybackPosition()
             viewModel.stopSaveHistory()
         }
+        macStream.playback(false, SystemClock.elapsedRealtime())
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        if (macActive) macStream.playback(player?.playbackState == Player.STATE_BUFFERING, SystemClock.elapsedRealtime())
         if (resumeAfterPause && !scrubbing) player?.play()
         resumeAfterPause = false
         player?.takeIf { it.playbackState == Player.STATE_READY }?.let {
@@ -828,11 +835,35 @@ class AnimePlayerFragment : VideoSupportFragment() {
         super.onStart()
         val plan = outputPlan()
         Log.i("TvVideo", "UHD available=${plan.supported} videoPlane=${plan.videoPlane} mode=${plan.requestModeId}")
+        heldMacSource?.let { saved ->
+            heldMacRelease?.cancel()
+            heldMacRelease = null
+            if (saved === viewModel.videoUrl.value.getOrNull() && canKeepMacPlayer()) {
+                resumeAfterPause = saved.sourceSwitchPlaying == true
+                skipUiState.onSeek(saved.lastPlayPosition)
+                syncVideoOutput()
+                loadComments()
+            } else {
+                destroyPlayer()
+            }
+        }
         if (player == null) player = buildPlayer()
         view?.post {
             bindPlaybackFocusTargets()
             view?.let(PlayerProgressStyler::apply)
         }
+    }
+
+    private fun canKeepMacPlayer(): Boolean {
+        val ctx = context ?: return false
+        val ticket = macTicket ?: return false
+        return activity?.isFinishing == false && activity?.isChangingConfigurations == false &&
+            !seasonFinaleVisible && !scrubbing && !macSpeedBypass && macActive && macConnected &&
+            !macSuppressed && !macDisconnectedByUser && macConfigJob?.isActive != true &&
+            player?.playbackState == Player.STATE_READY && player?.playerError == null &&
+            macOwner != null && macOwner == pairing.current() && ticket.pin == pairing.bound(ctx) &&
+            macNetwork != null && macNetwork == MacStandby.network(ctx) &&
+            !MacPairingStore.prefersLocal(ctx) && supports4kOutput()
     }
 
     override fun onStop() {
@@ -841,11 +872,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
         // Capture the original time before clearing an unconfirmed scrub preview.
         snapshotPlaybackPosition()
         val current = player
-        if (current?.currentMediaItem != null && current.playerError == null &&
+        val interrupted = if (current?.currentMediaItem != null && current.playerError == null &&
             current.playbackState != Player.STATE_ENDED && current.playbackState != Player.STATE_IDLE) {
             val play = if (scrubbing) resumeAfterScrub else resumeAfterPause || current.playWhenReady
-            macEpisode?.let { viewModel.rememberInterruptedPlayback(it, play) }
-        }
+            val restoreMac = (macActive || macReconnect.pending) && !macSuppressed && !macDisconnectedByUser
+            macEpisode?.let { viewModel.rememberInterruptedPlayback(it, play, restoreMac) }
+        } else null
+        val keepMac = interrupted?.resumeMac == true && canKeepMacPlayer()
         resumeAfterPause = false
         glue?.resetProgressSeek()
         pendingCenterAction = null
@@ -860,7 +893,17 @@ class AnimePlayerFragment : VideoSupportFragment() {
         applyCenterKeyAction(centerKeyController.cancel())
         playerHeader?.removeCallbacks(hideHeaderRunnable)
         viewModel.stopSaveHistory()
-        destroyPlayer()
+        if (keepMac) {
+            // A short trip through system settings must not close the video socket.
+            // Release the decoder and Mac slot if the user stays in another app.
+            heldMacSource = interrupted
+            heldMacRelease = viewLifecycleOwner.lifecycleScope.launch {
+                kotlinx.coroutines.delay(15_000L)
+                destroyPlayer()
+            }
+        } else {
+            destroyPlayer()
+        }
         videoOutput.release()
         super.onStop()
     }
@@ -894,6 +937,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun renderVideoState(resource: Resource<EpisodeUrlAndHistory>) {
+        // STARTED replays the checkpoint. Preparing it again would tear down the live channel.
+        val retained = heldMacSource
+        heldMacSource = null
+        if (retained != null && retained === resource.getOrNull()) return
         macOpening?.cancel()
         macOpening = null
         sourceRefresh?.cancel()
@@ -991,6 +1038,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
             !supportsMacSpeed(localPlayer.playbackParameters.speed)) null
             else previousTicket ?: MacStandby.take(requireContext(), pairing)
         ready?.route = null
+        if (payload.resumeMac) {
+            // Returning is not a new request to take another TV's slot.
+            firstMacPlayback = false
+            if (ready == null && !macSuppressed && macConfig.isEnabled) {
+                // Allow reconnect at READY even when the viewer had paused the video.
+                macReconnect.interrupted(SystemClock.elapsedRealtime())
+            }
+        }
         viewModel.changePlayingEpisode(payload.episode)
         menu = null
         menuTrigger = null
@@ -1131,7 +1186,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     // Continue local playback throughout discovery. Only a saved TLS
     // fingerprint can trigger a switch without a remote-control action.
     private fun readyForAutomaticMac(local: ExoPlayer): Boolean =
-        !macSuppressed && !macDisconnectedByUser && !macConnected && menu == null &&
+        isResumed && !macSuppressed && !macDisconnectedByUser && !macConnected && menu == null &&
+            pairing.current() != null &&
             !current4kMode.isEnabled && pending4kMode == null && !scrubbing &&
             !quickSeekController.hasPendingCommit &&
             (local.isPlaying || macReconnect.pending && !local.playWhenReady && local.playbackState == Player.STATE_READY)
@@ -1168,6 +1224,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         macTicket?.let(MacStandby::released)
         macTicket = null
         macOwner = null
+        macNetwork = null
         macConnected = false
         macActive = false
         if (wasConnected) {
@@ -1396,6 +1453,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         ticket.fastPlayback = local.playbackParameters.speed > 1f
         MacStandby.acquired(ticket)
         macOwner = owner
+        macNetwork = MacStandby.network(requireContext())
         macConnected = true
         macIssue = null
         macDisconnectedByUser = false
@@ -1444,7 +1502,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     bypassMacForSpeed(true)
                     continue
                 }
-                if (changed || !scrubbing && macActive && macStream.stalled(now, ticket.lastFrameMs)) {
+                if (changed || isResumed && watching && !scrubbing && macActive && macStream.stalled(now, ticket.lastFrameMs)) {
                     if (!changed && ticket.hasVideo && recovery.take(PlaybackRecovery.Failure.MAC_TRANSPORT, now)) {
                         Log.w("Mac4K", "Retrying stalled stream at current position")
                         macStream.playback(true, now)
@@ -1591,10 +1649,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun destroyPlayer() {
+        val parked = heldMacSource != null
+        heldMacRelease?.cancel()
+        heldMacRelease = null
+        heldMacSource = null
         macOpening?.cancel()
         macOpening = null
         macPreviewSource = null
-        val returning = macTicket?.takeIf { macConnected && !macSuppressed && !macDisconnectedByUser }
+        val returning = macTicket?.takeIf { !parked && macConnected && !macSuppressed && !macDisconnectedByUser }
         val owner = macOwner
         sourceRefresh?.cancel()
         sourceRefresh = null
@@ -2719,6 +2781,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     override fun onDestroyView() {
+        if (heldMacSource != null) destroyPlayer()
         view?.viewTreeObserver?.removeOnGlobalFocusChangeListener(progressFocusListener)
         view?.viewTreeObserver?.removeOnPreDrawListener(subtitlePosition)
         view?.removeCallbacks(centerLongPressRunnable)
