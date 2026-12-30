@@ -147,7 +147,8 @@ internal fun PlayerChoices(
 
 @Composable internal fun CommentControls(
     allowComments: Boolean, close: () -> Unit, showControls: () -> Unit = {},
-    episodeCommentsEmpty: Boolean, creditLabel: String? = null, openCredit: () -> Unit = {}, changed: () -> Unit
+    episodeCommentsEmpty: Boolean, creditLabel: String? = null, openCredit: () -> Unit = {},
+    translationNotice: String? = null, changed: () -> Unit
 ) {
     val first = remember { FocusRequester() }
     PlayerPanel(close, showControls, previewComments = allowComments && episodeCommentsEmpty) { finish ->
@@ -156,7 +157,7 @@ internal fun PlayerChoices(
             Heading(words("彈幕", en = "Comments"), 21, Modifier.padding(start = 7.dp))
             Spacer(Modifier.height(2.dp))
             if (allowComments) {
-                CommentChoices(first, changed)
+                CommentChoices(first, changed, translationNotice)
                 if (creditLabel != null) {
                     Action(creditLabel, Modifier.fillMaxWidth()) { openCredit() }
                 }

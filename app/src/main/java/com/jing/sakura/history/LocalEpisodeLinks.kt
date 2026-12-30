@@ -40,7 +40,7 @@ internal fun localCatalogId(raw: String): String = animeIdentity(raw).let {
 }
 
 // The web menu includes Life 0 on both lines. TV's first line starts directly at Life 1.
-private fun EnglishEpisode.webIndex(): Int? =
+internal fun EnglishEpisode.webIndex(): Int? =
     if (hasBackupPrologue) subtitleOn(2)?.number?.minus(1) else number - 1
 
 private fun EnglishEpisode.regularNumber(): Int? = when {

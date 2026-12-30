@@ -1122,6 +1122,22 @@ class AulamaAuthRepository(
                 if (sectionId != null) addQueryParameter("episodeId", sectionId)
                 if (danmakuTrack != null) addQueryParameter("danmakuTrack", danmakuTrack)
             }.build()
+        return requestEpisodeDanmaku(url)
+    }
+
+    internal suspend fun chineseDanmakuForTranslation(id: String, index: Int, provider: String): String? {
+        if (com.jing.sakura.repo.EnglishSource.pair(id) == null || index !in 0..9999 ||
+            (provider != "en1" && provider != "en2")) return null
+        val url = "$API_BASE/community/danmaku".toHttpUrl().newBuilder()
+            .addQueryParameter("animeId", id)
+            .addQueryParameter("episodeIndex", index.toString())
+            .addQueryParameter("provider", provider)
+            .addQueryParameter("translationSource", "zh")
+            .build()
+        return requestEpisodeDanmaku(url)
+    }
+
+    private suspend fun requestEpisodeDanmaku(url: okhttp3.HttpUrl): String? {
         val session = _session.value
         // A single retry for a dropped connection or an unavailable gateway. Never
         // retry an access decision, empty episode, or a request from a previous login.
@@ -1134,6 +1150,7 @@ class AulamaAuthRepository(
                     response.code to body.takeIf { response.isSuccessful }
                 }
             } catch (_: java.io.IOException) { null }
+            if (_session.value != session || (session == null && !trialActive)) return null
             if (result != null && result.first !in 500..599) return result.second
             if (attempt == 0) delay(600)
         }
@@ -1283,7 +1300,8 @@ class AulamaAuthRepository(
             val scoped = if (request.header("X-Aulama-TV-Trial") != null) request
                 else request.withAulamaApiSession(_session.value)
             val tagged = scoped.taggedFor(transport)
-            if (discoverList || request.url.encodedPath == "/anime/api/categories") {
+            if (discoverList || request.url.encodedPath == "/anime/api/categories" ||
+                request.url.queryParameter("translationSource") == "zh") {
                 val (response, body) = client.newCall(tagged).readDiscoveryResponse()
                 return@withContext handler(response, body)
             }

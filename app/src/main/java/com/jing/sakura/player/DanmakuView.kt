@@ -210,7 +210,12 @@ internal class DanmakuView(context: Context, attrs: AttributeSet?) : View(contex
     private val smoothClock = DanmakuSmoothClock()
     private data class Line(val cue: Cue, val lane: Int, val width: Float, val fixed: Boolean)
     private val live = ArrayList<Line>()
-    private var cues = emptyList<Cue>()
+    private val cues = ArrayList<Cue>()
+    private val attribution by lazy {
+        BitmapFactory.decodeResource(resources, com.jing.sakura.R.drawable.google_translate_attribution)
+    }
+    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val badgeRect = RectF()
     private var cursor = 0
     private var last = -1L
     private var running = false
@@ -228,12 +233,42 @@ internal class DanmakuView(context: Context, attrs: AttributeSet?) : View(contex
         if (cues.isNotEmpty()) invalidate()
     }
     fun submit(data: List<Cue>) {
-        cues = data
+        cues.clear()
+        cues.addAll(data)
         removeCallbacks(wake)
         reset()
         visibility = if (data.isEmpty()) GONE else VISIBLE
         invalidate()
     }
+    // A newly translated batch must not restart comments that are already moving.
+    fun append(data: List<Cue>) {
+        if (data.isEmpty()) return
+        val first = cues.isEmpty()
+        for (cue in data) {
+            var index = firstCue(cues, cue.ms)
+            while (index < cues.size && cues[index].ms == cue.ms && !cues[index].text.equals(cue.text, true)) index++
+            if (index == cues.size || cues[index].ms != cue.ms) cues.add(index, cue)
+            else if (!cue.translated) cues[index] = cue
+        }
+        if (first) reset() else cursor = firstCue(cues, last + 1)
+        removeCallbacks(wake)
+        visibility = VISIBLE
+        invalidate()
+    }
+
+    private fun drawAttribution(canvas: Canvas, unit: Float) {
+        val h = 12f * unit
+        val right = width - 18f * unit
+        val top = 9f * unit
+        val pad = 3f * unit
+        badgeRect.set(right - h * attribution.width / attribution.height, top, right, top + h)
+        badgePaint.color = 0xb3000000.toInt()
+        canvas.drawRoundRect(badgeRect.left - pad * 2, top - pad, right + pad * 2, top + h + pad,
+            pad, pad, badgePaint)
+        badgePaint.alpha = 255
+        canvas.drawBitmap(attribution, null, badgeRect, badgePaint)
+    }
+
     private fun reset() {
         last = -1L
         smoothClock.reset()
@@ -289,6 +324,7 @@ internal class DanmakuView(context: Context, attrs: AttributeSet?) : View(contex
             val x = if (line.fixed) (width - line.width) / 2 else width - (now - line.cue.ms) * speed
             painter.draw(canvas, line.cue.text, x, line.lane, line.cue.rgb, line.cue.type == "bottom")
         }
+        if (live.any { it.cue.translated }) drawAttribution(canvas, unit)
         if (!running) return
         removeCallbacks(wake)
         if (live.isNotEmpty()) {

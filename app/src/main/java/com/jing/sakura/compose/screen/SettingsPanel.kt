@@ -409,6 +409,7 @@ internal fun Preferences(
                                     if (page != null) Action(words("返回設定", cn = "返回设置", en = "Back to settings"), row(when (page) {
                                         Section.Playback -> if (source != null) 10 else 9
                                         Section.System -> 7
+                                        Section.Comments -> if (offersCommentTranslation()) 6 else 5
                                         else -> 5
                                     }).height(SettingHeight), Icons.AutoMirrored.Rounded.ArrowBack,
                                         compact = true, onClick = back)
@@ -932,11 +933,23 @@ private fun NumberSetting(
     }
 }
 
+@Composable private fun offersCommentTranslation() =
+    LocalTvLanguage.current == TvLanguage.English && android.os.Build.VERSION.SDK_INT >= 23
+
 @Composable internal fun CommentChoices(
-    first: FocusRequester, changed: () -> Unit = {}, row: @Composable (Int) -> Modifier = { Modifier.fillMaxWidth() }
+    first: FocusRequester, changed: () -> Unit = {}, translationNotice: String? = null,
+    row: @Composable (Int) -> Modifier = { Modifier.fillMaxWidth() }
 ) {
-    SettingSwitch(words("顯示彈幕", cn = "显示弹幕", en = "Show comments"), TvOptions.comments, row(1).focusRequester(first)) {
-        TvOptions.comments = it; changed()
+    val english = LocalTvLanguage.current == TvLanguage.English
+    val enabled = TvOptions.commentsFor(english)
+    val translation = offersCommentTranslation()
+    SettingSwitch(words("顯示彈幕", cn = "显示弹幕", en = "Show comments"), enabled, row(1).focusRequester(first)) {
+        TvOptions.setCommentsFor(english, it)
+        changed()
+    }
+    if (translation && (!enabled || translationNotice != null)) {
+        Caption(if (enabled) translationNotice.orEmpty() else "Translate with Google on this TV. Chinese comments may need a 30 MB model download.",
+            Modifier.padding(horizontal = 7.dp), lines = 4, size = 12)
     }
     NumberSetting(words("彈幕字體", cn = "弹幕字体", en = "Text size"), row(2), 14..22, { TvOptions.size }, presets = listOf(14, 18, 22)) {
         TvOptions.size = it
@@ -949,5 +962,21 @@ private fun NumberSetting(
     NumberSetting(words("彈幕行數", cn = "弹幕行数", en = "Rows"), row(4), 1..8, { TvOptions.lanes }, presets = listOf(3, 5, 8)) {
         TvOptions.lanes = it
         changed()
+    }
+    if (translation) {
+        var notice by remember { mutableStateOf(false) }
+        Action("About translation", row(5)) { notice = true }
+        if (notice) {
+            val back = remember { FocusRequester() }
+            Panel("About translation", close = { notice = false }, width = 390.dp) {
+                Caption("Google Translate runs on this TV. Comments stay on your device during translation.",
+                    lines = 4)
+                Caption(androidx.compose.ui.res.stringResource(R.string.translation_notice), lines = 16, size = 12)
+                CompositionLocalProvider(LocalSettingsFocusTrack provides null) {
+                    Action("Back", Modifier.fillMaxWidth().focusRequester(back)) { notice = false }
+                    TakeFocus(back)
+                }
+            }
+        }
     }
 }

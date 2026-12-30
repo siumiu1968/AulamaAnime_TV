@@ -98,6 +98,42 @@ class SettingsPanelTest {
         compose.onNodeWithText("Comments").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithText("Show comments").assertIsFocused().assertIsToggleable()
         listOf("Text size", "Opacity", "Rows").forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            repeat(4) { compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionDown) } }
+            compose.onNodeWithText("About translation").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            compose.onNodeWithText("Back").assertIsFocused().performClick()
+            compose.onNodeWithText("About translation").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+            compose.onNodeWithText("Back to settings").assertIsFocused()
+        }
+    }
+
+    @Test fun englishCommentToggleKeepsTheChineseChoiceAndOffersTheModelNotice() {
+        val previous = TvOptions.commentsFor(true)
+        val chinese = TvOptions.comments
+        try {
+            TvOptions.comments = true
+            TvOptions.setCommentsFor(true, false)
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.English) {
+                    CommentControls(true, {}, episodeCommentsEmpty = true) {}
+                }
+            }
+            compose.onNodeWithText("Show comments").assertIsOff().assertIsFocused()
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                compose.onNodeWithText("30 MB", substring = true).assertIsDisplayed()
+            }
+            compose.onNodeWithText("Show comments").performKeyInput { pressKey(Key.DirectionCenter) }
+            compose.onNodeWithText("Show comments").assertIsOn()
+            compose.runOnIdle { TvOptions.comments = false }
+            compose.onNodeWithText("Show comments").assertIsOn().performClick()
+            compose.onNodeWithText("Show comments").assertIsOff()
+            assertEquals(false, TvOptions.comments)
+        } finally {
+            compose.runOnIdle {
+                TvOptions.comments = chinese
+                TvOptions.setCommentsFor(true, previous)
+            }
+        }
     }
 
     @Test fun pictureNoticeAllowsContinueAndDelaysOnlyTheOptOut() {
