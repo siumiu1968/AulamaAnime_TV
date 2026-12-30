@@ -968,6 +968,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun renderVideoState(resource: Resource<EpisodeUrlAndHistory>) {
+        glue?.refreshEpisodeActions()
         // STARTED replays the checkpoint. Preparing it again would tear down the live channel.
         val retained = heldMacSource
         heldMacSource = null
@@ -1650,6 +1651,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
             openComments = { openMenu("comments") },
             playPreviousEpisode = viewModel::playPreviousEpisodeIfExists,
             playNextEpisode = ::advanceToNextEpisode,
+            hasPreviousEpisode = viewModel::hasPreviousEpisode,
+            hasNextEpisode = viewModel::hasNextEpisode,
             open4kModePicker = { openMenu("quality") },
             openSpeedPicker = { openMenu("speed") },
             previewSeek = { position, exact ->
@@ -2198,6 +2201,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         current?.pause()
         clearSkipState()
         if (!viewModel.switchToSourceFallback(fallback, position, resumePlaying)) return false
+        // The new line may have a different episode count at the same index.
+        glue?.refreshEpisodeActions()
         progressBarManager.show()
         playerHeaderEpisode?.text = loadingLabel()
         showPlayerHeader()

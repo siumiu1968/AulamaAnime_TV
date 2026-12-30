@@ -23,4 +23,16 @@ class EpisodePlaybackSequencePolicyTest {
         assertEquals(1, EpisodePlaybackSequencePolicy.nextIndex(0, canonicalEpisodes.size))
         assertNull(EpisodePlaybackSequencePolicy.nextIndex(2, canonicalEpisodes.size))
     }
+
+    @Test fun controlsUseOnlyTheCurrentLineAndRejectStaleSelections() {
+        assertNull(EpisodePlaybackSequencePolicy.previousIndex(0, 3))
+        assertEquals(0, EpisodePlaybackSequencePolicy.previousIndex(1, 3))
+        assertEquals(2, EpisodePlaybackSequencePolicy.nextIndex(1, 3))
+        assertEquals(0, EpisodePlaybackSequencePolicy.previousIndex(1, 2))
+        assertNull(EpisodePlaybackSequencePolicy.nextIndex(1, 2))
+        for ((index, size) in listOf(0 to 1, -1 to 3, 0 to 0, 2 to 2)) {
+            assertNull(EpisodePlaybackSequencePolicy.previousIndex(index, size))
+            assertNull(EpisodePlaybackSequencePolicy.nextIndex(index, size))
+        }
+    }
 }

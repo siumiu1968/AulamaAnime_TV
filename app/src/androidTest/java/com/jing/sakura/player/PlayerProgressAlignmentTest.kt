@@ -27,6 +27,8 @@ import androidx.leanback.widget.SeekBar
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -110,6 +112,7 @@ class PlayerProgressAlignmentTest {
                     }
                     val glue = ProgressTransportControlGlue(context, activity, adapter,
                         updateProgress = {}, openComments = {}, chooseEpisode = {},
+                        hasPreviousEpisode = { true }, hasNextEpisode = { true },
                         playPreviousEpisode = {}, playNextEpisode = {}, open4kModePicker = {}, openSpeedPicker = {})
                     lateinit var presenter: PlaybackTransportRowPresenter
                     glue.host = object : PlaybackGlueHost() {
@@ -175,6 +178,9 @@ class PlayerProgressAlignmentTest {
                     val secondary = bar(R.id.secondary_controls_dock)
                     val speed = buttons.getChildAt(3) as ControlChip
                     val density = context.resources.displayMetrics.density
+                    val allChips = listOf(buttons, secondary).flatMap { row ->
+                        (0 until row.childCount).map { row.getChildAt(it) as ControlChip }
+                    }
                     for (quality in listOf("畫質・關閉", "Mac 4K HDR", "Mac 4K", "4K・畫質")) {
                         last.contentDescription = quality
                         var qualityWidth = 0
@@ -190,7 +196,20 @@ class PlayerProgressAlignmentTest {
                             assertTrue(content.left >= 9 * density && speed.width - content.right >= 9 * density)
                             assertEquals(View.VISIBLE, speed.findViewById<TextView>(R.id.transport_caption).visibility)
                             assertEquals(8f * density, (speed.left - buttons.getChildAt(2).right).toFloat(), 2f)
-                            assertTrue(last.left - secondary.getChildAt(1).right >= 9 * density)
+                            for (chip in allChips) {
+                                val bounds = requireNotNull(PlayerProgressStyler.restingTransportBounds(chip, host))
+                                assertEquals((40 * density).roundToInt(), bounds.height())
+                                assertEquals(requireNotNull(PlayerProgressStyler.restingTransportBounds(first, host)).top,
+                                    bounds.top)
+                                if (android.os.Build.VERSION.SDK_INT >= 24) {
+                                    assertEquals(if (chip.isFocused) 0xffbdeaff.toInt() else 0x44232630,
+                                        (chip.background as GradientDrawable).color?.defaultColor)
+                                }
+                            }
+                            for (i in 1 until secondary.childCount) {
+                                val gap = secondary.getChildAt(i).left - secondary.getChildAt(i - 1).right
+                                assertEquals(8f * density, gap.toFloat(), 1f)
+                            }
                             assertTrue(requireNotNull(PlayerProgressStyler.restingTransportBounds(speed, host)).right <
                                 requireNotNull(PlayerProgressStyler.restingTransportBounds(secondary, host)).left)
                             assertEquals(seekLeft + track.right,
@@ -215,14 +234,100 @@ class PlayerProgressAlignmentTest {
                         assertEquals(0xff11121a.toInt(), label.currentTextColor)
                         assertTrue(mode, label.paint.shader == null)
                         assertEquals(0f, label.shadowRadius, 0f)
-                        if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(Color.WHITE, neutral.color?.defaultColor)
+                        if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(0xffbdeaff.toInt(), neutral.color?.defaultColor)
                         assertTrue(first.requestFocus())
                         checkCaption()
-                        if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(0x70232630, neutral.color?.defaultColor)
+                        if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(0x44232630, neutral.color?.defaultColor)
                     }
                     presenter.onUnbindViewHolder(holder)
                     glue.host = null
                 }
+            }
+        }
+    }
+
+    @Test fun unavailableEpisodesStayVisibleAndCannotReceiveFocusOrActions() {
+        androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val context = ContextThemeWrapper(activity, androidx.leanback.R.style.Theme_Leanback)
+                val host = FrameLayout(context)
+                activity.setContentView(host)
+                var index = 0
+                var size = 3
+                var calls = 0
+                val glue = ProgressTransportControlGlue(context, activity, object : PlayerAdapter() {
+                    override fun play() = Unit
+                    override fun pause() = Unit
+                }, updateProgress = {}, openComments = {}, chooseEpisode = {},
+                    playPreviousEpisode = { calls++ }, playNextEpisode = { calls++ },
+                    hasPreviousEpisode = { EpisodePlaybackSequencePolicy.previousIndex(index, size) != null },
+                    hasNextEpisode = { EpisodePlaybackSequencePolicy.nextIndex(index, size) != null },
+                    open4kModePicker = {}, openSpeedPicker = {})
+                glue.host = object : PlaybackGlueHost() {}
+                val presenter = glue.playbackRowPresenter as PlaybackTransportRowPresenter
+                val holder = presenter.onCreateViewHolder(host)
+                host.addView(holder.view)
+                presenter.onBindViewHolder(holder, glue.controlsRow)
+                host.measure(View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY))
+                host.layout(0, 0, 1920, 1080)
+                val dock = host.findViewById<PrimaryControlsDock>(R.id.controls_dock)
+                val row = dock.findViewById<ViewGroup>(R.id.control_bar)
+                val previous = row.getChildAt(0) as ControlChip
+                val play = row.getChildAt(1) as ControlChip
+                val next = row.getChildAt(2) as ControlChip
+                val speed = row.getChildAt(3) as ControlChip
+                val actions = glue.controlsRow.primaryActionsAdapter
+                fun disabled(chip: ControlChip) {
+                    assertEquals(View.VISIBLE, chip.visibility)
+                    assertFalse(chip.isEnabled)
+                    assertFalse(chip.isClickable)
+                    assertFalse(chip.isFocusable)
+                    assertFalse(chip.requestFocus())
+                    assertFalse(chip.performClick())
+                }
+                disabled(previous)
+                glue.onActionClicked(actions[0] as PlaybackControlsRow.SkipPreviousAction)
+                assertEquals(0, calls)
+                assertTrue(play.requestFocus())
+                assertSame(next, play.focusSearch(View.FOCUS_RIGHT))
+                assertTrue(next.requestFocus())
+                glue.onActionClicked(actions[2] as PlaybackControlsRow.SkipNextAction)
+                assertEquals(1, calls)
+                index = 1
+                glue.refreshEpisodeActions()
+                assertTrue(previous.isEnabled && previous.isClickable && previous.isFocusable)
+                assertTrue(next.hasFocus())
+                size = 2 // Same index, shorter replacement line. Guard even a pending click.
+                glue.onActionClicked(actions[2] as PlaybackControlsRow.SkipNextAction)
+                assertEquals(1, calls)
+                glue.refreshEpisodeActions()
+                disabled(next)
+                assertTrue(play.isFocused)
+                assertSame(speed, play.focusSearch(View.FOCUS_RIGHT))
+                assertTrue(speed.requestFocus())
+                assertSame(play, speed.focusSearch(View.FOCUS_LEFT))
+                assertTrue(previous.requestFocus())
+                assertTrue(host.findViewById<SeekBar>(R.id.playback_progress).requestFocus())
+                index = 0
+                size = 1
+                glue.refreshEpisodeActions()
+                disabled(previous)
+                disabled(next)
+                val candidates = arrayListOf<View>()
+                dock.addFocusables(candidates, View.FOCUS_DOWN, View.FOCUSABLES_ALL)
+                assertEquals(listOf<View>(play), candidates)
+                assertTrue(play.requestFocus())
+                assertSame(speed, play.focusSearch(View.FOCUS_RIGHT))
+                val tab = arrayListOf<View>()
+                dock.addFocusables(tab, View.FOCUS_FORWARD, View.FOCUSABLES_ALL)
+                assertEquals(listOf<View>(play, speed), tab)
+                size = 2
+                glue.refreshEpisodeActions()
+                assertSame(next, play.focusSearch(View.FOCUS_RIGHT))
+                assertTrue(next.isEnabled && next.isClickable && next.requestFocus())
+                presenter.onUnbindViewHolder(holder)
+                glue.host = null
             }
         }
     }

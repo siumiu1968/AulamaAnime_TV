@@ -823,21 +823,15 @@ class VideoPlayerViewModel(
     }
 
     fun playPreviousEpisodeIfExists() {
-        val prevIndex = EpisodePlaybackSequencePolicy.previousIndex(_playIndex.value)
-        if (prevIndex != null) {
-            playEpisodeOfIndex(prevIndex)
-        }
+        findPreviousEpisodeIndex()?.let(::playEpisodeOfIndex)
     }
 
     fun playNextEpisodeAdjacent() {
-        val nextIndex = EpisodePlaybackSequencePolicy.nextIndex(_playIndex.value, _playList.size)
-        if (nextIndex != null) {
-            playEpisodeOfIndex(nextIndex)
-        }
+        findNextEpisodeIndex()?.let(::playEpisodeOfIndex)
     }
 
-    fun hasNextEpisode(): Boolean =
-        EpisodePlaybackSequencePolicy.nextIndex(_playIndex.value, _playList.size) != null
+    fun hasPreviousEpisode(): Boolean = findPreviousEpisodeIndex() != null
+    fun hasNextEpisode(): Boolean = findNextEpisodeIndex() != null
 
     /** Persists a durable completed snapshot before the player leaves the current episode. */
     fun completeCurrentEpisode(onCompleted: () -> Unit = {}) {
@@ -860,6 +854,9 @@ class VideoPlayerViewModel(
             onCompleted()
         }
     }
+
+    private fun findPreviousEpisodeIndex(): Int? =
+        EpisodePlaybackSequencePolicy.previousIndex(_playIndex.value, _playList.size)
 
     private fun findNextEpisodeIndex(): Int? {
         return EpisodePlaybackSequencePolicy.nextIndex(_playIndex.value, _playList.size)
