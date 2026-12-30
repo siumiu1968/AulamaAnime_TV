@@ -333,6 +333,24 @@ class PlaybackSkipUiStateMachineTest {
     }
 
     @Test
+    fun lockedBoostWakesTimedOutActionsWithoutClickingOrRestarting() {
+        for (action in listOf(intro, skipOutro, outro)) {
+            val state = PlaybackSkipUiStateMachine()
+            val keys = PlaybackSkipPromptKeyController()
+            state.update(action)
+            state.onRemoteInteraction()
+            assertTrue(state.onTransientActionTimeout())
+            val confirm = PlaybackSkipPromptKeyKind.CONFIRM
+            assertEquals(PlaybackSkipPromptKeyAction.REVEAL_PROMPT,
+                keys.onKeyDown(CONFIRM_KEY, confirm, state.promptState(confirm), false, 0, speedLocked = true))
+            val visible = state.update(action, wake = true)
+            assertTrue(visible.shouldRequestInitialFocus)
+            assertFalse(visible.shouldStartCountdown)
+            assertEquals(PlaybackSkipPromptKeyAction.CONSUME, keys.onKeyUp(CONFIRM_KEY))
+        }
+    }
+
+    @Test
     fun visibleTransientPromptConfirmSkipsWithoutOpeningPlayerControls() {
         val controller = PlaybackSkipPromptKeyController()
 

@@ -666,7 +666,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     menuTrigger = null
                     target?.postOnAnimation {
                         if (menu == null && target.isAttachedToWindow && !seasonFinaleVisible) {
-                            target.requestFocus()
+                            if (skipSegmentActions?.hasFocus() != true) target.requestFocus()
                             renderSkipSegment(player?.currentPosition ?: 0L)
                             refreshTransientSkipAutoHideForRemoteInteraction()
                         }
@@ -2104,7 +2104,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
             if (event.action == KeyEvent.ACTION_DOWN) pendingWakeDirectionKey = null
         }
-        if (isCenterKey(event.keyCode) && centerKeyController.isActive) return handleCenterKey(event)
+        if (isCenterKey(event.keyCode) && centerKeyController.hasPendingPress) return handleCenterKey(event)
 
         val primaryFocused = skipSegmentButton?.hasFocus() == true
         val continueFocused = continueOutroButton?.hasFocus() == true
@@ -2199,7 +2199,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 promptState = skipUiState.promptState(keyKind),
                 playerControlsVisible = areTransportControlsVisible() &&
                     !(event.keyCode == KeyEvent.KEYCODE_DPAD_UP && playbackProgress?.hasFocus() == true),
-                repeatCount = event.repeatCount
+                repeatCount = event.repeatCount,
+                speedLocked = centerKeyController.isLocked
             )
             KeyEvent.ACTION_UP -> skipPromptKeyController.onKeyUp(event.keyCode)
             else -> PlaybackSkipPromptKeyAction.PASS_THROUGH
@@ -2765,14 +2766,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
             return
         }
         cancelScheduledSkipUiExit()
+        // Do not consume a new segment's first visible frame behind a menu or
+        // during a hold. Opening a menu already cancels any visible countdown.
+        if (menu != null || centerKeyController.defersSkipPrompt) return
         val appearing = !areSkipActionsShown()
         val decision = skipUiState.update(active, wake, appearing)
         activePlaybackSkip = decision.active
-        if (menu != null || centerKeyController.isActive) {
-            // Keep tracking the segment without stealing focus or counting down.
-            skipUiState.onRemoteInteraction()
-            return
-        }
         if (!decision.isVisible) {
             if (areSkipActionsShown()) hideSkipUi(allowPlayerControlsRestore = false)
             return

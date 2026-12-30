@@ -36,7 +36,8 @@ internal class PlaybackSkipPromptKeyController {
         keyKind: PlaybackSkipPromptKeyKind,
         promptState: PlaybackSkipPromptState,
         playerControlsVisible: Boolean,
-        repeatCount: Int
+        repeatCount: Int,
+        speedLocked: Boolean = false
     ): PlaybackSkipPromptKeyAction {
         if (capturedKeyId != null) return PlaybackSkipPromptKeyAction.CONSUME
         // A timed-out intro prompt must never steal OK or arrows from a visible chip.
@@ -44,9 +45,10 @@ internal class PlaybackSkipPromptKeyController {
             return PlaybackSkipPromptKeyAction.PASS_THROUGH
         }
         return when {
-            // A hidden action needs a fresh confirmation. Leave OK with the normal
-            // short/long-press controller so a hold can still start 2x playback.
-            promptState == PlaybackSkipPromptState.HIDDEN && keyKind == PlaybackSkipPromptKeyKind.DIRECTION -> {
+            // An unlocked OK can still begin a hold. At locked 2× use the first
+            // OK just to wake the prompt, without unlocking or accepting it.
+            promptState == PlaybackSkipPromptState.HIDDEN &&
+                (keyKind == PlaybackSkipPromptKeyKind.DIRECTION || speedLocked) -> {
                 capture(keyId, PlaybackSkipPromptKeyAction.CONSUME)
                 PlaybackSkipPromptKeyAction.REVEAL_PROMPT
             }
@@ -137,10 +139,10 @@ internal class PlaybackSkipUiStateMachine {
 
     fun promptState(keyKind: PlaybackSkipPromptKeyKind? = null): PlaybackSkipPromptState = when {
         current == null || countingDown -> PlaybackSkipPromptState.INACTIVE
-        // With two choices, dispatch OK to the focused button, never the shortcut.
+        current?.type == timedOutType -> PlaybackSkipPromptState.HIDDEN
+        // With two visible choices, dispatch OK to the focused button, never the shortcut.
         current?.advancesEpisode == true && keyKind == PlaybackSkipPromptKeyKind.CONFIRM ->
             PlaybackSkipPromptState.INACTIVE
-        current?.type == timedOutType -> PlaybackSkipPromptState.HIDDEN
         else -> PlaybackSkipPromptState.VISIBLE
     }
 
