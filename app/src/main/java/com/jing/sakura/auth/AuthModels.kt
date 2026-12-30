@@ -65,7 +65,8 @@ data class TvHistoryItem(
     val pairedNext: SharedEpisodeRoute? = null,
     val guardedNext: Boolean = false,
     val calendarEpisodes: List<TvHistoryItem> = emptyList(),
-    val episodeWatchedAt: Map<Int, Long> = emptyMap()
+    val episodeWatchedAt: Map<Int, Long> = emptyMap(),
+    val playbackProvider: String? = null
 ) {
     // Web sourceTypeId is a catalogue category (e.g. 20), not an Android playback provider.
     val playbackSourceId: String get() = anime.sourceId

@@ -40,7 +40,7 @@ internal fun PlayerChoices(
     title: String, labels: List<String>, chosen: Int, close: () -> Unit,
     sources: List<AnimePlayList> = emptyList(), currentSource: Int = -1,
     switch: (PlaybackSourceFallback) -> Unit = {}, showControls: () -> Unit = {},
-    onPanelWidth: (Int) -> Unit = {}, choose: (Int) -> Unit
+    onPanelWidth: (Int) -> Unit = {}, onLeft: Boolean = false, choose: (Int) -> Unit
 ) {
     val lines = remember(sources) { playableLines(sources) }
     val counts = remember(lines) { lines.map { it.value.episodeList.size } }
@@ -68,7 +68,8 @@ internal fun PlayerChoices(
         returnToSource = true
     }
     PlayerPanel(close, showControls, if (selectingSource && !movieSources) backToEpisodes else null,
-        onPanelWidth = onPanelWidth, width = if (!canSwitch) 250.dp else if (english) 324.dp else 292.dp) { finish ->
+        onPanelWidth = onPanelWidth, onLeft = onLeft,
+        width = if (!canSwitch) 250.dp else if (english) 324.dp else 292.dp) { finish ->
         val move = motion(280)
         AnimatedContent(
             targetState = selectingSource,
@@ -183,6 +184,7 @@ internal fun PlayerPanel(
     registerBack: (((() -> Unit)?) -> Unit)? = null,
     onPanelWidth: (Int) -> Unit = {},
     width: Dp = 250.dp,
+    onLeft: Boolean = false,
     surface: Modifier = Modifier.floatingPanel(outline = false),
     content: @Composable (FinishPanel) -> Unit
 ) {
@@ -208,13 +210,14 @@ internal fun PlayerPanel(
         Box(host.fillMaxSize().onPreviewKeyEvent {
             if (it.type == KeyEventType.KeyDown) TvSession.interact()
             pending != null
-        }, contentAlignment = Alignment.CenterEnd) {
+        }, contentAlignment = if (onLeft) Alignment.CenterStart else Alignment.CenterEnd) {
             val end = 24.dp
             if (previewComments && pending == null) DanmakuPreview(width + end)
             Box(Modifier.fillMaxSize().focusProperties { canFocus = false }
                 .clickable(remember { MutableInteractionSource() }, null, onClick = back))
             Box(Modifier.onSizeChanged { onPanelWidth(it.width) }
-                .padding(end = end, top = 18.dp, bottom = 18.dp).width(width)
+                .padding(start = if (onLeft) end else 0.dp, end = if (onLeft) 0.dp else end,
+                    top = 18.dp, bottom = 18.dp).width(width)
                 .playerPanelMotion(pending != null) {
                     close()
                     pending?.invoke()

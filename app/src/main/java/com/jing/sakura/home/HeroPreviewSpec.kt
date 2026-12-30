@@ -34,7 +34,8 @@ data class HeroPreviewHistory(
     val completed: Boolean = false,
     val route: SharedEpisodeRoute? = null,
     val pairedNext: SharedEpisodeRoute? = null,
-    val guardedNext: Boolean = false
+    val guardedNext: Boolean = false,
+    val playbackProvider: String? = null
 )
 
 sealed interface HeroPreviewState {

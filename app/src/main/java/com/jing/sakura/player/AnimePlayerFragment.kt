@@ -110,10 +110,11 @@ internal fun ExoPlayer.seekPastSegment(targetMs: Long) {
 @OptIn(UnstableApi::class)
 class AnimePlayerFragment : VideoSupportFragment() {
 
+    private var restoredPlayback: Bundle = Bundle.EMPTY
     private val viewModel: VideoPlayerViewModel by activityViewModel {
         @Suppress("DEPRECATION")
         val arg = requireActivity().intent.getSerializableExtra("video") as NavigateToPlayerArg
-        parametersOf(arg)
+        parametersOf(arg, restoredPlayback)
     }
 
     private val okHttpClient: OkHttpClient =
@@ -202,7 +203,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
             captions.placeEnglishSubtitles(
                 obstruction?.let { PlayerProgressStyler.restingTransportBounds(it, root)?.top },
-                if (menu == null) 0 else captionPanelWidth
+                if (menu == null) 0 else captionPanelWidth, panelOnLeft = menu == "speed"
             )
         }
         true
@@ -573,9 +574,30 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        restoredPlayback = savedInstanceState?.getBundle("playback") ?: Bundle.EMPTY
         super.onCreate(savedInstanceState)
+        if (viewModel.ownerChanged) {
+            requireActivity().finish()
+            return
+        }
         requireActivity().window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        // Older TVs save before onStop. Newer TVs may already have released or parked the decoder.
+        val active = player?.takeIf { heldMacSource == null && it.canResumePlayback() }
+        if (active != null) snapshotPlaybackPosition()
+        viewModel.playbackCheckpoint(active?.wasPlaying(), active?.let { shouldRestoreMac() })
+            ?.let { outState.putBundle("playback", it) }
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun ExoPlayer.canResumePlayback() = currentMediaItem != null && playerError == null &&
+        playbackState != Player.STATE_ENDED && playbackState != Player.STATE_IDLE
+
+    private fun ExoPlayer.wasPlaying() = if (scrubbing) resumeAfterScrub else resumeAfterPause || playWhenReady
+
+    private fun shouldRestoreMac() = (macActive || macReconnect.pending) && !macSuppressed && !macDisconnectedByUser
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -739,7 +761,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                         val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
                         com.jing.sakura.compose.screen.PlayerChoices("播放速度",
                             speeds.map { it.toString().removeSuffix(".0")+"×" },
-                            speeds.indexOf(player?.playbackParameters?.speed ?: 1f), close,
+                            speeds.indexOf(player?.playbackParameters?.speed ?: 1f), close, onLeft = true,
                             showControls = restoreControls, onPanelWidth = ::updateCaptionPanel) {
                             player?.setPlaybackSpeed(speeds[it])
                             glue?.updateSpeedAction(speeds[it])
@@ -872,11 +894,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         // Capture the original time before clearing an unconfirmed scrub preview.
         snapshotPlaybackPosition()
         val current = player
-        val interrupted = if (current?.currentMediaItem != null && current.playerError == null &&
-            current.playbackState != Player.STATE_ENDED && current.playbackState != Player.STATE_IDLE) {
-            val play = if (scrubbing) resumeAfterScrub else resumeAfterPause || current.playWhenReady
-            val restoreMac = (macActive || macReconnect.pending) && !macSuppressed && !macDisconnectedByUser
-            macEpisode?.let { viewModel.rememberInterruptedPlayback(it, play, restoreMac) }
+        val interrupted = if (current != null && current.canResumePlayback()) {
+            macEpisode?.let { viewModel.rememberInterruptedPlayback(it, current.wasPlaying(), shouldRestoreMac()) }
         } else null
         val keepMac = interrupted?.resumeMac == true && canKeepMacPlayer()
         resumeAfterPause = false
@@ -1712,13 +1731,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
         applyCenterKeyAction(centerKeyController.cancel())
         cancelControlsAutoHide()
         // A menu shortcut and a pointer click need not focus the clicked chip.
-        val bar = view?.findViewById<ViewGroup>(LeanbackR.id.secondary_controls_dock)
+        val dock = if (name == "speed") LeanbackR.id.controls_dock else LeanbackR.id.secondary_controls_dock
+        val bar = view?.findViewById<ViewGroup>(dock)
             ?.findViewById<ViewGroup>(LeanbackR.id.control_bar)
         val slot = when (name) {
             "episode" -> 0
             "comments" -> 1
-            "speed" -> 2
-            else -> 3
+            else -> (bar?.childCount ?: 0) - 1
         }
         menuTrigger = bar?.getChildAt(slot) ?: activity?.currentFocus
         cancelAutoNextForRemoteInteraction()

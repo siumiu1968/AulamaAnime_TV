@@ -291,7 +291,7 @@ class SakuraApplication : Application(), ImageLoaderFactory {
         viewModel { holder ->
             DetailPageViewModel(holder.get(), get(), get(), get(), get(), holder.get(), get(), holder.get(), holder.get())
         }
-        viewModel { holder -> VideoPlayerViewModel(holder.get(), get(), get(), get(), get()) }
+        viewModel { holder -> VideoPlayerViewModel(holder.get(), get(), get(), get(), get(), holder.get()) }
         viewModelOf(::HomeViewModel)
         viewModelOf(::AuthViewModel)
         viewModel { holder -> SearchViewModel(get(), get(), get(), holder.get()) }
