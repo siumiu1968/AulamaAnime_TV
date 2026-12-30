@@ -8,6 +8,7 @@ import android.view.View
 import androidx.core.content.ContextCompat
 import androidx.leanback.media.PlaybackTransportControlGlue
 import androidx.leanback.media.PlayerAdapter
+import androidx.leanback.widget.ItemAlignmentFacet
 import androidx.leanback.widget.PlaybackRowPresenter
 import androidx.leanback.widget.PlaybackTransportRowPresenter
 import androidx.leanback.widget.SeekBar
@@ -102,6 +103,11 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     }
 
     override fun onCreateRowPresenter(): PlaybackRowPresenter = super.onCreateRowPresenter().also {
+        // Leanback may bind the first row before installing its bottom alignment.
+        // Use the same anchor on the first frame and after a background/foreground cycle.
+        it.setFacet(ItemAlignmentFacet::class.java, ItemAlignmentFacet().apply {
+            alignmentDefs.single().itemAlignmentOffsetPercent = 100f
+        })
         transportPresenter = it as? PlaybackTransportRowPresenter
         updateSeekIncrement()
     }

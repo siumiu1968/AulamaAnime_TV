@@ -19,6 +19,8 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.leanback.media.PlaybackGlueHost
 import androidx.leanback.media.PlayerAdapter
+import androidx.leanback.widget.ItemAlignmentFacet
+import androidx.leanback.widget.PlaybackRowPresenter
 import androidx.leanback.widget.PlaybackControlsRow
 import androidx.leanback.widget.PlaybackTransportRowPresenter
 import androidx.leanback.widget.SeekBar
@@ -102,9 +104,6 @@ class PlayerProgressAlignmentTest {
                         androidx.leanback.R.style.Theme_Leanback)
                     val host = FrameLayout(context)
                     activity.setContentView(host)
-                    val presenter = PlaybackTransportRowPresenter()
-                    val holder = presenter.onCreateViewHolder(host)
-                    host.addView(holder.view)
                     val adapter = object : PlayerAdapter() {
                         override fun play() = Unit
                         override fun pause() = Unit
@@ -112,7 +111,16 @@ class PlayerProgressAlignmentTest {
                     val glue = ProgressTransportControlGlue(context, activity, adapter,
                         updateProgress = {}, openComments = {}, chooseEpisode = {},
                         playPreviousEpisode = {}, playNextEpisode = {}, open4kModePicker = {}, openSpeedPicker = {})
-                    glue.host = object : PlaybackGlueHost() {}
+                    lateinit var presenter: PlaybackTransportRowPresenter
+                    glue.host = object : PlaybackGlueHost() {
+                        override fun setPlaybackRowPresenter(row: PlaybackRowPresenter) {
+                            presenter = row as PlaybackTransportRowPresenter
+                        }
+                    }
+                    val anchor = presenter.getFacet(ItemAlignmentFacet::class.java) as ItemAlignmentFacet
+                    assertEquals(100f, anchor.alignmentDefs.single().itemAlignmentOffsetPercent, 0f)
+                    val holder = presenter.onCreateViewHolder(host)
+                    host.addView(holder.view)
                     val primary = glue.controlsRow.primaryActionsAdapter
                     assertEquals(3, primary.size())
                     assertTrue(primary[0] is PlaybackControlsRow.SkipPreviousAction)
@@ -164,6 +172,28 @@ class PlayerProgressAlignmentTest {
                     }
                     val label = last.findViewById<TextView>(R.id.transport_caption)
                     val neutral = last.background as GradientDrawable
+                    val secondary = bar(R.id.secondary_controls_dock)
+                    val speed = secondary.getChildAt(2) as ControlChip
+                    val density = context.resources.displayMetrics.density
+                    for (quality in listOf("畫質・關閉", "Mac 4K HDR", "Mac 4K", "4K・畫質")) {
+                        last.contentDescription = quality
+                        var qualityWidth = 0
+                        for (rate in listOf("1", "1.75", "2", "0.75", "1.5", "1.25", "0.5")) {
+                            speed.contentDescription = "播放速度 · ${rate}×"
+                            host.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                            host.layout(0, 0, width, height)
+                            if (qualityWidth == 0) qualityWidth = last.width
+                            assertEquals(qualityWidth, last.width)
+                            assertEquals("${rate}×", speed.findViewById<TextView>(R.id.transport_caption).text.toString())
+                            val content = speed.getChildAt(0)
+                            assertTrue(content.left >= 9 * density && speed.width - content.right >= 9 * density)
+                            assertTrue(speed.left - secondary.getChildAt(1).right >= 9 * density)
+                            assertTrue(last.left - speed.right >= 9 * density)
+                            assertEquals(seekLeft + track.right,
+                                requireNotNull(PlayerProgressStyler.restingTransportBounds(last, host)).right.toFloat(), 1f)
+                        }
+                    }
                     for ((mode, enhanced) in listOf(
                         "4K・畫質" to true, "畫質・省資源" to true,
                         "Mac 4K" to true, "Mac HDR" to true, "Mac 4K HDR" to true,

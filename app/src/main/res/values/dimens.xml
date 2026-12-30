@@ -11,6 +11,7 @@
     <dimen name="home_icon_gap">10dp</dimen>
     <dimen name="lb_playback_controls_margin_bottom">20dp</dimen>
     <dimen name="lb_playback_controls_padding_bottom">16dp</dimen>
+    <dimen name="player_secondary_chip_width">69dp</dimen>
     <dimen name="lb_playback_other_rows_center_to_bottom">196dp</dimen>
     <dimen name="lb_playback_transport_control_info_margin_bottom">12dp</dimen>
     <dimen name="lb_playback_transport_controlbar_margin_start">0dp</dimen>

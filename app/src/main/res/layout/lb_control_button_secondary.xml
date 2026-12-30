@@ -1,6 +1,6 @@
 <com.jing.sakura.player.ControlChip xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/button"
-    android:layout_width="69dp"
+    android:layout_width="@dimen/player_secondary_chip_width"
     android:layout_height="35dp"
     android:layout_marginTop="3dp" android:layout_marginBottom="3dp"
     android:clickable="true"
