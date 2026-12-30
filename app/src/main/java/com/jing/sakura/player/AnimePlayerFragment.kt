@@ -120,6 +120,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         get(qualifier = qualifier(SakuraApplication.KoinOkHttpClient.MEDIA))
 
     private var player: ExoPlayer? = null
+    private var resumeAfterPause = false
     private var adoptedPreviewHandoffId: String? = null
     private lateinit var bufferControl: PreviewHandoffLoadControl
     private var nextBuffer: NextEpisodeBuffer? = null
@@ -799,11 +800,27 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     override fun onPause() {
         cancelCenterKeyHold()
+        flushAndHideQuickSeek()
+        skipUiState.onRemoteInteraction()
+        clearSkipActionsNow()
+        // A system panel may pause the activity without ever stopping it.
+        resumeAfterPause = player?.playWhenReady == true
+        if (resumeAfterPause) {
+            player?.pause()
+        } else {
+            snapshotPlaybackPosition()
+            viewModel.stopSaveHistory()
+        }
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        if (resumeAfterPause && !scrubbing) player?.play()
+        resumeAfterPause = false
+        player?.takeIf { it.playbackState == Player.STATE_READY }?.let {
+            renderSkipSegment(it.currentPosition.coerceAtLeast(0L))
+        }
         com.jing.sakura.TvSession.playback(player?.isPlaying == true)
     }
 
@@ -823,6 +840,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
         pendingWakeDirectionKey = null
         // Capture the original time before clearing an unconfirmed scrub preview.
         snapshotPlaybackPosition()
+        val current = player
+        if (current?.currentMediaItem != null && current.playerError == null &&
+            current.playbackState != Player.STATE_ENDED && current.playbackState != Player.STATE_IDLE) {
+            val play = if (scrubbing) resumeAfterScrub else resumeAfterPause || current.playWhenReady
+            macEpisode?.let { viewModel.rememberInterruptedPlayback(it, play) }
+        }
+        resumeAfterPause = false
         glue?.resetProgressSeek()
         pendingCenterAction = null
         view?.removeCallbacks(centerLongPressRunnable)
@@ -876,6 +900,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         sourceRefresh = null
         when (resource) {
             is Resource.Loading -> {
+                clearSkipState()
                 resetQuickSeekWithoutCommit()
                 englishSubtitles?.apply { setCues(emptyList()); visibility = View.GONE }
                 remainingFallbackUrls = emptyList()
@@ -885,6 +910,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 showPlayerHeader()
             }
             is Resource.Error -> {
+                clearSkipState()
                 remainingFallbackUrls = emptyList()
                 releaseNextBuffer()
                 (activity as? PlaybackActivity)?.clearPreviewSnapshot()
@@ -1524,7 +1550,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     false
                 }
             },
-            updateProgress = {
+            updateProgress = progress@{
+                if (player !== localPlayer) return@progress
                 snapshotPlaybackPosition()
                 if (!localPlayer.isPlaying && TvOptions.comments) overlay?.invalidate()
                 renderSkipSegment(localPlayer.currentPosition.coerceAtLeast(0L))
@@ -1586,6 +1613,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
         srCheck = null
         announceSr = false
         applyCenterKeyAction(centerKeyController.cancel())
+        // Detach the host before releasing its decoder. Otherwise Leanback can
+        // restart the old progress timer alongside the next player's callbacks.
+        glue?.host = null
         player?.let {
             it.srRoute()?.fallback = null
             it.removeListener(playerListener)
@@ -2737,7 +2767,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     )
 
     private fun renderSkipSegment(positionMs: Long, wake: Boolean = false) {
-        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
+        if (!isResumed || viewModel.videoUrl.value !is Resource.Success ||
             scrubbing || handledEndedEpisodeIndex >= 0 || seasonFinaleVisible) return
         val button = skipSegmentButton ?: return
         val durationMs = player?.contentDuration?.coerceAtLeast(0L) ?: 0L
@@ -2840,9 +2870,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         }
     }
 
-    // A confirmed choice leaves the screen immediately. The fade and exit grace
-    // are for natural segment boundaries, where timestamps can briefly oscillate.
-    private fun finishSkipAction() {
+    // Stopping a window can cancel a fade before its end callback hides the row.
+    private fun clearSkipActionsNow() {
         cancelTransientSkipAutoHide()
         cancelScheduledSkipUiExit()
         skipPromptKeyController.reset()
@@ -2852,6 +2881,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
             finishSkipActionsExit(it)
         }
         releaseSkipFocus()
+    }
+
+    private fun finishSkipAction() {
+        clearSkipActionsNow()
         cancelControlsAutoHide()
         glue?.host?.hideControlsOverlay(false)
         hidePlayerHeaderNow()
@@ -2917,12 +2950,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun clearSkipState() {
-        cancelTransientSkipAutoHide()
-        cancelScheduledSkipUiExit()
         skipUiState.reset()
-        skipPromptKeyController.reset()
-        activePlaybackSkip = null
-        hideSkipUi()
+        clearSkipActionsNow()
     }
 
     private fun scheduleSkipUiExit() {

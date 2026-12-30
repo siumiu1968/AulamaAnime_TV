@@ -83,6 +83,7 @@ class VideoPlayerViewModel(
     private var exiting = false
     private var lastSnapshotTime = 0L
     private var playingIndex = 0
+    private var playingPlaylistIndex = 0
     private var playingCount = 1
 
     @Volatile
@@ -246,8 +247,24 @@ class VideoPlayerViewModel(
         }
         // The selected index may change before the next stream actually takes over.
         playingIndex = playIndex.coerceAtLeast(0)
+        playingPlaylistIndex = currentPlaylistIndex
         playingCount = playList.size.coerceAtLeast(1)
         this.playingEpisode = episode
+    }
+
+    // The STARTED collector replays this value after the decoder has been released.
+    // Resume the actual stream (including refreshed URLs) without claiming a preview twice.
+    internal fun rememberInterruptedPlayback(source: EpisodeUrlAndHistory, playWhenReady: Boolean) {
+        if (exiting || playingIndex != playIndex || playingPlaylistIndex != currentPlaylistIndex ||
+            source.episode != playingEpisode || _videoUrl.value.getOrNull()?.episode != source.episode ||
+            forcedCompletedEpisodeId == source.episode.episodeId || authRepository.session.value.historyKey != historyOwner
+        ) return
+        _videoUrl.value = Resource.Success(source.copy(
+            lastPlayPosition = currentPlayPosition,
+            videoDuration = videoDuration.takeIf { it > 0L } ?: source.videoDuration,
+            sourceSwitchPlaying = playWhenReady,
+            previewHandoffId = null
+        ))
     }
 
     fun init() {
