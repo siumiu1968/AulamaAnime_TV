@@ -37,11 +37,6 @@ internal enum class PlayerWindowMotion(val enter: Int, val openBehind: Int, val 
     Preview(0, 0, R.anim.tv_hold, R.anim.tv_player_fade),
     None(0, 0, 0, 0);
 
-    // A preview handoff can become a full episode. Only the automatic end of
-    // the playlist folds it away. Back during the preview keeps its fade.
-    fun shouldFold(fromDetail: Boolean, lastEpisode: Boolean) =
-        this != None && (lastEpisode || (fromDetail && this == Episode))
-
     companion object {
         fun select(previewHandoffId: String?, reduced: Boolean) = when {
             reduced -> None
@@ -139,14 +134,15 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
         }
     }
 
-    override fun finish() = finishPlayback(lastEpisode = false)
+    override fun finish() = finishPlayback(returnToCaller = true)
 
-    internal fun finishLastEpisode() = finishPlayback(lastEpisode = true)
+    // A new cast or a selection on the finale sheet already started another activity.
+    internal fun finishForReplacement() = finishPlayback(returnToCaller = false)
 
-    private fun finishPlayback(lastEpisode: Boolean) {
+    private fun finishPlayback(returnToCaller: Boolean) {
         if (returning || isFinishing || isDestroyed) return
-        if (!windowMotion.shouldFold(intent.getBooleanExtra(RETURN_TO_DETAIL, false), lastEpisode) ||
-            !hasWindowFocus() || isChangingConfigurations) {
+        // All full-screen players return the same way, including a promoted shelf preview.
+        if (!returnToCaller || windowMotion == PlayerWindowMotion.None || !hasWindowFocus() || isChangingConfigurations) {
             super.finish()
             return
         }

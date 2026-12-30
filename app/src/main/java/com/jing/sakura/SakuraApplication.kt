@@ -193,7 +193,7 @@ class SakuraApplication : Application(), ImageLoaderFactory {
                 val activity = currentActivity.get() ?: return@runWhileStarted false
                 if (applicationKoin.get<AulamaAuthRepository>().regionBlock.value != null) return@runWhileStarted false
                 PlaybackActivity.startActivity(activity, playerArg)
-                if (activity is PlaybackActivity) activity.finish()
+                if (activity is PlaybackActivity) activity.finishForReplacement()
                 true
             }
         }

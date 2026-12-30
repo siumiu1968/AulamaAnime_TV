@@ -2971,7 +2971,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     if (content != null && host != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                         showSeasonFinale(host, content)
                     } else {
-                        (activity as? PlaybackActivity)?.finishLastEpisode() ?: activity?.finish()
+                        activity?.finish()
                     }
                 }
             }
@@ -2996,7 +2996,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 onOpenAnime = { anime ->
                     activity?.let { hostActivity ->
                         DetailActivity.startActivity(hostActivity, anime)
-                        hostActivity.finish()
+                        (hostActivity as? PlaybackActivity)?.finishForReplacement() ?: hostActivity.finish()
                     }
                 },
                 onHome = {
@@ -3006,7 +3006,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                                 Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                             )
                         )
-                        hostActivity.finish()
+                        (hostActivity as? PlaybackActivity)?.finishForReplacement() ?: hostActivity.finish()
                     }
                 }
             )
