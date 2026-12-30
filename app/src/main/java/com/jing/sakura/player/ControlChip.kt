@@ -50,8 +50,8 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             layoutParams = layoutParams.apply {
                 width = diameter
                 height = diameter
-                // Leanback rewrites marginStart for both bars. Only tighten the transport buttons.
-                (this as? ViewGroup.MarginLayoutParams)?.marginEnd = -(26f * density).toInt()
+                // Leanback spaces centres 80dp apart. Keep 8dp between the 40dp transport buttons.
+                (this as? ViewGroup.MarginLayoutParams)?.marginEnd = -(32f * density).toInt()
             }
             image?.let { it.layoutParams = it.layoutParams.apply { width = (23f*density).toInt(); height = width } }
         }

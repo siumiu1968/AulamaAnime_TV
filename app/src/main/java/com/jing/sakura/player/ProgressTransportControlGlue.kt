@@ -13,9 +13,7 @@ import androidx.leanback.widget.PlaybackTransportRowPresenter
 import androidx.leanback.widget.SeekBar
 import androidx.leanback.widget.Action
 import androidx.leanback.widget.ArrayObjectAdapter
-import androidx.leanback.widget.PlaybackControlsRow.FastForwardAction
 import androidx.leanback.widget.PlaybackControlsRow.PlayPauseAction
-import androidx.leanback.widget.PlaybackControlsRow.RewindAction
 import androidx.leanback.widget.PlaybackControlsRow.SkipNextAction
 import androidx.leanback.widget.PlaybackControlsRow.SkipPreviousAction
 import com.jing.sakura.R
@@ -44,8 +42,6 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     private var secondaryActionsAdapter: ArrayObjectAdapter? = null
 
     private val previousAction = SkipPreviousAction(context)
-    private val rewindAction = RewindAction(context)
-    private val fastForwardAction = FastForwardAction(context)
     private val nextAction = SkipNextAction(context)
     private val episodeListAction = Action(
         ACTION_EPISODE_LIST,
@@ -69,8 +65,6 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     override fun onCreatePrimaryActions(primaryActionsAdapter: ArrayObjectAdapter) {
         super.onCreatePrimaryActions(primaryActionsAdapter)
         primaryActionsAdapter.add(0, previousAction)
-        primaryActionsAdapter.add(1, rewindAction)
-        primaryActionsAdapter.add(fastForwardAction)
         primaryActionsAdapter.add(nextAction)
     }
 
@@ -264,8 +258,6 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     override fun onActionClicked(action: Action) {
         when (action) {
             previousAction -> playPreviousEpisode()
-            rewindAction -> seekBy(-PlaybackSeekPolicy.incrementMs(playerAdapter.duration))
-            fastForwardAction -> seekBy(PlaybackSeekPolicy.incrementMs(playerAdapter.duration))
             nextAction -> playNextEpisode()
             episodeListAction -> chooseEpisode()
             fast4kAction -> open4kModePicker()
@@ -318,12 +310,6 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
             }
         }
         return super.onKey(view, keyCode, event)
-    }
-
-    private fun seekBy(deltaMs: Long) {
-        val target = (playerAdapter.currentPosition + deltaMs).coerceAtLeast(0L)
-        val duration = playerAdapter.duration
-        playerAdapter.seekTo(if (duration > 0L) target.coerceAtMost(duration) else target)
     }
 
     fun updateSpeedAction(speed: Float) {

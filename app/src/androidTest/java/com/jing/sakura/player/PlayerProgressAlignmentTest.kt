@@ -17,9 +17,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
-import androidx.leanback.widget.Action
-import androidx.leanback.widget.ArrayObjectAdapter
-import androidx.leanback.widget.ControlButtonPresenterSelector
+import androidx.leanback.media.PlaybackGlueHost
+import androidx.leanback.media.PlayerAdapter
 import androidx.leanback.widget.PlaybackControlsRow
 import androidx.leanback.widget.PlaybackTransportRowPresenter
 import androidx.leanback.widget.SeekBar
@@ -77,11 +76,27 @@ class PlayerProgressAlignmentTest {
         }
     }
 
+    // Leanback 1.0 caches distances in pixels per process. Each simulated TV needs its own density.
+    private fun forEachDisplay(check: (Int, Int) -> Unit) {
+        val presenter = Class.forName("androidx.leanback.widget.ControlBarPresenter")
+        val cached = listOf("sChildMarginDefault", "sControlIconWidth").map {
+            presenter.getDeclaredField(it).apply { isAccessible = true }
+        }.associateWith { it.getInt(null) }
+        try {
+            for ((width, dpi) in listOf(1280 to 213, 1920 to 320, 3840 to 640)) {
+                cached.keys.forEach { it.setInt(null, 0) }
+                check(width, dpi)
+            }
+        } finally {
+            cached.forEach { (field, value) -> field.setInt(null, value) }
+        }
+    }
+
     @Test fun outerButtonsStayOnTrackEndsThroughoutFocusScaling() {
         // ControlChip configures the primary transport sizes when attached to a window.
         androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                for ((width, dpi) in listOf(1280 to 213, 1920 to 320, 3840 to 640)) {
+                forEachDisplay { width, dpi ->
                     val config = Configuration().apply { densityDpi = dpi }
                     val context = ContextThemeWrapper(activity.createConfigurationContext(config),
                         androidx.leanback.R.style.Theme_Leanback)
@@ -90,20 +105,37 @@ class PlayerProgressAlignmentTest {
                     val presenter = PlaybackTransportRowPresenter()
                     val holder = presenter.onCreateViewHolder(host)
                     host.addView(holder.view)
-                    fun buttons(count: Int) = ArrayObjectAdapter(ControlButtonPresenterSelector()).apply {
-                        repeat(count) { add(Action(it.toLong(), "ABC")) }
+                    val adapter = object : PlayerAdapter() {
+                        override fun play() = Unit
+                        override fun pause() = Unit
                     }
-                    presenter.onBindViewHolder(holder, PlaybackControlsRow().apply {
-                        primaryActionsAdapter = buttons(5)
-                        secondaryActionsAdapter = buttons(4)
-                    })
+                    val glue = ProgressTransportControlGlue(context, activity, adapter,
+                        updateProgress = {}, openComments = {}, chooseEpisode = {},
+                        playPreviousEpisode = {}, playNextEpisode = {}, open4kModePicker = {}, openSpeedPicker = {})
+                    glue.host = object : PlaybackGlueHost() {}
+                    val primary = glue.controlsRow.primaryActionsAdapter
+                    assertEquals(3, primary.size())
+                    assertTrue(primary[0] is PlaybackControlsRow.SkipPreviousAction)
+                    assertTrue(primary[1] is PlaybackControlsRow.PlayPauseAction)
+                    assertTrue(primary[2] is PlaybackControlsRow.SkipNextAction)
+                    presenter.onBindViewHolder(holder, glue.controlsRow)
                     PlayerProgressStyler.apply(host)
                     val height = width * 9 / 16
                     host.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                         View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
                     host.layout(0, 0, width, height)
                     fun bar(dockId: Int) = host.findViewById<ViewGroup>(dockId).findViewById<ViewGroup>(R.id.control_bar)
-                    val first = bar(R.id.controls_dock).getChildAt(0) as ControlChip
+                    val buttons = bar(R.id.controls_dock)
+                    val first = buttons.getChildAt(0) as ControlChip
+                    assertEquals(3, buttons.childCount)
+                    for (i in 1 until buttons.childCount) {
+                        val button = buttons.getChildAt(i)
+                        val gap = button.left - buttons.getChildAt(i - 1).right
+                        assertEquals("width=$width button=$i", 8f * context.resources.displayMetrics.density, gap.toFloat(), 2f)
+                        assertEquals(first.top, button.top)
+                        assertEquals(first.bottom, button.bottom)
+                        assertTrue(button.requestFocus())
+                    }
                     val last = bar(R.id.secondary_controls_dock).getChildAt(3) as ControlChip
                     for (index in 0..3) {
                         val chip = bar(R.id.secondary_controls_dock).getChildAt(index) as ControlChip
@@ -156,6 +188,7 @@ class PlayerProgressAlignmentTest {
                         if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(0x70232630, neutral.color?.defaultColor)
                     }
                     presenter.onUnbindViewHolder(holder)
+                    glue.host = null
                 }
             }
         }
