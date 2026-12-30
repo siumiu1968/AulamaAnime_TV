@@ -129,6 +129,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var heldMacRelease: Job? = null
     private var macNetwork: android.net.Network? = null
     private var adoptedPreviewHandoffId: String? = null
+    private var quietPreviewEntry = false
     private lateinit var bufferControl: PreviewHandoffLoadControl
     private var nextBuffer: NextEpisodeBuffer? = null
     private var openingWarmSource = false
@@ -413,6 +414,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     requireContext().showShortToast(playerText(getString(R.string.player_sr_ready)))
                 }
             }
+            progressBarManager.initialDelay = 300L
             (activity as? PlaybackActivity)?.onPlaybackFirstFrame()
             if (previewQualityPromotionPending) {
                 previewQualityPromotionPending = false
@@ -587,6 +589,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     override fun onCreate(savedInstanceState: Bundle?) {
         restoredPlayback = savedInstanceState?.getBundle("playback") ?: Bundle.EMPTY
         super.onCreate(savedInstanceState)
+        quietPreviewEntry = (activity as? PlaybackActivity)?.continuingPreview == true
         if (viewModel.ownerChanged) {
             requireActivity().finish()
             return
@@ -617,7 +620,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         view.background = Color.BLACK.toDrawable()
         progressBarManager.setRootView(view as ViewGroup)
         progressBarManager.enableProgressBar()
-        progressBarManager.initialDelay = 300L
+        progressBarManager.initialDelay = if (quietPreviewEntry) 1_000L else 300L
         val waiting = requireActivity().findViewById<android.widget.ProgressBar>(R.id.player_buffering)
         waiting.indeterminateDrawable = PlayerLoadingRing(TvOptions.simpleMotion)
         progressBarManager.setProgressBarView(waiting)
@@ -882,6 +885,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
         }
         if (player == null) player = buildPlayer()
+        if (quietPreviewEntry) hideControlsOverlay(false)
         view?.post {
             bindPlaybackFocusTargets()
             view?.let(PlayerProgressStyler::apply)
@@ -901,6 +905,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     override fun onStop() {
+        (activity as? PlaybackActivity)?.clearPreviewSnapshot()
+        quietPreviewEntry = false
         flushAndHideQuickSeek()
         pendingWakeDirectionKey = null
         // Capture the original time before clearing an unconfirmed scrub preview.
@@ -1000,7 +1006,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 // Let discovery finish alongside URL resolution, including when the
                 // user starts playback immediately after launching the app.
                 macOpening = viewLifecycleOwner.lifecycleScope.launch {
-                    if (macTicket == null && !macDisconnectedByUser && MacStandby.busy &&
+                    // Do not freeze a live preview for discovery. watchMac can finish the
+                    // connection during playback if no prepared channel was available.
+                    val livePreview = adoptedPreviewHandoffId != null && !viewModel.anime.detailWarm
+                    if (!livePreview && macTicket == null && !macDisconnectedByUser && MacStandby.busy &&
                         MacPairingStore.loadConfig(requireContext()).isEnabled) {
                         kotlinx.coroutines.withTimeoutOrNull(2_500L) {
                             while (MacStandby.busy) kotlinx.coroutines.delay(40)
@@ -1019,6 +1028,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         remainingFallbackUrls = payload.fallbackUrls
         glue?.resetProgressSeek()
         val localPlayer = player ?: return
+        if (payload.previewHandoffId == null) quietPreviewEntry = false
         progressBarManager.show()
         handledEndedEpisodeIndex = -1
         nearEndAutoAdvanceSuppressed = false
@@ -1108,13 +1118,19 @@ class AnimePlayerFragment : VideoSupportFragment() {
             scheduleControlsAutoHide()
             return
         }
-        (activity as? PlaybackActivity)?.clearPreviewSnapshot()
+        // The Mac route needs a new decoder. Keep the old frame until the new surface
+        // actually presents video, even when the source has already resolved.
+        val continuing = (sourceOnly || retainsPreview) && !viewModel.anime.detailWarm
+        if (!continuing) (activity as? PlaybackActivity)?.clearPreviewSnapshot()
 
         val prepared = nextBuffer?.takeIf { it.episode === payload }
         if (prepared == null) releaseNextBuffer()
         openingWarmSource = prepared != null
         val mediaSource = prepared?.claim() ?: episodeSource(payload)
-        val startPositionMs = payload.startMs
+        val startPositionMs = if (continuing) {
+            if (retainsPreview) localPlayer.currentPosition.coerceAtLeast(0L)
+            else payload.lastPlayPosition.coerceAtLeast(0L)
+        } else payload.startMs
         if (startPositionMs > 0L) {
             skipUiState.onSeek(startPositionMs)
             if (payload.sourceSwitchPlaying != null &&
@@ -1124,7 +1140,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 nearEndAutoAdvanceSuppressed = true
             }
         }
-        if (payload.lastPlayPosition > 0L && payload.sourceSwitchPlaying == null) {
+        if (!continuing && payload.lastPlayPosition > 0L && payload.sourceSwitchPlaying == null) {
             if (startPositionMs == 0L) {
                 requireContext().showShortToast(getString(R.string.player_finished_restart))
             } else {
@@ -1580,8 +1596,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun buildPlayer(): ExoPlayer {
         val preview = (activity as? PlaybackActivity)?.takePreviewPlayer()
-        if (preview != null && MacStandby.expectsChannel && !MacPairingStore.prefersLocal(requireContext()) &&
-            MacPairingStore.loadConfig(requireContext()).isEnabled) {
+        if (preview != null && MacStandby.expectsChannel &&
+            (viewModel.anime.detailWarm || !MacStandby.busy) && Build.VERSION.SDK_INT >= 34 && supports4kOutput() &&
+            !MacPairingStore.prefersLocal(requireContext()) && MacPairingStore.loadConfig(requireContext()).isEnabled) {
             // Reuse the resolved URL, position and comments, not the already
             // decoded SDR preview. Never attach it to the full-screen surface.
             macPreviewSource = viewModel.anime.previewHandoffId
@@ -1735,7 +1752,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     override fun showControlsOverlay(runAnimation: Boolean) {
         // Leanback also asks to show the transport when buffering or regaining focus.
-        if (menu != "quality") super.showControlsOverlay(runAnimation)
+        if (!quietPreviewEntry && menu != "quality") super.showControlsOverlay(runAnimation)
     }
 
     private fun openMenu(name: String) {
@@ -2176,6 +2193,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun showPlaybackFailure(message: String) {
+        quietPreviewEntry = false
+        (activity as? PlaybackActivity)?.clearPreviewSnapshot()
         trackFallbackEpisode(viewModel.currentEpisodeLabel())
         failedPlaylistIndexes += viewModel.currentPlaylistIndex()
         val fallback = viewModel.sourceFallbackCandidates(failedPlaylistIndexes).firstOrNull()
@@ -2240,6 +2259,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     fun handlePlaybackKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) quietPreviewEntry = false
         if (menu == "quality") {
             // The Streamer draws the panel in the player window. Never let Leanback
             // turn an unhandled panel key into a seek, a wake-up or an activity exit.
@@ -2640,7 +2660,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun showPlayerHeader() {
-        if (scrubbing || menu == "quality") return
+        if (quietPreviewEntry || scrubbing || menu == "quality") return
         val header = playerHeader ?: return
         header.removeCallbacks(hideHeaderRunnable)
         header.let { chrome ->

@@ -1,5 +1,6 @@
 package com.jing.sakura.player
 
+import android.app.Activity
 import android.app.ActivityOptions
 import androidx.activity.result.ActivityResultLauncher
 import androidx.core.app.ActivityOptionsCompat
@@ -18,6 +19,7 @@ import android.view.KeyEvent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import coil.imageLoader
 import com.jing.sakura.compose.screen.PlayerReturnOverlay
@@ -59,6 +61,9 @@ internal enum class PlayerWindowMotion(val enter: Int, val openBehind: Int, val 
 class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     private var previewTransfer: PreviewPlaybackTransfer? = null
     private var previewSnapshot: ImageView? = null
+    private var outgoingPreview: ImageView? = null
+    internal var continuingPreview = false
+        private set
     private var previewBitmap: Bitmap? = null
     private var windowMotion = PlayerWindowMotion.None
     private var returning = false
@@ -67,6 +72,7 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     private var detailBackdrop: Bitmap? = null
     private var launchCover: ImageView? = null
     private val coverTimeout = Runnable { fadeLaunchCover() }
+    private val previewTimeout = Runnable { clearPreviewSnapshot() }
 
     // Leanback and XML controls are inflated outside Compose. Scope the same TV
     // scale to this activity, without mutating global resources or the decoder size.
@@ -120,9 +126,17 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
                 )
             }
             previewTransfer = PreviewPlaybackHandoff.claim(arg)
+            continuingPreview = previewTransfer != null && !arg.detailWarm
+            outgoingPreview = previewTransfer?.outgoingFrame
+            if (arg.previewHandoffId != null && !arg.detailWarm && savedInstanceState == null &&
+                previewTransfer?.snapshot == null) cachedCover(arg.coverUrl)?.let(::showCachedCover)
             previewTransfer?.snapshot?.let { bitmap ->
                 previewBitmap = bitmap
-                previewSnapshot = showPlayerImage(bitmap, ImageView.ScaleType.FIT_CENTER)
+                previewSnapshot = showPlayerImage(bitmap, ImageView.ScaleType.FIT_CENTER).also { frame ->
+                    frame.doOnPreDraw { frame.postOnAnimation { removeOutgoingPreview() } }
+                    // A failed video renderer may never report a frame.
+                    frame.postDelayed(previewTimeout, 6_000L)
+                }
             }
         }
 
@@ -243,11 +257,17 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
         image.animate().alpha(0f).setDuration(160L).withEndAction { clearPreviewSnapshot() }.start()
     }
 
+    private fun removeOutgoingPreview() {
+        outgoingPreview?.removePreviewFrame()
+        outgoingPreview = null
+    }
+
     internal fun clearPreviewSnapshot() {
+        removeOutgoingPreview()
         previewSnapshot?.let {
+            it.removeCallbacks(previewTimeout)
             it.animate().cancel()
-            it.setImageDrawable(null)
-            (it.parent as? ViewGroup)?.removeView(it)
+            it.removePreviewFrame()
         }
         previewSnapshot = null
         previewBitmap?.recycle()
@@ -296,10 +316,19 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
         }
 
         fun startActivity(context: Context, arg: NavigateToPlayerArg) {
-            val motion = PlayerWindowMotion.forLaunch(context, arg)
-            // The two-argument overload bypasses CinemaActivity's generic page slide.
-            context.startActivity(createIntent(context, arg),
-                ActivityOptions.makeCustomAnimation(context, motion.enter, motion.openBehind).toBundle())
+            val ticket = com.jing.sakura.compose.common.promotePlayingPreview(context, arg)
+            val motion = PlayerWindowMotion.forLaunch(context, ticket)
+            try {
+                if (context is Activity && ticket.previewHandoffId != null) {
+                    PreviewPlaybackHandoff.coverOutgoingWindow(context, ticket)
+                }
+                // The two-argument overload bypasses CinemaActivity's generic page slide.
+                context.startActivity(createIntent(context, ticket),
+                    ActivityOptions.makeCustomAnimation(context, motion.enter, motion.openBehind).toBundle())
+            } catch (error: RuntimeException) {
+                discardPreviewContinuation(ticket)
+                throw error
+            }
         }
 
         fun discardPreviewContinuation(arg: NavigateToPlayerArg) {
