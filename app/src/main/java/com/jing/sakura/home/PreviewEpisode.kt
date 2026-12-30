@@ -1,5 +1,6 @@
 package com.jing.sakura.home
 
+import com.jing.sakura.auth.PlaybackProviderParser
 import com.jing.sakura.auth.SharedEpisodeRoute
 import com.jing.sakura.auth.historyRoute
 import com.jing.sakura.data.AnimeDetailPageData
@@ -89,10 +90,11 @@ internal fun previewEpisode(
             if (local.episodeId.startsWith("cloud:")) local.episodeId.substringAfter(':').toIntOrNull() ?: -1 else -1,
             local.lastPlayTime,
             local.updateTime, local.lastEpisodeName,
-            PlaybackCompletionPolicy.isComplete(local.lastPlayTime, local.videoDuration), route = route)
+            PlaybackCompletionPolicy.isComplete(local.lastPlayTime, local.videoDuration), route = route,
+            playbackProvider = historyRoute(detail.animeId, local.episodeId, local.episodeIndex)?.provider)
     } else remote
     val position = current?.positionMs?.coerceAtLeast(0) ?: 0L
-    fun selected(line: Int, index: Int): PreviewEpisodeSelection {
+    fun selected(line: Int, index: Int, resumeLine: Boolean = false): PreviewEpisodeSelection {
         val episodes = lines[line].episodeList
         val completed = current?.completed == true
         val next = if (completed) episodes.successor(index) else null
@@ -108,7 +110,7 @@ internal fun previewEpisode(
             val continuation = other.nextAfter(episodes[index]) ?: return base
             return PreviewEpisodeSelection(default, other.episodeList, continuation, 0L)
         }
-        val choice = if (chosenLine == null) {
+        val choice = if (chosenLine == null && !resumeLine) {
             preference.pick(lines, episodes[target].takeIf { current != null }, detail.animeId)
         } else null
         val preferred = chosenLine ?: choice?.playlistIndex ?: return base
@@ -142,6 +144,33 @@ internal fun previewEpisode(
         if (current.guardedNext) return saved
         return saved.copy(playIndex = saved.playlist.successor(route.index) ?: route.index)
     }
+    // A web checkpoint can carry an opaque ID, and a TV ID can change when the catalogue
+    // is refreshed. Match the provider and episode together before consulting the default line.
+    if (EnglishSource.pair(detail.animeId) == null) {
+        val provider = current.playbackProvider
+            ?: historyRoute(detail.animeId, current.episodeId, current.episodeIndex)?.provider
+            ?: local?.takeIf {
+                it.updateTime == current.updatedAtMs && it.sourceId == current.sourceId &&
+                    animeIdentity(it.animeId) == animeIdentity(detail.animeId) &&
+                    current.episodeLabel.isNotBlank() && PlaybackSourceFallbackPolicy.episodeKey(it.lastEpisodeName) ==
+                    PlaybackSourceFallbackPolicy.episodeKey(current.episodeLabel)
+            }?.let { historyRoute(detail.animeId, it.episodeId, it.episodeIndex)?.provider }
+        if (provider != null && provider in PlaybackProviderParser.EXTERNAL_PROVIDERS) {
+            val key = PlaybackSourceFallbackPolicy.episodeKey(current.episodeLabel)
+            val matches = lines.mapIndexedNotNull { line, list ->
+                val episodes = list.episodeList
+                val slot = if (key.isBlank()) current.episodeIndex else {
+                    episodes.indices.singleOrNull { PlaybackSourceFallbackPolicy.episodeKey(episodes[it].episode) == key }
+                        ?: return@mapIndexedNotNull null
+                }
+                val id = episodes.getOrNull(slot)?.episodeId ?: return@mapIndexedNotNull null
+                if (historyRoute(detail.animeId, id, slot)?.provider == provider) line to slot else null
+            }
+            matches.singleOrNull()?.let { (line, slot) -> return selected(line, slot, resumeLine = true) }
+            // A slot alone cannot identify the same episode on another provider.
+            if (key.isBlank()) return null
+        }
+    }
     if (current.episodeId.isNotBlank()) {
         EnglishStream.decode(current.episodeId)?.let { saved ->
             if (saved.showId != detail.animeId) return null
@@ -157,8 +186,11 @@ internal fun previewEpisode(
             if (index < 0) return@forEachIndexed
             // A provider can reuse the same physical slot after inserting a recap.
             val actual = line.episodeList[index]
-            if (savedKey.isBlank() || PlaybackSourceFallbackPolicy.episodeKey(actual.episode) == savedKey)
-                return selected(i, index)
+            if (savedKey.isBlank() || PlaybackSourceFallbackPolicy.episodeKey(actual.episode) == savedKey) {
+                // Older Room records can predate the separate episodeIndex column.
+                val route = historyRoute(detail.animeId, actual.episodeId, index)
+                return selected(i, index, resumeLine = route?.provider in PlaybackProviderParser.EXTERNAL_PROVIDERS)
+            }
             val shifted = line.episodeList.indexOfFirst {
                 PlaybackSourceFallbackPolicy.episodeKey(it.episode) == savedKey
             }

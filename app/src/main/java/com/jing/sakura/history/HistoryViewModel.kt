@@ -288,7 +288,7 @@ class HistoryViewModel(
         val latest = record?.let {
             if (animeIdentity(it.animeId) != id) return null
             videoHistoryDao.queryLatestForPreview(historyOwner, id, "cycani:$id", activeSource)
-                ?.takeIf { saved -> saved.updateTime > it.updateTime &&
+                ?.takeIf { saved -> saved.updateTime >= it.updateTime &&
                     (day == null || WatchCalendar(saved.updateTime).today == day) }
         }
         val remote = record?.let { content.value.library.historyItems.matchingRecord(it) }?.toPreviewHistory()

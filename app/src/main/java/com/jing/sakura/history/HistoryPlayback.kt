@@ -42,7 +42,8 @@ internal fun TvHistoryItem.toPreviewHistory(minimumTime: Long = 1L): HeroPreview
         completed = completed || PlaybackCompletionPolicy.isComplete(position, durationSeconds.toPositionMs()),
         route = route,
         pairedNext = pairedNext,
-        guardedNext = guardedNext
+        guardedNext = guardedNext,
+        playbackProvider = playbackProvider
     )
 }
 

@@ -183,6 +183,7 @@ object TvLibraryParser {
                 section != null -> SharedEpisodeRoute(provider, slot, label, section)
                 else -> null
             },
+            playbackProvider = provider.takeIf { it in PlaybackProviderParser.EXTERNAL_PROVIDERS },
             guardedNext = pinned || point.has("pairedNext"),
             pairedNext = point.objectOrNull("pairedNext")?.route()
         )

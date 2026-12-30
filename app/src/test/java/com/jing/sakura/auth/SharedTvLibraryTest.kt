@@ -122,6 +122,31 @@ class SharedTvLibraryTest {
         assertTrue(TvLibraryParser.parseHistoryItems(rows).first().calendarEpisodes.isEmpty())
     }
 
+    @Test fun historyKeepsTraditionalGgAfterReorderingOrInsertingARecap() {
+        fun cht(slot: Int) = encoded("""{"xp":"girigiri_cht","xa":"3017","xi":$slot}""")
+        val titles = listOf("01", "01.5", "02", "03")
+        val traditional = AnimePlayList("gg線路（繁中）", titles.mapIndexed { i, label -> AnimePlayListEpisode(label, cht(i)) })
+        val simplified = AnimePlayList("gg線路（簡中）", titles.mapIndexed { i, label -> AnimePlayListEpisode(label, gg(i)) })
+        val cyc = AnimePlayList("cyc線路", (1..3).map { AnimePlayListEpisode("第0${it}集", "other-$it") })
+        val detail = AnimeDetailPageData("3017", "作品", "", "", playLists = listOf(cyc, simplified, traditional))
+        val row = TvLibraryParser.parseHistoryItems("""{"items":[{"animeId":"3017","title":"作品",
+            "episodeIndex":1,"episodeId":"old-id","episodeLabel":"第02集","provider":"girigiri_cht",
+            "currentTime":621.25,"duration":1420,"updatedAt":"$latest"}]}""").single()
+        val cloud = row.toPreviewHistory()
+        val device = row.toVideoHistoryEntity().copy(episodeId = cht(1))
+        for ((remote, local) in listOf(cloud to null, null to device, cloud.copy(playbackProvider = null) to device)) {
+            val selected = previewEpisode(detail, remote, local, PlaybackLinePreference.CYC)!!
+            assertEquals(2, selected.playlistIndex)
+            assertEquals(cht(2), selected.episode.episodeId)
+            assertEquals(621_250L, selected.startPositionMs)
+            assertEquals(selected, previewCandidates(detail, selected).first())
+        }
+        assertEquals(cht(3), previewEpisode(detail, cloud.copy(completed = true), null)!!.episode.episodeId)
+        assertEquals("other-2", previewEpisode(detail, cloud, null, chosenLine = 0)!!.episode.episodeId)
+        assertEquals(0, previewEpisode(detail, null, null, PlaybackLinePreference.CYC)!!.playlistIndex)
+        assertNull(previewEpisode(detail.copy(playLists = listOf(cyc)), cloud.copy(episodeLabel = ""), null))
+    }
+
     @Test fun pairedResumeHonorsProviderSlotAndTheVerifiedSuccessorAcrossARecap() {
         val labels = (1..7).map { "第0${it}集" } + listOf("第7.5集", "第08集")
         val gg = AnimePlayList("gg線路（簡中）", labels.mapIndexed { index, label -> AnimePlayListEpisode(label, gg(index)) })
