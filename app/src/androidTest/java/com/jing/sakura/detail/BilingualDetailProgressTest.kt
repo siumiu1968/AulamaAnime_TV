@@ -1,6 +1,7 @@
 package com.jing.sakura.detail
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -152,6 +153,20 @@ class BilingualDetailProgressTest {
             checkBar(4, null) // Watched only under the other identity, in both editions.
             checkBar(5, if (signedIn) .75f else null)
             checkBar(6, null)
+
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                // The fill touches the bottom and follows the pill's curve, including the far end at 100%.
+                for (n in 1..2) {
+                    val pixels = compose.onNodeWithText(label(english, n)).captureToImage().toPixelMap()
+                    fun sample(x: Float, y: Float) = pixels[(pixels.width * x).toInt(), (pixels.height * y).toInt()]
+                    val fill = sample(.30f, .96f)
+                    assertNotEquals(sample(.30f, .82f), fill)
+                    assertEquals(fill, sample(.14f, .93f))
+                    assertNotEquals(fill, sample(.04f, .96f))
+                    assertEquals(n == 2, sample(.86f, .93f) == fill)
+                    assertNotEquals(fill, sample(.96f, .96f))
+                }
+            }
 
             val links = requests.filter { it.pathSegments.last() == "counterpart" }
             assertEquals(setOf("0", "1"), links.map { it.queryParameter("episodeIndex") }.toSet())
