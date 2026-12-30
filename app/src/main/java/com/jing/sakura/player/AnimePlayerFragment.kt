@@ -2258,7 +2258,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         updateControlsAutoHideFor(event)
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             cancelAutoNextForRemoteInteraction()
-            if (!scrubbing && !(isLeftRight && bar?.hasFocus() == true) &&
+            // Moving between Next and Continue only cancels the countdown. Down opens the controls.
+            val choosingOutro = (primaryFocused || continueFocused) && activePlaybackSkip?.advancesEpisode == true
+            if ((!choosingOutro || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) &&
+                !scrubbing && !(isLeftRight && bar?.hasFocus() == true) &&
                 !isCenterKey(event.keyCode) && event.keyCode != KeyEvent.KEYCODE_BACK) showPlayerHeader()
         }
 
