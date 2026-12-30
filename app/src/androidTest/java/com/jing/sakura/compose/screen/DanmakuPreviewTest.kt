@@ -35,6 +35,10 @@ class DanmakuPreviewTest {
         link.assertDoesNotExist()
         compose.runOnIdle { credited.value = "Comments from Taizen" }
         repeat(4) { compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionDown) } }
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            compose.onNodeWithText("About translation").assertIsFocused()
+                .performKeyInput { pressKey(Key.DirectionDown) }
+        }
         link.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle { assertEquals(1, opened); credited.value = "Comments from BoarChat" }
         link.assertDoesNotExist()
