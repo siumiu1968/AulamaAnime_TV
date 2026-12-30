@@ -37,9 +37,11 @@ import com.jing.sakura.R
 import com.jing.sakura.TvAudio
 import com.jing.sakura.detail.FavoriteUiState
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 import com.jing.sakura.TvOptions
 import com.jing.sakura.TvSession
 import com.jing.sakura.compose.common.localizedText
@@ -347,15 +349,22 @@ fun DetailScreen(
                             scaleY = scaleX
                         }.clip(RoundedCornerShape(50))
                             .then(if (fraction > 0f) Modifier.progressSemantics(fraction) else Modifier)
-                            .drawBehind { drawRect(lerp(Tile, accent, emphasis.value)) }
+                            .drawBehind {
+                                drawRect(lerp(Tile, accent, emphasis.value))
+                                if (fraction > 0f) {
+                                    // Map progress along the visible chord halfway up the band so even 1% shows.
+                                    // The pill's own clip shapes both corners when the episode is complete.
+                                    val band = 4.dp.toPx()
+                                    val half = band / 2f
+                                    val inset = size.height / 2f - sqrt(half * (size.height - half))
+                                    val end = if (fraction >= 1f) size.width else inset + (size.width - 2 * inset) * fraction
+                                    drawRect(if (current) Ink.copy(.6f) else accent,
+                                        Offset(0f, size.height - band), Size(end, band))
+                                }
+                            }
                             .clickable(remember { MutableInteractionSource() }, null) { play(idx) }) {
                             Caption(ep.episode, Modifier.align(Alignment.Center).padding(horizontal = 6.dp),
                                 color = lerp(if (idx == resume) accent else Color.White, Ink, emphasis.value))
-                            if (fraction > 0f) Box(Modifier.align(Alignment.BottomCenter)
-                                .fillMaxWidth().padding(start = 13.dp, end = 13.dp, bottom = 3.dp)) {
-                                Box(Modifier.fillMaxWidth(fraction).height(3.dp)
-                                    .background(if (current) Ink.copy(.75f) else accent, RoundedCornerShape(50)))
-                            }
                         }
                     }
                 }

@@ -150,7 +150,9 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
         if (feedback != null) { delay(2100); feedback = null }
     }
     // A return to the foreground during the manual refresh must not start a second request.
-    LaunchedEffect(top, favoritesOnly) { if (top && !refreshing) refreshPage() }
+    LaunchedEffect(top, favoritesOnly) {
+        if (top && !refreshing) viewModel.refreshLibrary(favoritesOnly, returning = true)
+    }
     LaunchedEffect(a, top) {
         if (a == null || !top) return@LaunchedEffect
         delay(105)
@@ -185,8 +187,8 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
             val h = history[id]
             var copyWidth by remember(info.imageUrl) { mutableStateOf(362.dp) }
             val previewItem = a.takeIf { railFocused && !picking && !confirm && !submitting }
-            val armed = key(h?.episodeId, h?.updateTime) {
-                PreviewRequest(previewItem, { viewModel.preparePreview(it, h) }, viewModel::cancelPreview)
+            val armed = key(h?.episodeId, h?.updateTime, filter) {
+                PreviewRequest(previewItem, { viewModel.preparePreview(it, h, filter) }, viewModel::cancelPreview)
             }
             val nearby = remember(rows, a) {
                 rows.firstOrNull { row -> row.value.any { it === a } }?.value?.nearbyCovers(a).orEmpty()
@@ -228,7 +230,7 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                             submitting = true
                             scope.launch {
                                 try {
-                                    val video = try { viewModel.resume(a, h) }
+                                    val video = try { viewModel.resume(a, h, filter) }
                                         catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                                         catch (_: Exception) { null }
                                     if (TvSession.awake.value && TvSession.foreground.value === context) {

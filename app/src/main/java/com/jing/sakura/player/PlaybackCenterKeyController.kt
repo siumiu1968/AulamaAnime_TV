@@ -36,7 +36,11 @@ internal class PlaybackCenterKeyController(
     var isLocked = false
         private set
     private var unlockOnRelease = false
-    val isActive: Boolean get() = downAtMs != null || boosting
+    // A locked speed outlives the original key sequence. Its UP still belongs to
+    // that hold, but the next OK must be available to the focused skip button.
+    val hasPendingPress: Boolean get() = downAtMs != null
+    val isActive: Boolean get() = hasPendingPress || boosting
+    val defersSkipPrompt: Boolean get() = isActive && !isLocked
 
     fun charge(nowMs: Long): Float = if (isLocked) 1f else
         downAtMs?.let {

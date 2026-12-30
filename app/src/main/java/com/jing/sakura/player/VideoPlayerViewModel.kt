@@ -25,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -79,7 +80,13 @@ class VideoPlayerViewModel(
     private var currentPlaylistIndex = anime.playlistIndex
 
     private var _saveHistoryJob: Job? = null
+    private var exiting = false
+    private var lastSnapshotTime = 0L
+    private var playingIndex = 0
+    private var playingPlaylistIndex = 0
+    private var playingCount = 1
 
+    @Volatile
     private var lastRemoteSyncAt = 0L
     private var lastLinkedEpisode: String? = null
 
@@ -238,7 +245,26 @@ class VideoPlayerViewModel(
             lastRemoteSyncAt = 0L
             forcedCompletedEpisodeId = null
         }
+        // The selected index may change before the next stream actually takes over.
+        playingIndex = playIndex.coerceAtLeast(0)
+        playingPlaylistIndex = currentPlaylistIndex
+        playingCount = playList.size.coerceAtLeast(1)
         this.playingEpisode = episode
+    }
+
+    // The STARTED collector replays this value after the decoder has been released.
+    // Resume the actual stream (including refreshed URLs) without claiming a preview twice.
+    internal fun rememberInterruptedPlayback(source: EpisodeUrlAndHistory, playWhenReady: Boolean) {
+        if (exiting || playingIndex != playIndex || playingPlaylistIndex != currentPlaylistIndex ||
+            source.episode != playingEpisode || _videoUrl.value.getOrNull()?.episode != source.episode ||
+            forcedCompletedEpisodeId == source.episode.episodeId || authRepository.session.value.historyKey != historyOwner
+        ) return
+        _videoUrl.value = Resource.Success(source.copy(
+            lastPlayPosition = currentPlayPosition,
+            videoDuration = videoDuration.takeIf { it > 0L } ?: source.videoDuration,
+            sourceSwitchPlaying = playWhenReady,
+            previewHandoffId = null
+        ))
     }
 
     fun init() {
@@ -631,47 +657,46 @@ class VideoPlayerViewModel(
         _playList.getOrNull(_playIndex.value)?.episode.orEmpty()
 
     fun startSaveHistory() {
-        if (_saveHistoryJob?.isActive == true) return
-        _saveHistoryJob = viewModelScope.launch(Dispatchers.IO) {
+        if (exiting || _saveHistoryJob?.isActive == true) return
+        // Capture episode, position and timestamp together on the player thread.
+        _saveHistoryJob = viewModelScope.launch {
             while (true) {
                 com.jing.sakura.TvSession.awaitActive()
-                if (playingEpisode != null) {
-                    saveHistorySnapshot()
-                    delay(5000L)
-                } else {
-                    delay(2000L)
+                val snapshot = buildHistorySnapshot()
+                if (snapshot != null) {
+                    withContext(Dispatchers.IO) { saveHistorySnapshot(snapshot, periodic = true) }
                 }
+                delay(if (snapshot == null) 2000L else 5000L)
             }
         }
     }
 
-    fun stopSaveHistory() {
+    fun stopSaveHistory(leavingPlayer: Boolean = false): Job? {
+        if (exiting) return null
+        exiting = leavingPlayer
         _saveHistoryJob?.cancel()
         _saveHistoryJob = null
-        val snapshot = buildHistorySnapshot() ?: return
-        if (snapshot.accountKey.isNotBlank()) {
-            historySyncQueue.enqueue(snapshot.accountKey, snapshot.payload)
-            PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context)
-        }
-        if (playingEpisode != null) {
-            viewModelScope.launch(Dispatchers.IO) {
-                videoHistoryDao.saveHistory(snapshot.entity)
+        val snapshot = buildHistorySnapshot() ?: return null
+        // Only the local transaction and offline queue must survive activity teardown.
+        return viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { saveHistorySnapshot(snapshot) }
+                    .onFailure { Log.w(TAG, "Unable to save playback position", it) }
             }
         }
     }
 
-    private suspend fun saveHistorySnapshot() {
-        val snapshot = buildHistorySnapshot() ?: return
+    private fun saveHistorySnapshot(snapshot: HistorySnapshot, periodic: Boolean = false) {
+        if (!videoHistoryDao.savePlaybackHistory(snapshot.entity)) return
         if (snapshot.accountKey.isNotBlank()) {
             historySyncQueue.enqueue(snapshot.accountKey, snapshot.payload)
             // One uploader per account. A routine save must not cancel a slow request.
-            if (snapshot.capturedAt - lastRemoteSyncAt >= REMOTE_SYNC_INTERVAL_MS) {
-                PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context, periodicSave = true)
-                lastRemoteSyncAt = snapshot.capturedAt
+            if (!periodic || snapshot.capturedAt - lastRemoteSyncAt >= REMOTE_SYNC_INTERVAL_MS) {
+                PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context, periodicSave = periodic)
+                if (periodic) lastRemoteSyncAt = snapshot.capturedAt
             }
         }
-        videoHistoryDao.saveHistory(snapshot.entity)
-        if (snapshot.entity.episodeId != lastLinkedEpisode) {
+        if (periodic && snapshot.entity.episodeId != lastLinkedEpisode) {
             lastLinkedEpisode = snapshot.entity.episodeId
             viewModelScope.launch(Dispatchers.IO) {
                 if (authRepository.session.value.historyKey == historyOwner) {
@@ -683,7 +708,6 @@ class VideoPlayerViewModel(
 
     private fun buildHistorySnapshot(forceCompleted: Boolean = false): HistorySnapshot? {
         val episode = playingEpisode ?: return null
-        val now = System.currentTimeMillis()
         val duration = videoDuration.coerceAtLeast(0L)
         val completed = forceCompleted || forcedCompletedEpisodeId == episode.episodeId
         val position = if (completed) {
@@ -691,10 +715,13 @@ class VideoPlayerViewModel(
         } else {
             currentPlayPosition.coerceAtLeast(0L)
         }
+        if (!completed && duration == 0L && position == 0L) return null
+        val now = maxOf(System.currentTimeMillis(), lastSnapshotTime + 1)
+        lastSnapshotTime = now
         val entity = VideoHistoryEntity(
                 accountKey = historyOwner,
-                episodeIndex = _playIndex.value.coerceAtLeast(0),
-                episodeCount = _playList.size.coerceAtLeast(1),
+                episodeIndex = playingIndex,
+                episodeCount = playingCount,
                 animeId = anime.animeId,
                 animeName = anime.animeName,
                 episodeId = episode.episodeId,
@@ -763,12 +790,7 @@ class VideoPlayerViewModel(
             runCatching {
                 withTimeoutOrNull(COMPLETION_SYNC_TIMEOUT_MS) {
                     withContext(Dispatchers.IO) {
-                        if (snapshot.accountKey.isNotBlank()) {
-                            historySyncQueue.enqueue(snapshot.accountKey, snapshot.payload)
-                            // The existing worker can sync the durable queue without holding up playback.
-                            PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context)
-                        }
-                        videoHistoryDao.saveHistory(snapshot.entity)
+                        saveHistorySnapshot(snapshot)
                     }
                 }
             }.onFailure { error ->

@@ -60,6 +60,15 @@ interface VideoHistoryDao {
         animeId: String
     ): VideoHistoryEntity?
 
+    // A periodic save may arrive after the final checkpoint, including after a rewind.
+    @Transaction
+    fun savePlaybackHistory(history: VideoHistoryEntity): Boolean {
+        val previous = queryHistoryByEpisodeId(history.accountKey, history.episodeId, history.sourceId, history.animeId)
+        if (previous != null && previous.updateTime > history.updateTime) return false
+        saveHistory(history)
+        return true
+    }
+
     @Query("delete from video_history where accountKey = :accountKey")
     fun deleteAll(accountKey: String)
 

@@ -24,6 +24,7 @@ import com.jing.sakura.compose.screen.PlayerReturnOverlay
 import com.jing.sakura.compose.screen.showCastNotice
 import com.jing.sakura.compose.screen.returnBackdrop
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.jing.sakura.R
@@ -36,11 +37,6 @@ internal enum class PlayerWindowMotion(val enter: Int, val openBehind: Int, val 
     Episode(R.anim.tv_player_enter, R.anim.tv_player_hold, R.anim.tv_player_hold, R.anim.tv_player_exit),
     Preview(0, 0, R.anim.tv_hold, R.anim.tv_player_fade),
     None(0, 0, 0, 0);
-
-    // A preview handoff can become a full episode. Only the automatic end of
-    // the playlist folds it away. Back during the preview keeps its fade.
-    fun shouldFold(fromDetail: Boolean, lastEpisode: Boolean) =
-        this != None && (lastEpisode || (fromDetail && this == Episode))
 
     companion object {
         fun select(previewHandoffId: String?, reduced: Boolean) = when {
@@ -66,6 +62,8 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     private var previewBitmap: Bitmap? = null
     private var windowMotion = PlayerWindowMotion.None
     private var returning = false
+    private var exitSave: Job? = null
+    private var closing = false
     private var detailBackdrop: Bitmap? = null
     private var launchCover: ImageView? = null
     private val coverTimeout = Runnable { fadeLaunchCover() }
@@ -139,20 +137,21 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
         }
     }
 
-    override fun finish() = finishPlayback(lastEpisode = false)
+    override fun finish() = finishPlayback(returnToCaller = true)
 
-    internal fun finishLastEpisode() = finishPlayback(lastEpisode = true)
+    // A new cast or a selection on the finale sheet already started another activity.
+    internal fun finishForReplacement() = finishPlayback(returnToCaller = false)
 
-    private fun finishPlayback(lastEpisode: Boolean) {
+    private fun finishPlayback(returnToCaller: Boolean) {
         if (returning || isFinishing || isDestroyed) return
-        if (!windowMotion.shouldFold(intent.getBooleanExtra(RETURN_TO_DETAIL, false), lastEpisode) ||
-            !hasWindowFocus() || isChangingConfigurations) {
-            super.finish()
-            return
-        }
         returning = true
         val player = supportFragmentManager.findFragmentByTag(TAG_PLAYER) as? AnimePlayerFragment
-        player?.pauseForSleep()
+        exitSave = player?.saveBeforeExit()
+        // All full-screen players return the same way, including a promoted shelf preview.
+        if (!returnToCaller || windowMotion == PlayerWindowMotion.None || !hasWindowFocus() || isChangingConfigurations) {
+            finishReturn()
+            return
+        }
         val root = findViewById<FrameLayout>(R.id.playback_root)
         PlayerReturn.capture(player?.surfaceView, root) { frame ->
             if (isDestroyed || isFinishing) return@capture
@@ -169,9 +168,17 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     }
 
     private fun finishReturn() {
-        if (isDestroyed || isFinishing) return
-        setResult(RESULT_OK)
-        super.finish()
+        if (closing || isDestroyed || isFinishing) return
+        closing = true
+        lifecycleScope.launch {
+            // Normally committed during the fold. With reduced motion, let Room finish before
+            // the shelf resumes, without blocking the UI thread or waiting for the network.
+            exitSave?.join()
+            if (!isDestroyed && !isFinishing) {
+                setResult(RESULT_OK)
+                super.finish()
+            }
+        }
     }
 
     override fun onStop() {

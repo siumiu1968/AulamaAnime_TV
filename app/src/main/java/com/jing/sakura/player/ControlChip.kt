@@ -26,6 +26,8 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
     private var image: ImageView? = null
     private var transport = false
     private var quality: QualityPill? = null
+    private var speed = false
+    private val macQuality get() = quality?.assisted == true || quality == QualityPill.MAC_IDLE
 
     override fun onFinishInflate() {
         super.onFinishInflate()
@@ -50,12 +52,12 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             layoutParams = layoutParams.apply {
                 width = diameter
                 height = diameter
-                // Leanback rewrites marginStart for both bars. Only tighten the transport buttons.
-                (this as? ViewGroup.MarginLayoutParams)?.marginEnd = -(26f * density).toInt()
+                // Leanback spaces centres 80dp apart. Keep 8dp between the 40dp transport buttons.
+                (this as? ViewGroup.MarginLayoutParams)?.marginEnd = -(32f * density).toInt()
             }
             image?.let { it.layoutParams = it.layoutParams.apply { width = (23f*density).toInt(); height = width } }
         }
-        sizeQualityPill()
+        sizeSecondaryPill()
         paintState()
     }
 
@@ -76,8 +78,9 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         val full = description?.toString().orEmpty()
         val previousQuality = quality
         quality = QualityPill.fromDescription(full)
+        speed = full.startsWith("播放速度")
         val short = quality?.caption ?: when {
-            full.startsWith("播放速度") -> full.substringAfterLast(" ")
+            speed -> full.substringAfterLast(" ")
             language == TvLanguage.English && full in listOf("選擇集數", "Episodes") -> "Eps"
             full == "Subtitles" -> "Subs"
             full == "選擇集數" -> "集數"
@@ -85,39 +88,43 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             else -> full
         }
         caption?.text = ChineseText.convert(short, language)
-        sizeQualityPill()
+        sizeSecondaryPill()
         if (quality != previousQuality) paintState()
         super.setContentDescription(ChineseText.convert(full, language))
     }
 
-    private fun sizeQualityPill() {
-        val kind = quality ?: return
+    private fun sizeSecondaryPill() {
         val row = parent as? ViewGroup ?: return
+        if (transport || (row.parent as? ViewGroup)?.id != R.id.secondary_controls_dock) return
         val index = row.indexOfChild(this)
-        if (index < 1 || transport) return
         val label = caption ?: return
         val density = resources.displayMetrics.density
-        val mac = kind.assisted || kind == QualityPill.MAC_IDLE
-        // Keep the same width during HDR changes. Leanback spaces button centres,
-        // so a wider child needs half its extra width on each neighbouring gap.
-        val longest = if (mac) QualityPill.MAC_BOTH.caption else ChineseText.convert("畫質", language)
-        val wanted = kotlin.math.ceil(label.paint.measureText(longest) + 46f * density).toInt()
-        val previous = row.getChildAt(index - 1)
-        val extra = ((wanted - previous.layoutParams.width) / 2).coerceAtLeast(0) +
-            if (mac) (5f * density).toInt() else 0
-        fun setGap(child: android.view.View, gap: Int) {
-            val params = child.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-            if (params.marginEnd != gap) {
-                params.marginEnd = gap
-                child.requestLayout()
-            }
+        val base = resources.getDimensionPixelSize(R.dimen.player_secondary_chip_width)
+        val text = when {
+            macQuality -> QualityPill.MAC_BOTH.caption
+            quality != null -> ChineseText.convert("畫質", language)
+            speed -> label.text.toString()
+            else -> ""
         }
+        // Icon 19dp, gap 5dp and 11dp of space on either side of the group.
+        val wanted = maxOf(base, kotlin.math.ceil(label.paint.measureText(text) + 46f * density).toInt())
         if (layoutParams.width != wanted) {
             layoutParams.width = wanted
             requestLayout()
         }
-        setGap(previous, extra)
-        setGap(this, if (index + 1 < row.childCount) extra else 0)
+        // Leanback spaces centres. Both neighbours can grow independently.
+        fun spaceBetween(left: ControlChip?, right: ControlChip?) {
+            if (left == null || right == null) return
+            val params = left.layoutParams as ViewGroup.MarginLayoutParams
+            val gap = (params.width + right.layoutParams.width) / 2 - base +
+                if (right.macQuality) (5f * density).toInt() else 0
+            if (params.marginEnd != gap) {
+                params.marginEnd = gap
+                left.requestLayout()
+            }
+        }
+        spaceBetween(row.getChildAt(index - 1) as? ControlChip, this)
+        spaceBetween(this, row.getChildAt(index + 1) as? ControlChip)
     }
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, rect: Rect?) {

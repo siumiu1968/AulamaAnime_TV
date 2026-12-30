@@ -78,6 +78,24 @@ class PlaybackCenterKeyControllerTest {
         c.onKeyDown(4500, 0)
         assertEquals(CenterKeyAction.STOP_BOOST, c.onKeyUp(4600))
     }
+
+    @Test fun lockedSpeedAllowsPromptsWhileTheOriginalOkReleaseStillBelongsToTheHold() {
+        val c = PlaybackCenterKeyController()
+        c.onKeyDown(0, 0)
+        c.onLongPressTimeout(500)
+        assertEquals(true, c.defersSkipPrompt)
+        c.onKeyDown(1000, 1)
+        c.onKeyDown(2000, 2)
+        assertEquals(CenterKeyAction.LOCK_BOOST, c.onKeyDown(3000, 3))
+        assertEquals(false, c.defersSkipPrompt)
+        assertEquals(true, c.hasPendingPress)
+        assertEquals(CenterKeyAction.NONE, c.onKeyUp(3100))
+        assertEquals(false, c.hasPendingPress)
+        assertEquals(true, c.isLocked)
+        assertEquals(false, c.defersSkipPrompt)
+        assertEquals(CenterKeyAction.STOP_BOOST, c.onBackKey(true))
+    }
+
     @Test fun interruptedRemoteRepeatKeepsCharge() {
         val c = PlaybackCenterKeyController()
         c.onKeyDown(0, 0)
