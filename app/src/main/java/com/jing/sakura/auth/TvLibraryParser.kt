@@ -50,7 +50,15 @@ object TvLibraryParser {
 
     fun parseFavorites(body: String): List<AnimeData> {
         val root = JsonParser.parseString(body).asJsonObject
-        return RecommendationParser.parseItems(root.array("items"))
+        return root.array("items").mapNotNull { it.takeIf(JsonElement::isJsonObject)?.asJsonObject?.libraryCard() }
+            .distinctBy(AnimeData::id)
+    }
+
+    private fun JsonObject.libraryCard(): AnimeData? {
+        val card = RecommendationParser.mapItem(this) ?: return null
+        if (card.sourceId != EnglishSource.ID) return card
+        val label = EnglishRecommendationParser.nextAiringLabel(this, card.currentEpisode)
+        return if (label == card.currentEpisode) card else card.copy(currentEpisode = label)
     }
 
     fun parseHistory(body: String): List<AnimeData> {
@@ -212,7 +220,7 @@ object TvLibraryParser {
             ?.asJsonObject
             ?: root
         if ((root.has("ok") && !root.boolean("ok")) || item.boolean("hidden")) return TvAnimeDetailPayload()
-        val catalogItem = runCatching { RecommendationParser.mapItem(item) }.getOrNull()
+        val catalogItem = runCatching { item.libraryCard() }.getOrNull()
         val episodeLabels = item.array("episodes")
             .mapNotNull { element ->
                 val episode = element.takeIf(JsonElement::isJsonObject)?.asJsonObject
@@ -297,9 +305,13 @@ object TvLibraryParser {
 
     internal fun seriesCompletion(item: JsonObject, fallback: String): SeriesCompletion {
         val completion = item.objectOrNull("completion")
+        val status = completion?.primitiveString("sourceStatus").orEmpty()
+            .ifBlank { item.primitiveString("status") }.ifBlank { fallback }.trim()
+        val id = item.primitiveString("id").ifBlank { item.primitiveString("animeId") }
+            .ifBlank { item.primitiveString("vod_id") }
         return SeriesCompletion(
-            sourceStatus = completion?.primitiveString("sourceStatus").orEmpty()
-                .ifBlank { item.primitiveString("status") }.ifBlank { fallback }.trim(),
+            sourceStatus = if (EnglishSource.pair(id) != null)
+                EnglishRecommendationParser.nextAiringLabel(item, status) else status,
             finished = completion?.boolean("finished") == true,
             sourceUpdatedAtEpochMs = CloudTimestamp.parseEpochMs(completion?.primitiveString("sourceUpdatedAt").orEmpty()),
             expectedEpisodes = completion?.primitiveString("expectedEpisodes")?.toDoubleOrNull()

@@ -3,6 +3,7 @@ package com.jing.sakura.auth
 import com.jing.sakura.history.toVideoHistoryEntity
 import com.jing.sakura.repo.CycaniSource
 import com.jing.sakura.repo.EnglishSource
+import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -70,6 +71,36 @@ class TvLibraryParserTest {
         assertEquals(1, items.size)
         assertEquals("收藏一", items.single().title)
         assertEquals("第 3 集", items.single().currentEpisode)
+    }
+
+    @Test
+    fun onlyActiveEnglishFavoritesAndDetailsLocalizeVerifiedAirtimes() {
+        val original = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
+            val hkt = "Ep. 8 · Mon 08:30 HKT"
+            val local = "Ep. 8 · Sun 19:30"
+            val row = """{"id":"en:154587:52991","title":"Frieren","status":"$hkt",
+                "nextAiringAt":"2027-01-04T00:30:00Z","completion":{"finished":false,"expectedEpisodes":12}}"""
+            val chinese = row.replace("en:154587:52991", "cw:3946")
+            val favorites = TvLibraryParser.parseFavorites("""{"items":[$row,$row,$chinese]}""")
+            assertEquals(listOf(local, hkt), favorites.map { it.currentEpisode })
+
+            fun detail(item: String) = TvLibraryParser.parseAnimeDetail("""{"ok":true,"item":$item}""")
+            val active = detail(row)
+            assertEquals(local, active.catalogItem!!.currentEpisode)
+            assertEquals(local, active.completion.sourceStatus)
+            assertEquals(12, active.completion.expectedEpisodes)
+            val counted = row.dropLast(1) + ""","currentEpisode":"Episode 7"}"""
+            assertEquals("Episode 7", detail(counted).catalogItem!!.currentEpisode)
+            for (unchanged in listOf(chinese, row.replace("nextAiringAt", "scheduledAt"), row.replace("false", "true"))) {
+                val preserved = detail(unchanged)
+                assertEquals(hkt, preserved.catalogItem!!.currentEpisode)
+                assertEquals(hkt, preserved.completion.sourceStatus)
+            }
+        } finally {
+            TimeZone.setDefault(original)
+        }
     }
 
     @Test

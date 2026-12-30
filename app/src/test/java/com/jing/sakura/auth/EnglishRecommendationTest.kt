@@ -303,6 +303,69 @@ class EnglishRecommendationTest {
         assertEquals(0, legacy.current)
     }
 
+    private fun mondaySchedule(item: String, zone: String? = null): String {
+        val days = (1..7).joinToString(",") { """{"day":$it,"items":[${if (it == 1) item else ""}]}""" }
+        val zoneField = zone?.let { ""","scheduleTimeZone":"$it"""" }.orEmpty()
+        return """{"ok":true,"days":[$days]$zoneField}"""
+    }
+
+    @Test fun onlyLegacyHktRowsCanUseVerifiedProviderCountsWhenCatalogCountIsAbsent() {
+        val old = card(work, """{"en1":1,"en2":2}""").replace(""""catalogEpisodeCount":2""",
+            """"status":"Ep. 2 · Mon 23:35 HKT"""")
+        var count = 0
+        val week = EnglishRecommendationParser.schedule(mondaySchedule(old)) { _, _, n -> count = n }!!
+        assertTrue(week.hongKongSchedule)
+        assertEquals("Ep 2 · Mon 23:35 HKT", week.timeline.first().second.single().currentEpisode)
+        assertEquals(2, count)
+        assertNull(EnglishRecommendationParser.schedule(mondaySchedule(old.replace(" HKT", ""), "UTC"),
+            timeZone = TimeZone.getTimeZone("UTC")))
+        for (bad in listOf(old.replace(" HKT", ""), old.replace(""""en1":1,"en2":2""", """"en3":2"""),
+            old.replace(""""status":""", """"catalogEpisodeCount":null,"status":"""),
+            old.replace(""""status":""", """"catalogOnly":true,"status":"""))) {
+            assertNull(EnglishRecommendationParser.schedule(mondaySchedule(bad)))
+        }
+    }
+
+    @Test fun fixedOffsetAndStaleHktUseTheScheduledInstantEvenWhenTheLocalDayChanges() {
+        val zone = TimeZone.getTimeZone("GMT+05:30")
+        val moment = "2027-01-03T18:00:00.000Z"
+        val stale = card(work).dropLast(1) + ""","status":"Ep. 2 · Mon 02:00 HKT","scheduledEpisode":3,
+            "scheduledAt":"$moment","nextAiringAt":"2027-01-05T18:00:00Z"}"""
+        val body = mondaySchedule(stale, "+05:30")
+        val week = EnglishRecommendationParser.schedule(body, CloudTimestamp.parseEpochMs(moment), zone)!!
+        assertFalse(week.hongKongSchedule)
+        assertEquals(6, week.current)
+        assertTrue(week.timeline.first().second.isEmpty())
+        val item = week.timeline.last().second.single()
+        assertEquals("Ep 2 · Sun 23:30", item.currentEpisode)
+        assertEquals("Ep 3 scheduled · Sun 23:30", item.scheduledLabel)
+        assertNull(EnglishRecommendationParser.schedule(body.replace(moment, "invalid"), timeZone = zone))
+        assertNull(EnglishRecommendationParser.schedule(body.replace("+05:30", "-05:30"), timeZone = zone))
+        assertNull(EnglishRecommendationParser.schedule(body.replace("+05:30", "+25:00"), timeZone = zone))
+    }
+
+    @Test fun recommendationsAndUpcomingDetailsConvertOnlyExplicitNextAiringInstants() {
+        val original = TimeZone.getDefault()
+        val moment = "2027-01-04T00:30:00Z"
+        val info = ""","status":"Ep. 2 · Mon 08:30 HKT","nextAiringAt":"$moment"}"""
+        val body = """{"ok":true,"recommendations":[${card(work).dropLast(1)}$info]}"""
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
+            assertEquals("Ep 2 · Sun 19:30", EnglishRecommendationParser.home(body)!!.single().currentEpisode)
+            for (fallback in listOf(body.replace("nextAiringAt", "scheduledAt"), body.replace(moment, "invalid"))) {
+                assertEquals("Ep 2 · Mon 08:30 HKT", EnglishRecommendationParser.home(fallback)!!.single().currentEpisode)
+            }
+            val pending = card(work, "{}").dropLast(1) + ""","relatedReady":true,"related":[],"catalogOnly":true""" +
+                info.replace("Ep. 2", "Coming soon")
+            val payload = EnglishRecommendationParser.detail("""{"ok":true,"item":$pending}""", work, null)!!
+            assertEquals("Coming soon · Sun 19:30", payload.catalogItem!!.currentEpisode)
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kathmandu"))
+            assertEquals("Ep 2 · Mon 06:15", EnglishRecommendationParser.home(body)!!.single().currentEpisode)
+        } finally {
+            TimeZone.setDefault(original)
+        }
+    }
+
     @Test fun sameShowOnTwoDatesKeepsBothSlotsWithoutRepeatingADailyCard() {
         fun event(day: String) = card(work).replace(""""catalogEpisodeCount":2""",
             """"catalogEpisodeCount":2,"status":"Ep. 2 · $day 19:30","scheduledEpisode":3""")

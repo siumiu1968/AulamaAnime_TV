@@ -154,7 +154,7 @@ internal class EnglishWebCatalog(
         limits[id] = row.release(count)
         val format = row.text("format")
         val badge = when {
-            count == 0 -> row.text("status").ifBlank { "Coming soon" }
+            count == 0 -> EnglishRecommendationParser.nextAiringLabel(row, row.text("status").ifBlank { "Coming soon" })
             format == "MOVIE" && count == 1 -> "Movie"
             row.obj("completion")?.text("finished") == "true" && count > 1 -> "$count eps"
             else -> "Ep $count"
