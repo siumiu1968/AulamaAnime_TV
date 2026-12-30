@@ -318,6 +318,11 @@ class EnglishRecommendationTest {
         val week = EnglishRecommendationParser.schedule(body, timeZone = TimeZone.getTimeZone("Europe/London"))!!
         assertEquals("Ep 2 · Mon 19:30", week.timeline[0].second.single().currentEpisode)
         assertEquals("Ep 2 · Thu 19:30", week.timeline[3].second.single().currentEpisode)
+        assertEquals("Ep 3 scheduled · Thu 19:30", week.timeline[3].second.single().scheduledLabel)
+        val earlier = EnglishRecommendationParser.schedule(body.replace("\"scheduledEpisode\":3", "\"scheduledEpisode\":1"),
+            timeZone = TimeZone.getTimeZone("Europe/London"))!!.timeline[3].second.single()
+        assertEquals("Ep 1 · Thu 19:30", earlier.scheduledLabel)
+        assertEquals("Ep 2 · Thu 19:30", earlier.currentEpisode)
     }
 
     @Test fun scheduleOnlyAnnouncementsStayUnplayableAcrossDetailOutagesAndAccountChangesUntilRelease() = runBlocking {

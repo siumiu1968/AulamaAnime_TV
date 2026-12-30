@@ -79,9 +79,11 @@ internal fun englishAiringLabel(label: String, use24HourClock: Boolean): String 
     var day by remember(days, initialDay) { mutableIntStateOf(initialDay) }
     val use24HourClock = !english || android.text.format.DateFormat.is24HourFormat(context)
     val entries = days.timeline[day].second
-    val list = remember(entries, use24HourClock) {
-        if (use24HourClock) entries
-        else entries.map { it.copy(currentEpisode = englishAiringLabel(it.currentEpisode, use24HourClock)) }
+    val list = remember(entries, english, use24HourClock) {
+        if (!english) entries
+        else entries.map {
+            it.copy(currentEpisode = englishAiringLabel(it.scheduledLabel ?: it.currentEpisode, use24HourClock))
+        }
     }
     val tabs = remember(days) { days.timeline.map { FocusRequester() } }
     val first = remember { FocusRequester() }

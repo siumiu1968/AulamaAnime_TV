@@ -52,7 +52,15 @@ internal object EnglishRecommendationParser {
             val item = parseCard(row, requirePlayback = !announcement)?.takeIf { seen.add(it.id) }
                 ?: return@mapNotNull null
             if (announcement) onAnnouncement?.invoke(item, row["format"]?.takeIf { it.isJsonPrimitive }?.asString.orEmpty())
-            item
+            val number = row["scheduledEpisode"]?.takeIf { localSchedule && it.isJsonPrimitive }
+                ?.asString?.toIntOrNull()?.takeIf { it in 1..9999 }
+            val time = item.currentEpisode.substringAfterLast(" · ")
+            if (number != null && localReleaseTime.matches(time)) {
+                val pending = number > (row["catalogEpisodeCount"]?.takeIf { it.isJsonPrimitive }
+                    ?.asString?.toIntOrNull() ?: 0)
+                val label = if (pending) "Ep $number scheduled" else "Ep $number"
+                item.copy(scheduledLabel = "$label · $time")
+            } else item
         }
     }
 

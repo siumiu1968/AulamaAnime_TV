@@ -293,7 +293,9 @@ class HomeViewModel(
             val englishWeek = if (source == EnglishSource.ID) async {
                 val week = homeSection { authRepository.fetchEnglishSchedule() }
                 if (week != null && source == currentSourceId && authRepository.session.value == session) {
-                    _todayUpdates.value = week.timeline[week.current].second
+                    _todayUpdates.value = week.timeline[week.current].second.map { item ->
+                        item.scheduledLabel?.let { item.copy(currentEpisode = it) } ?: item
+                    }
                 }
                 week
             } else null
