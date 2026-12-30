@@ -83,7 +83,7 @@ internal class EnglishSource(
         val media = query("""query(${'$'}id:Int!){Media(id:${'$'}id,type:ANIME,isAdult:false){
             $FIELDS airingSchedule(notYetAired:false,perPage:1){pageInfo{total}}
         }}""", JsonObject().apply { addProperty("id", id) }).obj("Media") ?: throw IOException("Title unavailable")
-        return detail(media, animeId)
+        return detail(media, animeId, catalog)
     }
 
     override suspend fun fetchVideoUrl(animeId: String, episodeId: String): Resource<AnimationSource.VideoUrlResult> {
@@ -296,18 +296,20 @@ internal class EnglishSource(
                 rating = media.text("averageScore").toIntOrNull()?.let { (it / 10.0).toString() }.orEmpty())
         }
 
-        internal fun detail(media: JsonObject, expected: String): AnimeDetailPageData {
+        internal fun detail(media: JsonObject, expected: String, catalog: EnglishWebCatalog? = null): AnimeDetailPageData {
             val item = catalogCard(media, allowUpcoming = true)?.takeIf { it.id == expected && !isSuppressedAnime(it) }
                 ?: throw IOException("English title mismatch")
             return editionDetail(item, released(media), media.text("format"),
                 finished = media.text("status") == "FINISHED",
                 upcoming = media.text("status") == "NOT_YET_RELEASED" ||
-                    (media.text("status") == "RELEASING" && media.obj("nextAiringEpisode")?.text("episode") == "1"))
+                    (media.text("status") == "RELEASING" && media.obj("nextAiringEpisode")?.text("episode") == "1"),
+                // AniList knows what has aired, but not which slots a provider withdrew.
+                available = { catalog?.allows(it) != false && EnglishEditions.playback(it) != null })
         }
 
         internal fun editionDetail(
             item: AnimeData, count: Int, format: String, finished: Boolean, upcoming: Boolean,
-            availableIds: Set<String>? = null, preferredServer: Int = 1
+            available: (EnglishEpisode) -> Boolean = { true }, preferredServer: Int = 1
         ): AnimeDetailPageData {
             val (ani, mal) = requireNotNull(pair(item.id))
             val isSingleMovie = format == "MOVIE" && count == 1
@@ -316,7 +318,7 @@ internal class EnglishSource(
                 range: IntRange = 1..EnglishEditions.lineCount(ani, mal, server, count)
             ) = AnimePlayList(label, range.mapNotNull { n ->
                 val episode = EnglishEpisode(ani, mal, n, server = server)
-                if (availableIds != null && episode.id !in availableIds) return@mapNotNull null
+                if (!available(episode)) return@mapNotNull null
                 val name = when {
                     server == 2 && episode.backupDoubleBills > 0 -> "Ep ${n * 2 - 1}–${n * 2}"
                     EnglishEditions.fullSpecial(episode) -> "Full special (1–5)"

@@ -183,10 +183,12 @@ class EnglishWebCatalogTest {
         assertNull(catalog.detail(id))
         val media = JsonParser.parseString("""{"id":219548,"idMal":65323,"format":"TV","status":"FINISHED",
             "episodes":4,"title":{"english":"Spirit Circle"}}""").asJsonObject
-        val fallback = EnglishSource.detail(media, id)
+        val fallback = EnglishSource.detail(media, id, catalog)
         assertEquals(listOf("en2:219548:65323:1", "en2:219548:65323:3"),
             fallback.playLists.flatMap { line -> line.episodeList.map { it.episodeId } })
         assertTrue(fallback.playLists.single().defaultPlayList)
+        assertEquals(listOf(4, 4), EnglishSource.detail(media, id, EnglishWebCatalog { null })
+            .playLists.map { it.episodeList.size })
     }
 
     @Test fun backupOnlyShowsOneDefaultLineAndCannotSilentlyStartOrRetryOnA() = runBlocking {

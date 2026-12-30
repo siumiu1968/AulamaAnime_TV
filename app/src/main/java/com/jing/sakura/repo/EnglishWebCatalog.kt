@@ -282,7 +282,7 @@ internal class EnglishWebCatalog(
         }
         return EnglishSource.editionDetail(item, count, row.text("format"),
             finished = row.obj("completion")?.text("finished") == "true", upcoming = false,
-            availableIds = ids, preferredServer = preferred).copy(englishRelease = release)
+            available = { it.id in ids }, preferredServer = preferred).copy(englishRelease = release)
     }
 
     private fun episodeIds(row: JsonObject, id: String, release: EnglishRelease, preview: Boolean): Set<String> {
