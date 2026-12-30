@@ -80,7 +80,10 @@ internal class PlaybackSkipPromptKeyController {
 /** Keeps skip actions predictable while progress seeking and D-pad input are in flight. */
 internal class PlaybackSkipUiStateMachine {
     private var current: ActivePlaybackSkip? = null
+    // A metadata gap must not undo an explicit cancellation in the same credits.
     private var countdownCancelled = false
+    private val countingDown: Boolean
+        get() = current?.advancesEpisode == true && !countdownCancelled && !currentEnteredThroughSeek
     private var dismissedType: ActivePlaybackSkip.Type? = null
     private var continuedOutroStartMs: Long? = null
     private var skipTargetMs: Long? = null
@@ -108,19 +111,20 @@ internal class PlaybackSkipUiStateMachine {
         if (changed) {
             currentEnteredThroughSeek = nextEntryComesFromSeek
             nextEntryComesFromSeek = false
-            countdownCancelled = currentEnteredThroughSeek
         }
-        val reveal = wake && !next.advancesEpisode
+        if (next.advancesEpisode && timedOutType == next.type) countdownCancelled = true
+        val reveal = wake && !countingDown
         if (reveal) timedOutType = null
-        val visible = next.advancesEpisode || next.type != timedOutType
-        // A menu, a hold or a seek can delay the first visible frame past segment entry.
-        val showTransient = !next.advancesEpisode && visible && (appearing || changed || reveal)
+        val visible = next.type != timedOutType
+        val start = changed && visible && countingDown
+        // A cancelled pair shares the skip prompt's timer, but only waking it should
+        // take focus back from Continue or the seek bar.
+        val showTransient = !countingDown && visible && (appearing || changed || reveal)
         return PlaybackSkipUiDecision(
             active = next,
             isVisible = visible,
-            shouldStartCountdown = changed && visible && next.advancesEpisode && !countdownCancelled
-                && !currentEnteredThroughSeek,
-            shouldRequestInitialFocus = showTransient || (changed && visible && !currentEnteredThroughSeek),
+            shouldStartCountdown = start,
+            shouldRequestInitialFocus = if (next.advancesEpisode) start || reveal else showTransient,
             shouldScheduleAutoHide = showTransient
         )
     }
@@ -131,14 +135,17 @@ internal class PlaybackSkipUiStateMachine {
         return true
     }
 
-    fun promptState(): PlaybackSkipPromptState = when {
-        current == null || current?.advancesEpisode == true -> PlaybackSkipPromptState.INACTIVE
+    fun promptState(keyKind: PlaybackSkipPromptKeyKind? = null): PlaybackSkipPromptState = when {
+        current == null || countingDown -> PlaybackSkipPromptState.INACTIVE
+        // With two choices, dispatch OK to the focused button, never the shortcut.
+        current?.advancesEpisode == true && keyKind == PlaybackSkipPromptKeyKind.CONFIRM ->
+            PlaybackSkipPromptState.INACTIVE
         current?.type == timedOutType -> PlaybackSkipPromptState.HIDDEN
         else -> PlaybackSkipPromptState.VISIBLE
     }
 
     fun onRemoteInteraction(): Boolean {
-        if (current?.advancesEpisode != true || countdownCancelled) return false
+        if (!countingDown) return false
         countdownCancelled = true
         return true
     }
@@ -165,6 +172,7 @@ internal class PlaybackSkipUiStateMachine {
             if (positionMs == null || positionMs >= start) return
             continuedOutroStartMs = null
         }
+        countdownCancelled = false
         timedOutType = null
         if (positionMs == null || positionMs != skipTargetMs) dismissedType = null
         skipTargetMs = null
@@ -173,6 +181,7 @@ internal class PlaybackSkipUiStateMachine {
     }
 
     fun reset() {
+        countdownCancelled = false
         continuedOutroStartMs = null
         timedOutType = null
         dismissedType = null
@@ -183,7 +192,6 @@ internal class PlaybackSkipUiStateMachine {
 
     private fun resetSegment() {
         current = null
-        countdownCancelled = false
         currentEnteredThroughSeek = false
     }
 

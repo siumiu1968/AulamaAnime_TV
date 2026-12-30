@@ -2140,7 +2140,6 @@ class AnimePlayerFragment : VideoSupportFragment() {
         updateControlsAutoHideFor(event)
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             cancelAutoNextForRemoteInteraction()
-            refreshTransientSkipAutoHideForRemoteInteraction()
             if (!scrubbing && !(isLeftRight && bar?.hasFocus() == true) &&
                 !isCenterKey(event.keyCode) && event.keyCode != KeyEvent.KEYCODE_BACK) showPlayerHeader()
         }
@@ -2197,7 +2196,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             KeyEvent.ACTION_DOWN -> skipPromptKeyController.onKeyDown(
                 keyId = event.keyCode,
                 keyKind = keyKind,
-                promptState = skipUiState.promptState(),
+                promptState = skipUiState.promptState(keyKind),
                 playerControlsVisible = areTransportControlsVisible() &&
                     !(event.keyCode == KeyEvent.KEYCODE_DPAD_UP && playbackProgress?.hasFocus() == true),
                 repeatCount = event.repeatCount
@@ -2630,6 +2629,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         if (skipUiState.onRemoteInteraction()) {
             skipSegmentButton?.cancelCountdown()
         }
+        refreshTransientSkipAutoHideForRemoteInteraction()
     }
 
     private fun wakePlayerControls() {
@@ -2640,7 +2640,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         scheduleControlsAutoHide()
         val position = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
         if (skipUiState.promptState() != PlaybackSkipPromptState.INACTIVE &&
-            activeSkipAt(position)?.advancesEpisode == false) {
+            skipUiState.sameAction(activeSkipAt(position))) {
             renderSkipSegment(position, wake = true)
         } else {
             focusPlaybackProgress()

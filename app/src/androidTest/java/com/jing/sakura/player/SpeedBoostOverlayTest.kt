@@ -15,6 +15,47 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SpeedBoostOverlayTest {
+    @Test fun labelMovesWithThePillBetweenWholePixels() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val boost = SpeedBoostOverlay(instrumentation.targetContext)
+            val dp = boost.resources.displayMetrics.density
+            val width = 1600 + (94 * dp).toInt()
+            val height = (160 * dp).toInt()
+            boost.layout(0, 0, width, height)
+            boost.showBoost(null)
+            val side = (72 * dp).toInt()
+            val frame = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(frame)
+            canvas.translate(side / 2f - width / 2f, side / 2f - (height - 64 * dp))
+            // Track the label and arrows before and after the fill reaches them.
+            // Sample each column below the label to account for the blue gradient.
+            for (charge in listOf(.08f, 1f)) {
+                val offsets = (0..16).map { step ->
+                    frame.eraseColor(Color.TRANSPARENT)
+                    // A 1,600 px track over 25,600 ms moves 1/16 px per step.
+                    boost.updateCharge(charge, 12_800L + step, 25_600L)
+                    boost.draw(canvas)
+                    var weight = 0L
+                    var moment = 0L
+                    for (x in (12 * dp).toInt() until (61 * dp).toInt()) {
+                        val background = Color.blue(frame.getPixel(x, (46 * dp).toInt()))
+                        for (y in (28 * dp).toInt() until (44 * dp).toInt()) {
+                            val blue = Color.blue(frame.getPixel(x, y))
+                            val contrast = (if (charge < .5f) blue - background else background - blue).coerceAtLeast(0)
+                            weight += contrast
+                            moment += contrast * x
+                        }
+                    }
+                    assertTrue(weight > 0)
+                    moment.toFloat() / weight - step / 16f
+                }
+                val drift = offsets.max() - offsets.min()
+                assertTrue("2× drifted $drift px at charge=$charge", drift < .25f)
+            }
+        }
+    }
+
     @Test fun chargeFollowsTheHiddenSeekBarThenOnlyTheCornerLockRemains() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val frame = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
