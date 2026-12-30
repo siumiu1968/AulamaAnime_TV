@@ -11,6 +11,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
+import java.util.TimeZone
 
 class EnglishRecommendationTest {
     private val work = "en:21087:30276"
@@ -255,6 +256,68 @@ class EnglishRecommendationTest {
         assertEquals(third, week.timeline[2].second.single().id)
         assertTrue(EnglishRecommendationParser.home(body)!!.isEmpty())
         assertNull(EnglishRecommendationParser.schedule(body.replace("22:00 HKT", "22:00"), 0))
+    }
+
+    @Test fun scheduleRequestsTheCurrentDeviceZoneOnEveryReadAndRetainsAnnouncements() = runBlocking {
+        val original = TimeZone.getDefault()
+        val queries = mutableListOf<String?>()
+        val repo = repository(true) { request ->
+            val zone = request.url.queryParameter("tz")
+            queries.add(zone)
+            val local = if (zone == "America/New_York") "Sun 19:30" else "Mon 00:30"
+            val slot = if (zone == "America/New_York") 7 else 1
+            val upcoming = card(third, "{}").replace(""""catalogEpisodeCount":2""",
+                """"catalogOnly":true,"catalogEpisodeCount":0,"status":"$local","scheduledAt":"2027-01-04T00:30:00Z"""")
+            val days = (1..7).joinToString(",") { """{"day":$it,"items":[${if (it == slot) upcoming else ""}]}""" }
+            200 to """{"ok":true,"scheduleTimeZone":"$zone","days":[$days]}"""
+        }
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
+            val ny = repo.fetchEnglishSchedule()!!
+            assertFalse(ny.hongKongSchedule)
+            assertEquals("Sun 19:30", ny.timeline[6].second.single().currentEpisode)
+            assertTrue(repo.englishAnnouncements[third]!!.upcoming)
+            assertFalse(repo.englishAnnouncements[third]!!.hasEpisodes)
+            TimeZone.setDefault(TimeZone.getTimeZone("Europe/London"))
+            val uk = repo.fetchEnglishSchedule()!!
+            assertEquals("Mon 00:30", uk.timeline.first().second.single().currentEpisode)
+            assertTrue(uk.timeline[6].second.isEmpty())
+            assertEquals(listOf("America/New_York", "Europe/London"), queries)
+        } finally {
+            TimeZone.setDefault(original)
+        }
+    }
+
+    @Test fun localWeekdayAcceptsCanonicalZoneAliasesAndRejectsResponsesFromAnotherZone() {
+        val eastern = TimeZone.getTimeZone("US/Eastern")
+        val now = CloudTimestamp.parseEpochMs("2027-01-04T00:30:00Z")
+        val released = card(work).replace(""""catalogEpisodeCount":2""", """"catalogEpisodeCount":2,"status":"Ep. 2 · Sun 19:30"""")
+        val days = (1..7).joinToString(",") { """{"day":$it,"items":[${if (it == 7) released else ""}]}""" }
+        val body = """{"ok":true,"scheduleTimeZone":"America/New_York","days":[$days]}"""
+        val week = EnglishRecommendationParser.schedule(body, now, eastern)!!
+        assertEquals(6, week.current)
+        assertEquals("Ep 2 · Sun 19:30", week.timeline[week.current].second.single().currentEpisode)
+        assertNull(EnglishRecommendationParser.schedule(body, now, TimeZone.getTimeZone("Europe/London")))
+        val legacy = EnglishRecommendationParser.schedule("""{"ok":true,"days":[$days]}""", now, eastern)!!
+        assertTrue(legacy.hongKongSchedule)
+        assertEquals(0, legacy.current)
+    }
+
+    @Test fun sameShowOnTwoDatesKeepsBothSlotsWithoutRepeatingADailyCard() {
+        fun event(day: String) = card(work).replace(""""catalogEpisodeCount":2""",
+            """"catalogEpisodeCount":2,"status":"Ep. 2 · $day 19:30","scheduledEpisode":3""")
+        val days = (1..7).joinToString(",") { day ->
+            val items = when (day) {
+                1 -> listOf(event("Mon"), event("Mon")).joinToString(",")
+                4 -> event("Thu")
+                else -> ""
+            }
+            """{"day":$day,"items":[$items]}"""
+        }
+        val body = """{"ok":true,"scheduleTimeZone":"Europe/London","days":[$days]}"""
+        val week = EnglishRecommendationParser.schedule(body, timeZone = TimeZone.getTimeZone("Europe/London"))!!
+        assertEquals("Ep 2 · Mon 19:30", week.timeline[0].second.single().currentEpisode)
+        assertEquals("Ep 2 · Thu 19:30", week.timeline[3].second.single().currentEpisode)
     }
 
     @Test fun scheduleOnlyAnnouncementsStayUnplayableAcrossDetailOutagesAndAccountChangesUntilRelease() = runBlocking {

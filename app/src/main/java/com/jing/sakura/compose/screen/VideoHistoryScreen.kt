@@ -62,6 +62,9 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
     val local = content.records
     val guest by viewModel.guestMode.collectAsState()
     val top = interactive()
+    if (favoritesOnly && LocalTvLanguage.current == TvLanguage.English) {
+        OnEnglishScheduleClockChange(top) { viewModel.refreshLibrary(favoritesOnly = true, scheduleChanged = true) }
+    }
     val preview by viewModel.preview.collectAsState()
     var railFocused by remember { mutableStateOf(false) }
     val calendar = remember(top, loading) { WatchCalendar(System.currentTimeMillis()) }

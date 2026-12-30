@@ -35,6 +35,7 @@ import com.jing.sakura.compose.screen.DeviceLoginScreen
 import com.jing.sakura.compose.screen.FirstLaunchSetup
 import com.jing.sakura.compose.screen.FitWelcomeType
 import com.jing.sakura.compose.screen.HomeScreen
+import com.jing.sakura.compose.screen.OnEnglishScheduleClockChange
 import com.jing.sakura.compose.screen.GuestImportDialog
 import com.jing.sakura.compose.screen.PlayerGuide
 import com.jing.sakura.compose.screen.RegionBlockedScreen
@@ -137,6 +138,9 @@ class MainActivity : com.jing.sakura.CinemaActivity() {
             val prepareWelcome = unobstructed && (authState is AuthUiState.Welcome ||
                 (authState is AuthUiState.Checking && authRepository.session.value == null && !authRepository.trialActive))
             val english = com.jing.sakura.compose.common.LocalTvLanguage.current == com.jing.sakura.compose.common.TvLanguage.English
+            if (english && enteredApp) OnEnglishScheduleClockChange(active) {
+                viewModel.refreshSyncedContent(force = true)
+            }
             var welcomeAnime by remember(prepareWelcome, english) { mutableStateOf(emptyList<AnimeData>()) }
             LaunchedEffect(prepareWelcome, active, english) {
                 if (!active || !prepareWelcome) return@LaunchedEffect

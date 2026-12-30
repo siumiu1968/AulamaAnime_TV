@@ -143,6 +143,22 @@ class FavoriteNewEpisodePolicyTest {
         )
     }
 
+    @Test
+    fun englishFavoritesUseWallTimeOnSpringForwardSunday() {
+        val before = anime("en:10:20", "Ep 1 · Sun 01:30").copy(sourceId = "english")
+        val after = anime("en:30:40", "Ep 2 · Sun 03:00").copy(sourceId = "english")
+        val week = UpdateTimeLine(6, List(7) { day ->
+            "Day" to if (day == 6) listOf(before, after) else emptyList()
+        })
+        val favorites = applyFavoriteNewEpisodeBadges(
+            listOf(before, after), week, emptyList(), emptyList(),
+            nowEpochMs = CloudTimestamp.parseEpochMs("2027-03-14T07:30:00Z"),
+            timeZone = TimeZone.getTimeZone("America/New_York")
+        )
+        assertEquals(listOf(after.id, before.id), favorites.map(AnimeData::id))
+        assertEquals("New · Ep 2", favorites.first().newEpisodeBadge)
+    }
+
     private fun anime(id: String, episode: String, addedAt: Long = 0L) = AnimeData(
         id = id,
         url = "",

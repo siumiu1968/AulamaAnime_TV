@@ -51,17 +51,20 @@ import com.jing.sakura.timeline.initialBrowseDay
 internal fun weekdayTabLabel(day: String, language: TvLanguage): String =
     if (language == TvLanguage.English) day.take(3) else day
 
-private val englishAiringTime = Regex("""(Ep \d+ · )([01]\d|2[0-3]):([0-5]\d)""")
+private val englishAiringTime = Regex("""((?:.+ · )?(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) )?)([01]\d|2[0-3]):([0-5]\d)""")
 
 internal fun englishAiringLabel(label: String, use24HourClock: Boolean): String {
     if (use24HourClock) return label
-    val (episode, hours, minutes) = englishAiringTime.matchEntire(label)?.destructured ?: return label
+    val (prefix, hours, minutes) = englishAiringTime.matchEntire(label)?.destructured ?: return label
     val hour = hours.toInt()
     val suffix = if (hour < 12) "AM" else "PM"
-    return "$episode${(hour + 11) % 12 + 1}:$minutes $suffix"
+    return "$prefix${(hour + 11) % 12 + 1}:$minutes $suffix"
 }
 
 @Composable fun TimelineScreen(viewModel: TimelineViewModel) {
+    val top = interactive()
+    val english = viewModel.sourceId == EnglishSource.ID
+    if (english) OnEnglishScheduleClockChange(top, viewModel::loadData)
     val state by viewModel.timelines.collectAsState()
     val days = state.getOrNull()
     if (days == null || days.timeline.isEmpty()) {
@@ -74,14 +77,12 @@ internal fun englishAiringLabel(label: String, use24HourClock: Boolean): String 
     val preview by viewModel.previewState.collectAsState()
     val initialDay = days.initialBrowseDay(viewModel.sourceId)
     var day by remember(days, initialDay) { mutableIntStateOf(initialDay) }
-    val english = viewModel.sourceId == EnglishSource.ID
     val use24HourClock = !english || android.text.format.DateFormat.is24HourFormat(context)
     val entries = days.timeline[day].second
     val list = remember(entries, use24HourClock) {
         if (use24HourClock) entries
         else entries.map { it.copy(currentEpisode = englishAiringLabel(it.currentEpisode, use24HourClock)) }
     }
-    val top = interactive()
     val tabs = remember(days) { days.timeline.map { FocusRequester() } }
     val first = remember { FocusRequester() }
     var item by remember(day, list) { mutableStateOf(list.firstOrNull()) }

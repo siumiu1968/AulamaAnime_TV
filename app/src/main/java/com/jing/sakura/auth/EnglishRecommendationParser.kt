@@ -6,6 +6,8 @@ import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.UpdateTimeLine
 import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.repo.isSuppressedAnime
+import java.util.Calendar
+import java.util.TimeZone
 
 /** Only the English catalogue knows which editions have a playable subtitle line. */
 internal object EnglishRecommendationParser {
@@ -31,8 +33,11 @@ internal object EnglishRecommendationParser {
         item.copy(currentEpisode = item.currentEpisode.replaceFirst("Ep. ", "Ep "))
     }.getOrNull()
 
+    private val localReleaseTime = Regex("""(?:^| · )(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:[01]\d|2[0-3]):[0-5]\d$""")
+
     private fun JsonObject.cards(
-        key: String, seen: MutableSet<String>, onAnnouncement: ((AnimeData, String) -> Unit)? = null
+        key: String, seen: MutableSet<String>, onAnnouncement: ((AnimeData, String) -> Unit)? = null,
+        localSchedule: Boolean = false
     ): List<AnimeData> {
         val rows = get(key)?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
         return rows.mapNotNull { node ->
@@ -40,7 +45,9 @@ internal object EnglishRecommendationParser {
             val announcement = onAnnouncement != null && runCatching {
                 row["catalogOnly"]?.asBoolean == true && row["catalogEpisodeCount"]?.asString == "0" &&
                     row.getAsJsonObject("providerEpisodeCounts")?.size() == 0 &&
-                    row["status"]?.asString?.endsWith("HKT") == true
+                    row["status"]?.asString?.let { status ->
+                        if (localSchedule) localReleaseTime.containsMatchIn(status) else status.endsWith("HKT")
+                    } == true
             }.getOrDefault(false)
             val item = parseCard(row, requirePlayback = !announcement)?.takeIf { seen.add(it.id) }
                 ?: return@mapNotNull null
@@ -49,17 +56,33 @@ internal object EnglishRecommendationParser {
         }
     }
 
-    fun schedule(body: String, current: Int, onAnnouncement: (AnimeData, String) -> Unit = { _, _ -> }): UpdateTimeLine? = runCatching {
-        val days = root(body)?.getAsJsonArray("days") ?: return null
+    fun schedule(
+        body: String,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+        onAnnouncement: (AnimeData, String) -> Unit = { _, _ -> }
+    ): UpdateTimeLine? = runCatching {
+        val data = root(body) ?: return null
+        val responseZone = data["scheduleTimeZone"]?.asString
+        // Older servers always grouped days in Hong Kong. Intl may canonicalize a device's IANA alias.
+        if (responseZone != null && responseZone != timeZone.id) {
+            val canonical = TimeZone.getTimeZone(responseZone)
+            if ((canonical.id == "GMT" && responseZone != "GMT") || !canonical.hasSameRules(timeZone)) return null
+        }
+        val zone = if (responseZone == null) TimeZone.getTimeZone("Asia/Hong_Kong") else timeZone
+        val weekday = Calendar.getInstance(zone).apply { timeInMillis = nowEpochMs }.get(Calendar.DAY_OF_WEEK)
+        val days = data.getAsJsonArray("days") ?: return null
         val byDay = days.associate { it.asJsonObject["day"].asInt to it.asJsonObject }
         if (days.size() != 7 || byDay.keys != (1..7).toSet()) return null
-        val seen = mutableSetOf<String>()
+        val legacySeen = if (responseZone == null) mutableSetOf<String>() else null
         val labels = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
         val week = labels.mapIndexed { i, label ->
-            label to byDay.getValue(i + 1).cards("items", seen, onAnnouncement)
+            // A title can have releases on multiple local dates. Only collapse duplicates within a day.
+            label to byDay.getValue(i + 1).cards("items", legacySeen ?: mutableSetOf(), onAnnouncement,
+                localSchedule = responseZone != null)
         }
-        if (seen.isEmpty()) return null
-        UpdateTimeLine(current, week, hongKongSchedule = true)
+        if (week.all { it.second.isEmpty() }) return null
+        UpdateTimeLine((weekday + 5) % 7, week, hongKongSchedule = responseZone == null)
     }.getOrNull()
 
     fun home(body: String): List<AnimeData>? {

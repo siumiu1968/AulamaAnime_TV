@@ -114,11 +114,11 @@ class HistoryViewModel(
         )
     )
 
-    fun refreshLibrary(favoritesOnly: Boolean, returning: Boolean = false): Job {
+    fun refreshLibrary(favoritesOnly: Boolean, returning: Boolean = false, scheduleChanged: Boolean = false): Job {
         val job = synchronized(refreshLock) {
             refreshJob?.let {
                 // A request started before playback holds a snapshot from before the exit save.
-                if (!returning || favoritesOnly) return it
+                if (!scheduleChanged && (!returning || favoritesOnly)) return it
                 it.cancel()
             }
             val generation = refreshGeneration.incrementAndGet()

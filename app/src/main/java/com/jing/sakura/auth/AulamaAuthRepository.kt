@@ -52,6 +52,7 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.util.Calendar
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -406,10 +407,12 @@ class AulamaAuthRepository(
         }.orEmpty()
 
     internal suspend fun fetchEnglishSchedule(): UpdateTimeLine? {
-        val body = catalogBody("$API_BASE/en/schedule".toHttpUrl()) ?: return null
-        val weekday = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Hong_Kong"))
-            .get(Calendar.DAY_OF_WEEK)
-        return EnglishRecommendationParser.schedule(body, (weekday + 5) % 7, englishAnnouncements::remember)
+        val zone = TimeZone.getDefault()
+        val url = "$API_BASE/en/schedule".toHttpUrl().newBuilder()
+            .addQueryParameter("tz", zone.id).build()
+        val body = catalogBody(url) ?: return null
+        if (zone.id != TimeZone.getDefault().id) return null
+        return EnglishRecommendationParser.schedule(body, timeZone = zone, onAnnouncement = englishAnnouncements::remember)
     }
 
     internal suspend fun fetchEnglishRecommendations(): List<AnimeData>? =

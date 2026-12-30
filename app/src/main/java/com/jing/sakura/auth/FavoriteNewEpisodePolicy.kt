@@ -151,7 +151,9 @@ private fun latestScheduledUpdateEpochMs(
     } ?: 0
     val candidate = (weekStart.clone() as Calendar).apply {
         add(Calendar.DAY_OF_MONTH, dayIndex.coerceIn(0, 6))
-        add(Calendar.MINUTE, scheduledMinutes)
+        // These are wall-clock labels. Adding elapsed minutes shifts a release by an hour on DST Sundays.
+        set(Calendar.HOUR_OF_DAY, scheduledMinutes / 60)
+        set(Calendar.MINUTE, scheduledMinutes % 60)
         if (timeInMillis > nowEpochMs) add(Calendar.DAY_OF_MONTH, -7)
     }
     return candidate.timeInMillis
