@@ -54,7 +54,7 @@ class CountdownActionButton @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : TextView(context, attrs, defStyleAttr) {
     private val surfacePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
-    private val progressPaint = Paint(Paint.DITHER_FLAG).apply {
+    private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
     }
     private val bounds = RectF()
@@ -158,15 +158,20 @@ class CountdownActionButton @JvmOverloads constructor(
             // both ends instead of clipping and painting the same curved edge twice.
             val save = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null)
             canvas.drawRoundRect(bounds, radius, radius, surfacePaint)
-            val fillEdge = bounds.left + bounds.width() * progress
             progressPaint.shader = fillShader()
-            canvas.drawRect(bounds.left, bounds.top, fillEdge, bounds.bottom, progressPaint)
-            if (progress < 1f) {
-                // A soft glow riding the leading edge makes the bar read as charging.
+            if (progress >= 1f) {
+                canvas.drawPaint(progressPaint)
+            } else {
+                // Like the 2× pill, keep a full-radius tip even for a very short fill.
+                // SRC_ATOP trims the extra width at the left to the button silhouette.
+                val fillEdge = bounds.left + bounds.width() * progress
+                val start = bounds.left - 2f * radius
+                canvas.drawRoundRect(start, bounds.top, fillEdge, bounds.bottom, radius, radius, progressPaint)
                 val glowWidth = dp(GLOW_WIDTH_DP)
-                canvas.translate(fillEdge - glowWidth, 0f)
+                val offset = fillEdge - glowWidth
+                canvas.translate(offset, 0f)
                 progressPaint.shader = glowShader(glowWidth)
-                canvas.drawRect(0f, bounds.top, glowWidth, bounds.bottom, progressPaint)
+                canvas.drawRoundRect(start - offset, bounds.top, glowWidth, bounds.bottom, radius, radius, progressPaint)
             }
             canvas.restoreToCount(save)
         }
