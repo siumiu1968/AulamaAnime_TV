@@ -9,6 +9,23 @@ import re
 from urllib.parse import quote
 
 
+LOCALES = {"繁體中文": "zh-Hant", "English": "en", "廣東話": "yue-HK", "简体中文": "zh-Hans"}
+
+
+def split_notes(notes: str) -> dict:
+    """Read the four level-two language headings in docs/RELEASE-<version>.md."""
+    sections = re.split(r"^##[ \t]+(.+)$", notes.strip(), flags=re.MULTILINE)
+    headings = [heading.strip() for heading in sections[1::2]]
+    if not any(heading in LOCALES for heading in headings):
+        return {}  # Legacy release with a single description.
+    if sections[0].strip() or len(headings) != len(LOCALES) or set(headings) != set(LOCALES):
+        raise ValueError("Expected one section for each language: " + ", ".join(LOCALES))
+    localized = {LOCALES[heading]: text.strip() for heading, text in zip(headings, sections[2::2])}
+    if not all(localized.values()):
+        raise ValueError("Each language must have release notes")
+    return localized
+
+
 def read_version(gradle_path: Path) -> tuple[str, int]:
     source = gradle_path.read_text(encoding="utf-8")
     names = re.findall(r'^\s*versionName\s*=\s*"([^"\n]+)"\s*(?://[^\n]*)?$', source, re.MULTILINE)
@@ -41,7 +58,11 @@ def create_manifest(apk: Path, gradle: Path, repository: str, tag: str, notes: s
         "sha256": digest.hexdigest(),
         "size": size,
     }
-    if notes.strip():
+    translations = split_notes(notes)
+    if translations:
+        manifest["notesI18n"] = translations
+        manifest["notes"] = translations["zh-Hant"]
+    elif notes.strip():
         manifest["notes"] = notes.strip()
     return manifest
 
@@ -54,10 +75,13 @@ def main() -> None:
     parser.add_argument("--gradle", type=Path, default=Path("app/build.gradle.kts"))
     parser.add_argument("--output", type=Path, default=Path("tv-update-manifest.json"))
     parser.add_argument("--notes-file", type=Path)
+    parser.add_argument("--require-locales", action="store_true", help="Require all four TV languages for a new release")
     args = parser.parse_args()
     try:
         notes = args.notes_file.read_text(encoding="utf-8") if args.notes_file else ""
         manifest = create_manifest(args.apk, args.gradle, args.repository, args.tag, notes)
+        if args.require_locales and not manifest.get("notesI18n"):
+            raise ValueError("Missing localized notes; follow docs/RELEASE-4.1.0-beta.2.md")
         args.output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError) as error:
         parser.error(str(error))

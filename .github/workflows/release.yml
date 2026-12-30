@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Check TV release notes
+        run: python3 -m unittest discover -s scripts -p 'test_update_manifest.py'
       - name: Setup Java JDK
         uses: actions/setup-java@v4
         with:
@@ -115,24 +117,17 @@ jobs:
           APK_NAME: ${{ steps.apk.outputs.apk_name }}
         run: |
           RELEASE_FLAGS=()
-          MANIFEST_FLAGS=()
           if [[ "$REF_NAME" =~ -(alpha|beta|rc)(\.|-|$) ]]; then
             RELEASE_FLAGS+=(--prerelease)
           fi
           NOTES_FILE="docs/RELEASE-${REF_NAME#v}.md"
-          if [[ -f "$NOTES_FILE" ]]; then
-            RELEASE_FLAGS+=(--notes-file "$NOTES_FILE")
-            MANIFEST_FLAGS+=(--notes-file "$NOTES_FILE")
-          else
-            RELEASE_FLAGS+=(--generate-notes)
-          fi
           python3 scripts/create_update_manifest.py \
             --apk "$APK_NAME" \
             --repository "$GITHUB_REPOSITORY" \
             --tag "$REF_NAME" \
-            "${MANIFEST_FLAGS[@]}"
+            --notes-file "$NOTES_FILE" --require-locales
           gh release create "$REF_NAME" \
             "$APK_NAME" \
             tv-update-manifest.json \
-            --title "Aulama Anime TV ${REF_NAME}" \
+            --title "Aulama Anime TV ${REF_NAME}" --notes-file "$NOTES_FILE" \
             "${RELEASE_FLAGS[@]}"
