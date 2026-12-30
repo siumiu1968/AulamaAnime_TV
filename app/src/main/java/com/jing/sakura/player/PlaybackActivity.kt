@@ -24,7 +24,9 @@ import com.jing.sakura.compose.screen.PlayerReturnOverlay
 import com.jing.sakura.compose.screen.showCastNotice
 import com.jing.sakura.compose.screen.returnBackdrop
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import com.jing.sakura.R
 import com.jing.sakura.TvOptions
@@ -61,6 +63,8 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     private var previewBitmap: Bitmap? = null
     private var windowMotion = PlayerWindowMotion.None
     private var returning = false
+    private var exitSave: Job? = null
+    private var closing = false
     private var detailBackdrop: Bitmap? = null
     private var launchCover: ImageView? = null
     private val coverTimeout = Runnable { fadeLaunchCover() }
@@ -141,14 +145,14 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
 
     private fun finishPlayback(returnToCaller: Boolean) {
         if (returning || isFinishing || isDestroyed) return
-        // All full-screen players return the same way, including a promoted shelf preview.
-        if (!returnToCaller || windowMotion == PlayerWindowMotion.None || !hasWindowFocus() || isChangingConfigurations) {
-            super.finish()
-            return
-        }
         returning = true
         val player = supportFragmentManager.findFragmentByTag(TAG_PLAYER) as? AnimePlayerFragment
-        player?.pauseForSleep()
+        exitSave = player?.saveBeforeExit()
+        // All full-screen players return the same way, including a promoted shelf preview.
+        if (!returnToCaller || windowMotion == PlayerWindowMotion.None || !hasWindowFocus() || isChangingConfigurations) {
+            finishReturn()
+            return
+        }
         val root = findViewById<FrameLayout>(R.id.playback_root)
         PlayerReturn.capture(player?.surfaceView, root) { frame ->
             if (isDestroyed || isFinishing) return@capture
@@ -165,9 +169,17 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     }
 
     private fun finishReturn() {
-        if (isDestroyed || isFinishing) return
-        setResult(RESULT_OK)
-        super.finish()
+        if (closing || isDestroyed || isFinishing) return
+        closing = true
+        lifecycleScope.launch {
+            // Normally committed during the fold. With reduced motion, let Room finish before
+            // the shelf resumes, without blocking the UI thread or waiting for the network.
+            withTimeoutOrNull(500L) { exitSave?.join() }
+            if (!isDestroyed && !isFinishing) {
+                setResult(RESULT_OK)
+                super.finish()
+            }
+        }
     }
 
     override fun onStop() {

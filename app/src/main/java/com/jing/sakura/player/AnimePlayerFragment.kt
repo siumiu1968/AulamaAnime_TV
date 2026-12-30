@@ -84,6 +84,7 @@ import com.jing.sakura.data.Resource
 import com.jing.sakura.extend.secondsToMinuteAndSecondText
 import com.jing.sakura.extend.showLongToast
 import com.jing.sakura.extend.showShortToast
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -782,6 +783,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     fun pauseForSleep() { player?.pause() }
 
+    internal fun saveBeforeExit(): Job? {
+        flushAndHideQuickSeek()
+        snapshotPlaybackPosition()
+        val save = viewModel.stopSaveHistory(leavingPlayer = true)
+        player?.pause()
+        return save
+    }
+
     internal fun cancelCenterKeyHold() {
         pendingCenterAction = null
         view?.removeCallbacks(centerLongPressRunnable)
@@ -812,6 +821,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
     override fun onStop() {
         flushAndHideQuickSeek()
         pendingWakeDirectionKey = null
+        // Capture the original time before clearing an unconfirmed scrub preview.
+        snapshotPlaybackPosition()
         glue?.resetProgressSeek()
         pendingCenterAction = null
         view?.removeCallbacks(centerLongPressRunnable)
@@ -824,7 +835,6 @@ class AnimePlayerFragment : VideoSupportFragment() {
         cancelControlsAutoHide()
         applyCenterKeyAction(centerKeyController.cancel())
         playerHeader?.removeCallbacks(hideHeaderRunnable)
-        snapshotPlaybackPosition()
         viewModel.stopSaveHistory()
         destroyPlayer()
         videoOutput.release()
@@ -1515,10 +1525,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
             },
             updateProgress = {
-                viewModel.onPlayPositionChange(
-                    localPlayer.currentPosition.coerceAtLeast(0L),
-                    localPlayer.contentDuration.coerceAtLeast(0L)
-                )
+                snapshotPlaybackPosition()
                 if (!localPlayer.isPlaying && TvOptions.comments) overlay?.invalidate()
                 renderSkipSegment(localPlayer.currentPosition.coerceAtLeast(0L))
             },
