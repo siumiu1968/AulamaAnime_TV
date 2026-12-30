@@ -2,6 +2,7 @@ package com.jing.sakura.update
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.jing.sakura.compose.common.TvLanguage
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -191,6 +192,8 @@ internal class TvUpdateChecker(
             ?: throw IOException("Release 未包含適用於此裝置的 APK")
         val downloadUrl = urlPolicy.requireDownloadUrl(asset.requiredString("browser_download_url")).toString()
         val sha256 = normalizeSha256(asset.requiredString("digest"))
+        val body = root.optionalString("body").trim().take(MAX_RELEASE_NOTES_LENGTH)
+        val translations = localizedReleaseBody(body)
 
         return TvUpdateCheckResult.Available(
             TvUpdate(
@@ -198,9 +201,23 @@ internal class TvUpdateChecker(
                 versionCode = null,
                 downloadUrl = downloadUrl,
                 sha256 = sha256,
-                notes = root.optionalString("body").trim().take(MAX_RELEASE_NOTES_LENGTH)
+                notes = translations[TvLanguage.Traditional.storageValue] ?: body,
+                localizedNotes = translations
             )
         )
+    }
+
+    // GitHub returns the release Markdown directly, without the manifest's notesI18n field.
+    private fun localizedReleaseBody(body: String): Map<String, String> {
+        val sections = body.split(Regex("""(?m)^##[ \t]+"""))
+        if (sections.size != TvLanguage.entries.size + 1 || sections.first().isNotBlank()) return emptyMap()
+        val byName = sections.drop(1).associate {
+            it.substringBefore('\n').trim() to it.substringAfter('\n', "").trim()
+        }
+        return TvLanguage.entries.associate { language ->
+            val text = byName[language.nativeName]?.takeIf { it.isNotBlank() } ?: return emptyMap()
+            language.storageValue to text
+        }
     }
 
     private fun waitBeforeRetry() {
