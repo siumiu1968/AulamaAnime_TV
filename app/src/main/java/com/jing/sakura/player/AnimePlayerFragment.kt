@@ -1041,7 +1041,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             return
         }
         val trackParams = (trackSelector?.buildUponParameters() ?: localPlayer.trackSelectionParameters.buildUpon()).apply {
-            if (wantsEnglishCaptions) englishSubtitles()
+            if (wantsEnglishCaptions) englishPlayback()
             else setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
         }
         val builtParams = trackParams.build()
@@ -1629,7 +1629,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             previewMac = transfer.mac
             // Size the destination before Leanback attaches the already-running UHD decoder.
             if (previewMac != null) syncVideoOutput()
-            previewQualityPromotionPending = transfer.mac == null
+            previewQualityPromotionPending = transfer.mac == null && transfer.source.englishCaptions == null
             return transfer.player.apply {
                 volume = 1f
                 setSeekParameters(SeekParameters.CLOSEST_SYNC)
@@ -2174,11 +2174,15 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private fun applyTrackConstraint(constraint: Tv4kTrackConstraint, tunnel: Boolean = false) {
         val selector = trackSelector ?: return
         selector.setParameters(
-            selector.buildUponParameters()
-                .setTunnelingEnabled(tunnel)
-                .setMaxVideoSize(constraint.maxWidth, constraint.maxHeight)
-                .setMaxVideoBitrate(constraint.maxBitrate)
-                .setExceedVideoConstraintsIfNecessary(allowNativeUhd())
+            selector.buildUponParameters().setTunnelingEnabled(tunnel).apply {
+                // Upscaling changes the output, not the resolution requested from an English stream.
+                if (englishSubtitles != null) englishPlayback()
+                else {
+                    setMaxVideoSize(constraint.maxWidth, constraint.maxHeight)
+                    setMaxVideoBitrate(constraint.maxBitrate)
+                    setExceedVideoConstraintsIfNecessary(allowNativeUhd())
+                }
+            }
         )
     }
 

@@ -50,7 +50,7 @@ internal class DetailEpisodeWarmup(private val context: Context, private val cli
             val selector = episodeSelector(context, tvVideoOutput(context).supported)
             val english = EnglishStream.decode(episode.episode.episodeId)
             selector.setParameters(selector.buildUponParameters().apply {
-                if (english != null) englishSubtitles()
+                if (english != null) englishPlayback()
                 else setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
             })
             val control = PreviewHandoffLoadControl.create()
