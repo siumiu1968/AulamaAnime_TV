@@ -21,33 +21,21 @@ import com.jing.sakura.compose.common.TvLanguagePreferences
 
 /** Keep the crisp black shadow independent of the 4K gradient, matching PlayerTitleView. */
 internal class ChipCaptionView(context: Context, attrs: AttributeSet) : TextView(context, attrs) {
-    private var gradientColors: IntArray? = null
-    private var gradient: Shader? = null
-    private var gradientWidth = 0f
-
-    fun setGradientColors(colors: IntArray?) {
-        if (gradientColors.contentEquals(colors)) return
-        gradientColors = colors
-        gradient = null
-        invalidate()
-    }
-
     override fun onDraw(canvas: Canvas) {
-        val colors = gradientColors
-        val length = layout?.takeIf { it.lineCount > 0 }?.getLineWidth(0) ?: 0f
-        if (colors == null || length <= 0f) return super.onDraw(canvas)
-        if (gradient == null || length != gradientWidth) {
-            gradientWidth = length
-            gradient = LinearGradient(0f, 0f, length, 0f, colors, null, Shader.TileMode.CLAMP)
-        }
+        val activeShader = paint.shader
+        if (activeShader == null || shadowRadius <= 0f) return super.onDraw(canvas)
         // First pass paints the crisp black drop shadow without being tinted by the gradient shader.
-        super.onDraw(canvas)
-        paint.clearShadowLayer()
-        paint.shader = gradient
+        paint.shader = null
         try {
             super.onDraw(canvas)
         } finally {
-            paint.shader = null
+            paint.shader = activeShader
+        }
+        // Second pass paints the gradient glyphs cleanly on top of the solid black shadow.
+        paint.clearShadowLayer()
+        try {
+            super.onDraw(canvas)
+        } finally {
             paint.setShadowLayer(shadowRadius, shadowDx, shadowDy, shadowColor)
         }
     }
@@ -206,17 +194,11 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         })
         caption?.apply {
             setTextColor(if (focused) ink else Color.WHITE)
-            // Keep the black shadow independent of the gradient shader, matching PlayerTitleView and transport time labels.
-            val chipCaption = this as? ChipCaptionView
-            if (chipCaption != null) {
-                paint.shader = null
-                chipCaption.setGradientColors(if (enhanced && !focused && text.isNotEmpty()) qualityColors else null)
-            } else {
-                paint.shader = if (enhanced && !focused && text.isNotEmpty()) {
-                    LinearGradient(0f, 0f, paint.measureText(text, 0, text.length), 0f,
-                        qualityColors, null, Shader.TileMode.CLAMP)
-                } else null
-            }
+            // Bind to the glyphs, not the fixed-width pill; ChipCaptionView separates shadow and shader passes on draw.
+            paint.shader = if (enhanced && !focused && text.isNotEmpty()) {
+                LinearGradient(0f, 0f, paint.measureText(text, 0, text.length), 0f,
+                    qualityColors, null, Shader.TileMode.CLAMP)
+            } else null
             when {
                 focused || transport -> setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
                 else -> setShadowLayer(4f, 0f, 1.5f, 0xff000000.toInt())
@@ -224,7 +206,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         }
     }
     internal companion object {
-        val qualityFill = intArrayOf(0x4c1d3047, 0x52452b39)
+        val qualityFill = intArrayOf(0x4e25364a, 0x5c4d3b2c)
         val qualityColors = intArrayOf(
             0xff5ef5ef.toInt(), 0xff86caff.toInt(), 0xffccabff.toInt(),
             0xffff91cf.toInt(), 0xffffd88b.toInt()
