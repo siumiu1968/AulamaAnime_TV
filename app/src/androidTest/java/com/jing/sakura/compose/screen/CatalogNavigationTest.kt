@@ -1,6 +1,7 @@
 package com.jing.sakura.compose.screen
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -24,6 +25,34 @@ class CatalogNavigationTest {
     @get:Rule val compose = createComposeRule()
 
     private val covers = (1..15).map { AnimeData("$it", "", "Cover $it", sourceId = "test") }
+
+    @Test fun wheelKeepsThreeDaysAcrossWidthChangesAndRapidReversals() {
+        val days = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        var wide by mutableStateOf(false)
+        compose.setContent {
+            val entry = remember { FocusRequester() }
+            var cursor by remember { mutableIntStateOf(4) }
+            WeekdayWheel(days, cursor, Modifier.width(if (wide) 400.dp else 240.dp).focusRequester(entry),
+                move = { cursor += it }, enter = {})
+            TakeFocus(entry)
+        }
+        fun visible(vararg expected: String) {
+            compose.waitForIdle()
+            val labels = compose.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Text),
+                useUnmergedTree = true).fetchSemanticsNodes().sortedBy { it.boundsInRoot.left }
+            assertEquals(expected.toList(), labels.map { it.config[androidx.compose.ui.semantics.SemanticsProperties.Text].first().text })
+        }
+        visible("Thu", "Fri", "Sat")
+        compose.runOnIdle { wide = true }
+        visible("Thu", "Fri", "Sat")
+        compose.onRoot().performKeyInput { repeat(3) { pressKey(Key.DirectionRight) } }
+        visible("Sun", "Mon", "Tue")
+        compose.onRoot().performKeyInput {
+            repeat(9) { pressKey(Key.DirectionRight) }
+            repeat(3) { pressKey(Key.DirectionLeft) }
+        }
+        visible("Sat", "Sun", "Mon")
+    }
 
     @Test fun posterSoundsFollowActualMovesIncludingRepeatsAndRespectMute() {
         val sounds = mutableListOf<Int>()

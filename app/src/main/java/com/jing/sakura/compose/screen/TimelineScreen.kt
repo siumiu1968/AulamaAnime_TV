@@ -64,13 +64,20 @@ private fun Int.wrapDay(count: Int) = ((this % count) + count) % count
 ) {
     val language = LocalTvLanguage.current
     var focused by remember { mutableStateOf(false) }
-    val position by animateFloatAsState(cursor.toFloat(), tween(motion(190), easing = LinearOutSlowInEasing),
-        label = "weekday")
+    val slide = remember { Animatable(cursor.toFloat()) }
+    val duration = motion(185)
+    LaunchedEffect(cursor, duration) {
+        val target = cursor.toFloat()
+        val gap = abs(target - slide.value)
+        if (duration == 0) slide.snapTo(target)
+        else slide.animateTo(target, tween(if (gap > 1.05f) 100 else duration, easing = LinearOutSlowInEasing))
+    }
+    val position by slide.asState()
     val centre by remember { derivedStateOf { position.roundToInt() } }
     val label = days[cursor.wrapDay(days.size)]
     fun shift(step: Int) {
         if (days.size < 2) return
-        TvAudio.tick()
+        TvAudio.movePoster(step)
         move(step)
     }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
@@ -91,14 +98,14 @@ private fun Int.wrapDay(count: Int) = ((this % count) + count) % count
             .semantics { contentDescription = label }
             .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = enter),
             contentAlignment = Alignment.Center) {
-            val step = maxWidth / (if (maxWidth >= 255.dp) 5 else 3)
+            val step = maxWidth / 3
             val pitch = with(LocalDensity.current) { step.toPx() }
             Box(Modifier.width(step - 3.dp).height(36.dp).background(
                 if (focused) Color.White else Rose.copy(.25f), RoundedCornerShape(50)))
-            for (slot in centre - 3..centre + 3) key(slot) {
+            for (slot in centre - 1..centre + 1) key(slot) {
                 val distance = abs(slot - position)
                 val emphasis = (1f - distance).coerceIn(0f, 1f)
-                val edge = ((maxWidth.value / step.value + 1f) / 2f - distance).coerceIn(0f, 1f)
+                val edge = ((1.5f - distance) * 2f).coerceIn(0f, 1f)
                 Box(Modifier.width(step).graphicsLayer {
                     translationX = (slot - position) * pitch
                     alpha = edge * (1f - .19f * distance).coerceIn(0f, 1f)
@@ -106,7 +113,7 @@ private fun Int.wrapDay(count: Int) = ((this % count) + count) % count
                     scaleY = scaleX
                 }.then(if (slot == cursor) Modifier else Modifier.clearAndSetSemantics { }),
                     contentAlignment = Alignment.Center) {
-                    Caption(weekdayTabLabel(days[slot.wrapDay(days.size)], language), size = 15,
+                    Caption(weekdayTabLabel(days[slot.wrapDay(days.size)], language), size = 17,
                         color = androidx.compose.ui.graphics.lerp(Color.White, if (focused) Ink else Rose, emphasis))
                 }
             }
@@ -192,7 +199,7 @@ internal fun AnimeData.withLocalAiringLabel(use24HourClock: Boolean): AnimeData 
                     else timelineDisplayStatus(label, selected.year).substringAfter(" · "))
         } else Caption(if (days.fromCache) words("當日沒有離線資料","呢日冇離線資料", en = "No offline data for this day")
             else words("當日暫無更新","呢日暫時未有更新", en = "Nothing airing on this day"),Modifier.align(Alignment.Center),size = 19)
-        Row(Modifier.padding(start = Margin).width(copyWidth).height(headerHeight),
+        Row(Modifier.padding(start = Margin).width(copyWidth.coerceAtMost(362.dp)).height(headerHeight),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PageTitle(words("時間表", en = "Schedule"))
             WeekdayWheel(weekdays, cursor, Modifier.weight(1f).focusRequester(wheel)
