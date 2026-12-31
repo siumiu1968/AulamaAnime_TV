@@ -2,10 +2,15 @@ package com.jing.sakura.detail
 
 import com.jing.sakura.auth.TvHistoryItem
 import com.jing.sakura.auth.favoriteEpisodeNumber
+import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.room.VideoHistoryEntity
 
 /** An episode this close to its end reads as watched, like the web's full episode battery. */
 internal const val EPISODE_WATCHED_RATIO = 0.9f
+
+// English feature films have a single playback slot with no number in the label.
+internal fun detailProgressNumber(sourceId: String, label: String): Int =
+    if (sourceId == EnglishSource.ID && label == "Movie") 1 else favoriteEpisodeNumber(label)
 
 /**
  * Watched fraction for each episode number, merged from this TV's per-episode history and the
@@ -30,13 +35,13 @@ internal fun buildEpisodeProgress(
     }
     localHistory.forEach { row ->
         val ratio = if (row.videoDuration > 0L) row.lastPlayTime.toFloat() / row.videoDuration else 0f
-        if (row.videoDuration > 0L) record(favoriteEpisodeNumber(row.lastEpisodeName), ratio, row.updateTime)
+        if (row.videoDuration > 0L) record(detailProgressNumber(row.sourceId, row.lastEpisodeName), ratio, row.updateTime)
     }
     val dated = mutableSetOf<Int>()
     fun checkpoint(item: TvHistoryItem) {
         if (!item.completed && item.durationSeconds <= 0.0) return
         val label = item.route?.label?.takeIf { it.isNotBlank() } ?: item.episodeLabel
-        val current = if (label.isBlank()) item.episodeIndex + 1 else favoriteEpisodeNumber(label)
+        val current = if (label.isBlank()) item.episodeIndex + 1 else detailProgressNumber(item.playbackSourceId, label)
         if (item.updatedAtEpochMs > 0L) dated.add(current)
         val ratio = when {
             item.completed -> 1f

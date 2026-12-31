@@ -8,6 +8,7 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.core.app.ActivityOptionsCompat
@@ -19,11 +20,13 @@ import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.screen.DetailScreen
 import com.jing.sakura.compose.theme.AulamaTvRoot
+import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.data.AnimePlayList
 import com.jing.sakura.data.AnimePlayListEpisode
 import com.jing.sakura.player.NavigateToPlayerArg
 import com.jing.sakura.repo.CycaniSource
+import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.repo.WebPageRepository
 import com.jing.sakura.room.SakuraDatabase
 import com.jing.sakura.room.VideoHistoryEntity
@@ -45,6 +48,84 @@ import org.junit.Test
 @OptIn(ExperimentalTestApi::class)
 class DetailResumeTest {
     @get:Rule val compose = createComposeRule()
+
+    private fun captureLaunches(launched: MutableList<NavigateToPlayerArg>) =
+        object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                @Suppress("DEPRECATION")
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
+                    input: I, options: ActivityOptionsCompat?) {
+                    launched += (input as Intent).getSerializableExtra("video") as NavigateToPlayerArg
+                    dispatchResult(requestCode, Activity.RESULT_OK, null)
+                }
+            }
+        }
+
+    @Test fun englishMovieShowsOnePlayableCardWithProgressBetweenLineAndRelatedTitles() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(app, SakuraDatabase::class.java).build()
+        val dao = db.getVideoHistoryDao()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200)
+                .message("fixture").body("""{"ok":true,"items":[]}""".toResponseBody()).build()
+        }.build()
+        val auth = AulamaAuthRepository(client, object : AulamaAuthStorage {
+            override fun loadSession(): AuthSession? = null
+            override fun saveSession(session: AuthSession) = Unit
+            override fun clearSession() = Unit
+            override fun stableDeviceId() = "fixture"
+        })
+        val source = EnglishSource.ID
+        val target = "en:200:300"
+        val directory = File(app.cacheDir, "movie-${UUID.randomUUID()}")
+        val cache = DetailPageCache(directory, usableSpace = { 0L })
+        val film = AnimePlayListEpisode("Movie", "en1:200:300:1")
+        cache.put(source, AnimeDetailPageData(target, "Your Name.", "", "",
+            playLists = listOf(AnimePlayList("English Sub", listOf(film))),
+            otherAnimeList = listOf(AnimeData("en:201:301", "", "Related film", sourceId = source))))
+        val model = DetailPageViewModel(target, WebPageRepository(client, auth) { TvLanguage.English },
+            dao, auth, GuestLibraryStore(app), source, cache)
+        val launched = mutableListOf<NavigateToPlayerArg>()
+        val receiver = captureLaunches(launched)
+        try {
+            compose.setContent {
+                AulamaTvRoot {
+                    CompositionLocalProvider(LocalTvLanguage provides TvLanguage.English,
+                        LocalActivityResultRegistryOwner provides receiver) { DetailScreen(model) }
+                }
+            }
+            fun waitFor(label: String) {
+                compose.waitUntil(8_000L) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+            }
+            waitFor("Play movie")
+            compose.onNodeWithText("Movie").assertIsDisplayed()
+            compose.onNodeWithText("Episodes (1)").assertDoesNotExist()
+            dao.saveHistory(VideoHistoryEntity(film.episodeId, source, "Your Name.", target, film.episode,
+                System.currentTimeMillis(), 600_000L, 1_200_000L, accountKey = auth.session.value.historyKey))
+            waitFor("Resume movie")
+            compose.onNodeWithText("Movie").assert(hasProgressBarRangeInfo(ProgressBarRangeInfo(.5f, 0f..1f)))
+            fun press(label: String, key: Key) = compose.onNodeWithText(label).assertIsFocused()
+                .performKeyInput { pressKey(key) }
+            val card = compose.onNodeWithContentDescription("Movie")
+            press("Resume movie", Key.DirectionDown)
+            press("English Sub", Key.DirectionDown)
+            card.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+            compose.onNodeWithContentDescription("Related film").assertIsFocused()
+                .performKeyInput { pressKey(Key.DirectionUp) }
+            card.assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+            press("English Sub", Key.DirectionDown)
+            card.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            compose.runOnIdle {
+                val arg = launched.single()
+                assertEquals(film, arg.playlist[arg.playIndex])
+                assertEquals(600_000L, arg.resumePositionMs)
+            }
+        } finally {
+            runBlocking { model.viewModelScope.coroutineContext.job.cancelAndJoin() }
+            db.close()
+            directory.delete()
+        }
+    }
 
     @Test fun returningBeforeTheSaveCompletesUpdatesTheButtonRailAndActualPlayerIntent() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
@@ -88,16 +169,7 @@ class DetailResumeTest {
         val model = DetailPageViewModel("17", WebPageRepository(client, auth), dao,
             auth, GuestLibraryStore(app), source, cache)
         val launched = mutableListOf<NavigateToPlayerArg>()
-        val receiver = object : ActivityResultRegistryOwner {
-            override val activityResultRegistry = object : ActivityResultRegistry() {
-                @Suppress("DEPRECATION")
-                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
-                    input: I, options: ActivityOptionsCompat?) {
-                    launched += (input as Intent).getSerializableExtra("video") as NavigateToPlayerArg
-                    dispatchResult(requestCode, Activity.RESULT_OK, null)
-                }
-            }
-        }
+        val receiver = captureLaunches(launched)
         try {
             compose.setContent {
                 AulamaTvRoot {
