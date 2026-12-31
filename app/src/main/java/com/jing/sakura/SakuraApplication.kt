@@ -32,6 +32,7 @@ import com.jing.sakura.auth.SecureAuthStorage
 import com.jing.sakura.auth.SearchHistorySyncQueue
 import com.jing.sakura.auth.SearchHistorySyncScheduler
 import com.jing.sakura.compose.common.ChineseText
+import com.jing.sakura.compose.common.PosterAlternatesInterceptor
 import com.jing.sakura.compose.screen.clearLegacySetupFilms
 import com.jing.sakura.detail.DetailPageViewModel
 import com.jing.sakura.detail.DetailPageCache
@@ -192,7 +193,7 @@ class SakuraApplication : Application(), ImageLoaderFactory {
                 val activity = currentActivity.get() ?: return@runWhileStarted false
                 if (applicationKoin.get<AulamaAuthRepository>().regionBlock.value != null) return@runWhileStarted false
                 PlaybackActivity.startActivity(activity, playerArg)
-                if (activity is PlaybackActivity) activity.finish()
+                if (activity is PlaybackActivity) activity.finishForReplacement()
                 true
             }
         }
@@ -222,6 +223,8 @@ class SakuraApplication : Application(), ImageLoaderFactory {
         single(qualifier(KoinOkHttpClient.DATA)) { provideOkHttpClient() }
         single(qualifier(KoinOkHttpClient.MEDIA)) {
             basicOkhttpClient()
+                .connectTimeout(5L, TimeUnit.SECONDS)
+                .readTimeout(15L, TimeUnit.SECONDS)
                 .addNetworkInterceptor(MislabelledHlsMediaInterceptor)
                 .apply {
                     if (BuildConfig.DEBUG) {
@@ -253,6 +256,7 @@ class SakuraApplication : Application(), ImageLoaderFactory {
             WebPageRepository(
                 get(qualifier = qualifier(KoinOkHttpClient.DATA)),
                 get(),
+                cacheDirectory = context.cacheDir,
                 language = { com.jing.sakura.compose.common.TvLanguagePreferences.get(context).language.value }
             )
         }
@@ -289,7 +293,7 @@ class SakuraApplication : Application(), ImageLoaderFactory {
         viewModel { holder ->
             DetailPageViewModel(holder.get(), get(), get(), get(), get(), holder.get(), get(), holder.get(), holder.get())
         }
-        viewModel { holder -> VideoPlayerViewModel(holder.get(), get(), get(), get(), get()) }
+        viewModel { holder -> VideoPlayerViewModel(holder.get(), get(), get(), get(), get(), holder.get()) }
         viewModelOf(::HomeViewModel)
         viewModelOf(::AuthViewModel)
         viewModel { holder -> SearchViewModel(get(), get(), get(), holder.get()) }
@@ -417,7 +421,10 @@ class SakuraApplication : Application(), ImageLoaderFactory {
                 .build()
         }
         .diskCache { posterDisk }
-        .components { add(posterCache) }
+        .components {
+            add(PosterAlternatesInterceptor)
+            add(posterCache)
+        }
         .build()
 
     enum class KoinOkHttpClient {

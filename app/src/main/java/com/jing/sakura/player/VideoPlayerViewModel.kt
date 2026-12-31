@@ -1,5 +1,6 @@
 package com.jing.sakura.player
 
+import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -19,12 +20,14 @@ import com.jing.sakura.data.Resource
 import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.repo.EnglishSegments
 import com.jing.sakura.repo.WebPageRepository
+import com.jing.sakura.history.webIndex
 import com.jing.sakura.room.VideoHistoryDao
 import com.jing.sakura.room.VideoHistoryEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -43,26 +46,52 @@ class VideoPlayerViewModel(
     private val repository: WebPageRepository,
     private val videoHistoryDao: VideoHistoryDao,
     private val authRepository: AulamaAuthRepository,
-    private val historySyncQueue: PlaybackHistorySyncQueue
+    private val historySyncQueue: PlaybackHistorySyncQueue,
+    restored: Bundle
 ) : ViewModel() {
 
     private val TAG = VideoPlayerViewModel::class.java.simpleName
     // An in-flight write always belongs to the player that started it, even after logout.
     private val playbackAccount = authRepository.session.value
     private val historyOwner = playbackAccount.historyKey
+    internal val ownerChanged = restored.containsKey("owner") && restored.getString("owner") != historyOwner
 
     private val englishPlayback = anime.sourceId == com.jing.sakura.repo.EnglishSource.ID
-    internal val allowComments get() = !englishPlayback && (authRepository.session.value != null || authRepository.trialActive)
+    internal val allowComments get() = authRepository.session.value != null || authRepository.trialActive
+    internal fun commentEpisode(index: Int): EnglishEpisode? {
+        if (!englishPlayback || !allowComments) return null
+        val episode = _playList.getOrNull(index) ?: return null
+        return EnglishStream.decode(episode.episodeId)?.takeIf { !it.dub && it.showId == anime.animeId }
+    }
+
+    internal suspend fun translationCandidates(episode: EnglishEpisode): List<Cue>? {
+        if (!allowComments || commentEpisode(playIndex) != episode) return null
+        val index = episode.webIndex() ?: return null
+        val knownDurationMs = videoDuration.takeIf { it >= 60_000L } ?: activeEnglishSegments?.episodeLengthMs
+        val body = authRepository.chineseDanmakuForTranslation(episode.showId, index, "en${episode.server}", knownDurationMs) ?: return null
+        // Keep raw comments out of the renderer. The backend already applied this line's offset.
+        return withContext(Dispatchers.Default) { parseTranslationCandidates(body) }
+    }
+
     internal suspend fun comments(index: Int, language: TvLanguage): List<Cue>? {
         if (!allowComments) return null
         val episode = _playList.getOrNull(index) ?: return null
+        if (englishPlayback) {
+            val selected = EnglishStream.decode(episode.episodeId)?.takeIf { it.showId == anime.animeId }
+                ?: return emptyList()
+            // Use the selected edition, even when its video is served from a combined season.
+            return EnglishDanmaku.load(selected)
+        }
+        // Older history and external links can still point at a Chinese provider.
+        if (language == TvLanguage.English) return emptyList()
         val track = (_videoUrl.value as? Resource.Success)?.data
             ?.takeIf { it.episode.episodeId == episode.episodeId }?.danmakuTrack
         return withContext(Dispatchers.IO) {
             val source = repository.requireAnimationSource(repository.resolveAnimationSourceId(anime.sourceId))
             val route = (source as? com.jing.sakura.repo.CycaniSource)?.danmakuRoute(episode.episodeId)
+            val knownDurationMs = videoDuration.takeIf { it >= 60_000L } ?: _playbackSegments.value?.episodeLengthMs
             authRepository.episodeDanmaku(anime.animeId, index, language == TvLanguage.Simplified,
-                route?.first ?: "cycani", route?.second, track)?.let { parseDanmaku(it, language) }
+                route?.first ?: "cycani", route?.second, track, knownDurationMs)?.let { parseDanmaku(it, language) }
         }
     }
 
@@ -71,8 +100,15 @@ class VideoPlayerViewModel(
     private var currentPlaylistIndex = anime.playlistIndex
 
     private var _saveHistoryJob: Job? = null
+    private var exiting = false
+    private var lastSnapshotTime = 0L
+    private var playingIndex = 0
+    private var playingPlaylistIndex = 0
+    private var playingCount = 1
 
+    @Volatile
     private var lastRemoteSyncAt = 0L
+    private var lastLinkedEpisode: String? = null
 
     private var playSessionId = UUID.randomUUID().toString()
 
@@ -119,6 +155,29 @@ class VideoPlayerViewModel(
         _playbackSegments.value = segments.takeIf { TvOptions.introPrompt || TvOptions.outroPrompt }
     }
 
+    internal fun onActualVideoDuration(durationMs: Long) {
+        if (durationMs < 60_000L) return
+        videoDuration = durationMs
+        if (englishPlayback) {
+            val current = activeEnglishSegments ?: return
+            val aligned = EnglishSegments.alignByDurationDelta(current, durationMs)
+            if (aligned !== current) {
+                _playList.getOrNull(playIndex)?.episodeId?.let { id ->
+                    EnglishStream.decode(id)?.copy(dub = false)?.let { selected ->
+                        EnglishPlaybackTiming.remember(selected.id, aligned)
+                    }
+                }
+                updateEnglishTiming(aligned)
+            }
+            return
+        }
+        val current = _playbackSegments.value ?: return
+        val aligned = EnglishSegments.alignByDurationDelta(current, durationMs)
+        if (aligned !== current) {
+            _playbackSegments.value = aligned
+        }
+    }
+
     // An uncached shared timeline can arrive after the video is ready. Retry once
     // in the background without restarting playback or moving the current frame.
     private fun applyEnglishTiming(id: String, native: PlaybackSegments?) {
@@ -150,7 +209,9 @@ class VideoPlayerViewModel(
         val sourceOffsetMs: Long? = null,
         val sourceEpisodeId: String? = null,
         val sourceEpisodeIndex: Int? = null,
-        val sourceEnglishSegments: PlaybackSegments? = null
+        val sourceEnglishSegments: PlaybackSegments? = null,
+        // A restored playhead already belongs to the target stream, even if its offset is non-zero.
+        val restoredMac: Boolean? = null
     )
     private var pendingStart: PendingStart? = null
     private var previewSourceConsumed = false
@@ -197,12 +258,14 @@ class VideoPlayerViewModel(
         if (englishPlayback) applyEnglishTiming(current.episode.episodeId, fresh.englishSegments)
         return current.copy(videoUrl = fresh.url, headers = fresh.headers, previewHandoffId = null,
             fallbackUrls = fresh.fallbackUrls, danmakuTrack = fresh.danmakuTrack,
-            englishCaptions = fresh.englishCaptions, englishSegments = fresh.englishSegments)
+            englishCaptions = fresh.englishCaptions, englishSegments = fresh.englishSegments,
+            subtitleTracks = fresh.subtitleTracks)
     }
 
     @Volatile
     private var seasonFinale: SeasonFinaleContent? = null
     private var seasonFinaleJob: Job? = null
+    private var englishFinaleEpisodeId: String? = null
     private var seasonFinaleShownEpisodeId: String? = null
 
 
@@ -219,7 +282,7 @@ class VideoPlayerViewModel(
                 }
             }
         }
-        init()
+        if (!ownerChanged) initPlayback(restored)
     }
 
     fun changePlayingEpisode(episode: AnimePlayListEpisode) {
@@ -228,11 +291,71 @@ class VideoPlayerViewModel(
             lastRemoteSyncAt = 0L
             forcedCompletedEpisodeId = null
         }
+        // The selected index may change before the next stream actually takes over.
+        playingIndex = playIndex.coerceAtLeast(0)
+        playingPlaylistIndex = currentPlaylistIndex
+        playingCount = playList.size.coerceAtLeast(1)
         this.playingEpisode = episode
     }
 
-    fun init() {
+    private fun canResume(source: EpisodeUrlAndHistory) =
+        !exiting && playingIndex == playIndex && playingPlaylistIndex == currentPlaylistIndex &&
+            source.episode == playingEpisode && _videoUrl.value.getOrNull()?.episode == source.episode &&
+            forcedCompletedEpisodeId != source.episode.episodeId && authRepository.session.value.historyKey == historyOwner
+
+    // An Android task can outlive the process. Keep only coordinates into its immutable launch
+    // playlists, never a signed media URL, headers, preview token or decoder state.
+    internal fun playbackCheckpoint(play: Boolean?, resumeMac: Boolean?): Bundle? {
+        val source = _videoUrl.value.getOrNull()?.takeIf(::canResume) ?: return null
+        val playing = play ?: source.sourceSwitchPlaying ?: return null
+        return Bundle().apply {
+            putString("owner", historyOwner)
+            putString("anime", anime.animeId)
+            putString("source", anime.sourceId)
+            putInt("line", playingPlaylistIndex)
+            putInt("slot", playingIndex)
+            putString("label", source.episode.episode)
+            putLong("position", if (play == null) source.lastPlayPosition else currentPlayPosition)
+            putBoolean("playing", playing)
+            putBoolean("mac", resumeMac ?: source.resumeMac)
+        }
+    }
+
+    // The STARTED collector replays this value after the decoder has been released.
+    // Resume the actual stream (including refreshed URLs) without claiming a preview twice.
+    internal fun rememberInterruptedPlayback(
+        source: EpisodeUrlAndHistory, playWhenReady: Boolean, resumeMac: Boolean = false
+    ): EpisodeUrlAndHistory? {
+        if (!canResume(source)) return null
+        _videoUrl.value = Resource.Success(source.copy(
+            lastPlayPosition = currentPlayPosition,
+            videoDuration = videoDuration.takeIf { it > 0L } ?: source.videoDuration,
+            sourceSwitchPlaying = playWhenReady,
+            previewHandoffId = null,
+            resumeMac = resumeMac
+        ))
+        // StateFlow keeps the previous instance when the checkpoint is equal.
+        return _videoUrl.value.getOrNull()
+    }
+
+    private fun initPlayback(restored: Bundle) {
         viewModelScope.launch {
+            if (restored.getString("anime") == anime.animeId && restored.getString("source") == anime.sourceId) {
+                val line = restored.getInt("line", -2)
+                val slot = restored.getInt("slot", -1)
+                val position = restored.getLong("position", -1L)
+                val list = if (line == -1) anime.playlist else playbackPlaylists.getOrNull(line)?.episodeList
+                val episode = list?.getOrNull(slot)
+                if (list != null && episode != null && position >= 0L && episode.episode == restored.getString("label")) {
+                    _playList = list
+                    currentPlaylistIndex = line
+                    previewSourceConsumed = true
+                    pendingStart = PendingStart(episode.episodeId, position, restored.getBoolean("playing"),
+                        sourceEpisodeId = episode.episodeId, sourceEpisodeIndex = slot, restoredMac = restored.getBoolean("mac"))
+                    _playIndex.emit(slot)
+                    return@launch
+                }
+            }
             val initialPlaylist = playbackPlaylists.getOrNull(anime.playlistIndex)
                 ?.episodeList
                 ?.takeIf { it.isNotEmpty() }
@@ -292,12 +415,13 @@ class VideoPlayerViewModel(
                         previewHandoffId = anime.previewHandoffId,
                         danmakuTrack = preview.danmakuTrack,
                         englishCaptions = preview.englishCaptions,
-                        englishSegments = preview.englishSegments
+                        englishSegments = preview.englishSegments,
+                        subtitleTracks = preview.subtitleTracks
                     ))
                     next != null -> Resource.Success(next.data)
                     else -> {
                         val needsLineOffsetAlign = start != null && start.playWhenReady != null &&
-                            !englishPlayback && episodeIndex >= 0
+                            !englishPlayback && episodeIndex >= 0 && start.restoredMac == null
                         if (needsLineOffsetAlign && start != null) {
                             coroutineScope {
                                 val resolvedDeferred = async {
@@ -362,7 +486,7 @@ class VideoPlayerViewModel(
                                     start.sourceEpisodeId, start.sourceEnglishSegments
                                 ) else resolved.data.copy(lastPlayPosition = start.positionMs,
                                     sourceSwitchPlaying = start.playWhenReady)
-                                Resource.Success(data)
+                                Resource.Success(data.copy(resumeMac = start.restoredMac == true))
                             } else resolved
                         }
                     }
@@ -443,15 +567,26 @@ class VideoPlayerViewModel(
     }
 
     private fun prepareSeasonFinale(index: Int) {
-        if (englishPlayback || index != _playList.lastIndex || authRepository.session.value == null) return
+        val viewer = authRepository.session.value ?: return
+        if (index != _playList.lastIndex || viewer.historyKey != historyOwner) return
+        val episodeId = _playList.getOrNull(index)?.episodeId ?: return
+        if (englishPlayback && englishFinaleEpisodeId != episodeId) {
+            seasonFinaleJob?.cancel()
+            seasonFinale = null
+            englishFinaleEpisodeId = episodeId
+        }
         if (seasonFinale != null || seasonFinaleJob?.isActive == true) return
-        seasonFinaleJob = viewModelScope.launch(Dispatchers.IO) {
-            val detail = runCatching { authRepository.fetchTvAnimeDetail(anime.animeId) }
-                .onFailure { if (it is CancellationException) throw it }
-                .getOrNull()
-                ?: return@launch
+        seasonFinaleJob = viewModelScope.launch {
+            val detail = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (englishPlayback) authRepository.fetchEnglishRelated(anime.animeId, episodeId)
+                    else authRepository.fetchTvAnimeDetail(anime.animeId)
+                }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+            } ?: return@launch
+            if (authRepository.session.value != viewer ||
+                (englishPlayback && _playList.lastOrNull()?.episodeId != episodeId)) return@launch
             val catalogItem = detail.catalogItem
-            seasonFinale = SeasonFinaleContent(
+            val prepared = SeasonFinaleContent(
                 animeId = anime.animeId,
                 title = anime.animeName.ifBlank { catalogItem?.title.orEmpty() },
                 posterUrl = preferredPosterUrl(anime.coverUrl, catalogItem?.imageUrl.orEmpty()),
@@ -464,6 +599,23 @@ class VideoPlayerViewModel(
                 ),
                 catalogItem = catalogItem
             )
+            seasonFinale = prepared
+            // Some detail responses contain only this show or no usable artwork.
+            // Prepare the same recommendations as Home without holding up the end event.
+            if (prepared.nextWatch.isEmpty() && SeasonFinalePolicy.seriesHasFinished(detail.completion)) {
+                val picks = withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (englishPlayback) authRepository.fetchEnglishRecommendations()
+                        else authRepository.fetchRecommendations()
+                    }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+                }.orEmpty()
+                if (seasonFinale === prepared && authRepository.session.value == viewer &&
+                    _playList.lastOrNull()?.episodeId == episodeId && picks.isNotEmpty()) {
+                    seasonFinale = prepared.copy(nextWatch = SeasonFinalePolicy.nextWatchCandidates(
+                        anime.animeId, emptyList(), picks
+                    ))
+                }
+            }
         }
     }
 
@@ -477,9 +629,11 @@ class VideoPlayerViewModel(
         prepareSeasonFinale(index)
         withTimeoutOrNull(3_000L) { seasonFinaleJob?.join() }
         val content = seasonFinale ?: return null
-        if (!stillCurrent() || !SeasonFinalePolicy.shouldOffer(
-                content.completion, index, _playList.size, playbackEnded
-            )) return null
+        if (!stillCurrent()) return null
+        if (englishPlayback) {
+            // The server matched this exact final cut. Provider lists can omit a prologue.
+            if (englishFinaleEpisodeId != episodeId || !SeasonFinalePolicy.seriesHasFinished(content.completion)) return null
+        } else if (!SeasonFinalePolicy.shouldOffer(content.completion, index, _playList.size, playbackEnded)) return null
         val rating = withTimeoutOrNull(3_500L) {
             try {
                 authRepository.fetchMyRating(content.animeId, refresh = true)
@@ -491,7 +645,8 @@ class VideoPlayerViewModel(
         }
         if (!stillCurrent()) return null
         seasonFinaleShownEpisodeId = episodeId
-        return content.copy(savedRating = rating).also { seasonFinale = it }
+        val ready = seasonFinale?.takeIf { it.animeId == content.animeId } ?: content
+        return ready.copy(savedRating = rating).also { seasonFinale = it }
     }
 
     suspend fun saveSeasonRating(score: Int): Boolean {
@@ -529,13 +684,15 @@ class VideoPlayerViewModel(
     internal fun sourceFallbackCandidates(
         excludedPlaylistIndexes: Set<Int> = emptySet()
     ): List<PlaybackSourceFallback> {
-        val episode = _playList.getOrNull(_playIndex.value) ?: return emptyList()
-        return PlaybackSourceFallbackPolicy.candidates(
+        val index = _playIndex.value
+        val episode = _playList.getOrNull(index) ?: return emptyList()
+        val candidates = PlaybackSourceFallbackPolicy.candidates(
             playlists = playbackPlaylists,
             currentPlaylistIndex = currentPlaylistIndex,
             currentEpisode = episode,
             excludedPlaylistIndexes = excludedPlaylistIndexes
-        )
+        ).filter { anime.allowsLineTransfer(currentPlaylistIndex, index, it) }
+        return TvOptions.playbackLineFor(anime.sourceId).order(candidates, playbackPlaylists) { it.playlistIndex }
     }
 
     internal fun switchToSourceFallback(
@@ -551,7 +708,10 @@ class VideoPlayerViewModel(
         val pending = pendingStart?.takeIf { it.episodeId == previousEpisode?.episodeId }
         pendingStart = when {
             resumePositionMs == null -> null
-            pending != null -> pending.copy(episodeId = targetEpisode.episodeId)
+            // Manual changes remain available, without transplanting the verified playhead to another cut.
+            !anime.allowsLineTransfer(currentPlaylistIndex, previousIndex, fallback) ->
+                PendingStart(targetEpisode.episodeId, 0L, resumePlaying)
+            pending != null -> pending.copy(episodeId = targetEpisode.episodeId, restoredMac = null)
             playingEpisode?.episodeId == previousEpisode?.episodeId ->
                 PendingStart(
                     episodeId = targetEpisode.episodeId,
@@ -586,46 +746,57 @@ class VideoPlayerViewModel(
         _playList.getOrNull(_playIndex.value)?.episode.orEmpty()
 
     fun startSaveHistory() {
-        if (_saveHistoryJob?.isActive == true) return
-        _saveHistoryJob = viewModelScope.launch(Dispatchers.IO) {
+        if (exiting || _saveHistoryJob?.isActive == true) return
+        // Capture episode, position and timestamp together on the player thread.
+        _saveHistoryJob = viewModelScope.launch {
             while (true) {
                 com.jing.sakura.TvSession.awaitActive()
-                if (playingEpisode != null) {
-                    saveHistorySnapshot(forceRemoteSync = false)
-                    delay(5000L)
-                } else {
-                    delay(2000L)
+                val snapshot = buildHistorySnapshot()
+                if (snapshot != null) {
+                    withContext(Dispatchers.IO) { saveHistorySnapshot(snapshot, periodic = true) }
+                }
+                delay(if (snapshot == null) 2000L else 5000L)
+            }
+        }
+    }
+
+    fun stopSaveHistory(leavingPlayer: Boolean = false): Job? {
+        if (exiting) return null
+        exiting = leavingPlayer
+        _saveHistoryJob?.cancel()
+        _saveHistoryJob = null
+        val snapshot = buildHistorySnapshot() ?: return null
+        // Only the local transaction and offline queue must survive activity teardown.
+        return viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { saveHistorySnapshot(snapshot) }
+                    .onFailure { Log.w(TAG, "Unable to save playback position", it) }
+            }
+        }
+    }
+
+    private fun saveHistorySnapshot(snapshot: HistorySnapshot, periodic: Boolean = false) {
+        if (!videoHistoryDao.savePlaybackHistory(snapshot.entity)) return
+        if (snapshot.accountKey.isNotBlank()) {
+            historySyncQueue.enqueue(snapshot.accountKey, snapshot.payload)
+            // One uploader per account. A routine save must not cancel a slow request.
+            if (!periodic || snapshot.capturedAt - lastRemoteSyncAt >= REMOTE_SYNC_INTERVAL_MS) {
+                PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context, periodicSave = periodic)
+                if (periodic) lastRemoteSyncAt = snapshot.capturedAt
+            }
+        }
+        if (periodic && snapshot.entity.episodeId != lastLinkedEpisode) {
+            lastLinkedEpisode = snapshot.entity.episodeId
+            viewModelScope.launch(Dispatchers.IO) {
+                if (authRepository.session.value.historyKey == historyOwner) {
+                    repository.episodeLinks.rememberEpisode(snapshot.entity)
                 }
             }
         }
     }
 
-    fun stopSaveHistory() {
-        _saveHistoryJob?.cancel()
-        _saveHistoryJob = null
-        val snapshot = buildHistorySnapshot() ?: return
-        if (snapshot.accountKey.isNotBlank()) {
-            historySyncQueue.enqueue(snapshot.accountKey, snapshot.payload)
-            PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context)
-        }
-        if (playingEpisode != null) {
-            viewModelScope.launch(Dispatchers.IO) {
-                persistHistorySnapshot(snapshot, forceRemoteSync = true)
-            }
-        }
-    }
-
-    private suspend fun saveHistorySnapshot(forceRemoteSync: Boolean) {
-        val snapshot = buildHistorySnapshot() ?: return
-        if (snapshot.accountKey.isNotBlank()) {
-            historySyncQueue.enqueue(snapshot.accountKey, snapshot.payload)
-        }
-        persistHistorySnapshot(snapshot, forceRemoteSync)
-    }
-
     private fun buildHistorySnapshot(forceCompleted: Boolean = false): HistorySnapshot? {
         val episode = playingEpisode ?: return null
-        val now = System.currentTimeMillis()
         val duration = videoDuration.coerceAtLeast(0L)
         val completed = forceCompleted || forcedCompletedEpisodeId == episode.episodeId
         val position = if (completed) {
@@ -633,10 +804,13 @@ class VideoPlayerViewModel(
         } else {
             currentPlayPosition.coerceAtLeast(0L)
         }
+        if (!completed && duration == 0L && position == 0L) return null
+        val now = maxOf(System.currentTimeMillis(), lastSnapshotTime + 1)
+        lastSnapshotTime = now
         val entity = VideoHistoryEntity(
                 accountKey = historyOwner,
-                episodeIndex = _playIndex.value.coerceAtLeast(0),
-                episodeCount = _playList.size.coerceAtLeast(1),
+                episodeIndex = playingIndex,
+                episodeCount = playingCount,
                 animeId = anime.animeId,
                 animeName = anime.animeName,
                 episodeId = episode.episodeId,
@@ -657,8 +831,7 @@ class VideoPlayerViewModel(
             episodeCount = entity.episodeCount,
             currentTimeSeconds = position / 1000.0,
             durationSeconds = duration / 1000.0,
-            completed = completed ||
-                duration > 0L && position >= (duration - 15_000L).coerceAtLeast(0L),
+            completed = completed || PlaybackCompletionPolicy.isComplete(position, duration),
             sourceTypeId = anime.sourceId,
             playSessionId = playSessionId,
             updatedAt = CloudTimestamp.formatEpochMs(now)
@@ -671,25 +844,6 @@ class VideoPlayerViewModel(
         )
     }
 
-    private suspend fun persistHistorySnapshot(
-        snapshot: HistorySnapshot,
-        forceRemoteSync: Boolean
-    ) {
-        videoHistoryDao.saveHistory(snapshot.entity)
-        if (snapshot.accountKey.isBlank()) return
-        if (!forceRemoteSync && snapshot.capturedAt - lastRemoteSyncAt < REMOTE_SYNC_INTERVAL_MS) return
-
-        PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context)
-
-        val synced = runCatching {
-            authRepository.syncPlaybackHistory(snapshot.payload, snapshot.accountKey)
-        }.getOrDefault(false)
-        if (synced) {
-            lastRemoteSyncAt = snapshot.capturedAt
-            historySyncQueue.removeIfCurrent(snapshot.accountKey, snapshot.payload)
-        }
-    }
-
     fun playNextEpisodeIfExists() {
         val nextIndex = findNextEpisodeIndex()
         if (nextIndex == null || _videoUrl.value !is Resource.Success) return
@@ -697,21 +851,15 @@ class VideoPlayerViewModel(
     }
 
     fun playPreviousEpisodeIfExists() {
-        val prevIndex = EpisodePlaybackSequencePolicy.previousIndex(_playIndex.value)
-        if (prevIndex != null) {
-            playEpisodeOfIndex(prevIndex)
-        }
+        findPreviousEpisodeIndex()?.let(::playEpisodeOfIndex)
     }
 
     fun playNextEpisodeAdjacent() {
-        val nextIndex = EpisodePlaybackSequencePolicy.nextIndex(_playIndex.value, _playList.size)
-        if (nextIndex != null) {
-            playEpisodeOfIndex(nextIndex)
-        }
+        findNextEpisodeIndex()?.let(::playEpisodeOfIndex)
     }
 
-    fun hasNextEpisode(): Boolean =
-        EpisodePlaybackSequencePolicy.nextIndex(_playIndex.value, _playList.size) != null
+    fun hasPreviousEpisode(): Boolean = findPreviousEpisodeIndex() != null
+    fun hasNextEpisode(): Boolean = findNextEpisodeIndex() != null
 
     /** Persists a durable completed snapshot before the player leaves the current episode. */
     fun completeCurrentEpisode(onCompleted: () -> Unit = {}) {
@@ -725,12 +873,7 @@ class VideoPlayerViewModel(
             runCatching {
                 withTimeoutOrNull(COMPLETION_SYNC_TIMEOUT_MS) {
                     withContext(Dispatchers.IO) {
-                        if (snapshot.accountKey.isNotBlank()) {
-                            historySyncQueue.enqueue(snapshot.accountKey, snapshot.payload)
-                            // The existing worker can sync the durable queue without holding up playback.
-                            PlaybackHistorySyncScheduler.enqueue(com.jing.sakura.SakuraApplication.context)
-                        }
-                        videoHistoryDao.saveHistory(snapshot.entity)
+                        saveHistorySnapshot(snapshot)
                     }
                 }
             }.onFailure { error ->
@@ -739,6 +882,9 @@ class VideoPlayerViewModel(
             onCompleted()
         }
     }
+
+    private fun findPreviousEpisodeIndex(): Int? =
+        EpisodePlaybackSequencePolicy.previousIndex(_playIndex.value, _playList.size)
 
     private fun findNextEpisodeIndex(): Int? {
         return EpisodePlaybackSequencePolicy.nextIndex(_playIndex.value, _playList.size)
@@ -749,15 +895,15 @@ class VideoPlayerViewModel(
         this.videoDuration = duration
     }
 
-    // Route a missing track through the same fallback and Play-to-retry path as a failed URL.
-    fun rejectMissingSubtitles(positionMs: Long, playWhenReady: Boolean) {
+    // Missing dialogue and incompatible cuts follow the same fallback path as a failed URL.
+    fun rejectEnglishSource(positionMs: Long, playWhenReady: Boolean, message: String) {
         if (!englishPlayback) return
         val payload = _videoUrl.value.getOrNull() ?: return
         val id = payload.episode.episodeId
         // The player is stopped before switching. Preserve the user's pause and position for retry too.
         pendingStart = PendingStart(id, positionMs.coerceAtLeast(0L), playWhenReady,
             sourceEpisodeId = id, sourceEnglishSegments = payload.englishSegments)
-        _videoUrl.value = Resource.Error("English subtitles are unavailable for this title.")
+        _videoUrl.value = Resource.Error(message)
     }
 
     fun retryLoadEpisode() {

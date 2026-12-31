@@ -33,6 +33,20 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
+    <TextView
+        android:id="@+id/player_comment_credit"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="24dp"
+        android:layout_marginBottom="8dp"
+        android:padding="8dp"
+        android:textColor="#E6FFFFFF"
+        android:textSize="12sp"
+        android:shadowColor="#FF000000"
+        android:shadowRadius="3"
+        android:visibility="gone" />
+
     <androidx.compose.ui.platform.ComposeView
         android:id="@+id/player_menu"
         android:layout_width="wrap_content"
@@ -127,12 +141,11 @@
             android:textColor="@android:color/white"
             android:textSize="15sp" />
 
-        <TextView
+        <com.jing.sakura.player.CountdownActionButton
             android:id="@+id/player_continue_outro"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
             android:layout_marginStart="10dp"
-            android:background="@drawable/player_skip_action"
             android:clickable="true"
             android:focusable="false"
             android:gravity="center"
@@ -141,7 +154,7 @@
             android:paddingStart="22dp"
             android:paddingEnd="22dp"
             android:text="@string/player_continue_outro"
-            android:textColor="@color/player_skip_text"
+            android:textColor="@android:color/white"
             android:textSize="15sp"
             android:visibility="gone" />
     </LinearLayout>

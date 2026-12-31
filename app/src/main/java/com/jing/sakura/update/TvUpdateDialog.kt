@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -82,7 +81,6 @@ fun TvUpdateDialog(
         val scroll = key(update.version, language) { rememberScrollState() }
         Box(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp), contentAlignment = Alignment.Center) {
             Column(Modifier.width(528.dp).cardOpening().clip(shape).background(UpdateSurface)
-                .border(1.dp, Color.White.copy(.12f), shape)
                 .notesNavigation(scroll, time)
                 .padding(horizontal = 28.dp, vertical = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {

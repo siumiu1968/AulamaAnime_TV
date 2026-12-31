@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -28,6 +29,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.platform.*
@@ -46,13 +48,18 @@ import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
 import com.jing.sakura.TvSession
 import com.jing.sakura.compose.common.AulamaAccountAvatar
+import com.jing.sakura.compose.common.LocalTvLanguage
+import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.localizedText
 import com.jing.sakura.compose.common.rememberPosterImageRequest
 import com.jing.sakura.compose.common.rememberReducedMotion
 import com.jing.sakura.data.*
 import com.jing.sakura.detail.DetailActivity
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 import com.jing.sakura.auth.AulamaAccount
 import com.jing.sakura.home.*
@@ -249,7 +256,7 @@ private fun ShelfPosition(
                     PosterRail(row.value, RailPosterWidth, RailPosterHeight,
                         Modifier.focusProperties { if (index == 0) this.up = up },
                         unfocused = if (home) .15f else .70f, preview = previewActive, entrance = entrance,
-                        focus = focus, open = open)
+                        animateChanges = !home, focus = focus, open = open)
                 }
             }
         }
@@ -258,6 +265,28 @@ private fun ShelfPosition(
 
 // Bind the text layout to the displayed artwork, including while a shelf pick settles.
 private data class HomeHero(val item: AnimeData, val featured: Boolean, val compact: Boolean = false)
+
+@Composable
+internal fun rememberHeroRotation(
+    position: Int, count: Int, manual: Boolean, enabled: Boolean, englishFeatureId: String?,
+    onAdvance: () -> Unit
+): MutableState<Boolean>? {
+    val advance by rememberUpdatedState(onAdvance)
+    val reading = if (enabled && englishFeatureId != null) {
+        remember(position, englishFeatureId) { mutableStateOf(false) }
+    } else null
+    LaunchedEffect(position, enabled, count, manual, reading) {
+        if (!enabled) return@LaunchedEffect
+        if (manual) delay(HERO_MANUAL_RESUME_DELAY_MS)
+        delay(HERO_ROTATION_INTERVAL_MS)
+        // Wait for the actual final frame and reading pause, with a guard for an interrupted layout.
+        if (reading?.value == true) withTimeoutOrNull(HERO_TITLE_MAX_SCROLL_MS + HERO_TITLE_END_PAUSE_MS) {
+            snapshotFlow { reading.value }.first { !it }
+        }
+        advance()
+    }
+    return reading
+}
 
 @Composable fun HomeScreen(
     viewModel: HomeViewModel, account: AulamaAccount?, isCheckingForUpdate: Boolean,
@@ -269,11 +298,13 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
 ) {
     val context = LocalContext.current
     val state by viewModel.homePageData.collectAsState()
-    val page = (state as? Resource.Success)?.data ?: viewModel.lastHomePageData
+    val page = ((state as? Resource.Success)?.data ?: viewModel.lastHomePageData)
+        ?.takeIf { it.sourceId == viewModel.currentSourceId }
     val updates by viewModel.todayUpdates.collectAsState()
     val rec by viewModel.recommendations.collectAsState()
     val movies by viewModel.theaterItems.collectAsState()
     val synced by viewModel.syncedRows.collectAsState()
+    val completedIds by viewModel.completedAnimeIds.collectAsState()
     val descriptions by viewModel.heroDescriptions.collectAsState()
     val preview by viewModel.heroPreviewState.collectAsState()
     val picks = words("為你推介","為你推介","为你推荐", en = "For you")
@@ -283,13 +314,12 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
         val daily = (0 until 4).flatMap { i -> sets.mapNotNull { it.getOrNull(i) } }
         (rec+updates+movies+daily).distinctBy { it.id }
     }
-    val featured = remember(pool, rec, updates, movies) {
-        val count = minOf(7, maxOf(1,pool.size/2))
-        (rec.take(3)+updates.take(2)+movies.take(2)+pool).distinctBy { it.id }.take(count)
+    val featured = remember(pool, rec, updates, movies, completedIds) {
+        featuredHomeItems(rec, updates, movies, pool, completedIds)
     }
-    val rows = remember(pool, synced, picks, rec, updates, movies, catalog) {
-        if (page?.sourceId == com.jing.sakura.repo.EnglishSource.ID) synced + catalog
-        else homeShelves(picks, rec, updates, movies, synced, catalog, pool)
+    val englishSource = viewModel.currentSourceId == com.jing.sakura.repo.EnglishSource.ID
+    val rows = remember(pool, synced, picks, rec, updates, movies, catalog, englishSource) {
+        homeShelves(picks, rec, updates, movies, synced, catalog, pool, englishSource)
     }
     val root = remember { FocusRequester() }
     val rail = remember { FocusRequester() }
@@ -309,9 +339,9 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             restoreSearchFocus = false
         }
     }
-    var selected by remember(viewModel.currentSourceId) { mutableStateOf<AnimeData?>(null) }
+    var selected by remember(viewModel.currentSourceId, account) { mutableStateOf<AnimeData?>(null) }
     var homeFocused by remember { mutableStateOf(false) }
-    var hero by remember(viewModel.currentSourceId) { mutableStateOf<HomeHero?>(null) }
+    var hero by remember(viewModel.currentSourceId, account) { mutableStateOf<HomeHero?>(null) }
     val top = interactive()
     var notice by remember { mutableStateOf<TvNotice?>(null) }
     LaunchedEffect(top, overlayOpen, overlaysAllowed) {
@@ -335,13 +365,6 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     }
     val motionEnabled = motion() > 0
     val rotateOn = top && !overlayOpen && notice == null && overlaysAllowed && selected == null && featured.size > 1 && motionEnabled
-    LaunchedEffect(position, rotateOn, featured.size, manual) {
-        if (rotateOn) {
-            if (manual) delay(HERO_MANUAL_RESUME_DELAY_MS)
-            delay(HERO_ROTATION_INTERVAL_MS)
-            rotate(1, byUser = false)
-        }
-    }
     val feature = featured.getOrNull(position)
     val expanded = selected == null
     val target = (selected ?: feature)?.let { HomeHero(it, expanded) }
@@ -393,13 +416,18 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     var titleTop by remember { mutableFloatStateOf(-1f) }
     var titleWidth by remember { mutableFloatStateOf(-1f) }
     fun detail(anime: AnimeData) = DetailActivity.startActivity(
-        context, anime.copy(description = resolveHeroDescription(anime.description, descriptions[homeDescriptionKey(anime)])),
+        context, anime.copy(description = anime.homeSynopsis(descriptions[homeDescriptionKey(anime)])),
         titleTop = titleTop, featured = expanded, titleWidth = titleWidth
     )
     var heroFocused by remember { mutableStateOf(false) }
     var input by remember { mutableIntStateOf(0) }
     var entering by remember { mutableStateOf(opening && motionEnabled) }
     val carouselReady = drawHome && !opening && !entering
+    val canRotate = rotateOn && (!englishSource ||
+        carouselReady && displayed?.featured == true && item?.id == feature?.id)
+    val reading = rememberHeroRotation(position, featured.size, manual, canRotate, feature?.id.takeIf { englishSource }) {
+        rotate(1, byUser = false)
+    }
     val visit = if (top && carouselReady && overlaysAllowed && !overlayOpen && notice == null && item != null) {
         rememberHomeVisit(heroFocused && expanded, input)
     } else null
@@ -444,7 +472,7 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
         }
         val reveal = if (item != null) CinematicArt(item.imageUrl, Modifier.fillMaxSize(),
             preview.takeIf { canPreview && selected == item }, item.id, armed, hasHeader = true,
-            nearby = if (carouselReady) nearby else emptyList()) {
+            nearby = if (carouselReady) nearby else emptyList(), posterAlternates = item.posterAlternates) {
             copyWidth = it
             heroArtReady = true
         } else null
@@ -452,7 +480,8 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
             val active by remember(reveal) { derivedStateOf { reveal.value > .02f } }
             val expansion by animateFloatAsState(if (expanded) 1f else 0f,
                 tween(motion(235),easing=FastOutSlowInEasing), label="feature")
-            val accent = artworkColor(item.imageUrl, animate = carouselReady)
+            // Read the changing colour only in the title and indicators, never across the shelves.
+            val accent = artworkColorState(item.imageUrl, animate = carouselReady)
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - expansion) * (1f - reveal.value) }.background(
                 Brush.verticalGradient(.44f to Color.Transparent,.59f to Ink.copy(.55f), .79f to Ink)))
             // Keep the greeting outside the carousel so title changes do not restart it.
@@ -486,19 +515,30 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                     }, label = "featured title"
                 ) { frame ->
                     val shown = frame.item
-                    val tint = if (shown == item) accent else artworkColor(shown.imageUrl)
+                    val frameAccent = if (shown == item) accent else artworkColorState(shown.imageUrl)
                     val english = shown.englishEntry()
-                    val info = english?.summary ?: resolveHeroDescription(shown.description, descriptions[homeDescriptionKey(shown)])
+                    val info = shown.homeSynopsis(descriptions[homeDescriptionKey(shown)], english?.summary)
+                    val synopsis = remember(info, shown.tags) { info.ifBlank { shown.tags }.replace('\n', ' ') }
                     val meta = remember(shown) { buildHeroMetadata(shown.year, shown.currentEpisode, shown.tags) }
                     val span = remember(shown.imageUrl) { mutableStateOf(copyWidth) }
                     if (frame == current) SideEffect { span.value = copyWidth }
                     val width = if (frame.compact) minOf(span.value, 288.dp) else span.value
                     HeroTextContrast(frame.featured) {
+                        val tint = frameAccent.value
+                        val isEnglishUi = LocalTvLanguage.current == TvLanguage.English
                         Column(Modifier.width(516.dp)) {
                             Row(Modifier.height(25.dp).enterHome(arrival, HomeLayer.Feature).graphicsLayer { alpha = expansion }, verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(21.dp, 3.dp).background(tint, RoundedCornerShape(50)))
                                 Spacer(Modifier.width(9.dp))
-                                Caption(words("精選推介", cn = "精选推荐", en = "Featured"), color = tint, size = 15)
+                                Text(
+                                    words("精選推介", cn = "精选推荐", en = "Featured"),
+                                    color = tint,
+                                    fontSize = if (isEnglishUi) 14.sp else 15.sp,
+                                    lineHeight = if (isEnglishUi) 21.sp else 22.5.sp,
+                                    letterSpacing = if (isEnglishUi) 0.35.sp else 0.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             Spacer(Modifier.height(9.dp))
                             HomeArtworkTitle(english?.title ?: shown.title, width, tint, frame.featured,
@@ -507,15 +547,30 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                                         titleTop = it.boundsInWindow().top / density.density
                                         titleWidth = width.value
                                     }
-                                }, moving = carouselReady && frame == current)
+                                }, moving = carouselReady && frame == current,
+                                featuredReading = reading.takeIf { frame == current && frame.featured })
                             Spacer(Modifier.height(10.dp))
-                            Row(Modifier.height(23.dp).enterHome(arrival, HomeLayer.Metadata), horizontalArrangement = Arrangement.spacedBy(17.dp)) {
-                                meta.forEachIndexed { i, value -> EpisodeCaption(value, color = if (i == 0) tint else Color.White) }
-                                if (shown.rating.isNotBlank()) Caption("★  " + shown.rating, color = Color(0xfff6cb65))
+                            Row(
+                                Modifier.height(23.dp).enterHome(arrival, HomeLayer.Metadata),
+                                horizontalArrangement = Arrangement.spacedBy(if (isEnglishUi) 9.dp else 17.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                meta.forEachIndexed { i, value ->
+                                    if (isEnglishUi && i > 0) {
+                                        Text("·", color = Color.White.copy(alpha = 0.42f), fontSize = 14.sp, maxLines = 1)
+                                    }
+                                    EpisodeCaption(value, color = if (i == 0) tint else Color.White)
+                                }
+                                if (shown.rating.isNotBlank()) {
+                                    if (isEnglishUi && meta.isNotEmpty()) {
+                                        Text("·", color = Color.White.copy(alpha = 0.42f), fontSize = 14.sp, maxLines = 1)
+                                    }
+                                    Caption((if (isEnglishUi) "★ " else "★  ") + shown.rating, color = Color(0xfff6cb65))
+                                }
                             }
                             Spacer(Modifier.height(11.dp))
-                            Caption(info.ifBlank { shown.tags }.replace('\n',' '), Modifier.height(68.dp).width(width)
-                                .enterHome(arrival, HomeLayer.Synopsis).graphicsLayer { alpha = 1f - reveal.value }, 3, 15)
+                            HomeArtworkSynopsis(synopsis, Modifier.width(width)
+                                .enterHome(arrival, HomeLayer.Synopsis))
                         }
                     }
                 }
@@ -562,30 +617,22 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
                 up = root
             }) { viewModel.loadData() }
         }
-        if (item != null || (ready && !opening)) SlidingRow(Modifier.fillMaxWidth().graphicsLayer {
+        if (item != null || (ready && !opening)) Row(Modifier.fillMaxWidth().graphicsLayer {
             compositingStrategy = CompositingStrategy.ModulateAlpha
             alpha = 1f - .72f * (reveal?.value ?: 0f)
         }.padding(horizontal = Margin).height(68.dp),
-            branded = true, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(NavigationGap)) {
             Box(Modifier.graphicsLayer { alpha = if (opening) 0f else 1f }) { Logo(HomeLogoWidth) }
             val navigation = Modifier.enterHome(arrival, HomeLayer.Navigation).focusProperties { down = heroButton }
-            NavDestination(words("首頁", en = "Home"), Icons.Rounded.Home, navigation.focusRequester(root)
-                .onFocusChanged { homeFocused = it.isFocused }, current = true) {
-                selected = null
-                heroButton.requestFocus()
-            }
-            NavDestination(words("發現","探索", en = "Discover"), Icons.Rounded.Explore, navigation) {
-                AnimeCategoryActivity.startActivity(context, viewModel.currentSourceId)
-            }
-            NavDestination(words("時間表", en = "Schedule"), Icons.Rounded.CalendarMonth, navigation) {
-                UpdateTimelineActivity.startActivity(context, viewModel.currentSourceId)
-            }
-            NavDestination(words("紀錄", cn = "记录", en = "History"), Icons.Rounded.History, navigation) {
-                HistoryActivity.startActivity(context)
-            }
-            NavDestination(words("收藏", en = "Favorites"), Icons.Rounded.Bookmark, navigation) {
-                HistoryActivity.startActivity(context, favoritesOnly = true)
-            }
+            HomeNavigation(navigation, Modifier.focusRequester(root).onFocusChanged { homeFocused = it.isFocused },
+                onHome = {
+                    selected = null
+                    heroButton.requestFocus()
+                },
+                onDiscover = { AnimeCategoryActivity.startActivity(context, viewModel.currentSourceId) },
+                onSchedule = { UpdateTimelineActivity.startActivity(context, viewModel.currentSourceId) },
+                onHistory = { HistoryActivity.startActivity(context) },
+                onFavorites = { HistoryActivity.startActivity(context, favoritesOnly = true) })
             Spacer(Modifier.weight(1f))
             val toolsOpacity by animateFloatAsState(if (settings) 0f else 1f, tween(motion(155)), label = "avatar")
             HomeTools(account, navigation.graphicsLayer {
@@ -781,44 +828,105 @@ private data class HomeHero(val item: AnimeData, val featured: Boolean, val comp
     }
 }
 
-@Composable private fun NavDestination(
-    name: String, icon: ImageVector, modifier: Modifier,
-    current: Boolean = false, onFocus: () -> Unit = {}, open: () -> Unit
+private val NavigationColors = listOf(Color(0xffbd205e), Color(0xff942375))
+private val NavigationEasing = CubicBezierEasing(.3f, .12f, .4f, 1f)
+private val NavigationInset = 12.dp
+private val NavigationIcon = 26.dp
+private val NavigationGap = 6.dp
+
+private fun Density.navigationStep() =
+    NavigationIcon.roundToPx() + 2 * NavigationInset.roundToPx() + NavigationGap.roundToPx()
+
+private class HomeTab(val name: String, val icon: ImageVector, val open: () -> Unit)
+
+@Composable internal fun HomeNavigation(
+    button: Modifier, home: Modifier, onHome: () -> Unit, onDiscover: () -> Unit,
+    onSchedule: () -> Unit, onHistory: () -> Unit, onFavorites: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val duration = motion(190)
-    val amount by animateFloatAsState(if (focused) 1f else 0f,
-        tween(duration, easing = FastOutSlowInEasing), label = "nav focus")
-    val tint = lerp(if (current) Rose else Color.White, Color.White, amount)
-    Row(modifier.trackPill(LocalPillTrack.current) {
-        focused = it
-        if (focused) onFocus()
+    val tabs = listOf(
+        HomeTab(words("首頁", en = "Home"), Icons.Rounded.Home, onHome),
+        HomeTab(words("發現", "探索", en = "Discover"), Icons.Rounded.Explore, onDiscover),
+        HomeTab(words("時間表", en = "Schedule"), Icons.Rounded.CalendarMonth, onSchedule),
+        HomeTab(words("紀錄", cn = "记录", en = "History"), Icons.Rounded.History, onHistory),
+        HomeTab(words("收藏", en = "Favorites"), Icons.Rounded.Bookmark, onFavorites)
+    )
+    var focused by remember { mutableIntStateOf(-1) }
+    val reveal = remember { List(tabs.size) { mutableFloatStateOf(0f) } }
+    val position = remember { mutableFloatStateOf(-1f) }
+    val duration = motion(210)
+    // When a key repeats, interpolate from the visible frame, including partially open labels.
+    // The destination is a collapsed icon slot, never the moving edge of an outgoing label.
+    val target = focused
+    LaunchedEffect(target, duration) {
+        val from = if (position.floatValue < 0f || target < 0) target.toFloat() else position.floatValue
+        val initial = FloatArray(tabs.size) { reveal[it].floatValue }
+        fun frame(t: Float) {
+            position.floatValue = from + (target - from) * t
+            for (i in initial.indices) {
+                val end = if (i == target) 1f else 0f
+                reveal[i].floatValue = initial[i] + (end - initial[i]) * t
+            }
+        }
+        if (duration == 0 || (target < 0 && position.floatValue < 0f)) frame(1f)
+        else animate(0f, 1f, animationSpec = tween(duration, easing = NavigationEasing)) { t, _ -> frame(t) }
     }
-        .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = open)
-        .height(45.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, localizedText(name), Modifier.size(26.dp).graphicsLayer {
-            scaleX = 1f + amount * .08f
-            scaleY = scaleX
-        }, tint = tint)
-        androidx.compose.animation.AnimatedVisibility(
-            visible = focused,
-            enter = expandHorizontally(tween(duration), expandFrom = Alignment.Start) +
-                fadeIn(tween(duration * 3 / 5, delayMillis = duration * 2 / 5)) +
-                slideInHorizontally(tween(duration)) { -it / 5 },
-            exit = shrinkHorizontally(tween(duration), shrinkTowards = Alignment.Start) +
-                fadeOut(tween(duration / 2))
-        ) {
-            Text(localizedText(name), Modifier.clearAndSetSemantics {}.padding(start = 7.dp, end = 2.dp),
-                color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
+    Row(Modifier.drawBehind {
+        if (position.floatValue < 0f) return@drawBehind
+        val step = navigationStep()
+        val left = position.floatValue * step
+        // The row has one icon per slot. All extra width belongs to the expanding label.
+        val width = size.width - (tabs.size - 1) * step
+        drawRoundRect(Brush.horizontalGradient(NavigationColors, left, left + width),
+            Offset(left, 0f), Size(width, size.height), CornerRadius(size.height / 2))
+    }, horizontalArrangement = Arrangement.spacedBy(NavigationGap)) {
+        tabs.forEachIndexed { i, tab ->
+            val modifier = if (i == 0) button.then(home) else button
+            NavDestination(tab, modifier.onFocusChanged {
+                if (it.isFocused) {
+                    if (focused >= 0 && focused != i) TvAudio.tick()
+                    focused = i
+                } else if (focused == i) focused = -1
+            }, i, position, reveal[i])
         }
     }
 }
 
+@Composable private fun NavDestination(
+    tab: HomeTab, modifier: Modifier, index: Int, position: FloatState, amount: FloatState
+) {
+    val name = localizedText(tab.name)
+    Row(modifier.clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = tab.open)
+        .height(45.dp).padding(horizontal = NavigationInset), verticalAlignment = Alignment.CenterVertically) {
+        Icon(tab.icon, name, Modifier.size(NavigationIcon).graphicsLayer {
+            scaleX = 1f + amount.floatValue * .08f
+            scaleY = scaleX
+        }, tint = if (index == 0) lerp(Rose, Color.White, amount.floatValue) else Color.White)
+        // Measure the full text once. Only its reveal window moves, so glyphs never reflow.
+        Text(name, Modifier.clearAndSetSemantics {}
+            .drawWithContent {
+                // A tab on the right travels left as the previous label closes.
+                // Keep its lettering inside the moving cap, even during key repeats.
+                val ahead = (index - position.floatValue).coerceAtLeast(0f) * navigationStep()
+                val end = size.width + NavigationInset.toPx() / 2 - ahead
+                if (end > 0f) clipRect(right = end) { this@drawWithContent.drawContent() }
+            }
+            .layout { measurable, constraints ->
+                val text = measurable.measure(constraints.copy(maxWidth = Constraints.Infinity))
+                val width = (text.width * amount.floatValue).roundToInt()
+                layout(width, text.height) { if (width > 0) text.placeRelative(0, 0) }
+            }.graphicsLayer {
+                alpha = ((amount.floatValue - .55f) / .45f).coerceIn(0f, 1f)
+                translationX = (amount.floatValue - 1f) * 5.dp.toPx()
+            }.padding(start = 7.dp, end = 2.dp),
+            color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
+    }
+}
+
 /** Only the indicator redraws while moving. The row and the detail button stay still. */
-@Composable private fun FeatureDots(count: Int, index: Int, tint: Color) {
+@Composable private fun FeatureDots(count: Int, index: Int, tint: State<Color>) {
     if (count < 2) return
     val duration = motion(if (TvOptions.constrained) 150 else 235)
-    val color = animateColorAsState(tint, tween(duration), label = "feature color")
+    val color = animateColorAsState(tint.value, tween(duration), label = "feature color")
     val weights = List(count) { n ->
         key(n) {
             animateFloatAsState(if (n == index) 1f else 0f, tween(duration, easing = FastOutSlowInEasing),

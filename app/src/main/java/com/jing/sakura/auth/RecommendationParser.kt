@@ -5,6 +5,8 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimePageData
+import com.jing.sakura.http.isEnglishCover
+import com.jing.sakura.http.posterBackups
 import com.jing.sakura.repo.CycaniSource
 import com.jing.sakura.repo.EnglishSource
 import java.net.URLDecoder
@@ -52,15 +54,33 @@ object RecommendationParser {
         val title = titleKeys.firstNotNullOfOrNull { item.string(it).takeIf(String::isNotBlank) }.orEmpty()
         if (id.isBlank() || title.isBlank()) return null
         // The web API can return a category in sourceTypeId. Only a full AniList/MAL pair identifies an English title.
-        val english = EnglishSource.pair(id) != null
+        val pair = EnglishSource.pair(id)
+        val english = pair != null
         val currentEpisode = episodeKeys
             .firstNotNullOfOrNull { item.string(it).takeIf(String::isNotBlank) }
             .orEmpty()
-        val imageUrl = normalizePoster(
+        val poster = normalizePoster(
             listOf("poster", "pic", "vod_pic")
                 .firstNotNullOfOrNull { item.string(it).takeIf(String::isNotBlank) }
                 .orEmpty()
         )
+        // The catalogue's verified pair owns the artwork order, including cross-year premieres.
+        // A partial history record can still keep its own image, never another season's alternatives.
+        val shared = pair != null && item.get("anilistId")?.takeIf { it.isJsonPrimitive }?.asString == pair.first.toString() &&
+            item.get("malId")?.takeIf { it.isJsonPrimitive }?.asString == pair.second.toString()
+        val alternatives = if (shared) {
+            val candidates = buildList {
+                item.get("originalPoster")?.takeIf { it.isJsonPrimitive }?.let { add(normalizePoster(it.asString)) }
+                item.get("posterAlternates")?.takeIf { it.isJsonArray }?.asJsonArray?.take(12)
+                    ?.filter { it.isJsonPrimitive }?.forEach { add(normalizePoster(it.asString)) }
+            }
+            posterBackups(poster, candidates).orEmpty()
+        } else emptyList()
+        val imageUrl = when {
+            poster.isBlank() -> alternatives.firstOrNull().orEmpty()
+            isEnglishCover(poster) -> alternatives.firstOrNull { !isEnglishCover(it) } ?: poster
+            else -> poster
+        }
         val description = listOf(
             "summary", "description", "synopsis", "blurb", "vod_blurb", "vod_content", "content"
         )
@@ -70,8 +90,10 @@ object RecommendationParser {
             id = id,
             url = if (english) "" else "$CYCANI_API_BASE/video/info/$id",
             title = title,
-            currentEpisode = currentEpisode,
+            currentEpisode = item.releasedStatus(id, currentEpisode),
             imageUrl = imageUrl,
+            posterAlternates = if (imageUrl == poster) alternatives.ifEmpty { null }
+                else posterBackups(imageUrl, listOf(poster) + alternatives),
             description = description,
             tags = item.tags(),
             sourceId = if (english) EnglishSource.ID else CycaniSource.SOURCE_ID,

@@ -2,6 +2,7 @@ package com.jing.sakura.auth
 
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.UpdateTimeLine
+import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.room.VideoHistoryEntity
 import java.util.Calendar
 import java.util.TimeZone
@@ -40,7 +41,8 @@ internal fun applyFavoriteNewEpisodeBadges(
             favoriteEpisodeNumber(history.episodeLabel)
                 .takeIf { it > 0 }
                 ?.let { add(FavoriteEpisodeKey(animeId, it)) }
-            if (history.episodeId.isNotBlank() && history.episodeIndex in 0 until MAX_EPISODE_NUMBER) {
+            if (history.episodeId.isNotBlank() && history.episodeLabel.isBlank() &&
+                history.episodeIndex in 0 until MAX_EPISODE_NUMBER) {
                 add(FavoriteEpisodeKey(animeId, history.episodeIndex + 1))
             }
         }
@@ -66,7 +68,8 @@ internal fun applyFavoriteNewEpisodeBadges(
             !completed &&
             FavoriteEpisodeKey(identity, latestEpisode) !in viewedEpisodes
         ) {
-            "新・第${latestEpisode.toString().padStart(2, '0')}集"
+            if (favorite.sourceId == EnglishSource.ID) "New · Ep $latestEpisode"
+            else "新・第${latestEpisode.toString().padStart(2, '0')}集"
         } else {
             ""
         }
@@ -86,7 +89,7 @@ internal fun applyFavoriteNewEpisodeBadges(
                     dayIndex = it.dayIndex,
                     status = scheduleStatus,
                     nowEpochMs = nowEpochMs,
-                    timeZone = timeZone
+                    timeZone = if (schedule?.hongKongSchedule == true) TimeZone.getTimeZone("Asia/Hong_Kong") else timeZone
                 )
             } ?: 0L
         )
@@ -101,13 +104,9 @@ internal fun applyFavoriteNewEpisodeBadges(
 internal fun favoriteEpisodeNumber(value: String): Int {
     val text = value.trim()
     if (text.isBlank()) return 0
-    val patterns = listOf(
-        Regex("""第\s*0*(\d{1,4})\s*[集話话]""", RegexOption.IGNORE_CASE),
-        Regex("""(?:episode|ep|e)\s*[-._:]?\s*0*(\d{1,4})(?=$|[^\d])""", RegexOption.IGNORE_CASE),
-        Regex("""(?:更新至|更新到|至)\s*0*(\d{1,4})\s*[集話话]?"""),
-        Regex("""^\s*0*(\d{1,4})(?=$|[^\d])""")
-    )
-    return patterns.firstNotNullOfOrNull { pattern ->
+    // A recap or a combined cut is not a regular episode with the same leading digits.
+    if (NON_REGULAR_NUMBER.containsMatchIn(text)) return 0
+    return EPISODE_PATTERNS.firstNotNullOfOrNull { pattern ->
         pattern.find(text)
             ?.groupValues
             ?.getOrNull(1)
@@ -152,7 +151,9 @@ private fun latestScheduledUpdateEpochMs(
     } ?: 0
     val candidate = (weekStart.clone() as Calendar).apply {
         add(Calendar.DAY_OF_MONTH, dayIndex.coerceIn(0, 6))
-        add(Calendar.MINUTE, scheduledMinutes)
+        // These are wall-clock labels. Adding elapsed minutes shifts a release by an hour on DST Sundays.
+        set(Calendar.HOUR_OF_DAY, scheduledMinutes / 60)
+        set(Calendar.MINUTE, scheduledMinutes % 60)
         if (timeInMillis > nowEpochMs) add(Calendar.DAY_OF_MONTH, -7)
     }
     return candidate.timeInMillis
@@ -176,4 +177,11 @@ private data class FavoriteEpisodeKey(
 )
 
 private const val MAX_EPISODE_NUMBER = 10_000
+private val NON_REGULAR_NUMBER = Regex("""\d\s*[.．–～~-]\s*\d""")
+private val EPISODE_PATTERNS = listOf(
+    Regex("""第\s*0*(\d{1,4})\s*[集話话]"""),
+    Regex("""\b(?:episode|ep|e)\s*[-._:]?\s*0*(\d{1,4})(?=$|[\s·・|｜])""", RegexOption.IGNORE_CASE),
+    Regex("""(?:更新至|更新到|至)\s*0*(\d{1,4})\s*[集話话]?"""),
+    Regex("""^\s*0*(\d{1,4})(?=$|[\s·・|｜集話话])""")
+)
 private val SCHEDULE_TIME_PATTERN = Regex("""(\d{1,2})[:：](\d{2})""")

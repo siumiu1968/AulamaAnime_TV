@@ -25,8 +25,8 @@ internal fun requestsUhdOutput(local: Tv4kMode, activeMac: MacAssistConfig?): Bo
 // A mode request is asynchronous and the system is free to ignore it. A 4K mode can
 // also coexist with a 1080p UI. Keep an acquired buffer until this UHD session ends.
 internal fun TvOutputPlan.needsUhdBuffer(width: Int, height: Int, acquired: Boolean): Boolean =
-    supported && (videoPlane || requestModeId != 0 || acquired ||
-        width > 0 && height > 0 && !isUhd(width, height))
+    // The holder can be empty before the first layout. Size it before the decoder binds.
+    supported && (videoPlane || requestModeId != 0 || acquired || !isUhd(width, height))
 
 // Never use the size of the UI, a decoder profile or the TV's model as evidence of a 4K panel.
 internal fun tvOutputPlan(current: TvDisplayMode, physicalWidth: Int, physicalHeight: Int,
@@ -61,6 +61,7 @@ internal class TvVideoOutput : DisplayManager.DisplayListener {
     private var previousMode: Int? = null
     private var requested = 0
     private var fixed: SurfaceHolder? = null
+    val fixedUhd get() = fixed != null
     private var owner: Window? = null
     private var surface: SurfaceHolder? = null
     private var manager: DisplayManager? = null
@@ -132,5 +133,36 @@ internal class TvVideoOutput : DisplayManager.DisplayListener {
         }
         previousMode = null
         requested = 0
+    }
+}
+
+// Only used while a live preview covers the newly attached full-screen video.
+internal class PreviewSurfaceGate(private val fixedUhd: Boolean) {
+    private var width = 0
+    private var height = 0
+    private var initialCount: Int? = null
+    private var stable = 0
+
+    fun ready(w: Int, h: Int, rendered: Int?, elapsedMs: Long): Boolean {
+        // An absent surface is not a frame. Leave that case to the existing renderer timeout.
+        if (w <= 0 || h <= 0) {
+            stable = 0
+            return false
+        }
+        // A valid surface may stay paused or the display may ignore the UHD request.
+        if (elapsedMs >= 250L) return true
+        if (fixedUhd && !isUhd(w, h)) {
+            stable = 0
+            return false
+        }
+        if (stable == 0 || w != width || h != height) {
+            width = w
+            height = h
+            initialCount = rendered
+            stable = 1
+            return false
+        }
+        stable++
+        return stable >= 3 && (rendered == null || (rendered > 0 && rendered != initialCount))
     }
 }

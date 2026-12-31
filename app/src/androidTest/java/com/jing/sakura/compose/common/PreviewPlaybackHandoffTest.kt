@@ -95,7 +95,11 @@ class PreviewPlaybackHandoffTest {
         }
     }
 
-    @Test fun transfersBufferedPlayerOnceAndPreviewCleanupDoesNotReleaseIt() {
+    @Test fun transfersBufferedPlayerOnceAndPreviewCleanupDoesNotReleaseIt() = transferBufferedPlayer(manual = false)
+
+    @Test fun manualPlayReusesTheExactVisibleEpisodeWithAutoEntryOff() = transferBufferedPlayer(manual = true)
+
+    private fun transferBufferedPlayer(manual: Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val bytes = instrumentation.context.assets.open("preview-prepared.mp4").use { it.readBytes() }
         val server = HeroPreviewPreparationTest.FixtureServer(bytes)
@@ -117,7 +121,7 @@ class PreviewPlaybackHandoffTest {
         var transferred = false
         val episode = AnimePlayListEpisode("第 1 集", "fixture-episode")
         val arg = NavigateToPlayerArg("Preview", "fixture", "", 0, listOf(episode), "fixture")
-        val spec = HeroPreviewSpec("fixture-preview", server.url, emptyMap(), 0L, "", arg)
+        val spec = HeroPreviewSpec("fixture-preview", server.url, emptyMap(), 0L, "", arg, danmakuTrack = "fixture-line")
         try {
             compose.runOnUiThread {
                 controller = HeroPreviewController(compose.activity.applicationContext, OkHttpClient(), { previewFrameReady.set(true) },
@@ -158,8 +162,18 @@ class PreviewPlaybackHandoffTest {
                 controller.setContinuationEnabled(false)
                 controller.continuePlayback()
                 assertNull(continued.get())
-                controller.setContinuationEnabled(true)
-                controller.continuePlayback()
+                if (manual) {
+                    val mismatch = arg.copy(playlist = listOf(episode.copy(episodeId = "other-line")))
+                    assertSame(mismatch, promotePlayingPreview(compose.activity, mismatch))
+                    val cast = arg.copy(castSender = "Remote")
+                    assertSame(cast, promotePlayingPreview(compose.activity, cast))
+                    val other = arg.copy(sourceId = "other-source")
+                    assertSame(other, promotePlayingPreview(compose.activity, other))
+                    continued.set(promotePlayingPreview(compose.activity, arg))
+                } else {
+                    controller.setContinuationEnabled(true)
+                    controller.continuePlayback()
+                }
                 val handoffArg = checkNotNull(continued.get()) {
                     "Missing transfer at ${initialPlayer.currentPosition}ms, state=${initialPlayer.playbackState} " +
                         "playing=${initialPlayer.isPlaying}, ready=${previewFrameReady.get()}, error=${error.get()}"
@@ -171,6 +185,7 @@ class PreviewPlaybackHandoffTest {
                 controller.release()
                 transfer = checkNotNull(PreviewPlaybackHandoff.claim(handoffArg))
                 transferred = true
+                assertEquals("fixture-line", transfer.source.danmakuTrack)
                 assertSame(initialPlayer, transfer.player)
                 assertSame(counters, transfer.player.videoDecoderCounters)
                 counters.ensureUpdated()
@@ -224,8 +239,17 @@ class PreviewPlaybackHandoffTest {
                 listOf(AnimePlayListEpisode("第 1 集", "fixture-episode")), "fixture")
             val ticket = PreviewPlaybackHandoff.register(arg, "file:///fixture.mp4", emptyMap(),
                 player, selector, bitmap) { detached.incrementAndGet() }
+            val root = compose.activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+            val originalCount = root.childCount
+            PreviewPlaybackHandoff.coverOutgoingWindow(compose.activity, ticket)
+            assertEquals(originalCount + 1, root.childCount)
+            val frame = root.getChildAt(originalCount) as android.widget.ImageView
+            assertEquals(android.widget.ImageView.ScaleType.CENTER_CROP, frame.scaleType)
+            assertTrue(frame.background is android.graphics.drawable.ColorDrawable)
+            assertEquals(android.graphics.Color.BLACK, (frame.background as android.graphics.drawable.ColorDrawable).color)
             PreviewPlaybackHandoff.expire(ticket.previewHandoffId)
             PreviewPlaybackHandoff.expire(ticket.previewHandoffId)
+            assertEquals(originalCount, root.childCount)
             assertEquals(1, detached.get())
             assertTrue(bitmap.isRecycled)
             assertNull(PreviewPlaybackHandoff.claim(ticket))
@@ -256,19 +280,45 @@ class PreviewPlaybackHandoffTest {
         compose.waitUntil(timeoutMillis = 5_000) { releases.get() == 1 }
     }
 
+    @Test fun activePreviewRefillsEarlyWithoutIncreasingHiddenPreloadOrStartDelay() {
+        compose.runOnUiThread {
+            val control = PreviewHandoffLoadControl.create()
+            val playerId = PlayerId.UNSET
+            val period = MediaPeriodId(Any())
+            fun at(ms: Long, playing: Boolean = true, rebuffering: Boolean = false) =
+                LoadControl.Parameters(playerId, Timeline.EMPTY, period, 0L, ms * 1_000L,
+                    1f, playing, rebuffering, C.TIME_UNSET)
+            control.onPrepared(playerId)
+            try {
+                assertTrue(control.shouldContinueLoading(at(0, playing = false)))
+                assertFalse(control.shouldContinueLoading(at(5_000, playing = false)))
+                assertTrue(control.shouldStartPlayback(at(400)))
+                assertTrue(control.shouldContinueLoading(at(5_000)))
+                assertFalse(control.shouldContinueLoading(at(12_000)))
+                assertFalse(control.shouldContinueLoading(at(8_000)))
+                assertTrue(control.shouldContinueLoading(at(5_900)))
+                assertFalse(control.shouldStartPlayback(at(800, rebuffering = true)))
+                assertTrue(control.shouldStartPlayback(at(1_800, rebuffering = true)))
+                assertFalse(control.canPrefetch)
+            } finally {
+                control.onReleased(playerId)
+            }
+        }
+    }
+
     @Test fun promotionRestoresNormalBufferPolicyWithoutDiscardingAllocations() {
         compose.runOnUiThread {
             val control = PreviewHandoffLoadControl.create()
             val playerId = PlayerId.UNSET
             val parameters = LoadControl.Parameters(playerId, Timeline.EMPTY, MediaPeriodId(Any()),
-                60_000_000L, 6_000_000L, 1f, true, false, C.TIME_UNSET)
+                60_000_000L, 12_000_000L, 1f, true, false, C.TIME_UNSET)
             control.onPrepared(playerId)
             assertEquals(60_000_000L, control.getBackBufferDurationUs(playerId))
             assertTrue(control.retainBackBufferFromKeyframe(playerId))
             val allocator = control.allocator
             val allocation = allocator.allocate()
             val allocated = allocator.totalBytesAllocated
-            assertFalse(control.shouldContinueLoading(parameters)) // Preview stops above five seconds.
+            assertFalse(control.shouldContinueLoading(parameters))
             control.promote()
             assertSame(allocator, control.allocator)
             assertEquals(allocated, allocator.totalBytesAllocated)

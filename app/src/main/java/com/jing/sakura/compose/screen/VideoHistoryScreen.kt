@@ -62,6 +62,9 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
     val local = content.records
     val guest by viewModel.guestMode.collectAsState()
     val top = interactive()
+    if (favoritesOnly && LocalTvLanguage.current == TvLanguage.English) {
+        OnEnglishScheduleClockChange(top) { viewModel.refreshLibrary(favoritesOnly = true, scheduleChanged = true) }
+    }
     val preview by viewModel.preview.collectAsState()
     var railFocused by remember { mutableStateOf(false) }
     val calendar = remember(top, loading) { WatchCalendar(System.currentTimeMillis()) }
@@ -95,7 +98,10 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
         } else {
             val lookup = (library.continueWatching + library.completedWatching).associateBy { it.sourceId + ":" + it.id }
             val finished = library.completedWatching.mapTo(mutableSetOf()) { it.sourceId + ":" + it.id }
-            val shows = history.map { (key, item) -> lookup[key] ?: item.toGuestAnimeData() }
+            val shows = history.map { (key, item) ->
+                val show = lookup[key] ?: item.toGuestAnimeData()
+                if (filter != null) show.copy(currentEpisode = item.lastEpisodeName) else show
+            }
             if (filter != null) listOfNotNull(shows.takeIf { it.isNotEmpty() }?.let { NamedValue(dateName, it) })
             else {
                 val (complete, continuing) = shows.partition { it.sourceId + ":" + it.id in finished }
@@ -147,7 +153,9 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
         if (feedback != null) { delay(2100); feedback = null }
     }
     // A return to the foreground during the manual refresh must not start a second request.
-    LaunchedEffect(top, favoritesOnly) { if (top && !refreshing) refreshPage() }
+    LaunchedEffect(top, favoritesOnly) {
+        if (top && !refreshing) viewModel.refreshLibrary(favoritesOnly, returning = true)
+    }
     LaunchedEffect(a, top) {
         if (a == null || !top) return@LaunchedEffect
         delay(105)
@@ -182,14 +190,14 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
             val h = history[id]
             var copyWidth by remember(info.imageUrl) { mutableStateOf(362.dp) }
             val previewItem = a.takeIf { railFocused && !picking && !confirm && !submitting }
-            val armed = key(h?.episodeId, h?.updateTime) {
-                PreviewRequest(previewItem, { viewModel.preparePreview(it, h) }, viewModel::cancelPreview)
+            val armed = key(h?.episodeId, h?.updateTime, filter) {
+                PreviewRequest(previewItem, { viewModel.preparePreview(it, h, filter) }, viewModel::cancelPreview)
             }
             val nearby = remember(rows, a) {
                 rows.firstOrNull { row -> row.value.any { it === a } }?.value?.nearbyCovers(a).orEmpty()
             }
             val reveal = CinematicArt(info.imageUrl, Modifier.fillMaxSize(), preview, info.id, armed,
-                hasHeader = true, nearby = nearby) { copyWidth = it }
+                hasHeader = true, nearby = nearby, posterAlternates = info.posterAlternates) { copyWidth = it }
             val watching by remember(reveal) { derivedStateOf { reveal.value > .02f } }
             val accent = artworkColor(info.imageUrl)
             val detail = { DetailActivity.startActivity(context, info, resumeEpisode = h?.lastEpisodeName.orEmpty()) }
@@ -200,11 +208,22 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                 verticalArrangement = Arrangement.Center) {
                 Caption(if (h != null) words("上次觀看","上次睇到", en = "Last watched") + "    " + h.lastEpisodeName else words("我的收藏","我嘅收藏", en = "My favorites"))
                 Spacer(Modifier.height(5.dp))
-                val english = info.englishEntry()
-                ArtworkTitle(english?.title ?: info.title, copyWidth, accent, Modifier.width(copyWidth), large = 32)
-                val summary = english?.summary ?: info.description.ifBlank { listOf(info.year, info.tags).joinToString("  ") }
-                Caption(summary.replace('\n', ' '), Modifier.width(copyWidth).height(45.dp)
-                    .graphicsLayer { alpha = 1f - reveal.value }, lines = 2)
+                // Directional navigation stays immediate. Only a replacement under
+                // the same selection (e.g. a new first title on return) transitions.
+                val duration = motion(240)
+                key(filter, selected?.sourceId, selected?.id) {
+                    AnimatedContent(info, contentKey = { it.sourceId to it.id }, transitionSpec = {
+                        (fadeIn(tween(duration)) + slideInVertically(tween(duration)) { it / 10 })
+                            .togetherWith(fadeOut(tween(duration / 2))).using(null)
+                    }, label = "library title") { show ->
+                        Column {
+                            val english = show.englishEntry()
+                            ArtworkTitle(english?.title ?: show.title, copyWidth, accent, Modifier.width(copyWidth), large = 32)
+                            val summary = english?.summary ?: show.description.ifBlank { listOf(show.year, show.tags).joinToString("  ") }
+                            Caption(summary.replace('\n', ' '), Modifier.width(copyWidth).height(45.dp), lines = 2)
+                        }
+                    }
+                }
                 if (h != null && h.videoDuration > 0) {
                     Spacer(Modifier.height(6.dp))
                     LinearProgressIndicator(progress = { (h.lastPlayTime.toFloat()/h.videoDuration).coerceIn(0f,1f) },
@@ -215,7 +234,8 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                     modifier = Modifier.focusProperties { down = enter; up = if (favoritesOnly && !canJump) refresh else picker }.focusGroup()) {
                     val label = when {
                         submitting -> words("載入中…", en = "Loading…")
-                        completed && record != null && record.episodeIndex + 1 < record.episodeCount -> words("播放下一集", en = "Play next")
+                        completed && record != null && (record.pairedNext != null ||
+                            !record.guardedNext && record.episodeIndex + 1 < record.episodeCount) -> words("播放下一集", en = "Play next")
                         completed -> words("播放", en = "Play")
                         else -> words("繼續觀看","繼續睇", en = "Resume")
                     }
@@ -224,7 +244,7 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                             submitting = true
                             scope.launch {
                                 try {
-                                    val video = try { viewModel.resume(a, h) }
+                                    val video = try { viewModel.resume(a, h, filter) }
                                         catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                                         catch (_: Exception) { null }
                                     if (TvSession.awake.value && TvSession.foreground.value === context) {

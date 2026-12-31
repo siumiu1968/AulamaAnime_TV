@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -45,8 +46,11 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.jing.sakura.TvOptions
+import com.jing.sakura.compose.common.LocalTvLanguage
+import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.player.Tv4kMode
 import com.jing.sakura.player.mac.Mac4kLevel
 import com.jing.sakura.player.mac.MacConnectionIssue
@@ -94,6 +98,13 @@ internal fun PictureControls(
     }
     val connecting = mac as? MacControl.Connecting
     val connected = mac as? MacControl.Connected
+    // Reserve the widest label for the entire panel at the supported 1.2× font scale.
+    // The track must not move under the thumb as the selected value changes.
+    val labelWidth = when {
+        LocalTvLanguage.current != TvLanguage.English -> 54.dp
+        connected?.hdrSupported == false -> 116.dp
+        else -> 92.dp
+    }
     // Only the thumb and label follow intermediate steps. Reconfiguring the decoder
     // or its output surface while crossing a level would interrupt the video.
     val input = remember(mac?.javaClass) { PictureInput() }
@@ -113,7 +124,8 @@ internal fun PictureControls(
     PlayerPanel(
         close, { commit(); connecting?.cancel?.invoke(); showControls() },
         onPanelWidth = onPanelWidth,
-        width = if (showNotice) 436.dp else 308.dp, inPlayerWindow = !includeSaver, registerBack = registerBack,
+        width = if (showNotice) 436.dp else 308.dp + (labelWidth - 54.dp),
+        inPlayerWindow = !includeSaver, registerBack = registerBack,
         surface = Modifier.background(Color(0xe614141c), RoundedCornerShape(28.dp))
     ) { finish ->
         if (showNotice) {
@@ -134,7 +146,7 @@ internal fun PictureControls(
                     PairingStep(connecting, action)
                 } else {
                     if (connected != null) {
-                        AssistedSliders(connected, focus) { finish {} }
+                        AssistedSliders(connected, focus, labelWidth) { finish {} }
                         if (connected.unsupported) ConnectionHint(MacConnectionIssue.SOURCE)
                     } else {
                         val levels = if (includeSaver) Tv4kMode.entries else UpscaleLevels
@@ -148,7 +160,7 @@ internal fun PictureControls(
                         }
                         PictureRow(display, levels.indexOf(shown).coerceAtLeast(0), levels.lastIndex,
                             focus, dismiss = { finish {} }, change = { draft = levels[it] }, input = input,
-                            localUpscaling = !includeSaver)
+                            localUpscaling = !includeSaver, labelWidth = labelWidth)
                     }
                     if (issue != null) ConnectionHint(issue)
                     val button = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp)
@@ -328,7 +340,7 @@ private fun ConnectionHint(issue: MacConnectionIssue) {
 }
 
 @Composable
-private fun AssistedSliders(mac: MacControl.Connected, focus: FocusRequester, dismiss: () -> Unit) {
+private fun AssistedSliders(mac: MacControl.Connected, focus: FocusRequester, labelWidth: Dp, dismiss: () -> Unit) {
     val config = mac.config
     val upscale = when (config.upscale) {
         Mac4kLevel.OFF -> words("關閉", cn = "关闭", en = "Off")
@@ -343,11 +355,12 @@ private fun AssistedSliders(mac: MacControl.Connected, focus: FocusRequester, di
         MacHdrLevel.HIGH -> words("高", en = "High")
     }
     PictureRow(upscale, config.upscale.code, Mac4kLevel.entries.lastIndex, focus, dismiss,
-        change = { mac.onConfigChange(config.copy(upscale = Mac4kLevel.fromCode(it))) })
+        change = { mac.onConfigChange(config.copy(upscale = Mac4kLevel.fromCode(it))) }, labelWidth = labelWidth)
     PictureRow(hdr, if (mac.hdrSupported) config.hdr.code else 0, MacHdrLevel.entries.lastIndex,
         remember { FocusRequester() }, dismiss,
         change = { if (mac.hdrSupported) mac.onConfigChange(config.copy(hdr = MacHdrLevel.fromCode(it))) },
-        semanticLabel = words("HDR 增強", cn = "HDR 增强", en = "HDR boost"), hdrStyle = true, enabled = mac.hdrSupported)
+        semanticLabel = words("HDR 增強", cn = "HDR 增强", en = "HDR boost"), hdrStyle = true,
+        enabled = mac.hdrSupported, labelWidth = labelWidth)
     if (mac.hdrSupported && config.hdr.isEnabled) {
         val warmth = when (config.warmth) {
             MacWarmth.ORIGINAL -> words("原色", en = "Neutral")
@@ -357,7 +370,8 @@ private fun AssistedSliders(mac: MacControl.Connected, focus: FocusRequester, di
         PictureRow(warmth, config.warmth.code, MacWarmth.entries.lastIndex,
             remember { FocusRequester() }, dismiss,
             change = { mac.onConfigChange(config.copy(warmth = MacWarmth.fromCode(it))) },
-            semanticLabel = words("色溫", cn = "色温", en = "Color temperature"), hdrStyle = true, warmthControl = true)
+            semanticLabel = words("色溫", cn = "色温", en = "Color temperature"), hdrStyle = true,
+            warmthControl = true, labelWidth = labelWidth)
     }
 }
 
@@ -365,6 +379,7 @@ private fun AssistedSliders(mac: MacControl.Connected, focus: FocusRequester, di
 private fun PictureRow(
     display: String, value: Int, max: Int, focus: FocusRequester,
     dismiss: () -> Unit, change: (Int) -> Unit,
+    labelWidth: Dp,
     semanticLabel: String = "4K",
     hdrStyle: Boolean = false,
     warmthControl: Boolean = false,
@@ -441,7 +456,9 @@ private fun PictureRow(
         .focusable(enabled)
         .pointerInput(focus, enabled) { if (enabled) detectTapGestures { focus.requestFocus() } },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (warmthControl) {
+        if (warmthControl && LocalTvLanguage.current == TvLanguage.English) {
+            Icon(Icons.Rounded.Thermostat, null, Modifier.size(36.dp, 24.dp), tint = if (focused) HdrLabelFocus else Thumb)
+        } else if (warmthControl) {
             Text(semanticLabel, Modifier.width(36.dp), color = if (focused) HdrLabelFocus else Thumb,
                 fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1)
         } else if (hdrStyle) HdrBadge() else PictureBadge()
@@ -464,7 +481,7 @@ private fun PictureRow(
                     }
                 }
             })
-        Text(display, Modifier.width(54.dp),
+        Text(display, Modifier.width(labelWidth),
             color = when {
                 !enabled -> Thumb.copy(alpha = 0.45f)
                 focused -> activeLabelColor

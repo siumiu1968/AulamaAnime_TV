@@ -7,9 +7,11 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Build
 import android.util.AttributeSet
 import android.view.animation.LinearInterpolator
 import android.widget.TextView
@@ -51,14 +53,18 @@ class CountdownActionButton @JvmOverloads constructor(
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0
 ) : TextView(context, attrs, defStyleAttr) {
-    private val surfacePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val surfacePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+    private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+    }
     private val bounds = RectF()
-    private val capsulePath = Path()
     private var progress = 0f
     private var animator: ValueAnimator? = null
 
     init {
         background = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) defaultFocusHighlightEnabled = false
+        outlineProvider = null
         clipToOutline = false
         setWillNotDraw(false)
     }
@@ -125,31 +131,7 @@ class CountdownActionButton @JvmOverloads constructor(
             isPressed = isPressed,
             countdownActive = countdownActive
         )
-        bounds.set(0f, 0f, width.toFloat(), height.toFloat())
-        val radius = bounds.height() / 2f
-        capsulePath.reset()
-        capsulePath.addRoundRect(bounds, radius, radius, Path.Direction.CW)
-        surfacePaint.shader = null
-        surfacePaint.color = visualStyle.surfaceColor
-        canvas.drawPath(capsulePath, surfacePaint)
-
-        if (progress > 0f) {
-            val fillEdge = bounds.left + bounds.width() * progress
-            val save = canvas.save()
-            canvas.clipPath(capsulePath)
-            canvas.clipRect(bounds.left, bounds.top, fillEdge, bounds.bottom)
-            surfacePaint.shader = fillShader()
-            canvas.drawPath(capsulePath, surfacePaint)
-            if (progress < 1f) {
-                // A soft glow riding the leading edge makes the bar read as charging.
-                val glowWidth = dp(GLOW_WIDTH_DP)
-                canvas.translate(fillEdge - glowWidth, 0f)
-                surfacePaint.shader = glowShader(glowWidth)
-                canvas.drawRect(0f, bounds.top, glowWidth, bounds.bottom, surfacePaint)
-            }
-            canvas.restoreToCount(save)
-            surfacePaint.shader = null
-        }
+        drawSurface(canvas, visualStyle.surfaceColor, progress)
 
         val label = text.toString()
         val labelPaint = paint
@@ -162,6 +144,37 @@ class CountdownActionButton @JvmOverloads constructor(
         }
         canvas.drawText(label, x, y, labelPaint)
         labelPaint.clearShadowLayer()
+    }
+
+    internal fun drawSurface(canvas: Canvas, surfaceColor: Int, progress: Float) {
+        // Leave one physical pixel for edge coverage during the TV focus scale animation.
+        bounds.set(1.5f, 1.5f, width - 1.5f, height - 1.5f)
+        val radius = bounds.height() / 2f
+        surfacePaint.color = surfaceColor
+        if (progress <= 0f) {
+            canvas.drawRoundRect(bounds, radius, radius, surfacePaint)
+        } else {
+            // Paint the silhouette once. SRC_ATOP preserves its anti-aliased alpha at
+            // both ends instead of clipping and painting the same curved edge twice.
+            val save = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null)
+            canvas.drawRoundRect(bounds, radius, radius, surfacePaint)
+            progressPaint.shader = fillShader()
+            if (progress >= 1f) {
+                canvas.drawPaint(progressPaint)
+            } else {
+                // Like the 2× pill, keep a full-radius tip even for a very short fill.
+                // SRC_ATOP trims the extra width at the left to the button silhouette.
+                val fillEdge = bounds.left + bounds.width() * progress
+                val start = bounds.left - 2f * radius
+                canvas.drawRoundRect(start, bounds.top, fillEdge, bounds.bottom, radius, radius, progressPaint)
+                val glowWidth = dp(GLOW_WIDTH_DP)
+                val offset = fillEdge - glowWidth
+                canvas.translate(offset, 0f)
+                progressPaint.shader = glowShader(glowWidth)
+                canvas.drawRoundRect(start - offset, bounds.top, glowWidth, bounds.bottom, radius, radius, progressPaint)
+            }
+            canvas.restoreToCount(save)
+        }
     }
 
     private var cachedFillShader: Shader? = null

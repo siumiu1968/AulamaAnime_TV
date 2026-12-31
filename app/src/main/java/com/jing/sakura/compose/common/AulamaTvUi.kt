@@ -327,6 +327,11 @@ private fun Modifier.avatarRing(tier: AvatarTier?, ringWidth: Dp = 2.dp): Modifi
     }.padding(ringWidth + 1.dp)
 }
 
+// Localize the placeholder only. A viewer's own name may also be a Chinese word.
+@Composable
+internal fun AulamaAccount.displayName(): String =
+    if (name == "Aulama 帳戶") localizedText(name) else name
+
 @Composable
 fun AulamaAccountAvatar(
     account: AulamaAccount,
@@ -355,7 +360,7 @@ fun AulamaAccountAvatar(
         } else {
             SubcomposeAsyncImage(
                 model = photoModel,
-                contentDescription = account.name,
+                contentDescription = account.displayName(),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),
                 loading = { placeholder() },

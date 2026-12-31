@@ -1,6 +1,7 @@
 package com.jing.sakura.player
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -12,10 +13,12 @@ import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.ColorUtils
 import com.jing.sakura.R
 import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvLanguagePreferences
+import kotlin.math.ceil
 
 /** The playhead follows the video. Only the fill inside it follows the remote's hold clock. */
 class SpeedBoostOverlay @JvmOverloads constructor(
@@ -24,7 +27,7 @@ class SpeedBoostOverlay @JvmOverloads constructor(
 ) : View(context, attrs) {
     private val dp = resources.displayMetrics.density
     private val cap = resources.getDimensionPixelSize(R.dimen.lb_playback_transport_progressbar_bar_height) / 2
-    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { color = Color.WHITE }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = 14f * resources.displayMetrics.scaledDensity.coerceIn(dp, 1.25f * dp)
@@ -33,8 +36,12 @@ class SpeedBoostOverlay @JvmOverloads constructor(
     private val baseline = -(label.ascent() + label.descent()) / 2f
     private val textWidth = label.measureText("2×")
     private val pillWidth = textWidth + 40f * dp
+    private val pillBackground = 0xff191925.toInt()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = LinearGradient(0f, 0f, pillWidth, 0f, PlayerProgressStyleSpec.gradientColors, null, Shader.TileMode.CLAMP)
+        // Composite the translucent track colours on the pill base once. This keeps
+        // white glyph edges from showing through when the dark label replaces them.
+        val colors = PlayerProgressStyleSpec.gradientColors.map { ColorUtils.compositeColors(it, pillBackground) }
+        shader = LinearGradient(0f, 0f, pillWidth, 0f, colors.toIntArray(), null, Shader.TileMode.CLAMP)
     }
     private val chargeMask = Path()
     private val arrows = Path().apply {
@@ -45,6 +52,12 @@ class SpeedBoostOverlay @JvmOverloads constructor(
             close()
         }
     }
+
+    // Keep the glyphs and icon on one grid. Filtering lets the whole label follow
+    // fractional playhead movement, even as the charge boundary changes its colour.
+    private val boostMask = labelMask(locked = false)
+    private val lockMask = labelMask(locked = true)
+
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88787a85.toInt() }
     private val played = Paint(Paint.ANTI_ALIAS_FLAG)
     private var seekBounds: Rect? = null
@@ -133,7 +146,7 @@ class SpeedBoostOverlay @JvmOverloads constructor(
         // Grow inwards near either edge instead of clipping the label at episode boundaries.
         val left = (x - w / 2f).coerceIn(start - 7f * dp, maxOf(start - 7f * dp, end + 7f * dp - w))
         canvas.translate(left, 0f)
-        ink.color = 0xff191925.toInt()
+        ink.color = pillBackground
         canvas.drawRoundRect(0f, -radius, w, radius, radius, radius, ink)
         // Reveal a full-size rounded shape. A narrow roundRect would protrude past the left cap.
         if (open < 1f) {
@@ -141,7 +154,7 @@ class SpeedBoostOverlay @JvmOverloads constructor(
             canvas.drawRoundRect(0f, -radius, w, radius, radius, radius, fill)
             fill.alpha = 255
         }
-        if (open > .75f) drawPillLabel(canvas, w, open, Color.WHITE)
+        if (open > .75f && charge < 1f) drawPillLabel(canvas, w, open, Color.WHITE)
         // Move a full-radius cap through the pill. The outer shape clips the left edge
         // even when the charge is narrower than a single radius.
         if (charge < 1f) {
@@ -155,17 +168,26 @@ class SpeedBoostOverlay @JvmOverloads constructor(
         canvas.restoreToCount(saved)
     }
 
+    private fun labelMask(locked: Boolean): Bitmap {
+        val mask = Bitmap.createBitmap(ceil(pillWidth).toInt(), ceil(28f * dp).toInt(), Bitmap.Config.ALPHA_8)
+        mask.density = Bitmap.DENSITY_NONE
+        val canvas = Canvas(mask)
+        val x = (mask.width - textWidth) / 2f - 9f * dp
+        canvas.translate(x, mask.height / 2f)
+        canvas.drawText("2×", 0f, baseline, label)
+        canvas.translate(textWidth + 4f * dp, 0f)
+        if (locked) drawLock(canvas) else canvas.drawPath(arrows, ink)
+        return mask
+    }
+
     private fun drawPillLabel(canvas: Canvas, width: Float, open: Float, color: Int) {
         val saved = canvas.save()
         canvas.translate(width / 2f, 0f)
         canvas.scale(open, open)
         ink.color = color
         ink.alpha = ((open - .75f) * 4f * 255).toInt()
-        label.color = ink.color
-        val textX = -textWidth / 2f - 9f * dp
-        canvas.drawText("2×", textX, baseline, label)
-        canvas.translate(textX + textWidth + 4f * dp, 0f)
-        if (lockedAt == 0L) canvas.drawPath(arrows, ink) else drawLock(canvas)
+        val mask = if (lockedAt == 0L) boostMask else lockMask
+        canvas.drawBitmap(mask, -mask.width / 2f, -mask.height / 2f, ink)
         canvas.restoreToCount(saved)
     }
 

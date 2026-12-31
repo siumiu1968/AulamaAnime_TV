@@ -17,6 +17,7 @@ import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.test.platform.app.InstrumentationRegistry
+import com.jing.sakura.player.PlaybackRecovery
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.concurrent.CountDownLatch
@@ -33,12 +34,12 @@ import org.junit.Test
 class MacPlaybackTest {
     @Test fun missingMacReturnsToOriginalAtCurrentPosition() {
         val inst = InstrumentationRegistry.getInstrumentation()
-        val fixture = File(inst.targetContext.cacheDir,"assist.mp4")
-        val bytes = if (InstrumentationRegistry.getArguments().containsKey("testPin"))
-            fixture.readBytes() else inst.context.assets.open("preview-prepared.mp4").use { it.readBytes() }
+        // The tiny 160x90 preview bypasses MacLink as an unsupported track.
+        val bytes = inst.context.assets.open("mac-fallback-avc.mp4").use { it.readBytes() }
         fun original() = ProgressiveMediaSource.Factory { ByteArrayDataSource(bytes) }
-            .createMediaSource(MediaItem.fromUri("memory:///preview-prepared.mp4"))
+            .createMediaSource(MediaItem.fromUri("memory:///mac-fallback-avc.mp4"))
         val fallback = CountDownLatch(1)
+        val unexpected = AtomicReference<PlaybackException?>()
         lateinit var player: ExoPlayer
         inst.runOnMainSync {
             player = ExoPlayer.Builder(inst.targetContext).build()
@@ -46,10 +47,13 @@ class MacPlaybackTest {
             var recovered = false
             player.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    if (!recovered) {
-                        recovered = true
-                        player.switchMacSource(original(),null)
+                    if (recovered || PlaybackRecovery.cause(error) != PlaybackRecovery.Failure.MAC_TRANSPORT) {
+                        unexpected.set(error)
+                        fallback.countDown()
+                        return
                     }
+                    recovered = true
+                    player.switchMacSource(original(), null)
                 }
                 override fun onPlaybackStateChanged(state: Int) {
                     if (recovered && state == Player.STATE_READY) fallback.countDown()
@@ -57,11 +61,13 @@ class MacPlaybackTest {
             })
             val missing = MacTicket(MacEndpoint(SocketFactory.getDefault(),
                 InetSocketAddress("127.0.0.1",0),"0".repeat(48)),ByteArray(32)) { error("unreachable") }
-            player.setMediaSource(MacSource(original(),missing),1250L)
+            val enabled = MacAssistConfig(upscale = Mac4kLevel.QUALITY)
+            player.setMediaSource(MacSource(original(), missing, enabled), 1250L)
             player.prepare()
         }
         try {
-            assertTrue(fallback.await(10,TimeUnit.SECONDS))
+            assertTrue("No fallback after Mac transport failure", fallback.await(10, TimeUnit.SECONDS))
+            unexpected.get()?.let { throw it }
             inst.runOnMainSync {
                 assertEquals(1250L,player.currentPosition)
                 assertFalse(player.playWhenReady)

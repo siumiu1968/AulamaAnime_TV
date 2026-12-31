@@ -1,11 +1,47 @@
 package com.jing.sakura.home
 
 import com.jing.sakura.data.AnimeData
+import com.jing.sakura.data.EnglishCatalog
 import com.jing.sakura.data.NamedValue
+import com.jing.sakura.repo.EnglishSource
 import kotlin.random.Random
 
 internal const val HERO_ROTATION_INTERVAL_MS = 8_000L
 internal const val HERO_MANUAL_RESUME_DELAY_MS = 12_000L
+internal const val HERO_TITLE_END_PAUSE_MS = 1_250L
+internal const val HERO_TITLE_MAX_SCROLL_MS = 30_000
+
+/**
+ * Pick the largest readable single-line title size that avoids awkward tiny scrolls.
+ * When a title still overflows even at [minFitSp], fall back to [scrollSp] so a genuinely
+ * long scrolling title stays comfortable to read from TV distance.
+ */
+internal fun resolveArtworkTitleSizeSp(
+    measuredAtLargePx: Int,
+    availablePx: Float,
+    largeSp: Int,
+    minFitSp: Int,
+    scrollSp: Int = minFitSp
+): Int {
+    if (measuredAtLargePx <= 0 || !availablePx.isFinite() || availablePx <= 0f) return largeSp
+    if (measuredAtLargePx <= availablePx) return largeSp
+    val fit = kotlin.math.floor(largeSp * availablePx / measuredAtLargePx).toInt()
+    if (fit >= minFitSp) return fit.coerceIn(minFitSp, largeSp)
+    return scrollSp.coerceIn(minFitSp, largeSp)
+}
+
+/** Only the distance still off screen needs to move. Long titles accelerate smoothly so they never crawl. */
+internal fun featuredTitleScrollMillis(textPx: Int, viewportPx: Int, density: Float): Int {
+    if (viewportPx <= 0 || textPx <= viewportPx || !density.isFinite() || density <= 0f) return 0
+    val distanceDp = (textPx - viewportPx) / density
+    val speedDpPerSecond = (46f + distanceDp / 6.5f).coerceAtMost(118f)
+    return kotlin.math.ceil(distanceDp * 1_000f / speedDpPerSecond).toInt().coerceIn(1, HERO_TITLE_MAX_SCROLL_MS)
+}
+
+internal fun loopingMarqueeVelocityDp(baseVelocityDp: Float, overflowDp: Float): Float {
+    if (!overflowDp.isFinite() || overflowDp <= 0f) return baseVelocityDp
+    return (baseVelocityDp + overflowDp / 8f).coerceAtMost(96f)
+}
 internal const val HOME_ROW_LOOP_MIN_ITEMS = 6
 internal const val WELCOME_CONTENT_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1_000L
 private const val WELCOME_RECENT_ROW_LIMIT = 8
@@ -99,6 +135,22 @@ internal fun shouldResumeHeroRotation(
     focusedRowIndex: Int?
 ): Boolean = manualInteractionCount > 0 && focusedRowIndex == null
 
+internal fun AnimeData.cachedHeroSynopsis(value: String?): String =
+    if (sourceId == EnglishSource.ID) EnglishCatalog.usableSynopsis(value).orEmpty()
+    else resolveHeroDescription("", value)
+
+internal fun AnimeData.homeSynopsis(cached: String?, translated: String? = null): String {
+    if (sourceId == EnglishSource.ID) {
+        return EnglishCatalog.usableSynopsis(description) ?: cachedHeroSynopsis(cached)
+    }
+    if (translated != null) return EnglishCatalog.usableSynopsis(translated).orEmpty()
+    return resolveHeroDescription(description, cached)
+}
+
+internal fun AnimeData.needsHeroSynopsis(): Boolean =
+    if (sourceId == EnglishSource.ID) EnglishCatalog.usableSynopsis(description) == null
+    else description.requiresLocalizedHeroSynopsis()
+
 internal fun resolveHeroDescription(original: String, cachedLocalized: String?): String {
     val localized = cachedLocalized.orEmpty().trim()
     if (localized.isNotBlank() && !localized.requiresLocalizedHeroSynopsis()) {
@@ -190,15 +242,39 @@ internal fun welcomeContentSeed(nowMillis: Long): Int =
 private fun Int.floorMod(divisor: Int): Int = ((this % divisor) + divisor) % divisor
 
 // Rows are independent. An update can also be a pick or the featured title.
+internal fun featuredHomeItems(
+    recommendations: List<AnimeData>,
+    updates: List<AnimeData>,
+    movies: List<AnimeData>,
+    pool: List<AnimeData>,
+    completedIds: Set<String> = emptySet()
+): List<AnimeData> {
+    val count = minOf(7, maxOf(1, pool.size / 2))
+    val normalizedCompleted = if (completedIds.isEmpty()) emptySet()
+    else completedIds.mapTo(HashSet(completedIds.size), ::animeIdentity)
+    fun unwatched(list: List<AnimeData>) =
+        if (normalizedCompleted.isEmpty()) list else list.filterNot { animeIdentity(it.id) in normalizedCompleted }
+    val filtered = (unwatched(recommendations).take(3) + unwatched(updates).take(2) +
+        unwatched(movies).take(2) + unwatched(pool)).distinctBy { it.id }
+    if (filtered.isNotEmpty()) return filtered.take(count)
+    return (recommendations.take(3) + updates.take(2) + movies.take(2) + pool).distinctBy { it.id }.take(count)
+}
+
 internal fun homeShelves(
     picks: String, recommendations: List<AnimeData>, updates: List<AnimeData>, films: List<AnimeData>,
-    personal: List<NamedValue<List<AnimeData>>>, catalog: List<NamedValue<List<AnimeData>>>, pool: List<AnimeData>
+    personal: List<NamedValue<List<AnimeData>>>, catalog: List<NamedValue<List<AnimeData>>>, pool: List<AnimeData>,
+    english: Boolean = false
 ): List<NamedValue<List<AnimeData>>> = buildList {
     fun shelf(title: String, data: List<AnimeData>) {
         if (data.isNotEmpty() && none { it.name == title }) add(NamedValue(title, data.distinctBy { it.id }))
     }
-    shelf(picks, recommendations.ifEmpty { pool })
+    shelf(picks, if (english) recommendations else recommendations.ifEmpty { pool })
     personal.forEach { shelf(it.name, it.value) }
+    if (english) {
+        shelf("Airing today", updates.filter { it.sourceId == "english" })
+        catalog.forEach { shelf(it.name, it.value) }
+        return@buildList
+    }
     shelf("今日更新", updates.ifEmpty {
         val today = (java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7
         val day = "一二三四五六日"[today]

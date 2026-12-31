@@ -2,8 +2,14 @@ package com.jing.sakura.detail
 
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimeDetailPageData
+import com.jing.sakura.data.EnglishCatalog
+import com.jing.sakura.data.EnglishRelease
 import com.jing.sakura.http.isEditorialPosterUrl
+import com.jing.sakura.http.isEnglishCover
+import com.jing.sakura.http.posterBackups
+import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.repo.EnglishSource
 import okio.ByteString.Companion.decodeBase64
 import okio.ByteString.Companion.encodeUtf8
@@ -28,8 +34,13 @@ class DetailPageCache(
             detail.otherAnimeList.isEmpty() || enrichedAt <= 0 || nowMs < enrichedAt ||
                 nowMs - enrichedAt >= ENRICHMENT_AGE_MS
 
-        fun isBehind(expectedEpisodes: Int): Boolean = expectedEpisodes > 0 &&
-            expectedEpisodes > (detail.playLists.getOrNull(detail.defaultPlayListIndex)?.episodeList?.size ?: 0)
+        fun isBehind(expectedEpisodes: Int, release: EnglishRelease? = null): Boolean {
+            if (expectedEpisodes == ANNOUNCED || detail.releaseChanged(release)) return true
+            // A missing slot or a deliberately shorter default line need not mean a stale menu.
+            val published = detail.englishRelease?.count
+                ?: detail.playLists.getOrNull(detail.defaultPlayListIndex)?.episodeList?.size ?: 0
+            return expectedEpisodes > published
+        }
 
         fun isStaleRevision(remoteRevision: String?): Boolean =
             !remoteRevision.isNullOrBlank() && remoteRevision != revision
@@ -53,7 +64,7 @@ class DetailPageCache(
         val entry = runCatching {
             read(key, Entry::class.java)?.takeIf {
                 validAge(it.savedAt, DETAIL_AGE_MS) && it.detail.animeId == animeId &&
-                    it.detail.animeName.isNotBlank() && it.detail.playLists.isNotEmpty()
+                    it.detail.animeName.isNotBlank() && it.detail.hasEpisodes
             }
         }.getOrNull() ?: return null
         remember(key, entry)
@@ -68,12 +79,26 @@ class DetailPageCache(
         checkedAt: Long = now(),
         revision: String? = null
     ) {
-        if (detail.animeId.isBlank() || detail.playLists.isEmpty()) return
+        if (detail.animeId.isBlank()) return
         val key = detailKey(sourceId, detail.animeId)
+        if (!detail.hasEpisodes) {
+            // A catalogue announcement is valid now but cannot stand in for tomorrow's release.
+            memory.remove(key)
+            runCatching { File(directory, "$key.json").delete() }
+            return
+        }
         val entry = Entry(detail.copy(otherAnimeList = detail.otherAnimeList.take(24),
             lastPlayEpisodePosition = 0 to 0), checkedAt, enrichedAt, revision)
         remember(key, entry)
         persistentDetail(entry.detail)?.let { write(key, entry.copy(detail = it)) }
+    }
+
+    @Synchronized
+    internal fun updateSeriesFinished(sourceId: String, animeId: String, finished: Boolean) {
+        val entry = get(sourceId, animeId) ?: return
+        if (entry.detail.seriesFinished == finished) return
+        // A preview only verifies the status. Keep the original episode and related-title expiry.
+        put(sourceId, entry.detail.copy(seriesFinished = finished), entry.enrichedAt, entry.savedAt, entry.revision)
     }
 
     @Synchronized
@@ -168,9 +193,9 @@ class DetailPageCache(
         }
     }
 
-    // Drop the old four-line English details without invalidating other catalogues or watch history.
+    // Previous English cards did not retain alternate covers. Keep other catalogues and history.
     private fun detailKey(sourceId: String, animeId: String) =
-        key(if (sourceId == EnglishSource.ID) "detail-v5" else "detail-v4", sourceId, animeId)
+        key(if (sourceId == EnglishSource.ID) "detail-v7" else "detail-v4", sourceId, animeId)
 
     private fun key(kind: String, scope: String, animeId: String): String =
         MessageDigest.getInstance("SHA-256").digest("$kind\u0000$scope\u0000$animeId".toByteArray())
@@ -188,12 +213,45 @@ class DetailPageCache(
     }
 }
 
-// A newly loaded card can replace or remove an edit before the detail cache expires.
-internal fun AnimeDetailPageData.withCardPoster(cardUrl: String): AnimeDetailPageData =
-    if (cardUrl.isNotBlank() && cardUrl != imageUrl && (isEditorialPosterUrl(cardUrl) || isEditorialPosterUrl(imageUrl))) {
-        copy(imageUrl = cardUrl)
-    } else this
+internal fun AnimeDetailPageData.releaseChanged(release: EnglishRelease?): Boolean =
+    release != null && release != englishRelease
 
-internal fun detailExpectedEpisodeCount(episodeInfo: String): Int =
-    Regex("""^\s*(?:更新至\s*第?|全|第)?\s*(\d{1,4})(?:集|\s|[·・•|]|$)""")
-        .find(episodeInfo)?.groupValues?.get(1)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+// A newly loaded card can replace or remove an edit before the detail cache expires.
+internal fun AnimeDetailPageData.withCardPoster(cardUrl: String): AnimeDetailPageData {
+    if (cardUrl.isBlank() || cardUrl == imageUrl) return this
+    if (EnglishSource.pair(animeId) != null) {
+        if (EnglishCatalog.isAllowedCover(cardUrl)) {
+            return copy(imageUrl = cardUrl, posterAlternates = posterBackups(cardUrl,
+                posterAlternates.orEmpty().filter(::isEnglishCover) + listOf(imageUrl).filter(::isEnglishCover)))
+        }
+        if (isEnglishCover(cardUrl) && !isEditorialPosterUrl(imageUrl) && imageUrl.isNotBlank()) {
+            return copy(posterAlternates = posterBackups(imageUrl, posterAlternates.orEmpty() + cardUrl))
+        }
+    }
+    return if (isEditorialPosterUrl(cardUrl) || isEditorialPosterUrl(imageUrl) || imageUrl.isBlank())
+        copy(imageUrl = cardUrl) else this
+}
+
+internal fun AnimeDetailPageData.withCatalogPoster(item: AnimeData?): AnimeDetailPageData {
+    if (item == null || item.imageUrl.isBlank()) return this
+    if (EnglishSource.pair(animeId) == null) return copy(imageUrl = preferredPosterUrl(imageUrl, item.imageUrl))
+    if (item.id != animeId || item.sourceId != EnglishSource.ID) return this
+    if (!EnglishCatalog.isAllowedCover(item.imageUrl) && !isEnglishCover(item.imageUrl)) return this
+    val previousEnglish = (listOf(imageUrl) + posterAlternates.orEmpty()).filter(::isEnglishCover)
+    return copy(imageUrl = item.imageUrl, posterAlternates = posterBackups(item.imageUrl,
+        item.posterAlternates.orEmpty() + previousEnglish))
+}
+
+// Older builds cached some forthcoming titles with a single placeholder from a backup source.
+private const val ANNOUNCED = -1
+private val releasedEpisode = Regex(
+    """^\s*(?:更新至\s*第?|全|第|ep(?:isode)?\.?)?\s*(\d{1,4})(?:集|\s|[·・•|]|$)""",
+    RegexOption.IGNORE_CASE
+)
+
+internal fun detailExpectedEpisodeCount(episodeInfo: String): Int {
+    // The English schedule appends the broadcast day and time to the public release status.
+    val status = episodeInfo.substringBefore('·').trim()
+    if (isUpcomingStatus(status) || status.equals("Awaiting English release", ignoreCase = true)) return ANNOUNCED
+    return releasedEpisode.find(episodeInfo)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+}

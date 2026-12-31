@@ -1,10 +1,14 @@
 package com.jing.sakura.player
 
+import android.app.Activity
 import android.app.ActivityOptions
 import androidx.activity.result.ActivityResultLauncher
 import androidx.core.app.ActivityOptionsCompat
 import android.graphics.Bitmap
+import android.view.SurfaceView
 import android.view.ViewGroup
+import android.os.SystemClock
+import androidx.media3.exoplayer.ExoPlayer
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.content.Context
@@ -18,12 +22,14 @@ import android.view.KeyEvent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import coil.imageLoader
 import com.jing.sakura.compose.screen.PlayerReturnOverlay
 import com.jing.sakura.compose.screen.showCastNotice
 import com.jing.sakura.compose.screen.returnBackdrop
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.jing.sakura.R
@@ -36,11 +42,6 @@ internal enum class PlayerWindowMotion(val enter: Int, val openBehind: Int, val 
     Episode(R.anim.tv_player_enter, R.anim.tv_player_hold, R.anim.tv_player_hold, R.anim.tv_player_exit),
     Preview(0, 0, R.anim.tv_hold, R.anim.tv_player_fade),
     None(0, 0, 0, 0);
-
-    // A preview handoff can become a full episode. Only the automatic end of
-    // the playlist folds it away. Back during the preview keeps its fade.
-    fun shouldFold(fromDetail: Boolean, lastEpisode: Boolean) =
-        this != None && (lastEpisode || (fromDetail && this == Episode))
 
     companion object {
         fun select(previewHandoffId: String?, reduced: Boolean) = when {
@@ -63,12 +64,19 @@ internal enum class PlayerWindowMotion(val enter: Int, val openBehind: Int, val 
 class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     private var previewTransfer: PreviewPlaybackTransfer? = null
     private var previewSnapshot: ImageView? = null
+    private var outgoingPreview: ImageView? = null
+    internal var continuingPreview = false
+        private set
     private var previewBitmap: Bitmap? = null
+    private var revealingPreview = false
     private var windowMotion = PlayerWindowMotion.None
     private var returning = false
+    private var exitSave: Job? = null
+    private var closing = false
     private var detailBackdrop: Bitmap? = null
     private var launchCover: ImageView? = null
     private val coverTimeout = Runnable { fadeLaunchCover() }
+    private val previewTimeout = Runnable { clearPreviewSnapshot() }
 
     // Leanback and XML controls are inflated outside Compose. Scope the same TV
     // scale to this activity, without mutating global resources or the decoder size.
@@ -122,9 +130,18 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
                 )
             }
             previewTransfer = PreviewPlaybackHandoff.claim(arg)
+            continuingPreview = previewTransfer != null && !arg.detailWarm
+            outgoingPreview = previewTransfer?.outgoingFrame
+            if (arg.previewHandoffId != null && !arg.detailWarm && savedInstanceState == null &&
+                previewTransfer?.snapshot == null) cachedCover(arg.coverUrl)?.let(::showCachedCover)
             previewTransfer?.snapshot?.let { bitmap ->
                 previewBitmap = bitmap
-                previewSnapshot = showPlayerImage(bitmap, ImageView.ScaleType.FIT_CENTER)
+                previewSnapshot = showPlayerImage(bitmap, ImageView.ScaleType.CENTER_CROP).also { frame ->
+                    frame.setBackgroundColor(android.graphics.Color.BLACK)
+                    frame.doOnPreDraw { frame.postOnAnimation { removeOutgoingPreview() } }
+                    // A failed video renderer may never report a frame.
+                    frame.postDelayed(previewTimeout, 6_000L)
+                }
             }
         }
 
@@ -139,20 +156,21 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
         }
     }
 
-    override fun finish() = finishPlayback(lastEpisode = false)
+    override fun finish() = finishPlayback(returnToCaller = true)
 
-    internal fun finishLastEpisode() = finishPlayback(lastEpisode = true)
+    // A new cast or a selection on the finale sheet already started another activity.
+    internal fun finishForReplacement() = finishPlayback(returnToCaller = false)
 
-    private fun finishPlayback(lastEpisode: Boolean) {
+    private fun finishPlayback(returnToCaller: Boolean) {
         if (returning || isFinishing || isDestroyed) return
-        if (!windowMotion.shouldFold(intent.getBooleanExtra(RETURN_TO_DETAIL, false), lastEpisode) ||
-            !hasWindowFocus() || isChangingConfigurations) {
-            super.finish()
-            return
-        }
         returning = true
         val player = supportFragmentManager.findFragmentByTag(TAG_PLAYER) as? AnimePlayerFragment
-        player?.pauseForSleep()
+        exitSave = player?.saveBeforeExit()
+        // All full-screen players return the same way, including a promoted shelf preview.
+        if (!returnToCaller || windowMotion == PlayerWindowMotion.None || !hasWindowFocus() || isChangingConfigurations) {
+            finishReturn()
+            return
+        }
         val root = findViewById<FrameLayout>(R.id.playback_root)
         PlayerReturn.capture(player?.surfaceView, root) { frame ->
             if (isDestroyed || isFinishing) return@capture
@@ -169,9 +187,17 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     }
 
     private fun finishReturn() {
-        if (isDestroyed || isFinishing) return
-        setResult(RESULT_OK)
-        super.finish()
+        if (closing || isDestroyed || isFinishing) return
+        closing = true
+        lifecycleScope.launch {
+            // Normally committed during the fold. With reduced motion, let Room finish before
+            // the shelf resumes, without blocking the UI thread or waiting for the network.
+            exitSave?.join()
+            if (!isDestroyed && !isFinishing) {
+                setResult(RESULT_OK)
+                super.finish()
+            }
+        }
     }
 
     override fun onStop() {
@@ -229,26 +255,50 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
 
     internal fun takePreviewPlayer(): PreviewPlaybackTransfer? = previewTransfer.also { previewTransfer = null }
 
-    internal fun onPlaybackFirstFrame() {
+    internal fun onPlaybackFirstFrame(video: SurfaceView?, player: ExoPlayer?, fixedUhd: Boolean) {
         fadeLaunchCover()
         val image = previewSnapshot ?: return
-        if (windowMotion == PlayerWindowMotion.None) return clearPreviewSnapshot()
-        image.animate().alpha(0f).setDuration(160L).withEndAction { clearPreviewSnapshot() }.start()
+        if (revealingPreview) return
+        revealingPreview = true
+        val gate = PreviewSurfaceGate(fixedUhd)
+        val start = SystemClock.uptimeMillis()
+        // A codec's first submission can precede the new surface's final layout.
+        // Keep the preview opaque until the next frame on that same geometry.
+        fun checkFrame() {
+            if (previewSnapshot !== image) return
+            val holder = video?.holder
+            val bounds = holder?.surfaceFrame?.takeIf { holder.surface.isValid && !video.isLayoutRequested }
+            val count = player?.videoDecoderCounters?.run { ensureUpdated(); renderedOutputBufferCount }
+            if (!gate.ready(bounds?.width() ?: 0, bounds?.height() ?: 0, count, SystemClock.uptimeMillis() - start)) {
+                image.postOnAnimation { checkFrame() }
+                return
+            }
+            if (windowMotion == PlayerWindowMotion.None) clearPreviewSnapshot()
+            else image.animate().alpha(0f).setDuration(100L).withEndAction { clearPreviewSnapshot() }.start()
+        }
+        checkFrame()
+    }
+
+    private fun removeOutgoingPreview() {
+        outgoingPreview?.removePreviewFrame()
+        outgoingPreview = null
     }
 
     internal fun clearPreviewSnapshot() {
+        removeOutgoingPreview()
         previewSnapshot?.let {
+            it.removeCallbacks(previewTimeout)
             it.animate().cancel()
-            it.setImageDrawable(null)
-            (it.parent as? ViewGroup)?.removeView(it)
+            it.removePreviewFrame()
         }
         previewSnapshot = null
+        revealingPreview = false
         previewBitmap?.recycle()
         previewBitmap = null
     }
 
     override fun onDestroy() {
-        previewTransfer?.player?.release()
+        previewTransfer?.release()
         previewTransfer = null
         clearLaunchCover()
         clearPreviewSnapshot()
@@ -289,10 +339,19 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
         }
 
         fun startActivity(context: Context, arg: NavigateToPlayerArg) {
-            val motion = PlayerWindowMotion.forLaunch(context, arg)
-            // The two-argument overload bypasses CinemaActivity's generic page slide.
-            context.startActivity(createIntent(context, arg),
-                ActivityOptions.makeCustomAnimation(context, motion.enter, motion.openBehind).toBundle())
+            val ticket = com.jing.sakura.compose.common.promotePlayingPreview(context, arg)
+            val motion = PlayerWindowMotion.forLaunch(context, ticket)
+            try {
+                if (context is Activity && ticket.previewHandoffId != null) {
+                    PreviewPlaybackHandoff.coverOutgoingWindow(context, ticket)
+                }
+                // The two-argument overload bypasses CinemaActivity's generic page slide.
+                context.startActivity(createIntent(context, ticket),
+                    ActivityOptions.makeCustomAnimation(context, motion.enter, motion.openBehind).toBundle())
+            } catch (error: RuntimeException) {
+                discardPreviewContinuation(ticket)
+                throw error
+            }
         }
 
         fun discardPreviewContinuation(arg: NavigateToPlayerArg) {

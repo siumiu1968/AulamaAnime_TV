@@ -10,6 +10,36 @@ import org.junit.Test
 class EnglishSegmentsTest {
     private val base = PlaybackSegments(66_000, 156_000, 1_326_000, 1_416_000, episodeLengthMs = 1_420_000)
 
+    @Test fun measuredOpeningAndEndingKeepTheColdOpenAndPostCreditsOnTheSelectedCut() {
+        val body = """{"item":{"timebase":"canonical","calibrated":true,"episodeLength":1448.722,
+            "introStart":191.985,"introEnd":282.035,"outroStart":1317.714,"outroEnd":1407.681}}"""
+        val measured = requireNotNull(PlaybackSegmentsParser.parse(body, requireCanonical = true))
+        val hints = PlaybackSegments(0, 170_000, 1_332_741, 1_422_741)
+        val cues = requireNotNull(EnglishSegments.resolve(hints, measured, 1_448_722))
+        assertNull(PlaybackSkipPolicy.activeSkip(cues, 0, true))
+        assertNull(PlaybackSkipPolicy.activeSkip(cues, 191_984, true))
+        assertEquals(282_035L, PlaybackSkipPolicy.activeSkip(cues, 191_985, true)?.targetMs)
+        assertNull(PlaybackSkipPolicy.activeSkip(cues, 282_035, true))
+        val ending = requireNotNull(PlaybackSkipPolicy.activeSkip(cues, 1_320_000, true, 1_448_722))
+        assertEquals(1_407_681L, ending.targetMs)
+        assertFalse(ending.advancesEpisode)
+        assertNull(PlaybackSkipPolicy.activeSkip(cues, 1_407_681, true))
+        assertFalse(PlaybackSegmentsParser.parse(body)!!.calibrated)
+        assertFalse(PlaybackSegmentsParser.parse(body.replace("true", "\"true\""), true)!!.calibrated)
+        assertEquals(0L, EnglishSegments.resolve(hints, measured, 1_461_130)?.introStartMs)
+        assertEquals(0L, EnglishSegments.resolve(hints, measured, null)?.introStartMs)
+    }
+
+    @Test fun measuredCutCannotAcquireAnotherOffsetOrResurrectAMissingOpening() {
+        val measured = base.copy(calibrated = true)
+        val native = PlaybackSegments(71_300, 161_300)
+        val other = requireNotNull(EnglishSegments.resolve(native, measured, 1_425_300))
+        assertNull(other.outroStartMs)
+        assertFalse(other.hasVerifiedOffset)
+        assertNull(EnglishSegments.resolve(native, measured.copy(blockedSegments = setOf("intro")), 1_420_010)?.introEndMs)
+        assertNull(EnglishSegments.resolve(native, measured.copy(introEndMs = null), 1_420_010)?.introStartMs)
+    }
+
     @Test fun archiveMarkersBelongToTheRequestedEpisodeAndChannel() {
         val root = JsonParser.parseString("""{"episode":3,"effectiveLanguage":"sub",
             "core":{"anilistId":123,"malId":321},"settlarSelection":"key",
@@ -94,5 +124,43 @@ class EnglishSegmentsTest {
         assertEquals(80000L, PlaybackSkipPolicy.activeSkip(result, 0L, true, 1_420_100L)?.targetMs)
         assertNull(PlaybackSkipPolicy.activeSkip(result, 80_000L, true, 1_420_100L))
         assertNull(EnglishSegments.resolve(base, canonical.copy(blockedSegments = setOf("intro", "outro")), 1_420_100L)?.introStartMs)
+    }
+
+    @Test fun niaListonEp12ShiftsFiveSecondBumperSkipArchiveBackToCleanStreamDuration() {
+        val anipmSkip = PlaybackSegments(
+            introStartMs = 117_040L,
+            introEndMs = 207_000L,
+            outroStartMs = 1_344_920L,
+            outroEndMs = 1_434_960L,
+            episodeLengthMs = 1_444_940L
+        )
+        val resolved = requireNotNull(EnglishSegments.resolve(anipmSkip, null, 1_439_980L))
+        assertEquals(-4_960L, resolved.offsetMs)
+        assertTrue(resolved.hasVerifiedOffset)
+        assertEquals(112_080L, resolved.introStartMs)
+        assertEquals(202_040L, resolved.introEndMs)
+        assertEquals(1_339_960L, resolved.outroStartMs)
+        assertEquals(1_430_000L, resolved.outroEndMs)
+        assertEquals(1_439_980L, resolved.episodeLengthMs)
+    }
+
+    @Test fun durationAutoAlignHandlesPositiveAndNegativeBumpersAndProtectsZeroIntro() {
+        // Playing stream has +5s logo bumper relative to clean 1420s base
+        val longer = requireNotNull(EnglishSegments.resolve(null, base, 1_425_000L))
+        assertEquals(5_000L, longer.offsetMs)
+        assertTrue(longer.hasVerifiedOffset)
+        assertEquals(71_000L, longer.introStartMs)
+        assertEquals(1_331_000L, longer.outroStartMs)
+
+        // Playing stream is 5s shorter than a 1445s source whose OP starts at 00:00 -> leading-edge guard keeps 00:00
+        val opAtZero = PlaybackSegments(0L, 90_000L, 1_340_000L, 1_430_000L, episodeLengthMs = 1_445_000L)
+        val unchanged = EnglishSegments.alignByDurationDelta(opAtZero, 1_440_000L)
+        assertEquals(0L, unchanged.introStartMs)
+        assertEquals(0L, unchanged.offsetMs)
+
+        // Small encoding drift <= 1.5s is ignored
+        val jitter = EnglishSegments.alignByDurationDelta(base, 1_421_200L)
+        assertEquals(0L, jitter.offsetMs)
+        assertEquals(66_000L, jitter.introStartMs)
     }
 }

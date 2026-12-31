@@ -5,6 +5,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jing.sakura.auth.AulamaAuthRepository
 import com.jing.sakura.auth.AulamaPlaybackProvider
+import com.jing.sakura.auth.SeriesCompletion
 import com.jing.sakura.auth.buildCycaniManifestBridgeUrl
 import com.jing.sakura.auth.parseCycaniPlaybackUrlPayload
 import com.jing.sakura.data.AnimeData
@@ -21,6 +22,8 @@ import com.jing.sakura.data.HomePageData
 import com.jing.sakura.data.NamedValue
 import com.jing.sakura.data.Resource
 import com.jing.sakura.data.UpdateTimeLine
+import com.jing.sakura.detail.detailFinished
+import com.jing.sakura.detail.isUpcomingStatus
 import com.jing.sakura.extend.TraditionalChinese
 import com.jing.sakura.extend.getDocument
 import com.jing.sakura.extend.getHtml
@@ -46,7 +49,7 @@ class CycaniSource(
     private val authRepository: AulamaAuthRepository? = null
 ) : AnimationSource, ProgressiveHomePageSource {
 
-    private var navCache: List<NavItem>? = null
+    @Volatile private var navCache: List<NavItem>? = null
     private val webPlaybackResolver by lazy { playbackResolver(forceRefresh = false) }
 
     private fun playbackResolver(forceRefresh: Boolean) =
@@ -215,7 +218,7 @@ class CycaniSource(
             throw IllegalStateException("請先登入 Aulama ID 再載入此動畫")
         }
         val detail = repository.fetchTvAnimeDetail(animeId, coreOnly = true)
-        val item = detail.catalogItem
+        val item = detail.catalogItem?.takeIf { it.sourceId == SOURCE_ID && !isSuppressedAnime(it) }
             ?: throw IllegalStateException("暫時未能載入動畫詳情")
         val mainPlayLists = detail.cycaniPlayLists.mapIndexed { index, line ->
             AnimePlayList(
@@ -273,8 +276,8 @@ class CycaniSource(
                 defaultPlayList = mainPlayLists.isEmpty() && index == 0
             )
         }
-        val playLists = mainPlayLists + externalPlayLists
-        if (playLists.isEmpty()) {
+        val playLists = if (detail.catalogOnly) emptyList() else mainPlayLists + externalPlayLists
+        if (playLists.isEmpty() && !detail.catalogOnly) {
             throw IllegalStateException("此動畫暫時未有可播放線路")
         }
         return AnimeDetailPageData(
@@ -285,6 +288,8 @@ class CycaniSource(
             defaultPlayListIndex = 0,
             playLists = playLists,
             otherAnimeList = detail.related,
+            seriesFinished = detail.completion.detailFinished(),
+            upcoming = detail.catalogOnly && !detail.completion.finished && isUpcomingStatus(detail.completion.sourceStatus),
             infoList = buildList {
                 item.year.takeIf(String::isNotBlank)?.let { add("年份：${localizeText(it)}") }
                 item.tags.takeIf(String::isNotBlank)?.let { add("類型：${localizeText(it)}") }
@@ -415,6 +420,7 @@ class CycaniSource(
             imageUrl = imageUrl,
             playLists = playLists,
             infoList = infoList,
+            seriesFinished = SeriesCompletion(detail.state).detailFinished(),
             otherAnimeList = relatedItems.await()
         )
     }
@@ -493,14 +499,19 @@ class CycaniSource(
             }
         }
 
-        if (playLists.isEmpty()) {
+        val upcoming = playLists.isEmpty() && detail.string("vod_isend") != "1" &&
+            isUpcomingStatus(detail.string("vod_remarks"))
+        if (playLists.isEmpty() && !upcoming) {
             throw RuntimeException(trad("未找到播放列表"))
         }
 
-        val related = apiGetDataArray(
-            "$API_BASE_URL/video/prefer",
-            linkedMapOf("vod_id" to animeId)
-        ).asJsonObjects().map { parseAnimeItem(it) }.filterNot(::isSuppressedAnime)
+        val related = try {
+            apiGetDataArray("$API_BASE_URL/video/prefer", linkedMapOf("vod_id" to animeId))
+                .asJsonObjects().map { parseAnimeItem(it) }.filterNot(::isSuppressedAnime)
+        } catch (error: Exception) {
+            if (error is CancellationException || !upcoming) throw error
+            emptyList()
+        }
 
         val infoList = buildList {
             addInfo("地區", trad(detail.string("vod_area")))
@@ -523,6 +534,9 @@ class CycaniSource(
             imageUrl = imageUrl,
             playLists = playLists,
             otherAnimeList = related.filter { it.id != animeId },
+            upcoming = upcoming,
+            seriesFinished = SeriesCompletion(detail.string("vod_remarks"), detail.string("vod_isend") == "1")
+                .detailFinished(),
             infoList = infoList
         )
     }
@@ -649,13 +663,13 @@ class CycaniSource(
     override suspend fun fetchVideoUrl(
         animeId: String,
         episodeId: String
-    ): Resource<AnimationSource.VideoUrlResult> = resolveVideoUrl(episodeId, webPlaybackResolver)
+    ): Resource<AnimationSource.VideoUrlResult> = resolveVideoUrl(episodeId, webPlaybackResolver, forceRefresh = false)
 
     internal suspend fun refreshVideoUrl(episodeId: String) =
-        resolveVideoUrl(episodeId, playbackResolver(forceRefresh = true))
+        resolveVideoUrl(episodeId, playbackResolver(forceRefresh = true), forceRefresh = true)
 
     private suspend fun resolveVideoUrl(
-        episodeId: String, resolver: CycaniWebPlaybackResolver
+        episodeId: String, resolver: CycaniWebPlaybackResolver, forceRefresh: Boolean = false
     ): Resource<AnimationSource.VideoUrlResult> {
         return try {
             val payload = decodeEpisodePayload(episodeId)
@@ -663,7 +677,8 @@ class CycaniSource(
                 val externalSource = authRepository?.fetchPlaybackProviderSource(
                     animeId = payload.externalAnimeId,
                     provider = payload.externalProvider,
-                    episodeIndex = payload.externalEpisodeIndex
+                    episodeIndex = payload.externalEpisodeIndex,
+                    forceRefresh = forceRefresh
                 ) ?: throw RuntimeException(trad("此線路暫時未能提供本集"))
                 return Resource.Success(
                     AnimationSource.VideoUrlResult(
@@ -727,8 +742,17 @@ class CycaniSource(
         }
     }
 
-    override suspend fun getVideoCategories(): List<VideoCategoryGroup> {
-        val navItems = fetchNavItems()
+    private fun basicNavigation() = listOf(NavItem("20", "TV番組", emptyList(), emptyList()),
+        NavItem("21", "劇場番組", emptyList(), emptyList()))
+
+    // The current catalogue has stable type IDs. Its optional genre and year lists can arrive later.
+    internal fun initialDiscoveryGroups(): List<VideoCategoryGroup>? =
+        if (authRepository != null && (authRepository.session.value != null || authRepository.trialActive))
+            categoryGroups(navCache ?: basicNavigation()) else null
+
+    override suspend fun getVideoCategories() = categoryGroups(fetchNavItems())
+
+    private fun categoryGroups(navItems: List<NavItem>): List<VideoCategoryGroup> {
         if (navItems.isEmpty()) return emptyList()
 
         val typeCategories = navItems.map {
@@ -786,7 +810,7 @@ class CycaniSource(
         if (!params.containsKey("type_id")) {
             fetchNavItems().firstOrNull()?.let { params["type_id"] = it.typeId }
         }
-        return fetchQueryPage(page = page, params = params)
+        return fetchQueryPage(page = page, params = params, forDiscovery = true)
     }
 
     private suspend fun fetchOfficialHomeGroups(): List<NamedValue<List<AnimeData>>> {
@@ -821,10 +845,11 @@ class CycaniSource(
 
     private suspend fun fetchQueryPage(
         page: Int,
-        params: LinkedHashMap<String, String>
+        params: LinkedHashMap<String, String>,
+        forDiscovery: Boolean = false
     ): AnimePageData {
         if (authRepository != null && (authRepository.session.value != null || authRepository.trialActive)) {
-            val syncedPage = authRepository.fetchCatalogPage(params, page, pageSize)
+            val syncedPage = authRepository.fetchCatalogPage(params, page, pageSize, forDiscovery)
                 ?: throw IllegalStateException("暫時未能載入最新發現頁內容")
             return syncedPage.copy(
                 animeList = syncedPage.animeList.filterNot(::isSuppressedAnime)
@@ -891,8 +916,7 @@ class CycaniSource(
                 return categories
             }
             // A failed filter request must not prevent the list request, or poison the cache.
-            return listOf(NavItem("20", "TV番組", emptyList(), emptyList()),
-                NavItem("21", "劇場番組", emptyList(), emptyList()))
+            return basicNavigation()
         }
 
         val data = apiGetDataArray("$API_BASE_URL/index/nav")

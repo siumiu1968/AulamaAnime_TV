@@ -94,6 +94,36 @@ class LibraryRefreshTest {
     private fun waitFor(text: String) {
         compose.waitUntil(5000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
+    @Test fun viewingRelatedTitleReturnsToHistoryWithNewCoverAndOriginalFocus() = returnFromRelated(false)
+    @Test fun addingRelatedTitleReturnsToFavoritesWithNewCoverAndOriginalFocus() = returnFromRelated(true)
+
+    private fun returnFromRelated(favorites: Boolean) {
+        show(favorites)
+        val original = compose.onNodeWithContentDescription("作品A")
+        original.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+        original.assertIsFocused()
+        val activity = TvSession.foreground.value
+        compose.runOnIdle { TvSession.foreground.value = null }
+        compose.waitForIdle()
+        ids = "BA"
+        compose.runOnIdle { TvSession.foreground.value = activity }
+        waitFor("作品B")
+        compose.mainClock.advanceTimeBy(700)
+        original.assertIsFocused()
+        cover("A")
+        cover("B")
+        original.performKeyInput { pressKey(Key.DirectionLeft) }
+        compose.onNodeWithContentDescription("作品B").assertIsFocused()
+    }
+    @Test fun switchingAccountsRemovesThePreviousLibraryBeforeTheNextRequest() {
+        show(false)
+        waitFor("作品A")
+        compose.runOnIdle { auth.clearSession() }
+        compose.waitUntil(5000) {
+            compose.onAllNodesWithText("作品A", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+        }
+    }
+
     @Test fun remoteHistoryInsertsOneThenManyAndKeepsTheButtonFocused() {
         show(false)
         refresh().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)

@@ -13,5 +13,7 @@ data class EpisodeUrlAndHistory(
     val danmakuTrack: String? = null,
     val fallbackUrls: List<String> = emptyList(),
     val englishCaptions: String? = null,
-    val englishSegments: com.jing.sakura.auth.PlaybackSegments? = null
+    val englishSegments: com.jing.sakura.auth.PlaybackSegments? = null,
+    val subtitleTracks: List<ExternalSubtitleTrack> = emptyList(),
+    val resumeMac: Boolean = false
 )

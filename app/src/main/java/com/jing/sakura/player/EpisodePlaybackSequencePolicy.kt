@@ -8,8 +8,8 @@ internal object EpisodePlaybackSequencePolicy {
         episodes.indexOfFirst { it.episodeId == episodeId }
 
     fun nextIndex(currentIndex: Int, size: Int): Int? =
-        (currentIndex + 1).takeIf { currentIndex >= 0 && it < size }
+        if (currentIndex in 0 until size && currentIndex < size - 1) currentIndex + 1 else null
 
-    fun previousIndex(currentIndex: Int): Int? =
-        (currentIndex - 1).takeIf { it >= 0 }
+    fun previousIndex(currentIndex: Int, size: Int): Int? =
+        if (currentIndex in 1 until size) currentIndex - 1 else null
 }

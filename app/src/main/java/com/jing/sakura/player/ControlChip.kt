@@ -1,31 +1,64 @@
 package com.jing.sakura.player
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.res.ResourcesCompat
 import com.jing.sakura.R
-import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.common.ChineseText
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvLanguagePreferences
 
+/** Keep the crisp black shadow independent of the 4K gradient, matching PlayerTitleView. */
+internal class ChipCaptionView(context: Context, attrs: AttributeSet) : TextView(context, attrs) {
+    override fun onDraw(canvas: Canvas) {
+        val activeShader = paint.shader
+        if (activeShader == null || shadowRadius <= 0f) return super.onDraw(canvas)
+        // First pass paints the crisp black drop shadow without being tinted by the gradient shader.
+        paint.shader = null
+        try {
+            super.onDraw(canvas)
+        } finally {
+            paint.shader = activeShader
+        }
+        // Second pass paints the gradient glyphs cleanly on top of the solid black shadow.
+        paint.clearShadowLayer()
+        try {
+            super.onDraw(canvas)
+        } finally {
+            paint.setShadowLayer(shadowRadius, shadowDx, shadowDy, shadowColor)
+        }
+    }
+}
+
 /** The transport presenter owns clicks, key events and action descriptions. */
 class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, attrs) {
     private val language = TvLanguagePreferences.get(context).language.value
-    private val shape = GradientDrawable().apply { cornerRadius = 32f * resources.displayMetrics.density }
+    private val shape = GradientDrawable().apply {
+        cornerRadius = resources.getDimension(R.dimen.player_control_chip_height) / 2f
+    }
+    // Keep the shader off the solid drawable even after a 4K frame has been drawn.
+    private val activeFill by lazy(LazyThreadSafetyMode.NONE) {
+        GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, qualityFill).apply {
+            cornerRadius = resources.getDimension(R.dimen.player_control_chip_height) / 2f
+        }
+    }
     private var caption: TextView? = null
     private var image: ImageView? = null
     private var transport = false
     private var quality: QualityPill? = null
+    private var speed = false
+    private val macQuality get() = quality?.assisted == true || quality == QualityPill.MAC_IDLE
 
     override fun onFinishInflate() {
         super.onFinishInflate()
@@ -40,24 +73,24 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        // Leanback uses its secondary layout in both transport rows.
-        val dock = (parent as? android.view.View)?.parent as? android.view.View
-        transport = dock?.id == androidx.leanback.R.id.controls_dock
-        if (transport) {
-            caption?.visibility = GONE
-            val density = resources.displayMetrics.density
-            val diameter = (40f*density).toInt()
-            layoutParams = layoutParams.apply {
-                width = diameter
-                height = diameter
-                // Leanback rewrites marginStart for both bars. Only tighten the transport buttons.
-                (this as? ViewGroup.MarginLayoutParams)?.marginEnd = -(26f * density).toInt()
-            }
-            image?.let { it.layoutParams = it.layoutParams.apply { width = (23f*density).toInt(); height = width } }
-        }
-        sizeQualityPill()
+        sizeControl()
         paintState()
     }
+
+    internal fun setActionAvailable(available: Boolean) {
+        if (isEnabled == available) return
+        if (!available && hasFocus()) {
+            // Request the stable play/pause target before Android can pick a different row.
+            ((parent as? ViewGroup)?.parent as? PrimaryControlsDock)?.playPause?.requestFocus()
+        }
+        isEnabled = available
+        isFocusable = available
+        isClickable = available
+        alpha = if (available) 1f else 0.42f
+        paintState()
+    }
+
+    override fun performClick(): Boolean = isEnabled && super.performClick()
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
@@ -76,95 +109,134 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         val full = description?.toString().orEmpty()
         val previousQuality = quality
         quality = QualityPill.fromDescription(full)
-        val short = quality?.caption ?: when {
-            full.startsWith("播放速度") -> full.substringAfterLast(" ")
-            language == TvLanguage.English && full in listOf("選擇集數", "Episodes") -> "Eps"
-            full == "Subtitles" -> "Subs"
-            full == "選擇集數" -> "集數"
-            full == "切換線路" -> "線路"
-            else -> full
-        }
+        speed = full.startsWith("播放速度")
+        val short = quality?.caption ?: compactChipLabel(full, language)
         caption?.text = ChineseText.convert(short, language)
-        sizeQualityPill()
-        if (quality != previousQuality) paintState()
+        val wasTransport = transport
+        sizeControl()
+        if (quality != previousQuality || transport != wasTransport) paintState()
         super.setContentDescription(ChineseText.convert(full, language))
     }
 
-    private fun sizeQualityPill() {
-        val kind = quality ?: return
+    private fun sizeControl() {
         val row = parent as? ViewGroup ?: return
+        val dock = (row.parent as? ViewGroup)?.id ?: return
+        val primary = dock == R.id.controls_dock
+        if (!primary && dock != R.id.secondary_controls_dock) return
         val index = row.indexOfChild(this)
-        if (index < 1 || transport) return
         val label = caption ?: return
         val density = resources.displayMetrics.density
-        val mac = kind.assisted || kind == QualityPill.MAC_IDLE
-        // Keep the same width during HDR changes. Leanback spaces button centres,
-        // so a wider child needs half its extra width on each neighbouring gap.
-        val longest = if (mac) QualityPill.MAC_BOTH.caption else ChineseText.convert("畫質", language)
-        val wanted = kotlin.math.ceil(label.paint.measureText(longest) + 46f * density).toInt()
-        val previous = row.getChildAt(index - 1)
-        val extra = ((wanted - previous.layoutParams.width) / 2).coerceAtLeast(0) +
-            if (mac) (5f * density).toInt() else 0
-        fun setGap(child: android.view.View, gap: Int) {
-            val params = child.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-            if (params.marginEnd != gap) {
-                params.marginEnd = gap
-                child.requestLayout()
+        transport = primary && !speed
+        label.visibility = if (transport) GONE else VISIBLE
+        val iconSize = (22f * density).toInt()
+        image?.takeIf { it.layoutParams.width != iconSize }?.let { icon ->
+            icon.layoutParams = icon.layoutParams.apply {
+                width = iconSize
+                height = iconSize
             }
         }
-        if (layoutParams.width != wanted) {
+        val heightPx = resources.getDimensionPixelSize(R.dimen.player_control_chip_height)
+        val base = resources.getDimensionPixelSize(R.dimen.player_secondary_chip_width)
+        val text = when {
+            macQuality -> QualityPill.MAC_BOTH.caption
+            quality != null -> ChineseText.convert("畫質", language)
+            else -> label.text.toString()
+        }
+        // Reserve the widest caption for each quality mode, plus 12dp on either side.
+        val wanted = if (transport) heightPx else
+            maxOf(base, kotlin.math.ceil(maxOf(label.paint.measureText(text),
+                label.paint.measureText(label.text.toString())) + 48f * density).toInt())
+        if (layoutParams.width != wanted || layoutParams.height != heightPx) {
             layoutParams.width = wanted
+            layoutParams.height = heightPx
             requestLayout()
         }
-        setGap(previous, extra)
-        setGap(this, if (index + 1 < row.childCount) extra else 0)
+        // Leanback spaces centres. Both neighbours can grow independently.
+        fun spaceBetween(left: ControlChip?, right: ControlChip?) {
+            if (left == null || right == null) return
+            val params = left.layoutParams as ViewGroup.MarginLayoutParams
+            // Offset Leanback's centre spacing so changing a caption keeps the same gap on both sides.
+            val centres = resources.getDimensionPixelSize(androidx.leanback.R.dimen.lb_control_icon_width) +
+                resources.getDimensionPixelSize(androidx.leanback.R.dimen.lb_playback_controls_child_margin_default)
+            val gap = (params.width + right.layoutParams.width) / 2 - centres +
+                resources.getDimensionPixelSize(R.dimen.player_control_chip_gap)
+            if (params.marginEnd != gap) {
+                params.marginEnd = gap
+                left.requestLayout()
+            }
+        }
+        spaceBetween(row.getChildAt(index - 1) as? ControlChip, this)
+        spaceBetween(this, row.getChildAt(index + 1) as? ControlChip)
     }
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, rect: Rect?) {
         super.onFocusChanged(gainFocus, direction, rect)
+        // The focus fill changes, but the visible height stays identical across both docks.
         paintState()
-        val scale = if (gainFocus && !TvOptions.simpleMotion) 1.09f else 1f
-        animate().scaleX(scale).scaleY(scale)
-            .translationY(if (gainFocus && !TvOptions.simpleMotion) -1.5f * resources.displayMetrics.density else 0f)
-            .setInterpolator(android.view.animation.DecelerateInterpolator(1.7f))
-            .setDuration(if (TvOptions.simpleMotion) 0L else if (gainFocus) 155L else 110L).start()
     }
 
     private fun paintState() {
-        val focused = isFocused
+        val focused = isEnabled && isFocused
         val ink = 0xff11121a.toInt()
         val enhanced = when (quality) {
             null, QualityPill.OFF, QualityPill.MAC_IDLE -> false
             else -> true
         }
-        // Keep the circular controls legible even over a white video frame.
-        shape.setColor(when {
-            focused -> Color.WHITE
-            transport -> 0xad11131d.toInt()
-            else -> 0x70232630
-        })
+        val uhd = quality == QualityPill.LOCAL || quality == QualityPill.MAC_4K || quality == QualityPill.MAC_BOTH
+        background = if (uhd && !focused) activeFill else {
+            shape.setColor(if (focused) Color.WHITE else 0x44232630)
+            shape
+        }
         image?.setColorFilter(when {
+            !isEnabled -> 0xff808692.toInt()
             focused -> ink
-            transport -> 0xffe9ecf3.toInt()
             else -> Color.WHITE
         })
         caption?.apply {
             setTextColor(if (focused) ink else Color.WHITE)
-            // Bind to the glyphs, not the fixed-width pill. Leanback can reuse this view
-            // for a shorter caption before the next layout pass.
+            // Bind to the glyphs, not the fixed-width pill; ChipCaptionView separates shadow and shader passes on draw.
             paint.shader = if (enhanced && !focused && text.isNotEmpty()) {
                 LinearGradient(0f, 0f, paint.measureText(text, 0, text.length), 0f,
                     qualityColors, null, Shader.TileMode.CLAMP)
             } else null
-            if (focused || transport) setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
-            else setShadowLayer(3f, 0f, 1f, 0xa0000000.toInt())
+            when {
+                focused || transport -> setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                else -> setShadowLayer(4f, 0f, 1.5f, 0xff000000.toInt())
+            }
         }
     }
-    private companion object {
+    internal companion object {
+        val qualityFill = intArrayOf(0x4e25364a, 0x5c4d3b2c)
         val qualityColors = intArrayOf(
             0xff5ef5ef.toInt(), 0xff86caff.toInt(), 0xffccabff.toInt(),
             0xffff91cf.toInt(), 0xffffd88b.toInt()
         )
+
+        fun compactChipLabel(full: String, language: TvLanguage): String = when {
+            full.startsWith("播放速度") -> full.substringAfterLast(" ")
+            full == "Subtitles" || full.startsWith("Subtitles · ") -> "Subs"
+            language == TvLanguage.English && full in listOf("選擇集數", "Episodes") -> "Eps"
+            full == "Source" -> "Source"
+            full == "選擇集數" -> "集數"
+            full == "切換線路" -> "線路"
+            else -> full
+        }
+    }
+}
+
+class PrimaryControlsDock(context: Context, attrs: AttributeSet) : FrameLayout(context, attrs) {
+    internal val playPause get() = (getChildAt(0) as? ViewGroup)?.getChildAt(1)
+
+    override fun addFocusables(views: ArrayList<View>, direction: Int, focusableMode: Int) {
+        val start = views.size
+        super.addFocusables(views, direction, focusableMode)
+        // Leanback's ControlBar adds its remembered child directly for vertical moves,
+        // even if a switch to a shorter line has since disabled that button.
+        if ((direction == FOCUS_DOWN || direction == FOCUS_UP) &&
+            views.size == start + 1 && !views[start].isFocusable) {
+            views.removeAt(start)
+            playPause?.addFocusables(views, direction, focusableMode)
+        }
     }
 }
 

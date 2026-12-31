@@ -13,7 +13,8 @@ data class PlaybackSegments(
     val episodeLengthMs: Long? = null,
     val hasVerifiedOffset: Boolean = false,
     val blockedSegments: Set<String> = emptySet(),
-    val pendingCanonical: Boolean = false
+    val pendingCanonical: Boolean = false,
+    val calibrated: Boolean = false
 )
 
 object PlaybackSegmentsParser {
@@ -40,7 +41,10 @@ object PlaybackSegmentsParser {
                     ?.takeIf { it in 1L..86_400_000L },
                 blockedSegments = item.get("blockedSegments")?.takeIf { it.isJsonArray }?.asJsonArray
                     ?.mapNotNull { it.takeIf { value -> value.isJsonPrimitive }?.asString }
-                    ?.filter { it == "intro" || it == "outro" }?.toSet().orEmpty()
+                    ?.filter { it == "intro" || it == "outro" }?.toSet().orEmpty(),
+                calibrated = requireCanonical && item.get("calibrated")?.let {
+                    it.isJsonPrimitive && it.asJsonPrimitive.isBoolean && it.asBoolean
+                } == true
             )
         }.getOrNull()
     }

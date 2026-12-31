@@ -5,17 +5,20 @@ import android.content.Context
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.leanback.media.PlaybackTransportControlGlue
 import androidx.leanback.media.PlayerAdapter
+import androidx.leanback.widget.ItemAlignmentFacet
 import androidx.leanback.widget.PlaybackRowPresenter
 import androidx.leanback.widget.PlaybackTransportRowPresenter
 import androidx.leanback.widget.SeekBar
 import androidx.leanback.widget.Action
 import androidx.leanback.widget.ArrayObjectAdapter
-import androidx.leanback.widget.PlaybackControlsRow.FastForwardAction
+import androidx.leanback.widget.ControlButtonPresenterSelector
+import androidx.leanback.widget.Presenter
+import androidx.leanback.widget.SinglePresenterSelector
 import androidx.leanback.widget.PlaybackControlsRow.PlayPauseAction
-import androidx.leanback.widget.PlaybackControlsRow.RewindAction
 import androidx.leanback.widget.PlaybackControlsRow.SkipNextAction
 import androidx.leanback.widget.PlaybackControlsRow.SkipPreviousAction
 import com.jing.sakura.R
@@ -30,28 +33,40 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     private val onPlayPauseAction: (PlayPauseAction) -> Boolean = { false },
     private val updateProgress: () -> Unit,
     private val openComments: (() -> Unit)?,
+    private val openSubtitles: (() -> Unit)? = null,
     private val chooseEpisode: () -> Unit,
     private val playPreviousEpisode: () -> Unit,
     private val playNextEpisode: () -> Unit,
     private val open4kModePicker: () -> Unit,
     private val openSpeedPicker: () -> Unit,
+    private val hasPreviousEpisode: () -> Boolean = { false },
+    private val hasNextEpisode: () -> Boolean = { false },
     movieSubtitles: Boolean = false,
-    private val deferSeek: () -> Boolean = { false },
+    private val previewSeek: (Long, Boolean) -> Unit = { position, _ -> impl.seekTo(position) },
     private val confirmSeek: (Long) -> Unit = { impl.seekTo(it) }
 ) : PlaybackTransportControlGlue<T>(context, impl) {
 
     private val appContext = context
+    private var primaryAdapter: ArrayObjectAdapter? = null
     private var secondaryActionsAdapter: ArrayObjectAdapter? = null
 
-    private val previousAction = SkipPreviousAction(context)
-    private val rewindAction = RewindAction(context)
-    private val fastForwardAction = FastForwardAction(context)
-    private val nextAction = SkipNextAction(context)
+    private val previousAction = SkipPreviousAction(context).apply {
+        icon = ContextCompat.getDrawable(context, R.drawable.ic_player_skip_previous)
+    }
+    private val nextAction = SkipNextAction(context).apply {
+        icon = ContextCompat.getDrawable(context, R.drawable.ic_player_skip_next)
+    }
     private val episodeListAction = Action(
         ACTION_EPISODE_LIST,
-        if (movieSubtitles) "Subtitles" else context.getString(R.string.player_episode_list),
+        if (movieSubtitles) (if (openSubtitles != null) "Source" else "Subtitles") else context.getString(R.string.player_episode_list),
         null,
         ContextCompat.getDrawable(context, R.drawable.play_list)
+    )
+    private val subtitlesAction = Action(
+        ACTION_SUBTITLES,
+        "Subtitles · ${SubtitleLanguageCatalog.shortBadge(TvOptions.englishSubtitleLanguage)}",
+        null,
+        ContextCompat.getDrawable(context, R.drawable.ic_player_subtitles)
     )
     private val fast4kAction = Action(
         ACTION_FAST_4K,
@@ -68,23 +83,75 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     )
     override fun onCreatePrimaryActions(primaryActionsAdapter: ArrayObjectAdapter) {
         super.onCreatePrimaryActions(primaryActionsAdapter)
+        primaryAdapter = primaryActionsAdapter
+        // Keep Leanback's original action so its playback state and accessibility labels stay in sync.
+        val playPause = primaryActionsAdapter[0] as PlayPauseAction
+        val state = playPause.index
+        playPause.setDrawables(arrayOf(
+            requireNotNull(ContextCompat.getDrawable(appContext, R.drawable.ic_player_play)),
+            requireNotNull(ContextCompat.getDrawable(appContext, R.drawable.ic_player_pause))
+        ))
+        playPause.index = state
         primaryActionsAdapter.add(0, previousAction)
-        primaryActionsAdapter.add(1, rewindAction)
-        primaryActionsAdapter.add(fastForwardAction)
         primaryActionsAdapter.add(nextAction)
+        primaryActionsAdapter.add(speedAction)
+        // Leanback actions don't expose an enabled state. Keep its presenter for icons,
+        // accessibility and playback updates, then bind availability by action identity.
+        val buttons = (primaryActionsAdapter.presenterSelector as ControlButtonPresenterSelector).secondaryPresenter
+        primaryActionsAdapter.presenterSelector = SinglePresenterSelector(object : Presenter() {
+            override fun onCreateViewHolder(parent: ViewGroup) = buttons.onCreateViewHolder(parent)
+            override fun onUnbindViewHolder(viewHolder: ViewHolder) = buttons.onUnbindViewHolder(viewHolder)
+            override fun onBindViewHolder(viewHolder: ViewHolder, item: Any) {
+                buttons.onBindViewHolder(viewHolder, item)
+                (viewHolder.view as ControlChip).setActionAvailable(when (item) {
+                    previousAction -> hasPreviousEpisode()
+                    nextAction -> hasNextEpisode()
+                    else -> true
+                })
+            }
+        })
+    }
+
+    fun refreshEpisodeActions() {
+        val adapter = primaryAdapter ?: return
+        adapter.notifyArrayItemRangeChanged(adapter.indexOf(previousAction), 1)
+        adapter.notifyArrayItemRangeChanged(adapter.indexOf(nextAction), 1)
     }
 
     override fun onCreateSecondaryActions(secondaryActionsAdapter: ArrayObjectAdapter) {
         super.onCreateSecondaryActions(secondaryActionsAdapter)
         this.secondaryActionsAdapter = secondaryActionsAdapter
         secondaryActionsAdapter.add(episodeListAction)
+        if (openSubtitles != null) secondaryActionsAdapter.add(subtitlesAction)
         if (openComments != null) secondaryActionsAdapter.add(commentsAction)
-        secondaryActionsAdapter.add(speedAction)
         secondaryActionsAdapter.add(fast4kAction)
     }
 
+    fun secondaryActionSlot(name: String): Int {
+        val adapter = secondaryActionsAdapter ?: return -1
+        val target = when (name) {
+            "episode" -> episodeListAction
+            "subtitles" -> subtitlesAction
+            "comments" -> commentsAction
+            "quality" -> fast4kAction
+            else -> return -1
+        }
+        return adapter.indexOf(target)
+    }
+
+    fun updateSubtitleAction(languageCode: String) {
+        val label = "Subtitles · ${SubtitleLanguageCatalog.shortBadge(languageCode)}"
+        if (subtitlesAction.label1 == label) return
+        subtitlesAction.label1 = label
+        secondaryActionsAdapter?.let { adapter ->
+            val index = adapter.indexOf(subtitlesAction)
+            if (index >= 0) adapter.notifyArrayItemRangeChanged(index, 1)
+        }
+    }
+
     private val smoothScrubber = PlaybackSmoothScrubber()
-    private var deferred = false
+    var seekOriginMs: Long? = null
+        private set
     private var transportPresenter: PlaybackTransportRowPresenter? = null
     private var attachedSeekBar: SeekBar? = null
     private var smoothFrameScheduled = false
@@ -107,6 +174,11 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     }
 
     override fun onCreateRowPresenter(): PlaybackRowPresenter = super.onCreateRowPresenter().also {
+        // Leanback may bind the first row before installing its bottom alignment.
+        // Use the same anchor on the first frame and after a background/foreground cycle.
+        it.setFacet(ItemAlignmentFacet::class.java, ItemAlignmentFacet().apply {
+            alignmentDefs.single().itemAlignmentOffsetPercent = 100f
+        })
         transportPresenter = it as? PlaybackTransportRowPresenter
         updateSeekIncrement()
     }
@@ -120,7 +192,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
 
     fun resetProgressSeek() {
         stopSmoothFrameLoop()
-        deferred = false
+        seekOriginMs = null
         smoothScrubber.reset()
         updateSeekIncrement()
     }
@@ -130,15 +202,17 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         smoothScrubber.freezeSelection()
     }
 
-    fun finishSmoothProgressSeek(cancelled: Boolean) {
+    // Finish before Leanback resumes playback. It must not issue a second,
+    // approximate seek to the previous keyframe when Back is pressed.
+    fun finishSmoothProgressSeek(cancelled: Boolean): Boolean {
+        val origin = seekOriginMs ?: return false
         stopSmoothFrameLoop()
-        val finalSeek = smoothScrubber.finishAndConsumeFinalSeek(cancelled, deferred)
-        deferred = false
+        val target = smoothScrubber.finishAndConsumeFinalSeek(cancelled, deferred = true) ?: origin
+        seekOriginMs = null
+        confirmSeek(target)
+        controlsRow?.currentPosition = target
         updateSeekIncrement()
-        if (finalSeek != null) {
-            confirmSeek(finalSeek)
-            controlsRow?.currentPosition = finalSeek
-        }
+        return true
     }
 
     private fun stopSmoothFrameLoop() {
@@ -164,8 +238,11 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
             .coerceIn(0, max)
         bar.progress = progress
         controlsRow?.currentPosition = output.visualPositionMs
-        // Mac seeks reopen a network decoder. Scrubbing only moves the cursor until OK.
-        if (!deferred) output.commitSeekMs?.let { playerAdapter.seekTo(it) }
+        // Never trigger end-of-episode navigation by previewing the right edge.
+        val picture = output.commitSeekMs ?: output.previewMs
+        if (picture != null) {
+            previewSeek(picture.coerceAtMost((duration - 1L).coerceAtLeast(0L)), output.commitSeekMs != null)
+        }
         if (output.keepAnimating) {
             scheduleSmoothFrameLoop(bar)
         } else {
@@ -211,7 +288,9 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         }
         if (event.action != KeyEvent.ACTION_DOWN) return false
 
-        if (!smoothScrubber.isActive) deferred = deferSeek()
+        if (!smoothScrubber.isActive) {
+            seekOriginMs = playerAdapter.currentPosition.coerceIn(0L, duration)
+        }
         if (!scrubbing) {
             // Enter Leanback's native seek mode (hiding rows & saving cancel position) without
             // jumping the SeekBar or issuing a premature seek.
@@ -229,8 +308,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         val currentPos = if (smoothScrubber.isActive) {
             smoothScrubber.currentVisualPositionMs
         } else {
-            (controlsRow?.currentPosition?.takeIf { it >= 0L } ?: playerAdapter.currentPosition)
-                .coerceIn(0L, duration)
+            seekOriginMs ?: playerAdapter.currentPosition.coerceIn(0L, duration)
         }
         val output = smoothScrubber.onKeyDown(
             direction = direction,
@@ -256,11 +334,10 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
 
     override fun onActionClicked(action: Action) {
         when (action) {
-            previousAction -> playPreviousEpisode()
-            rewindAction -> seekBy(-PlaybackSeekPolicy.incrementMs(playerAdapter.duration))
-            fastForwardAction -> seekBy(PlaybackSeekPolicy.incrementMs(playerAdapter.duration))
-            nextAction -> playNextEpisode()
+            previousAction -> if (hasPreviousEpisode()) playPreviousEpisode()
+            nextAction -> if (hasNextEpisode()) playNextEpisode()
             episodeListAction -> chooseEpisode()
+            subtitlesAction -> openSubtitles?.invoke()
             fast4kAction -> open4kModePicker()
             commentsAction -> openComments?.invoke()
             speedAction -> openSpeedPicker()
@@ -313,15 +390,9 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         return super.onKey(view, keyCode, event)
     }
 
-    private fun seekBy(deltaMs: Long) {
-        val target = (playerAdapter.currentPosition + deltaMs).coerceAtLeast(0L)
-        val duration = playerAdapter.duration
-        playerAdapter.seekTo(if (duration > 0L) target.coerceAtMost(duration) else target)
-    }
-
     fun updateSpeedAction(speed: Float) {
         speedAction.label1 = "播放速度 · ${speed.toString().removeSuffix(".0")}×"
-        secondaryActionsAdapter?.let { adapter ->
+        primaryAdapter?.let { adapter ->
             val index = adapter.indexOf(speedAction)
             if (index >= 0) adapter.notifyArrayItemRangeChanged(index, 1)
         }
@@ -349,5 +420,6 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     companion object {
         private const val ACTION_EPISODE_LIST = 10L
         private const val ACTION_FAST_4K = 11L
+        private const val ACTION_SUBTITLES = 12L
     }
 }

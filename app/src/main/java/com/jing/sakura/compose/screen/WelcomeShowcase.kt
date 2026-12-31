@@ -27,6 +27,8 @@ import coil.imageLoader
 import coil.size.Precision
 import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.TvOptions
+import com.jing.sakura.compose.common.LocalTvLanguage
+import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.localizedText
 import com.jing.sakura.compose.common.posterImageRequest
 import com.jing.sakura.data.AnimeData
@@ -39,7 +41,8 @@ private const val POSTER_INTERVAL = 4500L
 internal data class WelcomeSlide(val item: AnimeData, val image: ImageBitmap, val blend: ImageBitmap, val width: Int)
 
 private suspend fun loadSlide(context: Context, anime: AnimeData): WelcomeSlide? {
-    val request = posterImageRequest(context, anime.imageUrl, if (TvOptions.constrained) 720 else 1100, 1580)
+    val request = posterImageRequest(context, anime.imageUrl, if (TvOptions.constrained) 720 else 1100, 1580,
+        posterAlternates = anime.posterAlternates)
         .newBuilder().allowHardware(false)
         .apply { if (anime.sourceId == EnglishSource.ID) precision(Precision.INEXACT) }
         .build()
@@ -57,11 +60,13 @@ private suspend fun loadSlide(context: Context, anime: AnimeData): WelcomeSlide?
 @Composable
 internal fun rememberWelcomeSlide(
     items: List<AnimeData>, active: Boolean, visible: Boolean
-): State<WelcomeSlide?> {
+): State<WelcomeSlide?> = key(LocalTvLanguage.current == TvLanguage.English) {
+    // produceState keeps its previous slide when only the list changes. A language
+    // switch must drop the previous catalogue even while new posters are loading.
     val context = LocalContext.current.applicationContext
     val showing by rememberUpdatedState(visible)
     val duration = motion(840)
-    return produceState<WelcomeSlide?>(null, items, active, duration) {
+    produceState<WelcomeSlide?>(null, items, active, duration) {
         if (!active || items.isEmpty()) return@produceState
         suspend fun prepare(item: AnimeData) = try {
             withTimeoutOrNull(8_000) { loadSlide(context, item) }

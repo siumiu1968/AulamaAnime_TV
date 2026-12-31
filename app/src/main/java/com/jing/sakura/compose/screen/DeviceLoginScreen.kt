@@ -17,6 +17,7 @@ import com.jing.sakura.R
 import com.jing.sakura.TvAudio
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.compose.common.englishLabel
 import com.jing.sakura.data.*
 import kotlinx.coroutines.delay
 
@@ -36,16 +37,17 @@ private val QrBitmapCache = object : android.util.LruCache<String, ImageBitmap>(
         if (this.value != null) return@produceState
         val encoded = withContext(Dispatchers.Default) {
             runCatching {
-                val bits = QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, 256, 256)
+                val bits = QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, 0, 0)
                 val w = bits.width
-                val pixels = IntArray(w * w) { if (bits[it % w, it / w]) android.graphics.Color.BLACK else -1 }
+                val pixels = IntArray(w * w) { if (bits[it % w, it / w]) 0xff0a1426.toInt() else 0 }
                 Bitmap.createBitmap(pixels, w, w, Bitmap.Config.ARGB_8888).asImageBitmap()
             }.getOrNull()
         }
         if (encoded != null) QrBitmapCache.put(value, encoded)
         this.value = encoded
     }
-    Box(Modifier.size(size.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)) {
+    Box(Modifier.size(size.dp).clip(RoundedCornerShape(18.dp))
+        .background(Brush.linearGradient(listOf(Color(0xfff3f8ff), Color(0xffcdeafe))))) {
         bitmap?.let { Image(it, "QR Code", Modifier.fillMaxSize(), filterQuality = FilterQuality.None) }
     }
 }
@@ -55,13 +57,21 @@ internal data class WelcomeCopy(val slogan: String, val loginButton: String, val
 
 internal fun welcomeCopy(language: TvLanguage) = when (language) {
     TvLanguage.English -> WelcomeCopy("What's on tonight?", "Sign in", "Continue as a guest",
-        "Sync across devices.", "History stays on this TV.")
+        "Sync your watch history.", "History stays on this TV.")
     TvLanguage.Cantonese -> WelcomeCopy("今日想睇咩？", "登入 Aulama ID", "以訪客身份試睇",
         "登入後可跨裝置儲存觀看記錄。", "由安裝起試睇一個月，記錄留喺呢部電視。")
     TvLanguage.Traditional -> WelcomeCopy("今天想看什麼？", "登入 Aulama ID", "訪客試用",
         "登入後可跨裝置儲存觀看記錄。", "安裝起試用一個月，記錄只存於這部電視。")
     TvLanguage.Simplified -> WelcomeCopy("今天想看什么？", "登录 Aulama ID", "访客试用",
         "登录后可跨设备保存观看记录。", "安装起试用一个月，记录只保存在这台电视。")
+}
+
+// The sign-in service can also return untranslated messages or protocol error codes.
+internal fun englishSignInError(message: String): String = when (val text = englishLabel(message.trim())) {
+    "access_denied" -> "Sign-in was declined. Try again."
+    "expired_token" -> "Code expired. Get a new code."
+    else -> if (text.isBlank() || text.any { it in '\u3400'..'\u9fff' } || '_' in text)
+        "Couldn't sign in. Try again." else text
 }
 
 @Composable
@@ -119,12 +129,12 @@ internal fun DeviceLoginScreen(state: AuthUiState, onLogin: () -> Unit, onGuest:
                         }
                         Caption("Your trial ends $end.")
                     }
-                    Caption(if (eligible) copy.guestDescription else words("訪客試用已結束，請登入繼續觀看。","試用期已過，登入就可以繼續睇。", en = "Your guest trial has ended. Sign in to keep watching."))
+                    Caption(if (eligible) copy.guestDescription else words("訪客試用已結束，請登入繼續觀看。","試用期已過，登入就可以繼續睇。", en = "Your trial has ended. Sign in to continue."))
                     TakeFocus(focus)
                 } else {
                     when (state) {
                         is AuthUiState.Waiting -> {
-                            Caption(words("用手機掃描右方 QR Code", "用手機掃右邊嘅 QR Code", "用手机扫描右侧二维码", en = "Scan the QR code with your phone"), size = 21, color = Color.White)
+                            Caption(words("用手機掃描右方 QR Code", "用手機掃右邊嘅 QR Code", "用手机扫描右侧二维码", en = "Scan the QR code to sign in"), size = 21, color = Color.White)
                             Spacer(Modifier.height(23.dp))
                             Caption(words("或開啟以下網址，輸入配對碼", "或者去呢個網址，輸入配對碼", "或打开以下网址，输入配对码", en = "Or visit this site and enter the code"), size = 16)
                             Caption(state.code.verificationUri, size = 18, color = Color(0xffffd0ec), lines = 2)
@@ -133,10 +143,11 @@ internal fun DeviceLoginScreen(state: AuthUiState, onLogin: () -> Unit, onGuest:
                             Caption("${state.remainingSeconds / 60}:${(state.remainingSeconds % 60).toString().padStart(2,'0')} " + words("後失效","後過期", en = "remaining"))
                         }
                         is AuthUiState.RateLimited -> Caption(words("請稍候，${state.retryAfterSeconds} 秒後自動重試。",
-                            "等一等，${state.retryAfterSeconds} 秒後會自動再試。", en = "Retrying in ${state.retryAfterSeconds} seconds…"))
+                            "等一等，${state.retryAfterSeconds} 秒後會自動再試。", en = "Retrying in ${state.retryAfterSeconds} ${if (state.retryAfterSeconds == 1L) "second" else "seconds"}…"))
                         is AuthUiState.RequestingCode -> Caption(words("正在取得配對碼…","攞緊配對碼…", en = "Getting a code…"))
                         is AuthUiState.Expired -> Caption(words("配對碼已過期","配對碼過咗期", en = "Code expired"))
-                        is AuthUiState.Error -> Caption(state.message, lines = 2)
+                        is AuthUiState.Error -> Caption(if (LocalTvLanguage.current == TvLanguage.English)
+                            englishSignInError(state.message) else state.message, lines = 2)
                         else -> Unit
                     }
                     Spacer(Modifier.height(16.dp))

@@ -47,12 +47,13 @@ class TvUpdateCheckerTest {
     @Test
     fun prefersLocalizedNotesAndFallsBackToTheOriginalManifest() {
         val body = aulamaManifest("4.0.1", 1052).replace("\"notes\":", """
-            "notesI18n": {"yue-HK":"睇片","zh-Hant":"觀看","zh-Hans":"观看","unused":"extra"},
+            "notesI18n": {"yue-HK":"睇片","zh-Hant":"觀看","zh-Hans":"观看","en":"Watch","unused":"extra"},
             "notes":
         """)
         server.enqueue(jsonResponse(body))
         val update = (checker().checkForUpdateDetailed() as TvUpdateCheckResult.Available).update
-        assertEquals(3, update.localizedNotes.size)
+        assertEquals(4, update.localizedNotes.size)
+        assertEquals("Watch", update.notesFor(TvLanguage.English))
         assertEquals("睇片", update.notesFor(TvLanguage.Cantonese))
         assertEquals("觀看", update.notesFor(TvLanguage.Traditional))
         assertEquals("观看", update.notesFor(TvLanguage.Simplified))
@@ -137,6 +138,23 @@ class TvUpdateCheckerTest {
         assertTrue(result is TvUpdateCheckResult.Available)
         assertEquals(2, attempts)
         assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun githubFallbackShowsOnlyTheChosenLanguageAndPreservesOldReleaseBodies() {
+        fun read(body: String): TvUpdate {
+            val release = githubRelease("4.1.0").replace("\"fallback notes\"", com.google.gson.JsonPrimitive(body).toString())
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.enqueue(jsonResponse(release))
+            return (checker().checkForUpdateDetailed() as TvUpdateCheckResult.Available).update
+        }
+        val notes = read("## English\r\nAdded English.\r\n\r\n## 繁體中文\n更新內容。\n## 廣東話\n更新咗。\n## 简体中文\n更新内容。")
+        assertEquals("Added English.", notes.notesFor(TvLanguage.English))
+        assertEquals("更新內容。", notes.notesFor(TvLanguage.Traditional))
+        assertEquals("更新咗。", notes.notesFor(TvLanguage.Cantonese))
+        assertEquals("更新内容。", notes.notesFor(TvLanguage.Simplified))
+        val old = "## 更新內容\n改進播放。"
+        assertEquals(old, read(old).notesFor(TvLanguage.English))
     }
 
     @Test

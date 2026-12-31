@@ -11,10 +11,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.*
 import coil.imageLoader
+import coil.size.Precision
 import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.common.posterImageRequest
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.home.homeRowShouldLoop
+import com.jing.sakura.http.posterBackups
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.roundToInt
@@ -31,9 +33,14 @@ internal fun List<AnimeData>.nearbyCovers(item: AnimeData, loop: Boolean = homeR
 
 // Jobs belong to the visible page, not to one selection. Moving onto a neighbour
 // reuses its in-flight decode and its blend. Leaving the row cancels unused work.
-private suspend fun coverBitmap(context: Context, image: String, constrained: Boolean): Bitmap? {
-    val request = posterImageRequest(context, image, if (constrained) 720 else 1100, 1580)
-        .newBuilder().allowHardware(false).build()
+private suspend fun coverBitmap(
+    context: Context, image: String, constrained: Boolean, alternatives: List<String>? = null
+): Bitmap? {
+    val request = posterImageRequest(context, image, if (constrained) 720 else 1100, 1580,
+        posterAlternates = alternatives)
+        // This request is a size limit. Upsampling here would make a small source look
+        // full-size to the layout and cause a second resize when the TV draws it.
+        .newBuilder().precision(Precision.INEXACT).allowHardware(false).build()
     return (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap
 }
 
@@ -45,21 +52,23 @@ internal suspend fun prefetchFinaleArt(context: Context, url: String) {
 }
 
 @Composable
-internal fun rememberCoverFrame(url: String, nearby: List<String>, viewport: IntSize, active: Boolean): State<CoverFrame?> {
+internal fun rememberCoverFrame(
+    url: String, nearby: List<String>, viewport: IntSize, active: Boolean, posterAlternates: List<String>? = null
+): State<CoverFrame?> {
     val context = LocalContext.current.applicationContext
     val density = LocalDensity.current
     val constrained = TvOptions.constrained
-    val selection by rememberUpdatedState(url to nearby)
+    val selection by rememberUpdatedState(Triple(url, nearby, posterAlternates))
     val displayed = remember(viewport, density) { mutableStateOf<CoverFrame?>(null) }
     LaunchedEffect(active, viewport, density, context, constrained) {
         if (!active || viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
         val jobs = mutableMapOf<String, Deferred<CoverFrame?>>()
-        fun prepare(image: String) = async(Dispatchers.Default) {
+        suspend fun decode(image: String, sources: List<String>? = null) = withContext(Dispatchers.Default) {
             try {
-                val bitmap = coverBitmap(context, image, constrained) ?: return@async null
+                val bitmap = coverBitmap(context, sources?.firstOrNull() ?: image, constrained, sources?.drop(1))
+                    ?: return@withContext null
                 ensureActive()
-                // Judge source quality at a fixed 1080p reference, even in a UHD window.
-                val width = (bitmap.width * .725f).dp.coerceIn(320.dp, 532.dp)
+                val width = coverDisplayWidth(bitmap.width, bitmap.height)
                 val blend = coverBlend(bitmap, viewport, with(density) { width.roundToPx() })
                 bitmap.prepareToDraw()
                 blend.prepareToDraw()
@@ -70,7 +79,8 @@ internal fun rememberCoverFrame(url: String, nearby: List<String>, viewport: Int
                 null
             }
         }
-        snapshotFlow { selection }.collectLatest { (current, candidates) ->
+        fun prepare(image: String) = async { decode(image) }
+        snapshotFlow { selection }.collectLatest { (current, candidates, backups) ->
             val keep = (listOf(current) + candidates).filter(String::isNotBlank).distinct().take(if (constrained) 2 else 3)
             for (old in jobs.keys - keep.toSet()) jobs.remove(old)?.cancel()
             if (current.isBlank()) {
@@ -81,15 +91,24 @@ internal fun rememberCoverFrame(url: String, nearby: List<String>, viewport: Int
             // Start the actual focus immediately, even while the home title settles.
             val focus = candidates.firstOrNull()
             if (focus != null && focus in keep) jobs.getOrPut(focus) { prepare(focus) }
-            val frame = next.await()
+            // Share in-flight primary decodes with neighbours, but never reuse a different
+            // edition's fallback. Moving away cancels this selection's retry.
+            val frame = next.await() ?: posterBackups(current, backups.orEmpty())?.let { decode(current, it) }
             ensureActive()
-            if (selection.first == current) displayed.value = frame
+            if (selection.first == current && selection.third == backups) displayed.value = frame
             if (frame == null) jobs.remove(current)
             delay(80)
             for (image in keep) if (image != current) jobs.getOrPut(image) { prepare(image) }
         }
     }
     return displayed
+}
+
+/** Size at the 1920 × 1080 reference viewport. Preserve the crop needed to fill
+ * the height, but avoid an extra horizontal zoom on small portrait artwork. */
+internal fun coverDisplayWidth(width: Int, height: Int): Dp {
+    val heightScale = 1080f / height.coerceAtLeast(1)
+    return (width * maxOf(1f, heightScale) / 2f).dp.coerceIn(320.dp, 532.dp)
 }
 
 /** Sample the visible edge once, then let texture filtering blend eight bands. */

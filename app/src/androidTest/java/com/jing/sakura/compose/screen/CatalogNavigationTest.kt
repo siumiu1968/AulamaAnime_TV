@@ -1,16 +1,13 @@
 package com.jing.sakura.compose.screen
 
-import android.view.SoundEffectConstants
-import android.view.View
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -29,23 +26,43 @@ class CatalogNavigationTest {
 
     private val covers = (1..15).map { AnimeData("$it", "", "Cover $it", sourceId = "test") }
 
+    @Test fun wheelKeepsThreeDaysAcrossWidthChangesAndRapidReversals() {
+        val days = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        var wide by mutableStateOf(false)
+        compose.setContent {
+            val entry = remember { FocusRequester() }
+            var cursor by remember { mutableIntStateOf(4) }
+            WeekdayWheel(days, cursor, Modifier.width(if (wide) 400.dp else 240.dp).focusRequester(entry),
+                move = { cursor += it }, enter = {})
+            TakeFocus(entry)
+        }
+        fun visible(vararg expected: String) {
+            compose.waitForIdle()
+            val labels = compose.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Text),
+                useUnmergedTree = true).fetchSemanticsNodes().sortedBy { it.boundsInRoot.left }
+            assertEquals(expected.toList(), labels.map { it.config[androidx.compose.ui.semantics.SemanticsProperties.Text].first().text })
+        }
+        visible("Thu", "Fri", "Sat")
+        compose.runOnIdle { wide = true }
+        visible("Thu", "Fri", "Sat")
+        compose.onRoot().performKeyInput { repeat(3) { pressKey(Key.DirectionRight) } }
+        visible("Sun", "Mon", "Tue")
+        compose.onRoot().performKeyInput {
+            repeat(9) { pressKey(Key.DirectionRight) }
+            repeat(3) { pressKey(Key.DirectionLeft) }
+        }
+        visible("Sat", "Sun", "Mon")
+    }
+
     @Test fun posterSoundsFollowActualMovesIncludingRepeatsAndRespectMute() {
         val sounds = mutableListOf<Int>()
         val original = TvOptions.effects
         try {
             TvOptions.effects = true
             compose.setContent {
-                val context = LocalContext.current
                 val entry = remember { FocusRequester() }
-                val view = remember {
-                    object : View(context) {
-                        override fun playSoundEffect(soundConstant: Int) { sounds.add(soundConstant) }
-                    }
-                }
-                CompositionLocalProvider(LocalView provides view) {
-                    PosterRail(covers, 98.dp, 152.dp, Modifier.focusRequester(entry), loop = false,
-                        entrance = rememberPosterEntrance(6), focus = {}, open = {})
-                }
+                PosterRail(covers, 98.dp, 152.dp, Modifier.focusRequester(entry), loop = false,
+                    playMove = { sounds.add(it) }, entrance = rememberPosterEntrance(6), focus = {}, open = {})
                 TakeFocus(entry)
             }
             compose.onRoot().performKeyInput {
@@ -55,7 +72,7 @@ class CatalogNavigationTest {
             }
             compose.onNodeWithContentDescription("Cover 8").assertIsFocused()
             compose.runOnIdle {
-                assertEquals(List(8) { SoundEffectConstants.NAVIGATION_RIGHT } + SoundEffectConstants.NAVIGATION_LEFT, sounds)
+                assertEquals(List(8) { 1 } + -1, sounds)
             }
             compose.onRoot().performKeyInput {
                 keyDown(Key.DirectionRight)
@@ -111,6 +128,26 @@ class CatalogNavigationTest {
         move(Key.DirectionUp, true)
         repeat(8) { move(Key.DirectionUp) }
         compose.onNodeWithText("Filter").assertIsFocused()
+    }
+
+    @Test fun searchScrollsUnderHeadingAndOnlyOpensDetails() {
+        val items = flowOf(PagingData.from((1..40).map { AnimeData("$it", "", "Cover $it", sourceId = "test") }))
+        var opened = ""
+        compose.setContent {
+            SearchResults("Example", items.collectAsLazyPagingItems(), setOf("1"), "") { opened = it.id }
+        }
+        compose.waitUntil(5000) { compose.onAllNodesWithText("Cover 1").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Cover 1").assertIsFocused().assert(
+            SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsActions.OnLongClick))
+        repeat(4) { compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }; compose.waitForIdle() }
+        compose.onNodeWithText("Cover 21").assertIsFocused()
+        val heading = compose.onNodeWithText("Example", substring = true).assertIsDisplayed()
+        assertTrue(compose.onNodeWithText("Cover 21").getUnclippedBoundsInRoot().top >=
+            heading.getUnclippedBoundsInRoot().bottom)
+        repeat(4) { compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }; compose.waitForIdle() }
+        compose.onNodeWithText("Cover 1").assertIsFocused()
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals("1", opened) }
     }
 
     @Test fun fiveAcrossAndDownKeepsTheColumn() {

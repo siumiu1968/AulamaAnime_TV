@@ -96,6 +96,14 @@ class PlaybackSkipPolicyTest {
     }
 
     @Test
+    fun defersInitialZeroSecondIntroUntilFirstFrameOrPlaybackUnlessWoken() {
+        assertTrue(PlaybackSkipPolicy.shouldDeferInitialPrompt(hasRenderedFirstFrame = false, isPlaying = false, wake = false))
+        assertFalse(PlaybackSkipPolicy.shouldDeferInitialPrompt(hasRenderedFirstFrame = true, isPlaying = false, wake = false))
+        assertFalse(PlaybackSkipPolicy.shouldDeferInitialPrompt(hasRenderedFirstFrame = false, isPlaying = true, wake = false))
+        assertFalse(PlaybackSkipPolicy.shouldDeferInitialPrompt(hasRenderedFirstFrame = false, isPlaying = false, wake = true))
+    }
+
+    @Test
     fun finalSecondAdvancesOnlyWhenNextEpisodeExists() {
         assertTrue(PlaybackSkipPolicy.shouldAutoAdvanceAtEnd(99_000L, 100_000L, true))
         assertFalse(PlaybackSkipPolicy.shouldAutoAdvanceAtEnd(98_999L, 100_000L, true))

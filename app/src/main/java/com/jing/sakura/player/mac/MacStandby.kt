@@ -14,6 +14,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -28,6 +30,8 @@ internal fun standbyGrace(signedIn: Boolean, blocked: Boolean) = signedIn && !bl
 @UnstableApi
 internal object MacStandby {
     private class Session(val owner: String, val pin: String, val network: Network, val ticket: MacTicket)
+    private val coverFocus = Channel<Unit>(Channel.CONFLATED)
+    private var previewPairing: MacPairing? = null
     private var cached: Session? = null
     private var preparing: MacPairing? = null
     private var warming: Job? = null
@@ -66,7 +70,7 @@ internal object MacStandby {
         returning = null
     }
 
-    private fun network(context: Context) = context.getSystemService(ConnectivityManager::class.java).activeNetwork
+    fun network(context: Context) = context.getSystemService(ConnectivityManager::class.java).activeNetwork
 
     // A successful renewal proves this exact TV still owns a live channel,
     // including with older Macs which reject status probes while streaming.
@@ -127,8 +131,48 @@ internal object MacStandby {
         }
     }
 
+    // Interrupt a discovery backoff when a cover settles. Never initiate another handshake
+    // while a player owns the channel or borrow a different TV's active render slot.
+    fun preparePreview() {
+        if (previewPairing != null && inPlayer == null && cached == null && !busy)
+            coverFocus.trySend(Unit)
+    }
+
+    class Preview internal constructor(
+        val ticket: MacTicket, val config: MacAssistConfig, private val owner: String,
+        private val net: Network, private val pairing: MacPairing, private val saved: MacAssistConfig
+    ) {
+        fun current(context: Context) = inPlayer === ticket && pairing.current() == owner &&
+            pairing.bound(context) == ticket.pin && network(context) == net &&
+            !MacPairingStore.prefersLocal(context) && MacPairingStore.loadConfig(context) == saved
+
+        fun release() {
+            if (inPlayer === ticket) released(ticket)
+        }
+    }
+
+    fun takePreview(context: Context): Preview? {
+        val pairing = previewPairing ?: return null
+        val session = cached ?: return null
+        if (Build.VERSION.SDK_INT < 34 || inPlayer != null || !session.ticket.prepared ||
+            !com.jing.sakura.player.tvVideoOutput(context).supported) return null
+        val config = MacPairingStore.loadConfig(context)
+        if (!config.upscale.isEnabled) return null
+        val display = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+            .getDisplay(android.view.Display.DEFAULT_DISPLAY) ?: return null
+        val ticket = take(context, pairing) ?: return null
+        if (!ticket.prepared) {
+            preparePreview()
+            return null
+        }
+        acquired(ticket)
+        return Preview(ticket, config.forDisplay(pairing.supportsHdr10(display)), session.owner,
+            session.network, pairing, config)
+    }
+
     fun start(context: Context, auth: AulamaAuthRepository, scope: CoroutineScope) {
         if (Build.VERSION.SDK_INT < 34) return
+        previewPairing = MacPairing(auth)
         scope.launch {
             combine(TvSession.foreground, TvSession.awake, auth.session, auth.regionBlock) { activity, awake, user, block ->
                 if (!awake || block != null || activity == null || user == null || user.isExpired()) null
@@ -195,7 +239,9 @@ internal object MacStandby {
                             }
                         }
                     }
-                    delay(if (cached != null || busy) 3_000 else if (playing) 1_000 else 10_000)
+                    if (cached != null || busy) delay(3_000)
+                    else if (playing) delay(1_000)
+                    else withTimeoutOrNull(10_000L) { coverFocus.receive() }
                 }
             }
         }

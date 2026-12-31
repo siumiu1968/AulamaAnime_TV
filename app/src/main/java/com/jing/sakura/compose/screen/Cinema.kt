@@ -65,6 +65,8 @@ import com.jing.sakura.compose.common.rememberPreviewReveal
 import com.jing.sakura.compose.common.TvPreviewPreferences
 import com.jing.sakura.home.HeroPreviewState
 import com.jing.sakura.home.PreviewTimer
+import com.jing.sakura.home.loopingMarqueeVelocityDp
+import com.jing.sakura.home.resolveArtworkTitleSizeSp
 import com.jing.sakura.home.runPreviewFocusDwell
 import com.jing.sakura.player.PlaybackActivity
 import kotlinx.coroutines.awaitCancellation
@@ -134,12 +136,15 @@ private val PageAurora = Brush.horizontalGradient(
 }
 
 @Composable internal fun EpisodeCaption(value: String, modifier: Modifier = Modifier, size: Int = 14, color: Color = Fog) {
-    val text = localizedText(value)
-    val label = remember(text) {
+    val language = LocalTvLanguage.current
+    val text = if (language == TvLanguage.English && value.trim() == "劇場版") "Movie" else localizedText(value)
+    val completed = localizedText("已完結")
+    val label = remember(text, completed) {
         buildAnnotatedString {
             append(text)
-            val start = text.indexOfAny(listOf("已完結", "已完结"))
-            if (start >= 0) addStyle(SpanStyle(color = CompletedGreen), start, start + 3)
+            text.findAnyOf(listOf(completed, "已完結", "已完结"))?.let { (start, match) ->
+                addStyle(SpanStyle(color = CompletedGreen), start, start + match.length)
+            }
         }
     }
     Text(label, modifier, color = color, fontSize = size.sp, lineHeight = (size * 1.5).sp,
@@ -252,14 +257,13 @@ internal val InPanel = staticCompositionLocalOf { false }
 ) {
     var focus by remember { mutableStateOf(false) }
     val pop by animateFloatAsState(if (focus) 1f else 0f, tween(motion(125)), label = "poster")
-    val ring = if (focus && accentUrl != null) artworkColor(accentUrl) else Color.White
     val origin = LocalCardOrigin.current
     val button = remember { CardOrigin() }
     val target = if (onLongClick != null) modifier.onGloballyPositioned { button.bounds = it.boundsInWindow() } else modifier
     val border = when {
         !focus -> Modifier
-        accentUrl != null -> Modifier.selectionRing(ring, shape)
-        else -> Modifier.border(2.5.dp, ring, shape)
+        accentUrl != null -> Modifier.selectionRing(artworkColorState(accentUrl), shape)
+        else -> Modifier.border(2.5.dp, Color.White, shape)
     }
     Box(target.onFocusChanged { focus = it.isFocused; if (focus) onFocus() }
         // Keep focus geometry independent of the animated image bounds.
@@ -274,25 +278,38 @@ internal val InPanel = staticCompositionLocalOf { false }
 @Composable internal fun Poster(
     anime: AnimeData, modifier: Modifier = Modifier, badge: String = anime.newEpisodeBadge,
     onFocus: () -> Unit = {}, onLongClick: (() -> Unit)? = null, marquee: Boolean = false,
-    showYear: Boolean = false, onClick: () -> Unit
+    showYear: Boolean = false, fadeOnLoad: Boolean = false, onClick: () -> Unit
 ) {
     Frame(modifier, onFocus, onClick, onLongClick, shape = PosterShape, accentUrl = anime.imageUrl) { focused ->
-        val request = rememberPosterImageRequest(anime.imageUrl, 320, 468, fadeMs = motion(180))
+        val request = rememberPosterImageRequest(anime.imageUrl, 320, 468,
+            fadeMs = if (fadeOnLoad) 0 else motion(180), posterAlternates = anime.posterAlternates)
         var waiting by remember(request) { mutableStateOf(anime.imageUrl.isNotBlank()) }
-        AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+        // Coil skips its crossfade for memory hits. Reveal just the artwork, keeping
+        // the title and focus ring usable while a slower image is still loading.
+        val image = if (fadeOnLoad) key(request) {
+            val opacity = animateFloatAsState(if (waiting) 0f else 1f,
+                tween(motion(280), easing = LinearOutSlowInEasing), label = "poster artwork")
+            Modifier.graphicsLayer { alpha = opacity.value }
+        } else Modifier
+        AsyncImage(request, null, Modifier.fillMaxSize().then(image), contentScale = ContentScale.Crop,
             onSuccess = { waiting = false }, onError = { waiting = false })
-        if (waiting) LoadingArtwork(Modifier.align(Alignment.Center).size(78.dp, 38.dp))
-        val status = remember(anime.currentEpisode, anime.year, showYear) {
-            val episode = posterStatus(anime.currentEpisode)
+        if (waiting && !fadeOnLoad) LoadingArtwork(Modifier.align(Alignment.Center).size(78.dp, 38.dp))
+        val posterLabel = anime.scheduledLabel ?: anime.currentEpisode
+        val status = remember(posterLabel, anime.year, showYear) {
+            val episode = posterStatus(posterLabel)
             if (showYear) listOfNotNull(normalizeHeroYear(anime.year), episode.takeIf(String::isNotBlank))
                 .joinToString(" · ") else episode
         }
         val hasSubtitle = badge.isNotBlank() || status.isNotBlank()
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            (if (hasSubtitle) .41f else .55f) to Color.Transparent, .88f to Color.Black.copy(.77f), 1f to Color.Black.copy(.94f))))
+        val shade = remember(hasSubtitle) {
+            Brush.verticalGradient((if (hasSubtitle) .41f else .55f) to Color.Transparent,
+                .88f to Color.Black.copy(.77f), 1f to Color.Black.copy(.94f))
+        }
+        Box(Modifier.fillMaxSize().background(shade))
         PosterRatingBadge(anime.rating, Modifier.align(Alignment.TopStart).padding(8.dp))
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 9.dp, vertical = 9.dp)) {
-            Heading(anime.englishEntry()?.title ?: anime.title, 13, Modifier.fillMaxWidth(), focused || marquee)
+            val cardVelocity = if (LocalTvLanguage.current == TvLanguage.English) 38.dp else 24.dp
+            Heading(anime.englishEntry()?.title ?: anime.title, 13, Modifier.fillMaxWidth(), focused || marquee, velocity = cardVelocity)
             if (badge.isNotBlank()) {
                 NewEpisodeBadge(badge, Modifier.padding(top = 3.dp))
             } else if (status.isNotEmpty()) {
@@ -313,6 +330,7 @@ private fun LoadingArtwork(modifier: Modifier) {
 @Composable internal fun CinematicArt(
     url: String, modifier: Modifier = Modifier, preview: HeroPreviewState? = null, titleId: String = "", armed: Boolean = false,
     hasHeader: Boolean = false, nearby: List<String> = emptyList(), coverModifier: Modifier = Modifier,
+    posterAlternates: List<String>? = null,
     onCopyWidth: ((Dp) -> Unit)? = null
 ): State<Float> {
     val reduced = motion(285)
@@ -326,7 +344,7 @@ private fun LoadingArtwork(modifier: Modifier) {
     Box(modifier.background(Ink)) {
         var viewport by remember { mutableStateOf(IntSize.Zero) }
         val density = LocalDensity.current
-        val cover by rememberCoverFrame(url, nearby, viewport, resumed)
+        val cover by rememberCoverFrame(url, nearby, viewport, resumed, posterAlternates)
         val shown = cover
         if (onCopyWidth != null && shown != null && shown.url == url) {
             val available = with(density) { viewport.width.toDp() }
@@ -371,6 +389,7 @@ private fun LoadingArtwork(modifier: Modifier) {
     LaunchedEffect(item?.id, item?.sourceId, active, dwell) {
         if (!active || item == null) return@LaunchedEffect
         try {
+            com.jing.sakura.player.mac.MacStandby.preparePreview()
             runPreviewFocusDwell(prepare = { prepare(item) }, dim = {}, arm = { armed = true }, dwellMs = dwell)
             awaitCancellation()
         } finally { cancel() }
@@ -389,41 +408,94 @@ internal fun artworkBrush(accent: Color, length: Float = Float.POSITIVE_INFINITY
 )
 
 internal const val HomeTitleMinSp = 29
+internal const val EnglishHomeTitleMinSp = 21
+
+internal fun homeTitleMinSp(language: TvLanguage): Int =
+    if (language == TvLanguage.English) EnglishHomeTitleMinSp else HomeTitleMinSp
+
+internal fun artworkTitleLetterSpacing(language: TvLanguage): TextUnit =
+    if (language == TvLanguage.English) (-0.25).sp else TextUnit.Unspecified
+
+@Composable
+internal fun HomeArtworkSynopsis(value: String, modifier: Modifier = Modifier) {
+    // Android rounds the line height per line, so three 22.5 sp lines can exceed 68 dp.
+    Caption(value, modifier.heightIn(min = 68.dp), lines = 3, size = 15)
+}
 
 // Fit against the same span throughout the home → loading → detail transition.
 @Composable
 internal fun HomeArtworkTitle(
     title: String, fitWidth: Dp, accent: Color, featured: Boolean,
-    modifier: Modifier = Modifier, moving: Boolean = true
+    modifier: Modifier = Modifier, moving: Boolean = true, featuredReading: MutableState<Boolean>? = null
 ) {
-    Box(modifier.height(44.dp), contentAlignment = Alignment.CenterStart) {
-        ArtworkTitle(title, fitWidth, accent, large = if (featured) 35 else 31, small = HomeTitleMinSp,
+    val language = LocalTvLanguage.current
+    val isEnglish = language == TvLanguage.English
+    // Keep the usual 44 dp slot. Let the marquee measure the full face (1.160 em ascent
+    // and 0.288 em descent) with its extra space above the capitals, clear of the Q tail.
+    val slotHeight = with(LocalDensity.current) { 44.sp.toDp() }
+    Box(modifier.height(slotHeight), contentAlignment = Alignment.CenterStart) {
+        ArtworkTitle(title, fitWidth, accent, Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true),
+            large = if (featured) 35 else 31,
+            small = homeTitleMinSp(language),
+            scrollSize = if (isEnglish) (if (featured) 27 else 26) else HomeTitleMinSp,
+            lineHeightMultiplier = 1.5f,
             moving = moving,
-            velocity = if (featured) 30.dp else 24.dp)
+            velocity = when {
+                isEnglish && featured -> 46.dp
+                isEnglish -> 40.dp
+                featured -> 30.dp
+                else -> 24.dp
+            },
+            featuredReading = featuredReading)
     }
 }
 
 @Composable
 internal fun ArtworkTitle(
     value: String, width: Dp, accent: Color, modifier: Modifier = Modifier,
-    large: Int = 35, small: Int = 29, moving: Boolean = true, velocity: Dp = 24.dp
+    large: Int = 35, small: Int = 29, scrollSize: Int = small, moving: Boolean = true, velocity: Dp = 24.dp,
+    lineHeightMultiplier: Float = 1.25f, featuredReading: MutableState<Boolean>? = null
 ) {
+    val language = LocalTvLanguage.current
     val text = localizedText(value)
-    val layout = rememberTextMeasurer(cacheSize = 2)
+    val layout = rememberTextMeasurer(cacheSize = 4)
     val density = LocalDensity.current
-    val style = LocalTextStyle.current.copy(fontSize = large.sp, fontWeight = FontWeight.Black)
-    val measured = remember(text, style, layout) {
-        layout.measure(text, style, softWrap = false, maxLines = 1).size.width
+    val tracking = artworkTitleLetterSpacing(language)
+    val style = LocalTextStyle.current.copy(
+        fontSize = large.sp, fontWeight = FontWeight.Black,
+        letterSpacing = if (tracking != TextUnit.Unspecified) tracking else LocalTextStyle.current.letterSpacing
+    )
+    val widthPx = with(density) { width.toPx() }
+    val (size, renderedWidthPx) = remember(text, style, widthPx, large, small, scrollSize, layout) {
+        fun measureAt(sp: Int) = layout.measure(text, style.copy(fontSize = sp.sp), softWrap = false, maxLines = 1).size.width
+        val measuredLarge = measureAt(large)
+        var chosen = resolveArtworkTitleSizeSp(measuredLarge, widthPx, large, small, scrollSize)
+        var rendered = if (chosen == large) measuredLarge else measureAt(chosen)
+        // Guard against 1-2px non-linear font hinting overflow so borderline titles stay static.
+        if (rendered > widthPx && chosen > small && chosen != scrollSize) {
+            while (rendered > widthPx && chosen > small) {
+                chosen -= 1
+                rendered = measureAt(chosen)
+            }
+        }
+        // If even minFitSp still overflows, step up to the more readable scrollSize for marquee.
+        if (rendered > widthPx && scrollSize > chosen && small < scrollSize) {
+            chosen = scrollSize
+            rendered = measureAt(chosen)
+        }
+        chosen to rendered
     }
-    val fit = (large * with(density) { width.toPx() } / measured.coerceAtLeast(1)).toInt()
-    val size = fit.coerceIn(small, large)
-    val ink = remember(accent, measured, large, size) { artworkBrush(accent, measured.toFloat() * size / large) }
+    val ink = remember(accent, renderedWidthPx) { artworkBrush(accent, renderedWidthPx.toFloat()) }
     // Android applies the title shader to the inherited drop shadow as well.
-    val titleStyle = style.copy(brush = ink, shadow = Shadow.None, fontSize = size.sp, lineHeight = (size * 1.25).sp)
+    val titleStyle = style.copy(brush = ink, shadow = Shadow.None, fontSize = size.sp,
+        lineHeight = (size * lineHeightMultiplier).sp)
+    val overflowDp = ((renderedWidthPx - widthPx) / density.density).coerceAtLeast(0f)
+    val effectiveVelocity = loopingMarqueeVelocityDp(velocity.value, overflowDp).dp
     val motionMs = motion()
     val isInteractive = interactive()
     if (moving && motionMs > 0 && isInteractive) {
-        AutoMarqueeText(text, modifier.fillMaxWidth(), Color.Unspecified, titleStyle, velocity = velocity)
+        AutoMarqueeText(text, modifier.fillMaxWidth(), Color.Unspecified, titleStyle, velocity = effectiveVelocity,
+            featuredReading = featuredReading)
     } else Text(text, modifier.fillMaxWidth(), style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
@@ -454,9 +526,12 @@ internal fun ArtworkTitle(
     }
 }
 
-@Composable internal fun artworkColor(url: String, animate: Boolean = true): Color {
-    val base = com.jing.sakura.compose.common.rememberArtworkAccent(url, interactive(), animate)
-    return readableArtworkAccent(base)
+@Composable internal fun artworkColor(url: String, animate: Boolean = true): Color =
+    artworkColorState(url, animate).value
+
+@Composable internal fun artworkColorState(url: String, animate: Boolean = true): State<Color> {
+    val base = com.jing.sakura.compose.common.rememberArtworkAccentState(url, interactive(), animate)
+    return remember(base) { derivedStateOf { readableArtworkAccent(base.value) } }
 }
 
 internal fun readableArtworkAccent(base: Color) =
@@ -563,7 +638,8 @@ private fun normalizeHeroEpisode(value: String): String? {
     val normalized = value.trim()
     if (normalized.isBlank()) return null
     if (HERO_ENGLISH_EPISODE_PATTERN.matches(normalized)) return normalized
-    if (normalized.contains("完結") || normalized.contains("完结")) return "已完結"
+    if (normalized.equals("Completed", true) || normalized.equals("Finished", true) ||
+        (!normalized.contains("未完") && (normalized.contains("完結") || normalized.contains("完结")))) return "已完結"
     if (normalized == "連載中" || normalized == "连载中") return "連載中"
 
     val compact = normalized.substringBefore('|').substringBefore('｜').trim()

@@ -51,6 +51,7 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
                         viewModel = viewModel,
                         initialTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty(),
                         initialImageUrl = initialImageUrl,
+                        initialPosterAlternates = intent.getStringArrayListExtra(EXTRA_POSTER_ALTERNATES),
                         initialDescription = intent.getStringExtra(EXTRA_DESCRIPTION).orEmpty(),
                         initialTags = intent.getStringExtra(EXTRA_TAGS).orEmpty(),
                         initialEpisodeInfo = intent.getStringExtra(EXTRA_EPISODE_INFO).orEmpty(),
@@ -70,6 +71,7 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
         private const val EXTRA_TITLE_WIDTH = "title_width"
         private const val EXTRA_FEATURED = "from_featured"
         private const val EXTRA_IMAGE_URL = "image_url"
+        private const val EXTRA_POSTER_ALTERNATES = "poster_alternates"
         private const val EXTRA_DESCRIPTION = "description"
         private const val EXTRA_TAGS = "tags"
         private const val EXTRA_EPISODE_INFO = "episode_info"
@@ -90,6 +92,7 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
                 sourceId = sourceId,
                 title = anime.title,
                 imageUrl = anime.imageUrl,
+                posterAlternates = anime.posterAlternates,
                 description = anime.description,
                 tags = anime.tags,
                 episodeInfo = anime.currentEpisode,
@@ -112,7 +115,8 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
             resumeEpisode: String = "",
             titleTop: Float = -1f,
             featured: Boolean = false,
-            titleWidth: Float = -1f
+            titleWidth: Float = -1f,
+            posterAlternates: List<String>? = null
         ) {
             Intent(context, DetailActivity::class.java).apply {
                 putExtra("id", animeId)
@@ -122,6 +126,7 @@ class DetailActivity : com.jing.sakura.CinemaActivity() {
                 putExtra(EXTRA_TITLE_WIDTH, titleWidth)
                 putExtra(EXTRA_FEATURED, featured)
                 putExtra(EXTRA_IMAGE_URL, imageUrl)
+                if (!posterAlternates.isNullOrEmpty()) putStringArrayListExtra(EXTRA_POSTER_ALTERNATES, ArrayList(posterAlternates))
                 putExtra(EXTRA_DESCRIPTION, description)
                 putExtra(EXTRA_TAGS, tags)
                 putExtra(EXTRA_EPISODE_INFO, episodeInfo)

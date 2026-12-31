@@ -2,6 +2,7 @@ package com.jing.sakura
 
 import android.app.Activity
 import com.jing.sakura.player.PlaybackLinePreference
+import com.jing.sakura.repo.EnglishSource
 import android.content.*
 import android.os.*
 import androidx.fragment.app.FragmentActivity
@@ -157,6 +158,29 @@ object TvOptions {
     internal var playbackLine: PlaybackLinePreference
         get() = lineState.value
         set(v) { lineState.value = v; prefs.edit().putString("playback_line", v.key).apply() }
+    private val englishLineState by lazy {
+        androidx.compose.runtime.mutableStateOf(PlaybackLinePreference.fromKey(prefs.getString("playback_line_en", null), english = true))
+    }
+    internal var englishPlaybackLine: PlaybackLinePreference
+        get() = englishLineState.value
+        set(v) { englishLineState.value = v; prefs.edit().putString("playback_line_en", v.key).apply() }
+
+    private val englishSubtitleLangState by lazy {
+        androidx.compose.runtime.mutableStateOf(
+            com.jing.sakura.player.SubtitleLanguageCatalog.normalizePreferenceKey(prefs.getString("english_subtitle_lang", "en"))
+        )
+    }
+    internal var englishSubtitleLanguage: String
+        get() = englishSubtitleLangState.value
+        set(v) {
+            val normalized = com.jing.sakura.player.SubtitleLanguageCatalog.normalizePreferenceKey(v)
+            englishSubtitleLangState.value = normalized
+            prefs.edit().putString("english_subtitle_lang", normalized).apply()
+        }
+
+    internal fun playbackLineFor(sourceId: String) =
+        if (sourceId == EnglishSource.ID) englishPlaybackLine else playbackLine
+
     private val introState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("intro_prompt", true)) }
     var introPrompt: Boolean
         get() = introState.value
@@ -196,6 +220,15 @@ object TvOptions {
     var comments: Boolean
         get() = commentsState.value
         set(v) { commentsState.value = v; prefs.edit().putBoolean("comments", v).apply() }
+    // "comments" predates the English edition. It cannot be used as consent to download a model.
+    private val englishCommentsState by lazy { androidx.compose.runtime.mutableStateOf(prefs.getBoolean("comments_en", false)) }
+    internal fun commentsFor(english: Boolean) = if (english) englishCommentsState.value else comments
+    internal fun setCommentsFor(english: Boolean, enabled: Boolean) {
+        if (!english) comments = enabled else {
+            englishCommentsState.value = enabled
+            prefs.edit().putBoolean("comments_en", enabled).apply()
+        }
+    }
     private val opacityState by lazy { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("opacity", 85).coerceIn(1, 100)) }
     var opacity: Int
         get() = opacityState.intValue

@@ -1,6 +1,7 @@
 package com.jing.sakura.home
 
 import com.jing.sakura.auth.TvHistoryItem
+import com.jing.sakura.auth.SharedEpisodeRoute
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.history.matchingRecord
@@ -21,6 +22,107 @@ class PreviewEpisodeTest {
     private val local = VideoHistoryEntity("old3", "source", "show", "1", "第3集", 200L, 11290L)
     private val remote = HeroPreviewHistory("1", "source", "b2", 1, 22000L, 100L, "第02集")
 
+    private fun unequalLines(pair: String = "205907:59637", shortServer: Int = 1): AnimeDetailPageData {
+        fun line(server: Int, size: Int) = AnimePlayList("English $server", (1..size).map {
+            AnimePlayListEpisode("Ep $it", "en$server:$pair:$it")
+        }, defaultPlayList = server != shortServer)
+        return detail.copy(animeId = "en:$pair", defaultPlayListIndex = 1,
+            playLists = listOf(line(shortServer, 2), line(if (shortServer == 1) 2 else 1, 6)))
+    }
+
+    @Test fun autoContinuesFromCompletedA2AtB3OnALongerVerifiedDefaultLine() {
+        val show = unequalLines()
+        val watched = HeroPreviewHistory(show.animeId, "english", "en1:205907:59637:2", 1,
+            120_000L, 200L, "Ep 2", completed = true)
+        val record = local.copy(animeId = show.animeId, sourceId = "english", episodeId = watched.episodeId,
+            lastEpisodeName = "Ep 2", lastPlayTime = 120_000L, videoDuration = 120_000L)
+        for (next in listOf(previewEpisode(show, watched, null)!!, previewEpisode(show, null, record)!!)) {
+            assertEquals("en2:205907:59637:3", next.episode.episodeId)
+            assertEquals(1, next.playlistIndex)
+            assertEquals(0L, next.startPositionMs)
+            assertNull(next.resumeSourceEpisodeId)
+            assertEquals(listOf(next.episode), previewCandidates(show, next).map { it.episode })
+        }
+        val paused = previewEpisode(show, watched.copy(completed = false, positionMs = 42_000L), null)!!
+        assertEquals(watched.episodeId, paused.episode.episodeId)
+        assertEquals(42_000L, paused.startPositionMs)
+        assertEquals(watched.episodeId, previewEpisode(show, watched, null, chosenLine = 0)!!.episode.episodeId)
+        assertEquals(watched.episodeId,
+            previewEpisode(show, watched, null, PlaybackLinePreference.ENGLISH_SUB)!!.episode.episodeId)
+        assertEquals(watched.episodeId, previewEpisode(show, watched.copy(guardedNext = true), null)!!.episode.episodeId)
+        assertEquals(watched.episodeId, previewEpisode(show, watched.copy(episodeLabel = "Special 2.5"), null)!!.episode.episodeId)
+        assertEquals(watched.episodeId, previewEpisode(show, watched.copy(episodeId = "en1d:205907:59637:2"), null)!!.episode.episodeId)
+        val pinned = previewEpisode(show, watched.copy(route = SharedEpisodeRoute("en1", 1, "2")), null)!!
+        assertTrue(pinned.pinned)
+        assertEquals(watched.episodeId, pinned.episode.episodeId)
+        val first = watched.copy(episodeId = "en1:205907:59637:1", episodeIndex = 0, episodeLabel = "Ep 1")
+        assertEquals(watched.episodeId, previewEpisode(show, first, null)!!.episode.episodeId)
+        assertEquals("en1:205907:59637:3",
+            previewEpisode(unequalLines(shortServer = 2), watched.copy(episodeId = "en2:205907:59637:2"),
+                null)!!.episode.episodeId)
+    }
+
+    @Test fun autoNeverCrossesAGapSpecialAlternateCutOrAmbiguousEnglishMenu() {
+        val show = unequalLines()
+        val watched = HeroPreviewHistory(show.animeId, "english", "en1:205907:59637:2", 1,
+            120_000L, 200L, "Ep 2", completed = true)
+        val backup = show.playLists[1]
+        val two = backup.episodeList[1]
+        val three = backup.episodeList[2]
+        val four = backup.episodeList[3]
+        for (episodes in listOf(
+            listOf(three, four), listOf(two, four), listOf(two, two, three), listOf(two, three, three),
+            listOf(two.copy(episode = "Recap"), three), listOf(two, three.copy(episode = "Special 2.5"), four),
+            listOf(two, AnimePlayListEpisode("OVA", "en2:205907:59637:7"), three),
+            listOf(two, three.copy(episodeId = "en2:205907:59638:3")),
+            listOf(two, three.copy(episodeId = "en2d:205907:59637:3")),
+            listOf(two, three.copy(episodeId = four.episodeId))
+        )) {
+            val invalid = show.copy(playLists = listOf(show.playLists.first(), backup.copy(episodeList = episodes)))
+            assertEquals(watched.episodeId, previewEpisode(invalid, watched, null)!!.episode.episodeId)
+        }
+        for (pair in listOf("750:750", "170068:56885", "20593:21855")) {
+            val special = unequalLines(pair)
+            val ended = watched.copy(animeId = special.animeId, episodeId = "en1:$pair:2")
+            assertEquals(ended.episodeId, previewEpisode(special, ended, null)!!.episode.episodeId)
+        }
+    }
+
+    @Test fun explicitPreviewPreferenceRanksOnlyTheSameEpisodeAndIgnoresExtras() {
+        val cht = PlaybackLinePreference.GG_TRADITIONAL
+        val chs = PlaybackLinePreference.GG_SIMPLIFIED
+        val cyc = PlaybackLinePreference.CYC
+        fun line(choice: PlaybackLinePreference, vararg labels: String) = AnimePlayList(choice.label,
+            labels.map { AnimePlayListEpisode(it, choice.key + it) })
+        fun order(choice: PlaybackLinePreference, vararg lines: AnimePlayList): List<String> {
+            val show = detail.copy(playLists = lines.toList())
+            val saved = PreviewEpisodeSelection(0, lines[0].episodeList, 0, 12345L)
+            return previewCandidates(show, saved, choice).map {
+                assertEquals(12345L, it.startPositionMs)
+                assertEquals("02", it.episode.episode)
+                lines[it.playlistIndex].name
+            }
+        }
+        val a = line(cyc, "02", "03", "OVA1", "PV")
+        val b = line(chs, "02", "03")
+        val lag = line(chs, "02", "OVA1", "SP2", "00", "02.5")
+        val preferred = line(cht, "01", "02")
+        assertEquals(listOf(cht.label, chs.label, cyc.label), order(cht, a, preferred, b))
+        assertEquals(listOf(cht.label, cyc.label, chs.label), order(cht, lag, preferred, a))
+        assertEquals(listOf(chs.label, cyc.label), order(cht, a, b))
+        assertEquals(listOf(cyc.label, chs.label), order(cht, lag, line(cht, "01"), a))
+        assertEquals(listOf(chs.label), order(cht, b, line(cyc, "03", "04")))
+        assertEquals(listOf(cyc.label, chs.label), order(cyc, b, a))
+        assertEquals(listOf(chs.label, cyc.label), order(PlaybackLinePreference.AUTO, b, a))
+        val tied = detail.copy(playLists = listOf(a, b), defaultPlayListIndex = 0)
+        assertEquals(1, previewEpisode(tied, null, null, cht)!!.playlistIndex)
+        assertEquals(0, previewEpisode(tied, null, null, cht, chosenLine = 0)!!.playlistIndex)
+        val newer = tied.copy(playLists = listOf(lag, a))
+        assertEquals(1, previewEpisode(newer, null, null, cht)!!.playlistIndex)
+        val watched = remote.copy(episodeId = lag.episodeList.first().episodeId, episodeLabel = "02", completed = true)
+        assertEquals("03", previewEpisode(newer, watched, null, cht)!!.episode.episode)
+    }
+
     @Test fun preferredLineUsesTheSameEpisodeDespiteExtraSpecialsAndPreservesProgress() {
         val main = detail.playLists.first().copy(name = "cyc線路")
         val backup = AnimePlayList("後備 B", listOf(AnimePlayListEpisode("02", "backup2")))
@@ -40,7 +142,7 @@ class PreviewEpisodeTest {
     @Test fun lineChoiceSurvivesReorderingMissingProvidersAndScriptVariants() {
         val lines = listOf("gg線路（簡中）", "後備 B", "cyc線路", "gg線路（繁中）", "後備 A", "xf線路")
             .map { name -> AnimePlayList(name, listOf(AnimePlayListEpisode("第1集", name))) }
-        for (preference in PlaybackLinePreference.entries.drop(1)) {
+        for (preference in PlaybackLinePreference.chineseChoices.drop(1)) {
             assertEquals(preference, PlaybackLinePreference.fromKey(preference.key))
             assertEquals(preference.label, preference.pick(lines)?.sourceName)
             assertNull(preference.pick(lines.map { it.copy(episodeList = emptyList()) }))

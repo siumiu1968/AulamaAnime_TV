@@ -9,6 +9,82 @@ import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.NamedValue
 
 class HomeUxPolicyTest {
+    @Test fun featuredTitlesOnlyMoveForActualOverflowAtEveryResolution() {
+        assertEquals(0, featuredTitleScrollMillis(370, 396, 1f))
+        assertEquals(0, featuredTitleScrollMillis(396, 396, 1f))
+        assertEquals(0, featuredTitleScrollMillis(575, 0, 1f))
+        assertEquals(0, featuredTitleScrollMillis(575, 396, Float.NaN))
+        val duration = featuredTitleScrollMillis(1_398, 396, 1f)
+        assertEquals(duration, featuredTitleScrollMillis(1_864, 528, 4f / 3f))
+        assertEquals(duration, featuredTitleScrollMillis(2_796, 792, 2f))
+        assertEquals(duration, featuredTitleScrollMillis(1_290, 288, 1f))
+        assertTrue(duration > HERO_ROTATION_INTERVAL_MS)
+        assertTrue(featuredTitleScrollMillis(430, 396, 1f) < 1_000)
+    }
+
+    @Test fun veryLongTitlesPickUpSpeedAndCannotStallTheCarousel() {
+        val medium = featuredTitleScrollMillis(620, 320, 1f)
+        val long = featuredTitleScrollMillis(1_120, 320, 1f)
+        assertTrue(long > medium)
+        assertTrue(long < medium * 2.5)
+        assertTrue(long in 6_500..7_500)
+        assertEquals(HERO_TITLE_MAX_SCROLL_MS, featuredTitleScrollMillis(Int.MAX_VALUE, 320, 1f))
+    }
+
+    @Test fun englishHeroTitlesShrinkToAvoidMicroScrollAndUseReadableScrollSizeWhenVeryLong() {
+        // Short title keeps full 35sp display size
+        assertEquals(35, resolveArtworkTitleSizeSp(300, 410f, largeSp = 35, minFitSp = 21, scrollSp = 27))
+        // Medium English title shrinks cleanly between 21..34sp so it fits statically without micro-scrolling
+        assertEquals(26, resolveArtworkTitleSizeSp(540, 410f, largeSp = 35, minFitSp = 21, scrollSp = 27))
+        assertEquals(21, resolveArtworkTitleSizeSp(675, 410f, largeSp = 35, minFitSp = 21, scrollSp = 27))
+        // Very long light-novel title overflows even 21sp -> uses comfortable 27sp for brisk scrolling
+        assertEquals(27, resolveArtworkTitleSizeSp(1_100, 410f, largeSp = 35, minFitSp = 21, scrollSp = 27))
+        // Chinese keeps 29sp floor identically
+        assertEquals(29, resolveArtworkTitleSizeSp(700, 410f, largeSp = 35, minFitSp = 29, scrollSp = 29))
+        // Looping marquee accelerates for longer overflows
+        assertEquals(40f, loopingMarqueeVelocityDp(40f, 0f), 0.01f)
+        assertTrue(loopingMarqueeVelocityDp(40f, 320f) > 75f)
+        assertEquals(96f, loopingMarqueeVelocityDp(40f, 2_000f), 0.01f)
+    }
+
+    @Test fun focusedEnglishCardDoesNotTreatPlaceholderAsPlotOrMaskFetchedSynopsis() {
+        val pending = AnimeData("en:209709:63901", "", "Sirotan", sourceId = "english")
+        val missing = "No English synopsis available."
+        val old = pending.copy(description = missing)
+        val ready = pending.copy(description = "Sirotan heads out with friends.")
+        assertTrue(pending.needsHeroSynopsis())
+        assertTrue(old.needsHeroSynopsis())
+        assertFalse(ready.needsHeroSynopsis())
+        assertEquals(ready.description, pending.homeSynopsis(ready.description, missing))
+        assertEquals(ready.description, old.homeSynopsis(ready.description, missing))
+        assertEquals(ready.description, ready.homeSynopsis("Older version"))
+        assertEquals("", old.homeSynopsis(missing, missing))
+        assertEquals("", old.homeSynopsis("中文故事", missing))
+        val chinese = pending.copy(sourceId = "cycani", description = "中文故事")
+        assertEquals("中文故事", chinese.homeSynopsis(null))
+        assertEquals("中文新版本", chinese.homeSynopsis("中文新版本"))
+        assertEquals(ready.description, chinese.homeSynopsis("中文故事", ready.description))
+    }
+
+    @Test fun englishPicksAreSeparateFromResumeAndCatalogEvenWhenRecommendationsAreUnavailable() {
+        fun item(id: String) = AnimeData(id, "", id, sourceId = "english")
+        val first = item("en:21087:30276")
+        val second = item("en:97668:34134")
+        val personal = listOf(NamedValue("Up next", listOf(first)))
+        val catalog = listOf(NamedValue("Trending", listOf(second)), NamedValue("Movies", listOf(first)))
+        fun rows(picks: List<AnimeData>) = homeShelves("For you", picks, emptyList(), emptyList(),
+            personal, catalog, listOf(first, second), english = true)
+        assertEquals(personal + catalog, rows(emptyList()))
+        val ranked = rows(listOf(second, first, second))
+        assertEquals(listOf("For you", "Up next", "Trending", "Movies"), ranked.map { it.name })
+        assertEquals(listOf(second, first), ranked.first().value)
+        assertEquals(personal + catalog, ranked.drop(1))
+        val today = homeShelves("For you", emptyList(), listOf(first, second, first,
+            first.copy(id = "195", sourceId = "cycani")), emptyList(), personal, catalog, emptyList(), english = true)
+        assertEquals(listOf("Up next", "Airing today", "Trending", "Movies"), today.map { it.name })
+        assertEquals(listOf(first, second), today[1].value)
+    }
+
     @Test fun sharedTitlesDoNotEraseGuestRowsWhenListsArriveSeparately() {
         val item = AnimeData("7", "", "Series", imageUrl = "7.jpg", sourceId = "test")
         val one = listOf(item)
@@ -289,5 +365,32 @@ class HomeUxPolicyTest {
         assertTrue(first != welcomeBackdropAnime(week, 92))
         val nextSeason = listOf(week.first())
         assertTrue(welcomeBackdropAnime(nextSeason, 91).all { it in week.first() })
+    }
+
+    @Test
+    fun featuredHomeItemsExcludesCompletedTitlesAndFallsBackOnlyWhenAllAreCompleted() {
+        fun item(id: String) = AnimeData(id, "", "Anime $id", imageUrl = "$id.jpg", sourceId = "cycani")
+        val rec = listOf(item("cw:1"), item("cw:2"), item("cw:3"), item("cw:4"))
+        val updates = listOf(item("cw:5"), item("cw:6"), item("cw:7"))
+        val movies = listOf(item("cw:8"), item("cw:9"))
+        val pool = rec + updates + movies
+        val featured = featuredHomeItems(
+            recommendations = rec,
+            updates = updates,
+            movies = movies,
+            pool = pool,
+            completedIds = setOf("cycani:cw:1", "cw:5", "cw:8")
+        )
+        assertTrue(featured.none { it.id in setOf("cw:1", "cw:5", "cw:8") })
+        assertEquals(listOf("cw:2", "cw:3", "cw:4", "cw:6", "cw:7", "cw:9").take(featured.size), featured.map { it.id })
+
+        val allCompleted = featuredHomeItems(
+            recommendations = listOf(item("cw:1")),
+            updates = emptyList(),
+            movies = emptyList(),
+            pool = listOf(item("cw:1")),
+            completedIds = setOf("cw:1")
+        )
+        assertEquals(listOf("cw:1"), allCompleted.map { it.id })
     }
 }

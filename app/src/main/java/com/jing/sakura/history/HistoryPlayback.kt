@@ -24,7 +24,9 @@ internal fun TvHistoryItem.toVideoHistoryEntity(): VideoHistoryEntity = VideoHis
     ),
     videoDuration = durationSeconds.toPositionMs(),
     coverUrl = anime.imageUrl,
-    sourceId = playbackSourceId
+    sourceId = playbackSourceId,
+    episodeIndex = episodeIndex,
+    episodeCount = episodeCount
 )
 
 internal fun TvHistoryItem.toPreviewHistory(minimumTime: Long = 1L): HeroPreviewHistory {
@@ -37,7 +39,11 @@ internal fun TvHistoryItem.toPreviewHistory(minimumTime: Long = 1L): HeroPreview
         episodeIndex = episodeIndex,
         positionMs = position,
         updatedAtMs = updatedAtEpochMs.coerceAtLeast(minimumTime),
-        completed = completed || PlaybackCompletionPolicy.isComplete(position, durationSeconds.toPositionMs())
+        completed = completed || PlaybackCompletionPolicy.isComplete(position, durationSeconds.toPositionMs()),
+        route = route,
+        pairedNext = pairedNext,
+        guardedNext = guardedNext,
+        playbackProvider = playbackProvider
     )
 }
 

@@ -3,18 +3,23 @@ package com.jing.sakura.compose.screen
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.test.espresso.Espresso
 import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.compose.theme.AulamaTvRoot
 import com.jing.sakura.player.Tv4kMode
 import com.jing.sakura.player.mac.Mac4kLevel
 import com.jing.sakura.player.mac.MacAssistConfig
 import com.jing.sakura.player.mac.MacConnectionIssue
 import com.jing.sakura.player.mac.MacControl
+import com.jing.sakura.player.mac.MacHdrLevel
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -28,7 +33,7 @@ class PictureControlsTest {
     private val quality get() = compose.onNodeWithContentDescription("4K")
 
     private fun continueFromNotice() {
-        val proceed = hasText("繼續") or hasText("继续")
+        val proceed = hasText("繼續") or hasText("继续") or hasText("Continue")
         if (compose.onAllNodes(proceed).fetchSemanticsNodes().isNotEmpty()) {
             compose.onNode(proceed).performClick()
         }
@@ -48,6 +53,52 @@ class PictureControlsTest {
         }
         continueFromNotice()
         compose.waitForIdle()
+    }
+
+    @Test fun englishValuesFitAndKeepTheTrackStableAtBothFontSizes() {
+        var scale by mutableFloatStateOf(1.2f)
+        var mac by mutableStateOf(true)
+        var hdr by mutableStateOf(true)
+        var local by mutableStateOf(Tv4kMode.QUALITY)
+        var config by mutableStateOf(MacAssistConfig(Mac4kLevel.QUALITY, MacHdrLevel.MEDIUM))
+        compose.setContent {
+            AulamaTvRoot {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.English,
+                    LocalDensity provides Density(LocalDensity.current.density, scale)) {
+                    val assisted = if (mac) MacControl.Connected(true, config, hdr, { config = it }, {}) else null
+                    PictureControls(local, {}, {}, false, assisted) { local = it }
+                }
+            }
+        }
+        continueFromNotice()
+        fun fits(label: String): Int {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val result = layouts.single()
+            assertFalse("$label clipped at font scale $scale", result.hasVisualOverflow)
+            assertEquals(1, result.lineCount)
+            return result.size.width
+        }
+        for (font in listOf(1.2f, 1f)) {
+            compose.runOnIdle { scale = font; mac = true; hdr = true }
+            compose.waitForIdle()
+            val width = fits("Quality")
+            fits("Medium")
+            fits("Neutral")
+            quality.assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+            assertEquals(width, fits("Balanced"))
+            quality.performKeyInput { pressKey(Key.DirectionRight) }
+            assertEquals(width, fits("Quality"))
+            compose.runOnIdle { hdr = false }
+            fits("Unavailable")
+            compose.runOnIdle { local = Tv4kMode.QUALITY; mac = false }
+            compose.waitForIdle()
+            quality.assertIsFocused().assertTextContains("Quality")
+            val localWidth = fits("Quality")
+            quality.performKeyInput { pressKey(Key.DirectionLeft) }
+            assertEquals(localWidth, fits("Balanced"))
+        }
     }
 
     @Test fun rapidStepsStopAtBothEndsAndOkReturnsToPlayer() {

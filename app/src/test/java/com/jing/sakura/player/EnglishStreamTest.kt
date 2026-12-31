@@ -59,13 +59,13 @@ class EnglishStreamTest {
         val result = EnglishSource.detail(entry, "en:154587:52991")
         assertEquals("Frieren", result.animeName)
         assertEquals("A mage returns.", result.description)
-        assertEquals(listOf("English Sub", "English Sub (Backup)"), result.playLists.map { it.name })
+        assertEquals(listOf("Source A", "Source B"), result.playLists.map { it.name })
         val line = result.playLists.first()
         val sub2 = requireNotNull(EnglishStream.decode(result.playLists[1].episodeList.first().episodeId))
         assertFalse(sub2.dub)
         assertEquals(2, sub2.server)
         assertTrue(result.playLists.flatMap { it.episodeList }.all { EnglishStream.decode(it.episodeId)?.dub == false })
-        assertEquals("English Sub", line.name)
+        assertEquals("Source A", line.name)
         assertEquals(listOf("Ep 1", "Ep 2", "Ep 3"), line.episodeList.map { it.episode })
         assertTrue(line.episodeList.all { EnglishStream.decode(it.episodeId)?.showId == result.animeId })
         entry.addProperty("status", "FINISHED")
@@ -82,6 +82,43 @@ class EnglishStreamTest {
     @Test(expected = java.io.IOException::class)
     fun rejectsDifferentSeasonEvenIfTitleMatches() {
         EnglishSource.detail(JsonParser.parseString(media).asJsonObject, "en:154587:52992")
+    }
+
+    @Test fun announcedSeasonIsReadableWithoutPromotingPlannedEpisodesToPlayableStreams() {
+        val entry = JsonParser.parseString(media).asJsonObject
+        entry.addProperty("status", "NOT_YET_RELEASED")
+        val title = EnglishSource.detail(entry, "en:154587:52991")
+        assertEquals("Frieren", title.animeName)
+        assertEquals("A mage returns.", title.description)
+        assertTrue(title.upcoming)
+        assertTrue(title.playLists.isEmpty())
+        assertNull(EnglishSource.card(entry))
+        entry.addProperty("status", "RELEASING")
+        entry.getAsJsonObject("nextAiringEpisode").addProperty("episode", 1)
+        assertTrue(EnglishSource.detail(entry, title.animeId).upcoming)
+        entry.getAsJsonObject("nextAiringEpisode").addProperty("episode", 2)
+        val released = EnglishSource.detail(entry, title.animeId)
+        assertFalse(released.upcoming)
+        assertEquals(listOf("en1:154587:52991:1", "en2:154587:52991:1"),
+            released.playLists.map { it.episodeList.single().episodeId })
+    }
+
+    @Test fun forthcomingDetailsStillRejectWrongSeasonsAndUnavailableTitles() {
+        val entry = JsonParser.parseString(media).asJsonObject
+        entry.addProperty("status", "NOT_YET_RELEASED")
+        fun rejects(id: String = "en:154587:52991") {
+            assertTrue(runCatching { EnglishSource.detail(entry, id) }.exceptionOrNull() is java.io.IOException)
+        }
+        rejects("en:154587:52992")
+        rejects("en:154588:52991")
+        entry.addProperty("isAdult", true)
+        rejects()
+        entry.addProperty("isAdult", false)
+        entry.addProperty("status", "CANCELLED")
+        rejects()
+        entry.addProperty("status", "NOT_YET_RELEASED")
+        entry.remove("idMal")
+        rejects()
     }
 
     @Test fun rejectsUnpairedAndUnreleasedShows() {

@@ -4,10 +4,29 @@ import com.github.houbb.opencc4j.util.ZhConverterUtil
 import com.google.gson.JsonParser
 import com.jing.sakura.compose.common.TvLanguage
 
-internal data class Cue(val ms: Long, val text: String, val type: String, val rgb: Int)
+internal enum class CommentSource(val label: String, val url: String) {
+    Taizen("Comments from Taizen", "https://taizen.moe"),
+    BoarChat("Comments from BoarChat", "https://boarchat.com/en/archives"),
+    DanMage("Comments from DanMage", "https://www.danmage.com/")
+}
+
+internal data class Cue(
+    val ms: Long, val text: String, val type: String, val rgb: Int,
+    val source: CommentSource? = null, val translated: Boolean = false
+)
 private const val MAX_CUES = 12_000
 internal fun parseDanmaku(json: String, language: TvLanguage): List<Cue> {
-    val rows = JsonParser.parseString(json).asJsonObject.getAsJsonArray("items") ?: return emptyList()
+    return parseDanmakuItems(JsonParser.parseString(json).asJsonObject, language)
+}
+
+internal fun parseTranslationCandidates(json: String): List<Cue>? {
+    val root = JsonParser.parseString(json).asJsonObject
+    if (root["ok"]?.asBoolean != true || root["items"]?.isJsonArray != true) return null
+    return parseDanmakuItems(root, TvLanguage.Simplified).filter { it.text.hasChineseScript() }
+}
+
+private fun parseDanmakuItems(root: com.google.gson.JsonObject, language: TvLanguage): List<Cue> {
+    val rows = root.getAsJsonArray("items") ?: return emptyList()
     val cache = HashMap<String, String>()
     // The service sorts by time. Sample the full episode, including its final cue.
     val count = minOf(rows.size(), MAX_CUES)

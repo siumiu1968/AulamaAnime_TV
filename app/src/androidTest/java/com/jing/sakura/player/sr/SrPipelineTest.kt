@@ -1,10 +1,14 @@
 package com.jing.sakura.player.sr
 
+import android.app.ActivityManager
 import android.content.Context
+import android.content.pm.ConfigurationInfo
 import android.graphics.BitmapFactory
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.opengl.EGL14
+import android.opengl.GLES30
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +18,7 @@ import androidx.media3.common.C
 import androidx.media3.common.ColorInfo
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -32,6 +37,34 @@ import java.nio.ByteBuffer
 @androidx.annotation.OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
 class SrPipelineTest {
+    // The ARM emulator can offer ES 3.0 without compute shaders. Check the
+    // actual context before running the two tests that use hybrid.glsl.
+    private fun assumeComputeSupport(context: Context) {
+        val manager = checkNotNull(context.getSystemService(ActivityManager::class.java))
+        val reported = manager.deviceConfigurationInfo.reqGlEsVersion
+        assumeTrue("OpenGL ES 3 context unavailable",
+            reported == ConfigurationInfo.GL_ES_VERSION_UNDEFINED || reported >= 0x00030000)
+        val display = GlUtil.getDefaultEglDisplay()
+        val gl = GlUtil.createEglContext(EGL14.EGL_NO_CONTEXT, display, 3, GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888)
+        try {
+            val surface = GlUtil.createFocusedPlaceholderEglSurface(gl, display)
+            try {
+                val version = IntArray(2)
+                GLES30.glGetIntegerv(GLES30.GL_MAJOR_VERSION, version, 0)
+                GLES30.glGetIntegerv(GLES30.GL_MINOR_VERSION, version, 1)
+                GlUtil.checkGlError()
+                val (major, minor) = version
+                check(major > 0 && minor >= 0) { "Invalid OpenGL ES version $major.$minor" }
+                assumeTrue("Compute shaders require OpenGL ES 3.1, got $major.$minor",
+                    major > 3 || (major == 3 && minor >= 1))
+            } finally {
+                if (surface != EGL14.EGL_NO_SURFACE) GlUtil.destroyEglSurface(display, surface)
+            }
+        } finally {
+            GlUtil.destroyEglContext(display, gl)
+        }
+    }
+
     private fun withBars(test: (Context, ByteArray, List<Pair<Long, ByteArray>>) -> Unit) {
         assumeTrue(BuildConfig.TV_SR_PACKAGED && Build.VERSION.SDK_INT >= 31 &&
             Build.SUPPORTED_ABIS.any { it.startsWith("arm") })
@@ -124,6 +157,7 @@ class SrPipelineTest {
 
     @Test
     fun reorderedFramesDrainAndSeek() = withBars { context, config, units ->
+        assumeComputeSupport(context)
         val end = SystemClock.elapsedRealtime() + 130_000L
         SrPipeline(context.assets, config, shared = false).use { pipe ->
             pipe.start()
@@ -193,6 +227,7 @@ class SrPipelineTest {
     @Test
     fun pauseSeekPrerollAndEndOfStream() = withBars { context, config, units ->
         assumeTrue(Build.VERSION.SDK_INT >= 34)
+        assumeComputeSupport(context)
         val output = ByteBuffer.allocateDirect(SrPipeline.MAX_PACKET)
         val received = mutableListOf<Long>()
         var ended = false

@@ -9,15 +9,15 @@ import kotlin.math.roundToLong
  * - Single short taps glide smoothly over [TAP_GLIDE_MS] with cubic ease-out while committing the
  *   target seek immediately.
  * - Continuous holds (native `repeatCount > 0`, physical hold past [HOLD_ENGAGE_MS], and HDMI-CEC
- *   DOWN/UP pulse streams) glide purely visually at locked 60fps using
- *   [PlaybackSeekPolicy.heldVelocityMsPerSec] without mid-hold decoder flushes/buffering stalls,
- *   then commit ONE exact `seekTo` immediately on key release (or when hitting start/end).
+ *   DOWN/UP pulse streams) animate at display cadence. Request occasional full-frame previews,
+ *   then seek precisely on release. Preview samples never replace the confirmed target.
  */
 internal class PlaybackSmoothScrubber {
     data class FrameOutput(
         val visualPositionMs: Long,
         val commitSeekMs: Long?,
-        val keepAnimating: Boolean
+        val keepAnimating: Boolean,
+        val previewMs: Long? = null
     )
 
     private var active = false
@@ -202,7 +202,11 @@ internal class PlaybackSmoothScrubber {
             val hitEdge = (direction > 0 && pos >= durationMs) || (direction < 0 && pos <= 0L)
             pendingFinalCommit = pos != lastCommittedSeekMs
             val finalCommit = if (hitEdge) flushCommitIfNeeded(pos, nowMs) else null
-            return FrameOutput(pos, finalCommit, keepAnimating = true)
+            val preview = if (!hitEdge && movingMs > 0 && nowMs - lastCommitAtMs >= PREVIEW_INTERVAL_MS) {
+                lastCommitAtMs = nowMs
+                pos
+            } else null
+            return FrameOutput(pos, finalCommit, keepAnimating = !hitEdge, previewMs = preview)
         }
 
         if (tapAnimating) {
@@ -309,6 +313,7 @@ internal class PlaybackSmoothScrubber {
     }
 
     companion object {
+        const val PREVIEW_INTERVAL_MS = 180L
         const val TAP_GLIDE_MS = 120L
         const val HOLD_ENGAGE_MS = 150L
         const val CEC_PULSE_GAP_MS = 380L

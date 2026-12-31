@@ -34,16 +34,6 @@ class PlayerReturnTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
 
-    @Test fun onlyAnActualEndOverridesPreviewOrNonDetailNavigation() {
-        for (detail in listOf(false, true)) {
-            assertTrue(PlayerWindowMotion.Episode.shouldFold(detail, lastEpisode = true))
-            assertTrue(PlayerWindowMotion.Preview.shouldFold(detail, lastEpisode = true))
-            assertFalse(PlayerWindowMotion.Preview.shouldFold(detail, lastEpisode = false))
-            assertEquals(detail, PlayerWindowMotion.Episode.shouldFold(detail, lastEpisode = false))
-            for (ended in listOf(false, true)) assertFalse(PlayerWindowMotion.None.shouldFold(detail, ended))
-        }
-    }
-
     @Test fun blackAndMissingBuffersStillFoldAndFinishOnce() {
         val black = Bitmap.createBitmap(50, 30, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
         for (frame in listOf(black, null)) {
@@ -75,7 +65,11 @@ class PlayerReturnTest {
         }
     }
 
-    @Test fun lastLocalEpisodeFoldsBeforeClosingFromPreviewAndDetail() {
+    @Test fun lastLocalEpisodeFoldsBeforeClosingFromPreviewAndDetail() = checkReturn(automatic = true)
+
+    @Test fun backFoldsFromHistoryAndFullScreenPreview() = checkReturn(automatic = false)
+
+    private fun checkReturn(automatic: Boolean) {
         val previous = TvOptions.simpleMotion
         val clip = File.createTempFile("episode", ".mp4", context.cacheDir)
         try {
@@ -83,16 +77,24 @@ class PlayerReturnTest {
             instrumentation.context.assets.open("preview-prepared.mp4").use { input ->
                 clip.outputStream().use { input.copyTo(it) }
             }
-            for (detail in listOf(false, true)) {
+            for (handoff in listOf(false, true)) {
+                // Reuse the local player for all entries. A warm launch uses normal episode motion.
+                val detail = automatic && !handoff
                 val arg = NavigateToPlayerArg("Test", "test-return", "", 0,
-                    listOf(AnimePlayListEpisode("1", "test-return-1")), CycaniSource.SOURCE_ID, detailWarm = detail)
+                    listOf(AnimePlayListEpisode("1", "test-return-1")), CycaniSource.SOURCE_ID, detailWarm = !handoff)
                 assumeTrue(PlayerWindowMotion.forLaunch(context, arg) != PlayerWindowMotion.None)
                 val ended = CountDownLatch(1)
+                val playing = CountDownLatch(1)
                 val intent = Intent(context, PlaybackActivity::class.java).putExtra("return_to_detail", detail)
                 instrumentation.runOnMainSync {
                     val selector = DefaultTrackSelector(context)
                     val player = ExoPlayer.Builder(context).setTrackSelector(selector).build()
+                    if (!automatic) player.repeatMode = Player.REPEAT_MODE_ONE
                     player.addListener(object : Player.Listener {
+                        override fun onIsPlayingChanged(isPlaying: Boolean) {
+                            if (isPlaying) playing.countDown()
+                        }
+
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             if (playbackState == Player.STATE_ENDED) ended.countDown()
                         }
@@ -115,12 +117,18 @@ class PlayerReturnTest {
                             if (count > 0 && draws.incrementAndGet() == 1) root.post { activity.finish() }
                         }
                     }
-                    assertTrue("Clip did not reach its end", ended.await(10, TimeUnit.SECONDS))
+                    if (automatic) {
+                        assertTrue("Clip did not reach its end", ended.await(10, TimeUnit.SECONDS))
+                    } else {
+                        assertTrue("Clip failed to start", playing.await(8, TimeUnit.SECONDS))
+                        instrumentation.waitForIdleSync()
+                        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                    }
                     val deadline = SystemClock.uptimeMillis() + 8000
                     while (scenario.state != Lifecycle.State.DESTROYED && SystemClock.uptimeMillis() < deadline)
                         SystemClock.sleep(50)
                     assertEquals(Lifecycle.State.DESTROYED, scenario.state)
-                    assertTrue("Missing fold (detail=$detail)", draws.get() > 2)
+                    assertTrue("Missing fold (automatic=$automatic, handoff=$handoff)", draws.get() > 2)
                     assertEquals(0, duplicates.get())
                 }
             }

@@ -1,12 +1,18 @@
 package com.jing.sakura.compose.screen
 
+import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import com.jing.sakura.TvOptions
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
@@ -19,6 +25,8 @@ import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvPreviewPreferences
 import com.jing.sakura.home.PreviewTimer
 import com.jing.sakura.player.PlaybackLinePreference
+import com.jing.sakura.repo.CycaniSource
+import com.jing.sakura.repo.EnglishSource
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -28,6 +36,187 @@ import org.junit.Test
 @OptIn(ExperimentalTestApi::class)
 class SettingsPanelTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun movingOffTheLanguageRowCancelsTheSwitchEvenWithReducedMotion() {
+        val reduced = TvOptions.simpleMotion
+        val focus = FocusRequester()
+        val saved = mutableListOf<TvLanguage>()
+        var reloads = 0
+        try {
+            TvOptions.simpleMotion = true
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.English) {
+                    Column {
+                        LanguageSetting(Modifier.width(300.dp).focusRequester(focus), { saved.add(it) }) { reloads++ }
+                        androidx.compose.material3.Text("Next", Modifier.focusable())
+                    }
+                }
+            }
+            compose.runOnIdle { focus.requestFocus() }
+            compose.mainClock.autoAdvance = false
+            val row = compose.onNodeWithText("Language")
+            row.performKeyInput { pressKey(Key.DirectionRight) }
+            compose.mainClock.advanceTimeBy(1700)
+            row.performKeyInput { pressKey(Key.DirectionDown) }
+            compose.mainClock.advanceTimeBy(3000)
+            compose.onNodeWithText("Next").assertIsFocused()
+            row.assertTextContains("English")
+            compose.runOnIdle {
+                assertTrue(saved.isEmpty())
+                assertEquals(0, reloads)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            compose.runOnIdle { TvOptions.simpleMotion = reduced }
+        }
+    }
+
+    @Test fun languagePillWaitsForReleaseThenFillsBeforeSwitchingToEnglish() {
+        val saved = mutableListOf<TvLanguage>()
+        var reloads = 0
+        val focus = FocusRequester()
+        val reduced = TvOptions.simpleMotion
+        try {
+            TvOptions.simpleMotion = false
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Simplified) {
+                    LanguageSetting(Modifier.width(300.dp).focusRequester(focus), { saved.add(it) }) { reloads++ }
+                }
+            }
+            compose.runOnIdle { focus.requestFocus() }
+            val row = compose.onNode(isFocused())
+            compose.mainClock.autoAdvance = false
+            fun colors(): Pair<Color, Color> {
+                val pixels = row.captureToImage().toPixelMap()
+                return pixels[pixels.width / 4, pixels.height / 6] to
+                    pixels[pixels.width * 3 / 4, pixels.height / 6]
+            }
+            row.performKeyInput { keyDown(Key.DirectionRight) }
+            compose.mainClock.advanceTimeBy(3100)
+            row.assertTextContains("English")
+            compose.runOnIdle { assertTrue(saved.isEmpty()) }
+            row.performKeyInput { keyUp(Key.DirectionRight) }
+            compose.mainClock.advanceTimeBy(420)
+            assertEquals(Color.White to Color.White, colors())
+            compose.mainClock.advanceTimeBy(1100)
+            val middle = colors()
+            assertTrue(middle.first.blue > middle.first.red)
+            assertEquals(Color.White, middle.second)
+            compose.mainClock.advanceTimeBy(860)
+            assertTrue(colors().second != Color.White)
+            compose.runOnIdle { assertTrue(saved.isEmpty()) }
+            compose.mainClock.advanceTimeBy(300)
+            compose.runOnIdle {
+                assertEquals(listOf(TvLanguage.English), saved)
+                assertEquals(1, reloads)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            compose.runOnIdle { TvOptions.simpleMotion = reduced }
+        }
+    }
+
+    @Test fun onlyTheLastLanguageCommitsAfterChargingAndLeavingCancelsIt() {
+        val language = mutableStateOf(TvLanguage.English)
+        val visible = mutableStateOf(true)
+        val saved = mutableListOf<TvLanguage>()
+        var reloads = 0
+        val focus = FocusRequester()
+        compose.setContent {
+            CompositionLocalProvider(LocalTvLanguage provides language.value) {
+                if (visible.value) LanguageSetting(Modifier.focusRequester(focus), {
+                    saved.add(it)
+                    language.value = it
+                }) { reloads++ }
+            }
+        }
+        compose.runOnIdle { focus.requestFocus() }
+        compose.mainClock.autoAdvance = false
+        try {
+            fun step(key: Key) {
+                compose.onNode(isFocused()).performKeyInput { pressKey(key) }
+                compose.mainClock.advanceTimeBy(300)
+            }
+            step(Key.DirectionRight)
+            compose.mainClock.advanceTimeBy(2100)
+            step(Key.DirectionRight)
+            compose.mainClock.advanceTimeBy(2100)
+            compose.onNode(isFocused()).assertTextContains("繁體中文")
+            compose.runOnIdle { assertEquals(emptyList<TvLanguage>(), saved) }
+            compose.mainClock.advanceTimeBy(900)
+            compose.runOnIdle {
+                assertEquals(listOf(TvLanguage.Traditional), saved)
+                assertEquals(1, reloads)
+            }
+            step(Key.DirectionRight)
+            compose.runOnIdle { assertEquals(TvLanguage.Simplified, saved.last()) }
+            step(Key.DirectionRight)
+            step(Key.DirectionRight)
+            compose.mainClock.advanceTimeBy(3200)
+            compose.runOnIdle {
+                assertEquals(TvLanguage.Cantonese, saved.last())
+                assertEquals(1, reloads)
+            }
+            step(Key.DirectionLeft)
+            compose.runOnIdle { visible.value = false }
+            compose.mainClock.advanceTimeBy(3500)
+            compose.runOnIdle {
+                assertEquals(1, reloads)
+                assertEquals(false, TvLanguage.English in saved)
+            }
+        } finally { compose.mainClock.autoAdvance = true }
+    }
+
+    @Test fun englishSettingsExposeLanguageAndCommentControls() {
+        compose.setContent {
+            CompositionLocalProvider(LocalTvLanguage provides TvLanguage.English) {
+                Preferences(null, false, {}, {}, {}, {}, {}, null, {})
+            }
+        }
+        compose.onNodeWithText("Interface and sound").performTouchInput { click() }
+        compose.onNodeWithText("Language").assertIsFocused().assertTextContains("English")
+        compose.onNodeWithText("Back to settings").performTouchInput { click() }
+        compose.onNodeWithText("Interface and sound").assertIsFocused().performKeyInput { repeat(2) { pressKey(Key.DirectionDown) } }
+        compose.onNodeWithText("Comments").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("Show comments").assertIsFocused().assertIsToggleable()
+        listOf("Text size", "Opacity", "Rows").forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            repeat(4) { compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionDown) } }
+            compose.onNodeWithText("About translation").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            compose.onNodeWithText("Back").assertIsFocused().performClick()
+            compose.onNodeWithText("About translation").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+            compose.onNodeWithText("Back to settings").assertIsFocused()
+        }
+    }
+
+    @Test fun englishCommentToggleKeepsTheChineseChoiceAndOffersTheModelNotice() {
+        val previous = TvOptions.commentsFor(true)
+        val chinese = TvOptions.comments
+        try {
+            TvOptions.comments = true
+            TvOptions.setCommentsFor(true, false)
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.English) {
+                    CommentControls(true, {}, episodeCommentsEmpty = true) {}
+                }
+            }
+            compose.onNodeWithText("Show comments").assertIsOff().assertIsFocused()
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                compose.onNodeWithText("30 MB", substring = true).assertIsDisplayed()
+            }
+            compose.onNodeWithText("Show comments").performKeyInput { pressKey(Key.DirectionCenter) }
+            compose.onNodeWithText("Show comments").assertIsOn()
+            compose.runOnIdle { TvOptions.comments = false }
+            compose.onNodeWithText("Show comments").assertIsOn().performClick()
+            compose.onNodeWithText("Show comments").assertIsOff()
+            assertEquals(false, TvOptions.comments)
+        } finally {
+            compose.runOnIdle {
+                TvOptions.comments = chinese
+                TvOptions.setCommentsFor(true, previous)
+            }
+        }
+    }
 
     @Test fun pictureNoticeAllowsContinueAndDelaysOnlyTheOptOut() {
         val choices = mutableListOf<Boolean>()
@@ -161,6 +350,64 @@ class SettingsPanelTest {
                 TvOptions.playbackLine = line
                 TvOptions.introPrompt = intro
                 TvOptions.outroPrompt = outro
+                prefs.setPreviewEnabled(preview)
+            }
+        }
+    }
+
+    @Test fun englishDefaultSourceCyclesWithTheRemoteAndStaysIndependentWhenChangingLanguage() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = TvPreviewPreferences.get(context)
+        val storage = context.getSharedPreferences("cinema", Context.MODE_PRIVATE)
+        val preview = prefs.previewEnabled.value
+        val chinese = TvOptions.playbackLine
+        val english = TvOptions.englishPlaybackLine
+        val rawChinese = storage.getString("playback_line", null)
+        val rawEnglish = storage.getString("playback_line_en", null)
+        val language = mutableStateOf(TvLanguage.English)
+        try {
+            prefs.setPreviewEnabled(false)
+            TvOptions.playbackLine = PlaybackLinePreference.CYC
+            TvOptions.englishPlaybackLine = PlaybackLinePreference.AUTO
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides language.value) {
+                    Preferences(null, false, {}, {}, {}, {}, {}, null, {})
+                }
+            }
+            val group = compose.onNodeWithText("Previews & playback")
+            val picker = compose.onNodeWithText("Default source")
+            group.performTouchInput { click() }
+            compose.onNodeWithText("Autoplay previews").assertIsOff().performKeyInput { pressKey(Key.DirectionDown) }
+            picker.assertIsFocused().assertTextContains("Auto").performKeyInput { pressKey(Key.DirectionRight) }
+            picker.assertTextContains("Source A").performKeyInput { pressKey(Key.DirectionRight) }
+            picker.assertTextContains("Source B").performKeyInput { pressKey(Key.DirectionRight) }
+            picker.assertTextContains("Auto").performKeyInput { repeat(2) { pressKey(Key.DirectionRight) } }
+            picker.assertIsFocused().assertTextContains("Source B")
+            compose.onNodeWithText("Back to settings").performTouchInput { click() }
+            group.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            picker.assertTextContains("Source B")
+            compose.runOnIdle {
+                assertEquals("en2", storage.getString("playback_line_en", null))
+                assertEquals("cycani", storage.getString("playback_line", null))
+                assertEquals(PlaybackLinePreference.ENGLISH_BACKUP, TvOptions.playbackLineFor(EnglishSource.ID))
+                assertEquals(PlaybackLinePreference.CYC, TvOptions.playbackLineFor(CycaniSource.SOURCE_ID))
+                language.value = TvLanguage.Traditional
+            }
+            compose.onNodeWithText("自動播放預覽").performKeyInput { pressKey(Key.DirectionDown) }
+            compose.onNodeWithText("預設線路").assertIsFocused().assertTextContains("cyc線路")
+                .performKeyInput { pressKey(Key.DirectionLeft) }
+            compose.onNodeWithText("預設線路").assertTextContains("自動")
+            compose.runOnIdle { language.value = TvLanguage.English }
+            picker.assertTextContains("Source B")
+            compose.runOnIdle {
+                assertEquals("auto", storage.getString("playback_line", null))
+                assertEquals("en2", storage.getString("playback_line_en", null))
+            }
+        } finally {
+            compose.runOnIdle {
+                TvOptions.playbackLine = chinese
+                TvOptions.englishPlaybackLine = english
+                storage.edit().putString("playback_line", rawChinese).putString("playback_line_en", rawEnglish).apply()
                 prefs.setPreviewEnabled(preview)
             }
         }

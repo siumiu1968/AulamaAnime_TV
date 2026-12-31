@@ -18,10 +18,14 @@ import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.home.HomeSynopsisCache
 import com.jing.sakura.home.HeroPreviewState
+import com.jing.sakura.home.PreviewEpisodeSelection
+import com.jing.sakura.home.animeIdentity
 import com.jing.sakura.home.previewEpisode
 import com.jing.sakura.home.previewSpec
 import com.jing.sakura.home.preparePreviewWithRetry
 import com.jing.sakura.home.resolveHeroDescription
+import com.jing.sakura.detail.withCardPoster
+import com.jing.sakura.http.posterBackups
 import com.jing.sakura.http.preferredPosterUrl
 import com.jing.sakura.repo.WebPageRepository
 import com.jing.sakura.repo.CycaniSource
@@ -57,6 +61,7 @@ class HistoryViewModel(
 
     private val historyOwner = authRepository.session.value.historyKey
     private val activeSource = repository.activeSourceId
+    @Volatile private var guestLinks: List<LinkedWatch> = emptyList()
 
     private fun section(library: TvLibraryPayload, records: List<VideoHistoryEntity>) = LibraryContent(
         library.copy(
@@ -64,6 +69,7 @@ class HistoryViewModel(
             continueWatching = library.continueWatching.filter { it.sourceId == activeSource },
             completedWatching = library.completedWatching.filter { it.sourceId == activeSource },
             historyItems = library.historyItems.filter { it.playbackSourceId == activeSource }
+                .flatMap { listOf(it) + it.calendarEpisodes }
         ), records.filter { it.sourceId == activeSource }
     )
     private val _content = MutableStateFlow(LibraryContent())
@@ -108,9 +114,13 @@ class HistoryViewModel(
         )
     )
 
-    fun refreshLibrary(favoritesOnly: Boolean): Job {
+    fun refreshLibrary(favoritesOnly: Boolean, returning: Boolean = false, scheduleChanged: Boolean = false): Job {
         val job = synchronized(refreshLock) {
-            refreshJob?.let { return it }
+            refreshJob?.let {
+                // A request started before playback holds a snapshot from before the exit save.
+                if (!scheduleChanged && (!returning || favoritesOnly)) return it
+                it.cancel()
+            }
             val generation = refreshGeneration.incrementAndGet()
             viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
                 try {
@@ -127,16 +137,21 @@ class HistoryViewModel(
                         }
                         val libraryRequest = async {
                             if (isGuest) guestLibraryPayload(localHistoryRequest.await(), favoritesOnly)
-                            else authRepository.fetchTvLibrary(if (favoritesOnly) LibraryPage.Favorites else LibraryPage.History)
+                            else authRepository.fetchTvLibrary(if (favoritesOnly) LibraryPage.Favorites else LibraryPage.History, activeSource)
                         }
                         val scheduleRequest = async {
-                            if (favoritesOnly && activeSource != EnglishSource.ID) kotlinx.coroutines.withTimeoutOrNull(2_500) {
-                                try { authRepository.fetchPublicSchedule() }
+                            if (favoritesOnly) kotlinx.coroutines.withTimeoutOrNull(2_500) {
+                                try { if (activeSource == EnglishSource.ID) authRepository.fetchEnglishSchedule() else authRepository.fetchPublicSchedule() }
                                 catch (cancel: CancellationException) { throw cancel }
                                 catch (_: Exception) { null }
                             } else null
                         }
                         val localHistory = localHistoryRequest.await()
+                        if (!favoritesOnly) publishRefreshState(generation) {
+                            // Update the playhead without waiting for artwork, ratings or cloud history.
+                            val rows = localHistory.filter { it.sourceId == activeSource }
+                            _content.update { it.copy(records = rows + guestLinks.map { link -> link.displayed }) }
+                        }
                         val library = libraryRequest.await()
                         val updated = library.copy(
                             favorites = applyFavoriteNewEpisodeBadges(
@@ -149,7 +164,34 @@ class HistoryViewModel(
                         // A single emission prevents a flash of old cloud data with new local progress.
                         section(updated, localHistory)
                     }
-                    publishRefreshState(generation) { _content.value = payload }
+                    publishRefreshState(generation) {
+                        guestLinks = emptyList()
+                        _content.value = payload
+                        if (payload.records.isNotEmpty() || payload.library.historyItems.isNotEmpty()) _libraryLoading.value = false
+                    }
+                    if (isGuest && !favoritesOnly) {
+                        val records = videoHistoryDao.queryAllHistoryRecords(historyOwner)
+                        repository.episodeLinks.resolve(records, historyOwner, activeSource) { links ->
+                            publishRefreshState(generation) {
+                                guestLinks = links
+                                _content.value = payload.copy(records = payload.records + links.map { it.displayed })
+                                _libraryLoading.value = false
+                            }
+                        }
+                    }
+                    if (isGuest && activeSource == EnglishSource.ID) {
+                        // Paint local rows first, then refresh the visible shelf in one batched pass.
+                        // Include translated history without rewriting any Room or favourite entries.
+                        val cards = if (favoritesOnly) payload.library.favorites else
+                            (payload.library.continueWatching + guestLinks.map { it.displayed.toGuestAnimeData() })
+                                .distinctBy { it.id }
+                        val refreshed = authRepository.withCatalogRatings(cards, refreshPosters = true)
+                        val library = if (favoritesOnly) payload.library.copy(favorites = refreshed)
+                            else payload.library.copy(continueWatching = refreshed)
+                        publishRefreshState(generation) {
+                            _content.value = _content.value.copy(library = library)
+                        }
+                    }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -181,7 +223,14 @@ class HistoryViewModel(
 
     fun deleteHistoryByAnimeId(animeId: String, sourceId: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            if (historyOwner != GUEST_HISTORY || authRepository.session.value != null) return@launch
+            if (historyOwner != GUEST_HISTORY || authRepository.session.value != null || sourceId != activeSource) return@launch
+            // A combined season may only own a subset of another playlist. Delete exactly the
+            // guest checkpoints displayed here, preserving unpaired extras and newer saves.
+            guestLinks.filter { it.displayed.animeId == animeId }.forEach { link ->
+                with(link.original) {
+                    videoHistoryDao.removeImportedGuest(this.animeId, episodeId, this.sourceId, updateTime)
+                }
+            }
             videoHistoryDao.deleteHistoryByAnimeId(GUEST_HISTORY, animeId, sourceId)
             if (authRepository.session.value == null) loadGuestLibrary()
         }
@@ -191,6 +240,31 @@ class HistoryViewModel(
     private var previewGeneration = 0L
     private val _preview = MutableStateFlow<HeroPreviewState>(HeroPreviewState.Idle)
     val preview: StateFlow<HeroPreviewState> = _preview
+
+    init {
+        viewModelScope.launch {
+            authRepository.session.collect { session ->
+                if (session.historyKey == historyOwner) return@collect
+                synchronized(refreshLock) {
+                    refreshGeneration.incrementAndGet()
+                    refreshJob?.cancel()
+                    refreshJob = null
+                    guestLinks = emptyList()
+                    _content.value = LibraryContent()
+                    _libraryLoading.value = false
+                    _libraryError.value = null
+                }
+                synchronized(detailRequestLock) {
+                    focusedDetailGeneration.incrementAndGet()
+                    focusedDetailJob?.cancel()
+                    focusedDetailJob = null
+                    focusedDetailKey = null
+                    _animeDetails.value = emptyMap()
+                }
+                cancelPreview()
+            }
+        }
+    }
 
     fun cancelPreview() {
         previewJob?.cancel()
@@ -202,15 +276,37 @@ class HistoryViewModel(
         val key = libraryKey(anime.id, anime.sourceId)
         // Share the detail request already running for the focused poster.
         synchronized(detailRequestLock) { focusedDetailJob?.takeIf { focusedDetailKey == key } }?.join()
-        return synchronized(detailCache) { detailCache[key] }
+        val detail = synchronized(detailCache) { detailCache[key] }
             ?: repository.fetchDetailPage(anime.id, anime.sourceId).also { synchronized(detailCache) { detailCache[key] = it } }
+        return if (anime.sourceId == EnglishSource.ID && anime.id == detail.animeId)
+            detail.withCardPoster(anime.imageUrl) else detail
     }
 
-    private fun selection(detail: AnimeDetailPageData, record: VideoHistoryEntity?) =
-        previewEpisode(detail, record?.let { content.value.library.historyItems.matchingRecord(it) }?.toPreviewHistory(), record, TvOptions.playbackLine)
+    private fun selection(detail: AnimeDetailPageData, record: VideoHistoryEntity?, day: Int?): PreviewEpisodeSelection? {
+        // The button can still hold an older row while the shelf reloads. A rewind is newer too.
+        val id = animeIdentity(detail.animeId)
+        val latest = record?.let {
+            if (animeIdentity(it.animeId) != id) return null
+            videoHistoryDao.queryLatestForPreview(historyOwner, id, "cycani:$id", activeSource)
+                ?.takeIf { saved -> saved.updateTime >= it.updateTime &&
+                    (day == null || WatchCalendar(saved.updateTime).today == day) }
+        }
+        val remote = record?.let { content.value.library.historyItems.matchingRecord(it) }?.toPreviewHistory()
+        return previewEpisode(detail, remote, latest ?: record, TvOptions.playbackLineFor(activeSource))
+    }
 
-    fun preparePreview(anime: AnimeData, record: VideoHistoryEntity?) {
+    private fun canPlayHistory(anime: AnimeData, record: VideoHistoryEntity?): Boolean {
+        if (authRepository.session.value.historyKey != historyOwner || repository.activeSourceId != activeSource ||
+            anime.sourceId != activeSource) return false
+        if (record == null) return true
+        // Cloud calendar rows have no Room owner. Only accept one from this library snapshot.
+        return record.sourceId == activeSource && (record.accountKey == historyOwner ||
+            record.accountKey == GUEST_HISTORY && content.value.library.historyItems.matchingRecord(record) != null)
+    }
+
+    fun preparePreview(anime: AnimeData, record: VideoHistoryEntity?, day: Int? = null) {
         cancelPreview()
+        if (!canPlayHistory(anime, record)) return
         val key = libraryKey(anime.id, anime.sourceId)
         val generation = ++previewGeneration
         _preview.value = HeroPreviewState.Loading(key)
@@ -218,28 +314,33 @@ class HistoryViewModel(
             try {
                 val spec = kotlinx.coroutines.withContext(Dispatchers.IO) {
                     preparePreviewWithRetry {
+                        if (!canPlayHistory(anime, record)) return@preparePreviewWithRetry null
                         val detail = playbackDetails(anime)
-                        val pick = selection(detail, record) ?: error("未有可預覽集數")
+                        if (!canPlayHistory(anime, record)) return@preparePreviewWithRetry null
+                        val pick = selection(detail, record, day) ?: error("未有可預覽集數")
                         repository.previewSpec(anime, detail, pick, key, generation)
                     }
                 }
-                _preview.value = HeroPreviewState.Ready(spec)
+                if (previewGeneration == generation) _preview.value =
+                    if (spec != null && canPlayHistory(anime, record)) HeroPreviewState.Ready(spec) else HeroPreviewState.Idle
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                _preview.value = HeroPreviewState.Error(key, "暫時無法預覽")
+                if (previewGeneration == generation) _preview.value =
+                    if (canPlayHistory(anime, record)) HeroPreviewState.Error(key, "暫時無法預覽") else HeroPreviewState.Idle
             }
         }
     }
 
-    suspend fun resume(anime: AnimeData, record: VideoHistoryEntity): NavigateToPlayerArg? =
+    suspend fun resume(anime: AnimeData, record: VideoHistoryEntity, day: Int? = null): NavigateToPlayerArg? =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
+            if (!canPlayHistory(anime, record)) return@withContext null
             val detail = playbackDetails(anime)
-            val pick = selection(detail, record) ?: return@withContext null
+            val pick = selection(detail, record, day) ?: return@withContext null
             NavigateToPlayerArg(detail.animeName, detail.animeId, preferredPosterUrl(detail.imageUrl, anime.imageUrl),
                 pick.playIndex, pick.playlist, anime.sourceId, pick.startPositionMs, detail.playLists, pick.playlistIndex,
-                resumeSourceEpisodeId = pick.resumeSourceEpisodeId)
-        }
+                resumeSourceEpisodeId = pick.resumeSourceEpisodeId, pinResumeLine = pick.pinned)
+        }?.takeIf { canPlayHistory(anime, record) }
 
     fun loadAnimeDetail(anime: AnimeData) {
         if (anime.id.isBlank() || anime.sourceId.isBlank()) return
@@ -327,9 +428,13 @@ class HistoryViewModel(
             original = detail.description.ifBlank { anime.description },
             cachedLocalized = synopsisCache.get(anime.sourceId, anime.id)
         )
+        val art = if (anime.sourceId == EnglishSource.ID && anime.id == detail.animeId)
+            detail.withCardPoster(anime.imageUrl) else null
         val enriched = anime.copy(
             title = detail.animeName.ifBlank { anime.title },
-            imageUrl = preferredPosterUrl(detail.imageUrl, anime.imageUrl),
+            imageUrl = art?.imageUrl ?: preferredPosterUrl(detail.imageUrl, anime.imageUrl),
+            posterAlternates = if (art == null) anime.posterAlternates else
+                posterBackups(art.imageUrl, art.posterAlternates.orEmpty() + anime.posterAlternates.orEmpty()),
             description = description,
             tags = anime.tags.ifBlank { detailTags }
         )
@@ -375,14 +480,18 @@ class HistoryViewModel(
 
     private inline fun publishRefreshState(generation: Long, publish: () -> Unit) {
         synchronized(refreshLock) {
-            if (refreshGeneration.get() == generation && authRepository.session.value.historyKey == historyOwner) publish()
+            if (refreshGeneration.get() == generation && authRepository.session.value.historyKey == historyOwner &&
+                repository.activeSourceId == activeSource) publish()
         }
     }
 
     private suspend fun loadGuestLibrary() {
-        val records = videoHistoryDao.queryAllHistoryRecords(historyOwner)
-        val library = guestLibraryPayload(records, favoritesOnly = false)
-        if (authRepository.session.value == null) _content.value = section(library, records)
+        synchronized(refreshLock) {
+            refreshGeneration.incrementAndGet()
+            refreshJob?.cancel()
+            refreshJob = null
+        }
+        refreshLibrary(favoritesOnly = false).join()
     }
 
     private suspend fun guestLibraryPayload(records: List<VideoHistoryEntity>, favoritesOnly: Boolean): TvLibraryPayload {

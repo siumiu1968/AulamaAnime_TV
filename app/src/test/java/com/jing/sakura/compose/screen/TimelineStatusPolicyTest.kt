@@ -1,8 +1,12 @@
 package com.jing.sakura.compose.screen
 
 import com.jing.sakura.compose.common.TvLanguage
+import com.jing.sakura.data.AnimeData
+import com.jing.sakura.detail.detailExpectedEpisodeCount
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.util.Calendar
+import java.util.TimeZone
 
 class TimelineStatusPolicyTest {
     @Test
@@ -11,16 +15,47 @@ class TimelineStatusPolicyTest {
         assertEquals("Ep 2 · 12:00 PM", englishAiringLabel("Ep 2 · 12:00", false))
         assertEquals("Ep 3 · 9:30 PM", englishAiringLabel("Ep 3 · 21:30", false))
         assertEquals("Ep 3 · 21:30", englishAiringLabel("Ep 3 · 21:30", true))
+        assertEquals("Ep 2 · Fri 5:00 PM", englishAiringLabel("Ep 2 · Fri 17:00", false))
+        assertEquals("Mon 12:30 AM", englishAiringLabel("Mon 00:30", false))
+        assertEquals("Coming soon · Wed 11:10 PM", englishAiringLabel("Coming soon · Wed 23:10", false))
+        assertEquals("Ep 2 · Fri 17:00 HKT", englishAiringLabel("Ep 2 · Fri 17:00 HKT", false))
         assertEquals("Ep 4", englishAiringLabel("Ep 4", false))
         assertEquals("週三25:30後", englishAiringLabel("週三25:30後", false))
     }
 
+    @Test fun localScheduleFormattingNeverChangesTheReleaseCountPassedToDetails() {
+        val show = AnimeData("en:21087:30276", "", "Show", "Ep 2 · Fri 17:00", sourceId = "english")
+        for (label in listOf("Ep 3 scheduled", "Ep 1")) {
+            val displayed = show.copy(scheduledLabel = "$label · Fri 17:00").withLocalAiringLabel(false)
+            assertEquals("$label · Fri 5:00 PM", displayed.scheduledLabel)
+            assertEquals(2, detailExpectedEpisodeCount(displayed.currentEpisode))
+        }
+        val pending = show.copy(currentEpisode = "Fri 17:00", scheduledLabel = "Ep 1 scheduled · Fri 17:00")
+        assertEquals(0, detailExpectedEpisodeCount(pending.withLocalAiringLabel(true).currentEpisode))
+    }
+
     @Test
-    fun weekdayTabsAreShortOnlyInEnglish() {
+    fun refreshesOnDeviceZoneOrLocalDateChangesOnly() {
+        val clock = Calendar.getInstance(TimeZone.getTimeZone("Europe/London")).apply {
+            clear()
+            set(2026, Calendar.DECEMBER, 31, 23, 55)
+        }
+        val before = scheduleClockKey(clock)
+        clock.add(Calendar.MINUTE, 4)
+        assertEquals(before, scheduleClockKey(clock))
+        clock.timeZone = TimeZone.getTimeZone("America/New_York")
+        assertEquals(false, before == scheduleClockKey(clock))
+        clock.timeZone = TimeZone.getTimeZone("Europe/London")
+        clock.add(Calendar.MINUTE, 1)
+        assertEquals(false, before == scheduleClockKey(clock))
+    }
+
+    @Test
+    fun weekdayWheelUsesCompactLabels() {
         val week = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
         assertEquals(listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
             week.map { weekdayTabLabel(it, TvLanguage.English) })
-        assertEquals("星期三", weekdayTabLabel("星期三", TvLanguage.Traditional))
+        assertEquals("週三", weekdayTabLabel("星期三", TvLanguage.Traditional))
     }
 
     @Test

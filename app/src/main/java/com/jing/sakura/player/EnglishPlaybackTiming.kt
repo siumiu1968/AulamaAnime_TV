@@ -51,7 +51,7 @@ internal object EnglishPlaybackTiming {
         if (positionMs <= 0 || source == null || target == null || sourceEpisodeId == targetEpisodeId) return positionMs
         val from = sourceEpisodeId?.let(EnglishStream::decode) ?: return positionMs
         val to = EnglishStream.decode(targetEpisodeId) ?: return positionMs
-        if (from.dub || to.dub || from.server == to.server || from.copy(server = to.server) != to) return positionMs
+        if (from.dub || to.dub || from.server == to.server || from.subtitleOn(to.server) != to) return positionMs
         val duration = target.episodeLengthMs?.takeIf { it > 0L } ?: targetDurationMs
         val delta = when {
             source.hasVerifiedOffset && target.hasVerifiedOffset -> target.offsetMs - source.offsetMs

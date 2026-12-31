@@ -34,6 +34,15 @@ class EnglishPlaybackTimingTest {
         }
     }
 
+    @Test fun offsetsFollowTheSameStoryAcrossDifferentPrologueNumbering() {
+        val premiere = "en1:97767:34281:1"
+        val other = "en2:97767:34281:2"
+        val pilot = "en2:97767:34281:1"
+        assertEquals(112_040L, EnglishPlaybackTiming.adjustedPosition(100_000L, premiere, other, to, from))
+        assertEquals(100_000L, EnglishPlaybackTiming.adjustedPosition(112_040L, other, premiere, from, to))
+        assertEquals(100_000L, EnglishPlaybackTiming.adjustedPosition(100_000L, premiere, pilot, to, from))
+    }
+
     @Test fun nativeAnnotationsAloneCannotOverrideEqualOrMissingMeasuredMediaLengths() {
         // Two independent provider marks drifted by 12.04 seconds on the very same runtime.
         assertEquals(100_000L, shift(first, second))

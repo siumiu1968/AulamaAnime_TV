@@ -139,9 +139,12 @@ class PreviewSessionPolicyTest {
 
     @Test
     fun enabledPreviewUsesSharedDimAndPlaybackOpacity() {
-        assertEquals(0.28f, previewCardAlpha(true, false, true, false, true))
-        assertEquals(0.10f, previewCardAlpha(true, false, true, true, true))
+        assertEquals(.86f, previewCardAlpha(true, false, false, false, true))
+        assertEquals(.24f, previewCardAlpha(true, false, true, false, true))
+        assertEquals(0f, previewCardAlpha(true, false, true, true, true))
+        assertEquals(0f, previewCardAlpha(true, false, false, true, true))
         assertEquals(1f, previewCardAlpha(true, true, true, true, true))
+        assertEquals(.15f, previewCardAlpha(false, false, true, true, true, unfocused = .15f))
     }
 
     @Test

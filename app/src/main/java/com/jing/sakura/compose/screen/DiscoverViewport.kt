@@ -115,14 +115,14 @@ internal fun Modifier.softHeaderFade(height: Dp) = drawWithCache {
     onDrawWithContent { band.draw(this) }
 }
 
-internal fun Modifier.discoverHeaderFade(state: LazyGridState, filter: DiscoverFilter) = onGloballyPositioned {
-    filter.gridOrigin = it.positionInRoot()
+internal fun Modifier.discoverHeaderFade(state: LazyGridState, filter: DiscoverFilter?) = onGloballyPositioned {
+    filter?.gridOrigin = it.positionInRoot()
 }.drawWithCache {
     val edge = DiscoverHeaderHeight.toPx() + 10.dp.toPx()
     val band = HeaderBand(this, edge, 9.dp, fallbackStep = 9f)
     val shade = Brush.verticalGradient(0f to Ink.copy(.88f), .45f to Ink.copy(.68f),
         .72f to Ink.copy(.34f), 1f to Color.Transparent, endY = edge)
-    val lens = filter.bounds.translate(-filter.gridOrigin)
+    val lens = filter?.let { it.bounds.translate(-it.gridOrigin) } ?: Rect.Zero
     val path = Path().apply { addRoundRect(RoundRect(lens, CornerRadius(lens.height / 2))) }
     val glint = Brush.verticalGradient(0f to Color.White.copy(.23f), .3f to Color.White.copy(.02f),
         .82f to Color.Transparent, 1f to Color.White.copy(.14f), startY = lens.top, endY = lens.bottom)

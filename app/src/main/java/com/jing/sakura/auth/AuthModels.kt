@@ -60,11 +60,25 @@ data class TvHistoryItem(
     val updatedAt: String = "",
     val updatedAtEpochMs: Long = 0L,
     val viewedEpisodeIndexes: Set<Int> = emptySet(),
-    val episodeProgress: Map<Int, Float> = emptyMap()
+    val episodeProgress: Map<Int, Float> = emptyMap(),
+    val route: SharedEpisodeRoute? = null,
+    val pairedNext: SharedEpisodeRoute? = null,
+    val guardedNext: Boolean = false,
+    val calendarEpisodes: List<TvHistoryItem> = emptyList(),
+    val episodeWatchedAt: Map<Int, Long> = emptyMap(),
+    val playbackProvider: String? = null
 ) {
     // Web sourceTypeId is a catalogue category (e.g. 20), not an Android playback provider.
     val playbackSourceId: String get() = anime.sourceId
 }
+
+/** A position verified by the website. A provider slot can include recaps or specials. */
+data class SharedEpisodeRoute(
+    val provider: String,
+    val index: Int,
+    val label: String,
+    val section: String? = null
+)
 
 data class TvAnimeDetailPayload(
     val catalogItem: com.jing.sakura.data.AnimeData? = null,
@@ -76,7 +90,8 @@ data class TvAnimeDetailPayload(
     val related: List<com.jing.sakura.data.AnimeData> = emptyList(),
     val recommendations: List<com.jing.sakura.data.AnimeData> = emptyList(),
     val personalizedRecommendations: Boolean = false,
-    val completion: SeriesCompletion = SeriesCompletion()
+    val completion: SeriesCompletion = SeriesCompletion(),
+    val catalogOnly: Boolean = false
 )
 
 data class TvCycaniEpisode(

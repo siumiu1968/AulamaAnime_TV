@@ -86,7 +86,10 @@ internal class PreviewHandoffLoadControl private constructor(
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
         // Wall-clock headroom: 120 s of media gives 60 s at 2x or 40 s at 3x.
         bufferedMs = playoutBufferMs(parameters.bufferedDurationUs, parameters.playbackSpeed)
-        val loading = active.shouldContinueLoading(parameters)
+        // Keep a hidden cover's preload small. Once playing, allow enough runway
+        // for a slow segment without opening additional network connections.
+        val preloadFull = !promoted && !parameters.playWhenReady && bufferedMs >= 5_000
+        val loading = !preloadFull && active.shouldContinueLoading(parameters)
         canPrefetch = promoted && !loading && parameters.playWhenReady &&
             parameters.targetLiveOffsetUs == C.TIME_UNSET && bufferedMs >= 20_000
         return loading
@@ -107,7 +110,7 @@ internal class PreviewHandoffLoadControl private constructor(
             return PreviewHandoffLoadControl(
                 normal = playbackLoadControl(allocator),
                 preview = DefaultLoadControl.Builder().setAllocator(allocator)
-                    .setBufferDurationsMs(1_500, 5_000, 400, 800).setBackBuffer(0, false).build(),
+                    .setBufferDurationsMs(6_000, 12_000, 400, 1_800).setBackBuffer(0, false).build(),
                 previewing = previewing
             )
         }

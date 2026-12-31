@@ -7,10 +7,16 @@ import com.google.gson.JsonParser
 import com.jing.sakura.BuildConfig
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.data.AnimePageData
+import com.jing.sakura.data.EnglishCatalog
 import com.jing.sakura.data.UpdateTimeLine
 import com.jing.sakura.detail.DetailPageCache
 import com.jing.sakura.extend.executeWithCoroutine
 import com.jing.sakura.http.isEditorialPosterUrl
+import com.jing.sakura.http.isEnglishCover
+import com.jing.sakura.http.posterBackups
+import com.jing.sakura.player.EnglishStream
+import com.jing.sakura.repo.EnglishSource
+import com.jing.sakura.repo.CycaniSource
 import com.jing.sakura.repo.isSuppressedAnime
 import com.jing.sakura.remote.RemoteCommandAckStatus
 import com.jing.sakura.remote.RemotePlaybackCommand
@@ -21,6 +27,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import com.jing.sakura.SakuraApplication
 import kotlinx.coroutines.delay
@@ -32,14 +39,22 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.util.Calendar
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 internal enum class LibraryPage { Home, History, Favorites }
 
@@ -52,7 +67,22 @@ class AulamaAuthRepository(
     private data class RegionRouteTransport(
         val client: OkHttpClient,
         val generation: Long
-    )
+    ) {
+        // Disable OkHttp's automatic 408 and zero-delay 503 follow-ups on
+        // library and primary catalogue reads only. Other API calls keep the original client.
+        val libraryClient by lazy {
+            client.newBuilder().retryOnConnectionFailure(false).addNetworkInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                if (response.code == 503 && response.header("Retry-After")?.toLongOrNull() == 0L) {
+                    response.newBuilder().removeHeader("Retry-After").build()
+                } else response
+            }.build()
+        }
+        // Give a cold Discover page time to finish without resending the same slow query.
+        val discoveryClient by lazy {
+            libraryClient.newBuilder().readTimeout(22, TimeUnit.SECONDS).callTimeout(24, TimeUnit.SECONDS).build()
+        }
+    }
 
     private data class RegionRouteTag(val generation: Long)
 
@@ -60,6 +90,7 @@ class AulamaAuthRepository(
         storage.loadSession()?.takeUnless(AuthSession::isExpired)
     )
     val session: StateFlow<AuthSession?> = _session
+    internal val englishAnnouncements = com.jing.sakura.repo.EnglishWebCatalog.Announcements()
     private val _regionBlock = MutableStateFlow<RegionBlockState?>(null)
     val regionBlock: StateFlow<RegionBlockState?> = _regionBlock
     private val regionProbeMutex = Mutex()
@@ -248,21 +279,29 @@ class AulamaAuthRepository(
     suspend fun withCatalogRatings(items: List<AnimeData>, refreshPosters: Boolean = false): List<AnimeData> {
         val now = System.currentTimeMillis()
         val guestPosters = refreshPosters && _session.value == null
+        // Signed-in English library responses already include their ordered cover list.
+        val englishPosters = refreshPosters && items.any { it.sourceId == EnglishSource.ID }
+        if (englishPosters && !guestPosters) return items
         // Provider rows and guest libraries may contain an old cover even with a fresh score.
-        val ids = if (refreshPosters) items.map { it.id.removePrefix("cycani:") }
+        val ids = if (englishPosters) items.filter { it.sourceId == EnglishSource.ID && EnglishSource.pair(it.id) != null }
+            .map { it.id }.distinct()
+        else if (refreshPosters) items.map { it.id.removePrefix("cycani:") }
             .filter { it.isNotBlank() && ',' !in it }.distinct()
         else items.filter { it.rating.isBlank() &&
             (ratingPreferences.getString(it.id, "").isNullOrBlank() ||
                 now - ratingPreferences.getLong("${it.id}:checked", 0) > 86_400_000L) }
             .map { it.id }.distinct().take(96)
         val posters = ConcurrentHashMap<String, String>()
+        val alternatives = ConcurrentHashMap<String, List<String>>()
+        val endpoint = if (englishPosters) "$API_BASE/en/catalog-ratings" else "$API_BASE/catalog-ratings"
         val limiter = Semaphore(3)
         // Fetch whole rows together; cards never launch their own score requests.
         withTimeoutOrNull(2_000L) {
             coroutineScope {
                 ids.chunked(32).map { batch -> async {
                     try {
-                        val url = "$API_BASE/catalog-ratings".toHttpUrl().newBuilder()
+                        val url = endpoint.toHttpUrl().newBuilder()
+                            .apply { if (englishPosters) addQueryParameter("alternates", "1") }
                             .addQueryParameter("ids", batch.joinToString(",")).build()
                         val body = limiter.withPermit {
                             if (guestPosters) {
@@ -272,11 +311,21 @@ class AulamaAuthRepository(
                             } else authenticatedBody(url)
                         } ?: return@async
                         val result = JsonParser.parseString(body).asJsonObject
+                        if (englishPosters && result.get("ok")?.asBoolean != true) return@async
                         if (refreshPosters) {
                             val overrides = result.getAsJsonObject("posters")
                             batch.forEach { id ->
-                                overrides?.get(id)?.takeIf { it.isJsonPrimitive }?.asString
-                                    ?.takeIf(::isEditorialPosterUrl)?.let { posters[id] = it }
+                                val value = overrides?.get(id)?.takeIf { it.isJsonPrimitive }?.asString ?: return@forEach
+                                if (englishPosters) {
+                                    val decoded = RecommendationParser.normalizePoster(value)
+                                    if (!EnglishCatalog.isAllowedCover(decoded) && !isEnglishCover(decoded)) return@forEach
+                                    posters[id] = decoded
+                                    result.get("posterAlternates")?.takeIf { it.isJsonObject }?.asJsonObject
+                                        ?.get(id)?.takeIf { it.isJsonArray }?.asJsonArray?.take(12)?.let { rows ->
+                                            alternatives[id] = rows.filter { it.isJsonPrimitive }
+                                                .map { RecommendationParser.normalizePoster(it.asString) }
+                                        }
+                                } else if (isEditorialPosterUrl(value)) posters[id] = value
                             }
                         }
                         if (guestPosters) return@async
@@ -298,6 +347,17 @@ class AulamaAuthRepository(
                 } }.awaitAll()
             }
         }
+        if (englishPosters) {
+            if (_session.value != null) return items
+            return items.map { item ->
+                val cover = posters[item.id] ?: return@map item
+                if (item.sourceId != EnglishSource.ID) return@map item
+                if (cover == item.imageUrl && alternatives[item.id].isNullOrEmpty()) return@map item
+                val english = (listOf(item.imageUrl) + item.posterAlternates.orEmpty())
+                    .map(RecommendationParser::normalizePoster).filter(::isEnglishCover)
+                item.copy(imageUrl = cover, posterAlternates = posterBackups(cover, alternatives[item.id].orEmpty() + english))
+            }
+        }
         return items.map { item ->
             val id = if (refreshPosters) item.id.removePrefix("cycani:") else item.id
             item.copy(
@@ -309,6 +369,124 @@ class AulamaAuthRepository(
 
     suspend fun fetchRecommendations(): List<AnimeData> {
         return fetchTvHome().recommendations
+    }
+
+    /** Search the other catalogue by name, then resolve only server-confirmed editions. */
+    internal suspend fun translatedSearch(term: String, english: Boolean): List<AnimeData> =
+        withTimeoutOrNull(3_500L) {
+            val viewer = _session.value
+            val search = if (english) "search" else "en/search"
+            val url = "$API_BASE/$search".toHttpUrl().newBuilder()
+                .addQueryParameter("q", term).addQueryParameter("page", "1").build()
+            val body = catalogBody(url) ?: return@withTimeoutOrNull emptyList()
+            val hits = runCatching { RecommendationParser.parseSearchPage(body, 1).animeList }.getOrNull().orEmpty()
+            val target = if (english) EnglishSource.ID else CycaniSource.SOURCE_ID
+            val cards = hits.filter { it.sourceId != target && !isSuppressedAnime(it) }.take(3).map { hit ->
+                async {
+                    val link = "$API_BASE/en/counterpart".toHttpUrl().newBuilder()
+                        .addQueryParameter("animeId", hit.id).build()
+                    val mapping = catalogBody(link) ?: return@async null
+                    val id = runCatching {
+                        JsonParser.parseString(mapping).asJsonObject.takeIf { it["ok"].asBoolean }
+                            ?.get("animeId")?.asString
+                    }.getOrNull() ?: return@async null
+                    if (english && EnglishSource.pair(id) == null) return@async null
+                    if (!english && !id.matches(Regex("""(?:(?:cw|xf):|gg:GV)?[0-9]{1,12}"""))) return@async null
+                    val path = if (english) "en/preview" else "preview"
+                    val preview = catalogBody("$API_BASE/$path".toHttpUrl().newBuilder().addPathSegment(id).build())
+                        ?: return@async null
+                    runCatching {
+                        val data = JsonParser.parseString(preview).asJsonObject
+                        if (!data["ok"].asBoolean) return@async null
+                        val item = data.getAsJsonObject("item")
+                        if (english) EnglishRecommendationParser.card(item) else RecommendationParser.mapItem(item)
+                    }.getOrNull()?.takeIf { it.sourceId == target && it.id == id && !isSuppressedAnime(it) }
+                }
+            }.awaitAll().filterNotNull().distinctBy { it.id }
+            if (viewer == _session.value) cards else emptyList()
+        }.orEmpty()
+
+    internal suspend fun fetchEnglishSchedule(): UpdateTimeLine? {
+        val zone = TimeZone.getDefault()
+        val url = "$API_BASE/en/schedule".toHttpUrl().newBuilder()
+            .addQueryParameter("tz", zone.id).build()
+        val body = catalogBody(url) ?: return null
+        if (zone.id != TimeZone.getDefault().id) return null
+        return EnglishRecommendationParser.schedule(body, timeZone = zone, onSchedule = englishAnnouncements::recordSchedule)
+    }
+
+    internal suspend fun fetchEnglishRecommendations(): List<AnimeData>? =
+        catalogBody("$API_BASE/en/recommendations".toHttpUrl())
+            ?.let(EnglishRecommendationParser::home)
+
+    internal suspend fun fetchDetailPicks(animeId: String, sourceId: String): List<AnimeData> {
+        val path = when {
+            sourceId == EnglishSource.ID && EnglishSource.pair(animeId) != null -> "en/recommendations"
+            sourceId == CycaniSource.SOURCE_ID && isChineseCatalogId(animeId) -> "recommendations"
+            else -> return emptyList()
+        }
+        val url = "$API_BASE/$path".toHttpUrl().newBuilder().addQueryParameter("exclude", animeId).build()
+        val body = catalogBody(url) ?: return emptyList()
+        return if (sourceId == EnglishSource.ID) {
+            EnglishRecommendationParser.home(body).orEmpty().filterNot { it.id == animeId }
+        } else chineseDetailPicks(body, animeId)
+    }
+
+    internal suspend fun fetchDetailRelated(animeId: String, sourceId: String): TvAnimeDetailPayload? {
+        if (sourceId == EnglishSource.ID) return fetchEnglishRelated(animeId)
+        if (sourceId != CycaniSource.SOURCE_ID || !isChineseCatalogId(animeId)) return null
+        val url = "$API_BASE/detail".toHttpUrl().newBuilder().addPathSegment(animeId)
+            .addQueryParameter("sections", "related").build()
+        return catalogBody(url)?.let { chineseDetailRelated(it, animeId) }
+    }
+
+    internal suspend fun fetchEnglishRelated(
+        animeId: String,
+        finalEpisodeId: String? = null
+    ): TvAnimeDetailPayload? {
+        if (EnglishSource.pair(animeId) == null) return null
+        if (finalEpisodeId != null && (currentSession() == null ||
+                EnglishStream.decode(finalEpisodeId)?.showId != animeId)) return null
+        val url = "$API_BASE/en/detail".toHttpUrl().newBuilder().addPathSegment(animeId)
+            .apply { if (finalEpisodeId == null) addQueryParameter("sections", "related") }
+            .build()
+        val body = catalogBody(url) ?: return null
+        return EnglishRecommendationParser.detail(body, animeId, finalEpisodeId)
+    }
+
+    internal suspend fun fetchSeriesCompletion(animeId: String): SeriesCompletion? {
+        val path = when {
+            EnglishSource.pair(animeId) != null -> "en/preview"
+            animeId.matches(Regex("""(?:(?:cw|xf):|gg:GV)?[0-9]{1,12}""")) -> "preview"
+            else -> return null
+        }
+        val url = "$API_BASE/$path".toHttpUrl().newBuilder().addPathSegment(animeId).build()
+        return catalogBody(url)?.let { TvLibraryParser.previewCompletion(it, animeId) }
+    }
+
+    internal suspend fun catalogBody(url: okhttp3.HttpUrl): String? = withTimeoutOrNull(
+        if (url.queryParameter("sections") == "related" || url.encodedPath.startsWith("/anime/api/en/detail/"))
+            45_000L else 5_000L
+    ) {
+        val viewer = _session.value
+        if (viewer?.isExpired() == true) return@withTimeoutOrNull null
+        // Public browsing also works without a TV trial. Discard late responses after re-pairing.
+        val request = Request.Builder().url(url).header("Accept", "application/json")
+            .get().build().withAulamaApiSession(viewer)
+        try {
+            // English detail already has a preview fallback. Do not delay it with a second core lookup.
+            val retryList = viewer != null && url.encodedPath == "/anime/api/en/list"
+            executeViewerRead(request, viewer, retry = retryList) { response, body ->
+                if (_session.value != viewer || viewer?.isExpired() == true) return@executeViewerRead null
+                if (response.code == 403) recordRegionBlock(response, body)
+                body.takeIf { response.isSuccessful }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // Failed enrichment must never cancel the parent detail or playback load.
+            null
+        }
     }
 
     suspend fun fetchTvHome(): TvHomePayload {
@@ -393,22 +571,35 @@ class AulamaAuthRepository(
         }
     }
 
+    // Read the same edition as the website. Keep writes in the native TV store
+    // so older clients and queued uploads retain their original episode IDs.
+    private suspend fun libraryBody(path: String, sourceId: String): String? {
+        val route = if (sourceId == EnglishSource.ID) "/en/$path" else "/$path?edition=zh"
+        return authenticatedBody("$API_BASE$route".toHttpUrl(), retryLibraryRead = true)
+    }
+
     /** A detail page only needs history; favorites and catalog scores must not delay it. */
     suspend fun fetchTvHistoryItem(animeId: String): TvHistoryItem? =
-        authenticatedBody("/history")?.let(TvLibraryParser::parseHistoryItems)
-            ?.firstOrNull { it.animeId == animeId || it.anime.id == animeId }
+        libraryBody("history", if (EnglishSource.pair(animeId) != null) EnglishSource.ID else CycaniSource.SOURCE_ID)
+            ?.let { TvLibraryParser.parseHistoryItems(it, includeCalendar = true, includeHidden = true, onlyAnimeId = animeId) }
+            ?.firstOrNull()
 
-    internal suspend fun fetchTvLibrary(page: LibraryPage = LibraryPage.Home): TvLibraryPayload = coroutineScope {
+    internal suspend fun fetchTvLibrary(
+        page: LibraryPage = LibraryPage.Home,
+        sourceId: String = CycaniSource.SOURCE_ID
+    ): TvLibraryPayload = coroutineScope {
+        val viewer = currentSession() ?: return@coroutineScope TvLibraryPayload()
         // A failed optional section must not make the other page look empty.
         val saved = async {
-            if (page == LibraryPage.History) Result.success(emptyList()) else libraryResult { fetchFavorites() }
+            if (page == LibraryPage.History) Result.success(emptyList()) else libraryResult { fetchFavorites(sourceId) }
         }
         val recent = libraryResult {
             val body = if (page == LibraryPage.Favorites) {
-                withTimeoutOrNull(3_500L) { authenticatedBody("/history") }
-            } else authenticatedBody("/history")
-            body?.let(TvLibraryParser::parseHistoryItems)
-                ?.filterNot { isSuppressedAnime(it.anime) }
+                withTimeoutOrNull(3_500L) { libraryBody("history", sourceId) }
+            } else libraryBody("history", sourceId)
+            body?.let { TvLibraryParser.parseHistoryItems(it, includeCalendar = page == LibraryPage.History,
+                includeHidden = page == LibraryPage.Favorites, targetSource = sourceId) }
+                ?.filter { it.playbackSourceId == sourceId && !isSuppressedAnime(it.anime) }
                 .orEmpty()
         }
         val favorites = saved.await().getOrElse {
@@ -419,7 +610,11 @@ class AulamaAuthRepository(
             if (page == LibraryPage.History) throw it
             emptyList()
         }
-        val scores = withCatalogRatings(favorites + rawHistoryItems.map(TvHistoryItem::anime)).associateBy { it.id }
+        if (currentSession() != viewer) return@coroutineScope TvLibraryPayload()
+        val cards = favorites + rawHistoryItems.map(TvHistoryItem::anime)
+        // Shared English cards already carry the English catalogue score.
+        val scores = (if (sourceId == EnglishSource.ID) cards else withCatalogRatings(cards)).associateBy { it.id }
+        if (currentSession() != viewer) return@coroutineScope TvLibraryPayload()
         val historyItems = rawHistoryItems.map { it.copy(anime = it.anime.copy(rating = scores[it.anime.id]?.rating.orEmpty())) }
         TvLibraryPayload(
             continueWatching = historyItems.filterNot(::isHistorySeriesCompleted).map(TvHistoryItem::anime),
@@ -448,7 +643,7 @@ class AulamaAuthRepository(
             }
             .build()
         suspend fun fetch(): TvAnimeDetailPayload =
-            viewingBody(url)?.let(TvLibraryParser::parseAnimeDetail) ?: TvAnimeDetailPayload()
+            viewingBody(url)?.let { TvLibraryParser.parseAnimeDetail(it, animeId) } ?: TvAnimeDetailPayload()
         val detail = try {
             fetch()
         } catch (error: java.io.IOException) {
@@ -465,14 +660,16 @@ class AulamaAuthRepository(
     }
 
     internal suspend fun fetchCatalogCategories(): JsonArray {
-        val body = viewingBody("$API_BASE/categories".toHttpUrl()) ?: return JsonArray()
+        val body = withTimeoutOrNull(15_000L) { viewingBody("$API_BASE/categories".toHttpUrl()) }
+            ?: return JsonArray()
         return JsonParser.parseString(body).asJsonObject.getAsJsonArray("categories") ?: JsonArray()
     }
 
     suspend fun fetchCatalogPage(
         filters: Map<String, String>,
         page: Int,
-        limit: Int
+        limit: Int,
+        forDiscovery: Boolean = false
     ): AnimePageData? {
         val url = API_BASE.toHttpUrl().newBuilder()
             .addPathSegment("list")
@@ -485,7 +682,10 @@ class AulamaAuthRepository(
                 addQueryParameter("limit", limit.coerceAtLeast(1).toString())
             }
             .build()
-        val body = viewingBody(url) ?: return null
+        val body = if (forDiscovery) {
+            withTimeoutOrNull(25_000L) { viewingBody(url, retryList = true) }
+        } else viewingBody(url)
+        if (body == null) return null
         val root = JsonParser.parseString(body).asJsonObject
         val total = root.get("total")?.asInt ?: 0
         val items = RecommendationParser.parseItems(
@@ -557,7 +757,8 @@ class AulamaAuthRepository(
     internal suspend fun fetchPlaybackProviderSource(
         animeId: String,
         provider: String,
-        episodeIndex: Int
+        episodeIndex: Int,
+        forceRefresh: Boolean = false
     ): AulamaPlaybackSource? {
         val normalizedProvider = provider.trim().lowercase()
         if (
@@ -573,6 +774,9 @@ class AulamaAuthRepository(
             .addQueryParameter("animeId", animeId)
             .addQueryParameter("provider", normalizedProvider)
             .addQueryParameter("episodeIndex", episodeIndex.toString())
+            .apply {
+                if (forceRefresh) addQueryParameter("refresh", "1")
+            }
             .build()
         return viewingBody(url)?.let(PlaybackProviderParser::parseSource)
     }
@@ -637,10 +841,10 @@ class AulamaAuthRepository(
         return root.getAsJsonArray("items")?.mapNotNullTo(mutableSetOf()) { it.asJsonObject["id"]?.asString }
     }
 
-    suspend fun fetchFavorites(): List<AnimeData> =
-        authenticatedBody("/favorites")
+    suspend fun fetchFavorites(sourceId: String): List<AnimeData> =
+        libraryBody("favorites", sourceId)
             ?.let(TvLibraryParser::parseFavorites)
-            ?.filterNot(::isSuppressedAnime)
+            ?.filter { it.sourceId == sourceId && !isSuppressedAnime(it) }
             .orEmpty()
 
     suspend fun saveFavorite(
@@ -716,7 +920,9 @@ class AulamaAuthRepository(
 
     suspend fun deleteFavorite(animeId: String, expectedOwner: String = _session.value.historyKey): Boolean {
         val session = _session.value?.takeIf { it.historyKey == expectedOwner } ?: return false
+        val english = EnglishSource.pair(animeId) != null
         val url = API_BASE.toHttpUrl().newBuilder()
+            .apply { if (english) addPathSegment("en") else addQueryParameter("edition", "zh") }
             .addPathSegment("favorites")
             .addPathSegment(animeId)
             .build()
@@ -731,11 +937,13 @@ class AulamaAuthRepository(
     ): Boolean {
         if (expectedEmail.isBlank()) return false
         val session = _session.value?.takeIf { it.account.email.trim().equals(expectedEmail.trim(), true) } ?: return false
+        val route = historyRoute(payload.animeId, payload.episodeId, payload.episodeIndex)
         val body = JsonObject().apply {
             addProperty("animeId", payload.animeId)
             addProperty("animeTitle", payload.animeTitle)
             addProperty("poster", payload.poster)
-            addProperty("episodeId", payload.episodeId)
+            route?.let { addProperty("provider", it.provider) }
+            addProperty("episodeId", route?.section ?: payload.episodeId)
             addProperty("episodeLabel", payload.episodeLabel)
             addProperty("episodeIndex", payload.episodeIndex)
             addProperty("episodeCount", payload.episodeCount)
@@ -909,7 +1117,7 @@ class AulamaAuthRepository(
 
     internal suspend fun episodeDanmaku(id: String, index: Int, simplified: Boolean,
                                         provider: String = "cycani", sectionId: String? = null,
-                                        danmakuTrack: String? = null): String? {
+                                        danmakuTrack: String? = null, durationMs: Long? = null): String? {
         val url = "$API_BASE/community/danmaku".toHttpUrl().newBuilder()
             .addQueryParameter("animeId", id).addQueryParameter("episodeIndex", index.toString())
             .addQueryParameter("provider", provider)
@@ -917,7 +1125,36 @@ class AulamaAuthRepository(
             .apply {
                 if (sectionId != null) addQueryParameter("episodeId", sectionId)
                 if (danmakuTrack != null) addQueryParameter("danmakuTrack", danmakuTrack)
+                if (durationMs != null && durationMs >= 60_000L) {
+                    addQueryParameter("duration", String.format(java.util.Locale.US, "%.1f", durationMs / 1000.0))
+                }
             }.build()
+        return requestEpisodeDanmaku(url)
+    }
+
+    internal suspend fun chineseDanmakuForTranslation(
+        id: String,
+        index: Int,
+        provider: String,
+        durationMs: Long? = null
+    ): String? {
+        if (com.jing.sakura.repo.EnglishSource.pair(id) == null || index !in 0..9999 ||
+            (provider != "en1" && provider != "en2")) return null
+        val url = "$API_BASE/community/danmaku".toHttpUrl().newBuilder()
+            .addQueryParameter("animeId", id)
+            .addQueryParameter("episodeIndex", index.toString())
+            .addQueryParameter("provider", provider)
+            .addQueryParameter("translationSource", "zh")
+            .apply {
+                if (durationMs != null && durationMs >= 60_000L) {
+                    addQueryParameter("duration", String.format(java.util.Locale.US, "%.1f", durationMs / 1000.0))
+                }
+            }
+            .build()
+        return requestEpisodeDanmaku(url)
+    }
+
+    private suspend fun requestEpisodeDanmaku(url: okhttp3.HttpUrl): String? {
         val session = _session.value
         // A single retry for a dropped connection or an unavailable gateway. Never
         // retry an access decision, empty episode, or a request from a previous login.
@@ -930,6 +1167,7 @@ class AulamaAuthRepository(
                     response.code to body.takeIf { response.isSuccessful }
                 }
             } catch (_: java.io.IOException) { null }
+            if (_session.value != session || (session == null && !trialActive)) return null
             if (result != null && result.first !in 500..599) return result.second
             if (attempt == 0) delay(600)
         }
@@ -944,10 +1182,12 @@ class AulamaAuthRepository(
         return Request.Builder().url(url).header("Accept", "application/json").header("X-Aulama-TV-Trial",header)
     }
 
-    private suspend fun viewingBody(url: okhttp3.HttpUrl): String? {
-        if (_session.value != null) return authenticatedBody(url)
-        val request = trialRequest(url) ?: return null
-        return executeResponseOnIo(request.get().build()) { response, body ->
+    private suspend fun viewingBody(url: okhttp3.HttpUrl, retryList: Boolean = false): String? {
+        if (_session.value != null) return authenticatedBody(url, retryLibraryRead = retryList ||
+            (url.encodedPath.startsWith("/anime/api/detail/") && url.queryParameter("stage") == "core"))
+        val request = trialRequest(url)?.get()?.build() ?: return null
+        return executeViewerRead(request, viewer = null, retry = retryList) { response, body ->
+            if (retryList && !trialActive) return@executeViewerRead null
             if (response.code == 403) recordRegionBlock(response, body)
             body.takeIf { response.isSuccessful }
         }
@@ -957,16 +1197,17 @@ class AulamaAuthRepository(
         return authenticatedBody("$API_BASE$path".toHttpUrl())
     }
 
-    private suspend fun authenticatedBody(url: okhttp3.HttpUrl): String? {
-        val session = _session.value ?: return null
+    private suspend fun authenticatedBody(url: okhttp3.HttpUrl, retryLibraryRead: Boolean = false): String? {
+        val session = currentSession() ?: return null
         val request = authenticatedRequest(url.toString(), session).get().build()
-        return executeResponseOnIo(request) { response, responseBody ->
+        return executeViewerRead(request, session, retryLibraryRead) { response, responseBody ->
+            if (currentSession() != session) return@executeViewerRead null
             if (response.code == 401) {
                 clearSessionFor(request)
-                return@executeResponseOnIo null
+                return@executeViewerRead null
             }
             if (response.code == 403 && recordRegionBlock(response, responseBody)) {
-                return@executeResponseOnIo null
+                return@executeViewerRead null
             }
             if (!response.isSuccessful) {
                 if (response.code == 424 && url.encodedPath.endsWith("/playback/provider")) {
@@ -978,17 +1219,59 @@ class AulamaAuthRepository(
         }
     }
 
+    // Only opted-in GETs can retry. Release the response before waiting and never
+    // replay a request under a different account or a replacement region route.
+    private suspend fun executeViewerRead(
+        request: Request, viewer: AuthSession?, retry: Boolean,
+        handler: (okhttp3.Response, String) -> String?
+    ): String? {
+        if (!retry || request.method != "GET") return executeResponseOnIo(request, handler = handler)
+        val discovery = request.url.encodedPath == "/anime/api/list"
+        if (viewer == null && (!discovery || !trialActive)) return null
+        val route = regionRouteTransport
+        val start = System.nanoTime()
+        var waitMs: Long? = null
+        val first = try {
+            executeResponseOnIo(request, libraryRead = true) { response, body ->
+                if (response.code in 502..504) {
+                    val retryAfter = response.header("Retry-After")
+                    waitMs = if (retryAfter == null || retryAfter == "0") 600L else {
+                        val seconds = DeviceAuthParser.parseRetryAfter(retryAfter, System.currentTimeMillis())
+                        seconds.takeIf { it <= 2L }?.times(1_000L)
+                    }
+                }
+                if (waitMs != null) null else handler(response, body)
+            }
+        } catch (error: IOException) {
+            if (!discovery || (error !is SocketTimeoutException && error !is ConnectException)) throw error
+            waitMs = 600L
+            null
+        }
+        val pause = waitMs ?: return first
+        // A fresh attempt needs time to complete inside the shared 25 s budget.
+        if (discovery && System.nanoTime() - start >= TimeUnit.SECONDS.toNanos(15)) return null
+        delay(pause)
+        if (currentSession() !== viewer || regionRouteTransport !== route || (viewer == null && !trialActive)) return null
+        return executeResponseOnIo(request, libraryRead = true, handler = handler)
+    }
+
     private suspend fun executeAuthenticatedMutation(request: Request, requireReceipt: Boolean = false): Boolean =
         executeResponseOnIo(request) { response, responseBody ->
+            val viewer = currentSession() ?: return@executeResponseOnIo false
+            if (request.header("Authorization") != "${viewer.tokenType} ${viewer.accessToken}") return@executeResponseOnIo false
             if (response.code == 401) {
                 clearSessionFor(request)
                 return@executeResponseOnIo false
             }
             if (response.code == 403) recordRegionBlock(response, responseBody)
-            response.isSuccessful && (!requireReceipt || runCatching {
+            if (!response.isSuccessful) return@executeResponseOnIo false
+            if (!requireReceipt && responseBody.isBlank()) return@executeResponseOnIo true
+            runCatching {
                 val receipt = JsonParser.parseString(responseBody).asJsonObject
-                receipt.get("ok")?.asBoolean == true && receipt.get("item")?.isJsonObject == true
-            }.getOrDefault(false))
+                val accepted = receipt.get("ok")?.asBoolean
+                if (requireReceipt) accepted == true && receipt.get("item")?.isJsonObject == true
+                else accepted != false
+            }.getOrDefault(false)
         }
 
     private suspend fun executeSearchHistoryMutation(request: Request): List<SearchHistorySyncItem>? =
@@ -1018,20 +1301,48 @@ class AulamaAuthRepository(
 
     private suspend fun <T> executeResponseOnIo(
         request: Request,
+        libraryRead: Boolean = false,
         handler: (okhttp3.Response, String) -> T
     ): T {
         val transport = regionRouteTransport
         return withContext(Dispatchers.IO) {
-            val client = if (request.url.queryParameter("sections") == "related")
-                transport.client.newBuilder().readTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
-            else transport.client
-            client.executeWithCoroutine(
-                request.withAulamaApiSession(_session.value).taggedFor(transport)
-            ).use { response ->
+            val discoverList = libraryRead && request.url.encodedPath == "/anime/api/list"
+            val client = when {
+                discoverList -> transport.discoveryClient
+                libraryRead -> transport.libraryClient
+                request.url.queryParameter("sections") == "related" ->
+                    transport.client.newBuilder().readTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
+                else -> transport.client
+            }
+            val scoped = if (request.header("X-Aulama-TV-Trial") != null) request
+                else request.withAulamaApiSession(_session.value)
+            val tagged = scoped.taggedFor(transport)
+            if (discoverList || request.url.encodedPath == "/anime/api/categories" ||
+                request.url.queryParameter("translationSource") == "zh") {
+                val (response, body) = client.newCall(tagged).readDiscoveryResponse()
+                return@withContext handler(response, body)
+            }
+            client.executeWithCoroutine(tagged).use { response ->
                 handler(response, response.body?.string().orEmpty())
             }
         }
     }
+
+    // Keep cancellation attached until the body is read. Headers alone are not a usable page.
+    private suspend fun Call.readDiscoveryResponse(): Pair<Response, String> =
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { cancel() }
+            enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) =
+                    continuation.resumeWith(Result.failure(e))
+
+                override fun onResponse(call: Call, response: Response) {
+                    continuation.resumeWith(runCatching {
+                        response.use { it to it.body?.string().orEmpty() }
+                    })
+                }
+            })
+        }
 
     private fun Request.taggedFor(transport: RegionRouteTransport): Request = newBuilder()
         .tag(RegionRouteTag::class.java, RegionRouteTag(transport.generation))
@@ -1084,7 +1395,7 @@ class AulamaAuthRepository(
 
     companion object {
         internal const val ENGLISH_ARTWORK_URL = "https://aulama.org/anime/tv/artwork/v1.json"
-        private const val API_BASE = "https://aulama.org/anime/api"
+        internal const val API_BASE = "https://aulama.org/anime/api"
         private const val NETWORK_ERROR_MESSAGE = "網絡連線失敗，請稍後再試"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }

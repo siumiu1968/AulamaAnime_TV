@@ -2,11 +2,26 @@ package com.jing.sakura.detail
 
 import com.jing.sakura.auth.TvHistoryItem
 import com.jing.sakura.data.AnimeData
+import com.jing.sakura.repo.EnglishSource
 import com.jing.sakura.room.VideoHistoryEntity
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class EpisodeProgressPolicyTest {
+    @Test fun englishMovieSharesOneSlotAcrossLocalAndCloudWithoutNumberingSpecials() {
+        val movie = local("Movie", 600_000, 1_200_000).copy(sourceId = EnglishSource.ID)
+        val cloud = TvHistoryItem(
+            animeId = "en:200:300",
+            anime = AnimeData(id = "en:200:300", url = "", title = "Test", sourceId = EnglishSource.ID),
+            episodeLabel = "Movie", episodeIndex = 0, currentTimeSeconds = 900.0, durationSeconds = 1200.0
+        )
+        assertEquals(mapOf(1 to .5f), buildEpisodeProgress(listOf(movie), null))
+        assertEquals(mapOf(1 to .75f), buildEpisodeProgress(emptyList(), cloud))
+        assertEquals(mapOf(1 to 1f), buildEpisodeProgress(emptyList(), cloud.copy(completed = true)))
+        assertEquals(0, detailProgressNumber(EnglishSource.ID, "OVA"))
+        assertEquals(0, detailProgressNumber("cycani", "Movie"))
+    }
+
     @Test
     fun mergesLocalAndCloudProgressByEpisodeNumber() {
         val progress = buildEpisodeProgress(

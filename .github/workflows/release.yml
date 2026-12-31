@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Check TV release notes
+        run: python3 -m unittest discover -s scripts -p 'test_update_manifest.py'
       - name: Setup Java JDK
         uses: actions/setup-java@v4
         with:
@@ -84,7 +86,7 @@ jobs:
             adb install -r -t app/build/outputs/apk/debug/app-debug.apk
             adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w -r -e class com.jing.sakura.compose.screen.RegionBlockedFocusTest,com.jing.sakura.player.PlayerProgressAlignmentTest com.codex.ciyuanbox.tv.test/androidx.test.runner.AndroidJUnitRunner | tee app/build/release-startup-smoke/focus-tests.log
-            grep -Fq 'OK (6 tests)' app/build/release-startup-smoke/focus-tests.log
+            grep -Fq 'OK (9 tests)' app/build/release-startup-smoke/focus-tests.log
             adb uninstall com.codex.ciyuanbox.tv
             python3 scripts/smoke_release_apk.py "$SMOKE_APK"
       - name: Upload Android TV startup evidence
@@ -115,24 +117,17 @@ jobs:
           APK_NAME: ${{ steps.apk.outputs.apk_name }}
         run: |
           RELEASE_FLAGS=()
-          MANIFEST_FLAGS=()
           if [[ "$REF_NAME" =~ -(alpha|beta|rc)(\.|-|$) ]]; then
             RELEASE_FLAGS+=(--prerelease)
           fi
           NOTES_FILE="docs/RELEASE-${REF_NAME#v}.md"
-          if [[ -f "$NOTES_FILE" ]]; then
-            RELEASE_FLAGS+=(--notes-file "$NOTES_FILE")
-            MANIFEST_FLAGS+=(--notes-file "$NOTES_FILE")
-          else
-            RELEASE_FLAGS+=(--generate-notes)
-          fi
           python3 scripts/create_update_manifest.py \
             --apk "$APK_NAME" \
             --repository "$GITHUB_REPOSITORY" \
             --tag "$REF_NAME" \
-            "${MANIFEST_FLAGS[@]}"
+            --notes-file "$NOTES_FILE" --require-locales
           gh release create "$REF_NAME" \
             "$APK_NAME" \
             tv-update-manifest.json \
-            --title "Aulama Anime TV ${REF_NAME}" \
+            --title "Aulama Anime TV ${REF_NAME}" --notes-file "$NOTES_FILE" \
             "${RELEASE_FLAGS[@]}"

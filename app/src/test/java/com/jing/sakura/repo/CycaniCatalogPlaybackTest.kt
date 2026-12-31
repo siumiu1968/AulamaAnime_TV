@@ -6,8 +6,14 @@ import com.jing.sakura.auth.AulamaAccount
 import com.jing.sakura.auth.AulamaAuthRepository
 import com.jing.sakura.auth.AulamaAuthStorage
 import com.jing.sakura.auth.AuthSession
+import com.jing.sakura.data.NamedValue
 import com.jing.sakura.data.Resource
+import com.jing.sakura.home.CategoryViewModel
+import com.jing.sakura.home.previewEpisode
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -30,12 +36,14 @@ class CycaniCatalogPlaybackTest {
     @Before
     fun setUp() {
         server = MockWebServer()
-        server.start()
+        // Keep a cancelled request from redirecting the next read to a different localhost address.
+        server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
         client = OkHttpClient.Builder()
             .callTimeout(5, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val original = chain.request()
                 val localUrl = server.url("/").newBuilder()
+                    .host("127.0.0.1")
                     .encodedPath(original.url.encodedPath)
                     .encodedQuery(original.url.encodedQuery)
                     .build()
@@ -64,6 +72,38 @@ class CycaniCatalogPlaybackTest {
     }
 
     @Test
+    fun slowFiltersAllowDiscoveryToOpenAndDoNotReplaceRealFilters() = runBlocking {
+        enqueue("""{"total":1,"items":[{"id":"cw:1","title":"首集"}]}""")
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setBodyDelay(300, TimeUnit.MILLISECONDS)
+            .setBody("""{"categories":[{"id":"20","name":"TV"},{"id":"21","name":"劇場",
+            "classes":[{"value":"青春"}],"years":[{"value":"2027"}]}]}"""))
+        val repo = WebPageRepository(client, AulamaAuthRepository(client, SignedInStorage()))
+        val model = CategoryViewModel(repo, CycaniSource.SOURCE_ID)
+        val groups = withTimeout(2_000) { model.categories.first { it.isSuccess() }.getOrNull()!! }
+        assertEquals(0, server.requestCount)
+        val types = groups.first().group
+        assertEquals(listOf("20", "21"), types.categories.map { it.value })
+        val page = repo.queryByCategory(listOf(NamedValue("type_id", "20")), 1, CycaniSource.SOURCE_ID)
+        assertEquals("cw:1", page.animeList.single().id)
+        assertEquals("/anime/api/list", takeRequest().requestUrl?.encodedPath)
+        model.refreshMissingFilters()
+        assertEquals("/anime/api/categories", takeRequest().requestUrl?.encodedPath)
+        val refresh = async { model.refreshMissingFilters() }
+        kotlinx.coroutines.yield()
+        model.onUserSelect("type_id", "21")
+        model.refreshMissingFilters()
+        refresh.await()
+        val restored = model.categories.value.getOrNull()!!.associate { it.group.key to it.group.categories.map { c -> c.value } }
+        assertEquals(listOf("", "青春"), restored["class"])
+        assertEquals(listOf("", "2027"), restored["year"])
+        assertEquals("21", model.userSelectedCategories.value["type_id"])
+        assertEquals("20", model.selectedCategories.value["type_id"])
+        model.refreshMissingFilters()
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
     fun currentTitleLoadsCoreWithoutWaitingForSlowEnrichment() = runBlocking {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse =
@@ -79,6 +119,60 @@ class CycaniCatalogPlaybackTest {
         assertEquals("cw:3939", detail.animeId)
         assertEquals(3, detail.playLists.first().episodeList.size)
         assertEquals("core", takeRequest().requestUrl?.queryParameter("stage"))
+    }
+
+    @Test
+    fun announcedDetailsKeepMetadataButNeverOpenPlaceholderBackupEpisodes() = runBlocking {
+        val announcement = """{"ok":true,"item":{"id":"cw:4039","title":"拉麵赤貓 第二季",
+            "year":"2027","summary":"拉麵店的故事。","poster":"https://img.example/cats.jpg",
+            "status":"即將放送","completion":{"sourceStatus":"即将放送","finished":false,"expectedEpisodes":12},
+            "catalogOnly":true,"episodes":[],"playLists":[],"providerEpisodeCounts":{"cycani":0},
+            "related":[{"id":"cw:11","title":"拉麵赤貓"},{"id":"cw:12","title":"不公開","hidden":true},
+                {"id":"cw:13","title":"未上架","catalogOnly":true},{"id":"en:1:2","title":"Other catalogue"}]}}"""
+        enqueue(announcement)
+        enqueue(announcement.replace("\"cycani\":0", "\"cycani\":0,\"age\":1")
+            .replace("\"episodes\":[]", """ "episodes":[{"id":"age-0","label":"第01集"}]"""))
+        repeat(2) {
+            val detail = source.fetchDetailPage("cw:4039")
+            assertEquals("拉麵赤貓 第二季", detail.animeName)
+            assertEquals("拉麵店的故事。", detail.description)
+            assertEquals("https://img.example/cats.jpg", detail.imageUrl)
+            assertEquals("cw:11", detail.otherAnimeList.single().id)
+            assertTrue(detail.upcoming)
+            assertEquals(false, detail.seriesFinished)
+            assertTrue(detail.playLists.isEmpty())
+            assertEquals(null, previewEpisode(detail, null, null))
+        }
+        enqueue(currentDetail("cw:4039"))
+        val released = source.fetchDetailPage("cw:4039")
+        assertFalse(released.upcoming)
+        assertTrue(released.hasEpisodes)
+        assertEquals(3, released.playLists.first().episodeList.size)
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun finishedWithoutStreamsIsNotAnAnnouncementAndErrorsStillRequireRetry() = runBlocking {
+        val noLines = """{"ok":true,"item":{"id":"cw:11","title":"已完結作品","status":"已完結",
+            "completion":{"finished":true,"expectedEpisodes":12},"episodes":[],"providerEpisodeCounts":{"cycani":0}}}"""
+        enqueue(noLines)
+        val finished = source.fetchDetailPage("cw:11")
+        assertTrue(finished.seriesFinished == true)
+        assertFalse(finished.upcoming)
+        assertFalse(finished.hasEpisodes)
+        for (invalid in listOf(noLines.replace("cw:11", "cw:22"), noLines.replace("\"ok\":true", "\"ok\":false"),
+            noLines.replace("\"title\":", "\"hidden\":true,\"title\":"),
+            """{"ok":true,"item":{"id":"cw:11","title":"缺少分集欄位"}}""", "malformed")) {
+            enqueue(invalid)
+            assertTrue(runCatching { source.fetchDetailPage("cw:11") }.isFailure)
+        }
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(503).setBody(noLines)) }
+        assertTrue(runCatching { source.fetchDetailPage("cw:11") }.isFailure)
+        val beforeRetry = server.requestCount
+        server.enqueue(MockResponse().setResponseCode(503).setBody(noLines))
+        enqueue(currentDetail("cw:11"))
+        assertTrue(source.fetchDetailPage("cw:11").hasEpisodes)
+        assertEquals(2, server.requestCount - beforeRetry)
     }
 
     @Test

@@ -36,6 +36,7 @@ import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -54,6 +55,8 @@ import com.jing.sakura.R
 import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
 import com.jing.sakura.player.PlaybackLinePreference
+import com.jing.sakura.player.SubtitleLanguagePreference
+import com.jing.sakura.player.PlayerProgressStyleSpec
 import com.jing.sakura.TvSession
 import com.jing.sakura.auth.AulamaAccount
 import com.jing.sakura.compose.common.*
@@ -139,7 +142,7 @@ private enum class Section(val icon: ImageVector, val accent: Color, val accentE
         Account -> words("帳戶", cn = "账号", en = "Account")
         Star -> "GitHub Star"
         Interface -> words("介面與音效", "介面同音效", "界面与音效", en = "Interface and sound")
-        Playback -> words("預覽與播放", "預覽同播放", "预览与播放", en = "Previews and playback")
+        Playback -> words("預覽與播放", "預覽同播放", "预览与播放", en = "Previews & playback")
         Guide -> words("播放教學", cn = "播放教程", en = "Player guide")
         Comments -> words("彈幕", cn = "弹幕", en = "Comments")
         Feedback -> words("回報問題", cn = "反馈问题", en = "Report an issue")
@@ -203,7 +206,8 @@ internal fun Preferences(
             back()
         }) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
-                val width = 326.dp
+                val width = if (LocalTvLanguage.current == TvLanguage.English && LocalDensity.current.fontScale > 1.1f)
+                    360.dp else 326.dp
                 val end = 24.dp
                 if (page == Section.Comments && !closing) DanmakuPreview(width + end, dimBackground = true)
                 Box(Modifier.fillMaxSize().focusProperties { canFocus = false }
@@ -318,9 +322,7 @@ internal fun Preferences(
                                     Heading(page?.label() ?: words("設定", cn = "设置", en = "Settings"), 23, heading)
                                     when (page) {
                                         null -> Section.entries.filterNot {
-                                            it == Section.Guide ||
-                                                (it == Section.Comments && LocalTvLanguage.current == TvLanguage.English) ||
-                                                (it == Section.Star && TvOptions.hideStarEntry)
+                                            it == Section.Guide || (it == Section.Star && TvOptions.hideStarEntry)
                                         }
                                             .forEachIndexed { index, section ->
                                                 GroupButton(section, account, row(index + 1, sectionPill(section))
@@ -337,21 +339,9 @@ internal fun Preferences(
                                         Section.Account -> Unit
                                         Section.Interface -> {
                                             val languages = TvLanguagePreferences.get(LocalContext.current)
-                                            val lang = LocalTvLanguage.current
-                                            val options = TvLanguage.entries
-                                            ChoiceSetting(
-                                                label = words("介面語言", cn = "界面语言", en = "Language"),
-                                                options = options,
-                                                selected = lang,
-                                                modifier = full,
-                                                optionLabel = { it.nativeName }
-                                            ) { next ->
-                                                TvAudio.effect()
-                                                languages.setLanguage(next)
-                                                if ((lang == TvLanguage.English) != (next == TvLanguage.English)) {
-                                                    refresh()
-                                                    close()
-                                                }
+                                            LanguageSetting(full, languages::setLanguage) {
+                                                refresh()
+                                                close()
                                             }
                                             SettingSwitch(words("介面音效", cn = "界面音效", en = "Sound effects"), TvOptions.effects, row(2), playSound = false) {
                                                 TvOptions.effects = it
@@ -378,22 +368,41 @@ internal fun Preferences(
                                             }
                                             Spacer(appearRow(6).padding(horizontal = 14.dp, vertical = 3.dp)
                                                 .height(1.dp).background(Color.White.copy(alpha = .18f)))
-                                            if (LocalTvLanguage.current != TvLanguage.English) ChoiceSetting(
-                                                words("預設線路", cn = "默认线路", en = "Default source"), PlaybackLinePreference.entries,
-                                                TvOptions.playbackLine, row(6),
-                                                optionLabel = { localizedText(it.shortLabel) }
-                                            ) { TvAudio.effect(); TvOptions.playbackLine = it }
+                                            val english = LocalTvLanguage.current == TvLanguage.English
+                                            val rowOffset = if (english) 1 else 0
+                                            fun selectedLine() = if (english) TvOptions.englishPlaybackLine else TvOptions.playbackLine
+                                            ChoiceSetting(
+                                                words("預設線路", cn = "默认线路", en = "Default source"),
+                                                if (english) PlaybackLinePreference.englishChoices else PlaybackLinePreference.chineseChoices,
+                                                selectedLine(), row(6),
+                                                optionLabel = { localizedText(it.shortLabel) }, selection = ::selectedLine
+                                            ) {
+                                                TvAudio.effect()
+                                                if (english) TvOptions.englishPlaybackLine = it else TvOptions.playbackLine = it
+                                            }
+                                            if (english) {
+                                                fun selectedSubtitle() = SubtitleLanguagePreference.fromKey(TvOptions.englishSubtitleLanguage)
+                                                ChoiceSetting(
+                                                    "Default subtitles",
+                                                    SubtitleLanguagePreference.settingsChoices,
+                                                    selectedSubtitle(), row(7),
+                                                    optionLabel = { it.label }, selection = ::selectedSubtitle
+                                                ) {
+                                                    TvAudio.effect()
+                                                    TvOptions.englishSubtitleLanguage = it.code
+                                                }
+                                            }
                                             SettingSwitch(words("跳過片頭提示", cn = "跳过片头提示", en = "Show \"Skip intro\""),
-                                                TvOptions.introPrompt, row(7)) { TvOptions.introPrompt = it }
+                                                TvOptions.introPrompt, row(7 + rowOffset)) { TvOptions.introPrompt = it }
                                             SettingSwitch(words("跳過片尾提示", cn = "跳过片尾提示", en = "Show \"Skip ending\""),
-                                                TvOptions.outroPrompt, row(8)) { TvOptions.outroPrompt = it }
-                                            if (source != null) Action(words("片源", en = "Source") + "    " + source, row(9)) { nextSource(); close() }
+                                                TvOptions.outroPrompt, row(8 + rowOffset)) { TvOptions.outroPrompt = it }
+                                            if (source != null) Action(words("片源", en = "Source") + "    " + source, row(9 + rowOffset)) { nextSource(); close() }
                                         }
                                         Section.Comments -> CommentChoices(first, row = { row(it) })
                                         Section.System -> {
                                             val updates = TvUpdateChannelPreferences.get(LocalContext.current)
                                             val channel by updates.channel.collectAsState()
-                                            NumberSetting(words("閒置休眠", cn = "闲置休眠", en = "Sleep when idle"), full, 5..60, { TvOptions.idleMinutes },
+                                            NumberSetting(words("閒置休眠", cn = "闲置休眠", en = "Idle timeout"), full, 5..60, { TvOptions.idleMinutes },
                                                 suffix = words(" 分鐘", cn = " 分钟", en = " min"), presets = listOf(5, 10, 20, 30)) { TvOptions.idleMinutes = it }
                                             Action(words("重新載入", "重新載入", "重新加载", en = "Reload"), row(2)) { refresh(); close() }
                                             Action(words("完全關閉", cn = "完全关闭", en = "Quit app"), row(3)) { close(); exit() }
@@ -413,8 +422,9 @@ internal fun Preferences(
                                         Section.Star, Section.Apps, Section.Guide, Section.Feedback -> Unit
                                     }
                                     if (page != null) Action(words("返回設定", cn = "返回设置", en = "Back to settings"), row(when (page) {
-                                        Section.Playback -> if (source != null) 10 else 9
+                                        Section.Playback -> (if (source != null) 10 else 9) + if (LocalTvLanguage.current == TvLanguage.English) 1 else 0
                                         Section.System -> 7
+                                        Section.Comments -> if (offersCommentTranslation()) 6 else 5
                                         else -> 5
                                     }).height(SettingHeight), Icons.AutoMirrored.Rounded.ArrowBack,
                                         compact = true, onClick = back)
@@ -596,7 +606,7 @@ private fun AccountMorph(progress: () -> Float, origin: Rect?, pill: PillGradien
                 initialSize = 14.sp
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(account.name, color = text, fontSize = 15.5.sp, fontWeight = FontWeight.Black,
+                Text(account.displayName(), color = text, fontSize = 15.5.sp, fontWeight = FontWeight.Black,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val tierColor = lerp(
                     if (account.avatarTier != null) tierStyle.badgeText.copy(alpha = 0.90f) else Fog.copy(alpha = 0.85f),
@@ -682,6 +692,83 @@ private fun SettingSwitch(
     }
 }
 
+private const val LANGUAGE_DWELL_MS = 500L
+private const val LANGUAGE_CHARGE_MS = 2_000L
+
+// A catalogue switch replaces the activity. Keep the selection local until the viewer
+// stops browsing. Leaving this settings page cancels the effect without saving a choice.
+@Composable
+internal fun LanguageSetting(modifier: Modifier, save: (TvLanguage) -> Unit, reload: () -> Unit) {
+    val language = LocalTvLanguage.current
+    var choice by remember(language) { mutableStateOf(language) }
+    val window = LocalWindowInfo.current
+    val onSave by rememberUpdatedState(save)
+    val onReload by rememberUpdatedState(reload)
+    var held by remember { mutableStateOf(false) }
+    val reduced = motion() == 0
+    val charge = remember(language, choice, held, window.isWindowFocused, reduced) { mutableFloatStateOf(0f) }
+    LaunchedEffect(charge) {
+        if (!window.isWindowFocused) {
+            choice = language
+            held = false
+            return@LaunchedEffect
+        }
+        val target = choice
+        if (held || (language == TvLanguage.English) == (target == TvLanguage.English)) return@LaunchedEffect
+        delay(LANGUAGE_DWELL_MS)
+        // Use elapsed frame time so the system animation scale cannot shorten the confirmation.
+        if (reduced) {
+            delay(LANGUAGE_CHARGE_MS)
+        } else {
+            val start = withFrameNanos { it }
+            do {
+                val elapsed = withFrameNanos { it - start }
+                charge.floatValue = (elapsed / (LANGUAGE_CHARGE_MS * 1_000_000f)).coerceIn(0f, 1f)
+            } while (charge.floatValue < 1f)
+            withFrameNanos { }
+        }
+        if (choice == target && window.isWindowFocused && !held) {
+            onSave(target)
+            onReload()
+        }
+    }
+    ChoiceSetting(
+        label = words("介面語言", cn = "界面语言", en = "Language"),
+        options = TvLanguage.entries,
+        selected = choice,
+        modifier = modifier.onFocusChanged {
+            if (!it.isFocused) {
+                choice = language
+                held = false
+            }
+        }.onPreviewKeyEvent {
+            if (it.key == Key.DirectionLeft || it.key == Key.DirectionRight || it.key == Key.DirectionCenter ||
+                it.key == Key.Enter || it.key == Key.NumPadEnter) held = it.type == KeyEventType.KeyDown
+            false
+        },
+        optionLabel = { it.nativeName },
+        fill = Modifier.drawWithCache {
+            val brush = Brush.horizontalGradient(PlayerProgressStyleSpec.gradientColors.map { Color(it) },
+                startX = 0f, endX = size.width)
+            val diameter = size.height
+            onDrawBehind {
+                val fraction = charge.floatValue
+                if (fraction > 0f) {
+                    // The outer pill clips the left cap. Keep the advancing edge round from frame one.
+                    drawRoundRect(brush, topLeft = Offset(-diameter, 0f),
+                        size = Size(diameter + size.width * fraction, diameter),
+                        cornerRadius = CornerRadius(diameter / 2), alpha = .72f)
+                }
+            }
+        },
+        selection = { choice }
+    ) { next ->
+        TvAudio.effect()
+        choice = next
+        if (next != TvLanguage.English && language != TvLanguage.English) onSave(next)
+    }
+}
+
 @Composable
 private fun <T> ChoiceSetting(
     label: String,
@@ -689,6 +776,8 @@ private fun <T> ChoiceSetting(
     selected: T,
     modifier: Modifier,
     optionLabel: @Composable (T) -> String,
+    fill: Modifier = Modifier,
+    selection: () -> T = { selected },
     onSelect: (T) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -711,7 +800,7 @@ private fun <T> ChoiceSetting(
         else lerp(Color.White.copy(.09f), Color.White, highlight)
     val step by rememberUpdatedState { delta: Int ->
         if (options.size <= 1) return@rememberUpdatedState
-        val idx = options.indexOf(selected).coerceAtLeast(0)
+        val idx = options.indexOf(selection()).coerceAtLeast(0)
         val next = options[(idx + delta + options.size) % options.size]
         direction = if (delta >= 0) 1 else -1
         nudgeDir = direction
@@ -726,6 +815,7 @@ private fun <T> ChoiceSetting(
             .onFocusChanged { focused = it.isFocused }
             .clip(CircleShape)
             .background(bg)
+            .then(fill)
             .onPreviewKeyEvent { event ->
                 val delta = when (event.key) {
                     Key.DirectionLeft -> -1
@@ -890,11 +980,23 @@ private fun NumberSetting(
     }
 }
 
+@Composable private fun offersCommentTranslation() =
+    LocalTvLanguage.current == TvLanguage.English && android.os.Build.VERSION.SDK_INT >= 23
+
 @Composable internal fun CommentChoices(
-    first: FocusRequester, changed: () -> Unit = {}, row: @Composable (Int) -> Modifier = { Modifier.fillMaxWidth() }
+    first: FocusRequester, changed: () -> Unit = {}, translationNotice: String? = null,
+    row: @Composable (Int) -> Modifier = { Modifier.fillMaxWidth() }
 ) {
-    SettingSwitch(words("顯示彈幕", cn = "显示弹幕", en = "Show comments"), TvOptions.comments, row(1).focusRequester(first)) {
-        TvOptions.comments = it; changed()
+    val english = LocalTvLanguage.current == TvLanguage.English
+    val enabled = TvOptions.commentsFor(english)
+    val translation = offersCommentTranslation()
+    SettingSwitch(words("顯示彈幕", cn = "显示弹幕", en = "Show comments"), enabled, row(1).focusRequester(first)) {
+        TvOptions.setCommentsFor(english, it)
+        changed()
+    }
+    if (translation && (!enabled || translationNotice != null)) {
+        Caption(if (enabled) translationNotice.orEmpty() else "Translate with Google on this TV. Chinese comments may need a 30 MB model download.",
+            Modifier.padding(horizontal = 7.dp), lines = 4, size = 12)
     }
     NumberSetting(words("彈幕字體", cn = "弹幕字体", en = "Text size"), row(2), 14..22, { TvOptions.size }, presets = listOf(14, 18, 22)) {
         TvOptions.size = it
@@ -907,5 +1009,21 @@ private fun NumberSetting(
     NumberSetting(words("彈幕行數", cn = "弹幕行数", en = "Rows"), row(4), 1..8, { TvOptions.lanes }, presets = listOf(3, 5, 8)) {
         TvOptions.lanes = it
         changed()
+    }
+    if (translation) {
+        var notice by remember { mutableStateOf(false) }
+        Action("About translation", row(5)) { notice = true }
+        if (notice) {
+            val back = remember { FocusRequester() }
+            Panel("About translation", close = { notice = false }, width = 390.dp) {
+                Caption("Google Translate runs on this TV. Comments stay on your device during translation.",
+                    lines = 4)
+                Caption(androidx.compose.ui.res.stringResource(R.string.translation_notice), lines = 16, size = 12)
+                CompositionLocalProvider(LocalSettingsFocusTrack provides null) {
+                    Action("Back", Modifier.fillMaxWidth().focusRequester(back)) { notice = false }
+                    TakeFocus(back)
+                }
+            }
+        }
     }
 }

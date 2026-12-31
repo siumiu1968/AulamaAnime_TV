@@ -28,8 +28,8 @@ android {
         val macPreview = providers.gradleProperty("macPreview").orNull == "true"
         manifestPlaceholders["appLabel"] = if (macPreview) "Aulama Anime TV · Mac" else "@string/app_name"
         if (macPreview) applicationIdSuffix = ".macpreview"
-        versionCode = 1053
-        versionName = "4.0.0"
+        versionCode = 1069
+        versionName = "4.1.0-beta.16"
         buildConfigField("boolean", "TV_SR_PACKAGED", (!tvNdk.isNullOrEmpty()).toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -62,6 +62,7 @@ android {
         debug {
             if (providers.gradleProperty("englishPreview").orNull == "true") {
                 applicationIdSuffix = ".englishpreview"
+                versionNameSuffix = "-preview.20261229"
                 manifestPlaceholders["appLabel"] = "Aulama Anime TV · English"
             }
         }
@@ -74,6 +75,16 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        if (providers.gradleProperty("englishPreview").orNull == "true") {
+            create("preview") {
+                initWith(getByName("release"))
+                matchingFallbacks += "release"
+                signingConfig = signingConfigs.getByName("debug")
+                applicationIdSuffix = ".englishpreview"
+                versionNameSuffix = "-preview.20261229"
+                manifestPlaceholders["appLabel"] = "Aulama Anime TV · English"
+            }
         }
     }
 
@@ -135,10 +146,13 @@ dependencies {
 
     // room
     implementation("androidx.room:room-runtime:$roomVersion")
+    implementation("androidx.room:room-ktx:$roomVersion")
     ksp("androidx.room:room-compiler:$roomVersion")
     implementation("androidx.room:room-paging:$roomVersion")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.7.3")
+    implementation("com.google.mlkit:translate:17.0.3")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
 
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")

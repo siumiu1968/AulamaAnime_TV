@@ -1,6 +1,8 @@
 package com.jing.sakura.home
 
+import com.jing.sakura.TvOptions
 import com.jing.sakura.data.AnimeData
+import com.jing.sakura.auth.SharedEpisodeRoute
 import com.jing.sakura.data.AnimeDetailPageData
 import com.jing.sakura.data.Resource
 import com.jing.sakura.http.preferredPosterUrl
@@ -19,6 +21,8 @@ data class HeroPreviewSpec(
     val fallbackUrls: List<String> = emptyList(),
     val englishCaptions: String? = null,
     val englishSegments: com.jing.sakura.auth.PlaybackSegments? = null,
+    val subtitleTracks: List<com.jing.sakura.player.ExternalSubtitleTrack> = emptyList(),
+    val danmakuTrack: String? = null,
     val fallbackResolver: (suspend () -> HeroPreviewSpec?)? = null
 )
 
@@ -30,7 +34,11 @@ data class HeroPreviewHistory(
     val positionMs: Long,
     val updatedAtMs: Long,
     val episodeLabel: String = "",
-    val completed: Boolean = false
+    val completed: Boolean = false,
+    val route: SharedEpisodeRoute? = null,
+    val pairedNext: SharedEpisodeRoute? = null,
+    val guardedNext: Boolean = false,
+    val playbackProvider: String? = null
 )
 
 sealed interface HeroPreviewState {
@@ -54,7 +62,7 @@ internal suspend fun WebPageRepository.previewSpec(
     generation: Long,
     sourceId: String = anime.sourceId
 ): HeroPreviewSpec {
-    val candidates = previewCandidates(detail, selection)
+    val candidates = previewCandidates(detail, selection, TvOptions.playbackLineFor(sourceId))
     return resolvePreviewCandidate(
         candidates = candidates,
         startIndex = 0,
@@ -113,7 +121,8 @@ private suspend fun WebPageRepository.resolvePreviewCandidate(
             sourceId = sourceId,
             resumePositionMs = startPosition,
             playlists = detail.playLists,
-            playlistIndex = candidate.playlistIndex
+            playlistIndex = candidate.playlistIndex,
+            pinResumeLine = candidate.pinned
         )
         val nextResolver: (suspend () -> HeroPreviewSpec?)? = if (index + 1 < candidates.size) {
             {
@@ -144,6 +153,8 @@ private suspend fun WebPageRepository.resolvePreviewCandidate(
             fallbackUrls = video.fallbackUrls,
             englishCaptions = video.englishCaptions,
             englishSegments = video.englishSegments,
+            subtitleTracks = video.subtitleTracks,
+            danmakuTrack = video.danmakuTrack,
             fallbackResolver = nextResolver
         )
     }

@@ -45,6 +45,7 @@ class TvVideoOutputTest {
         val pending = tvOutputPlan(hd, 1920, 1080, listOf(hd, uhd))
         assertTrue(pending.needsUhdBuffer(0, 0, false))
         val active = tvOutputPlan(uhd, 3840, 2160, listOf(hd, uhd))
+        assertTrue(active.needsUhdBuffer(0, 0, false))
         assertTrue(active.needsUhdBuffer(1920, 1080, false))
         assertTrue(active.needsUhdBuffer(3840, 2160, true))
         assertFalse(active.needsUhdBuffer(3840, 2160, false))
@@ -56,5 +57,37 @@ class TvVideoOutputTest {
         assertTrue(plane.needsUhdBuffer(1920, 1080, false))
         val hdOnly = tvOutputPlan(hd, 1920, 1080, listOf(hd))
         assertFalse(hdOnly.needsUhdBuffer(1920, 1080, true))
+    }
+
+    @Test fun previewWaitsForNewFrameAtFinalUhdSize() {
+        val gate = PreviewSurfaceGate(fixedUhd = true)
+        repeat(5) { assertFalse(gate.ready(1920, 1080, it, it * 16L)) }
+        assertFalse(gate.ready(3840, 2160, 5, 80))
+        assertFalse(gate.ready(3840, 2160, 5, 96))
+        assertFalse(gate.ready(3840, 2160, 5, 112))
+        assertTrue(gate.ready(3840, 2160, 6, 128))
+    }
+
+    @Test fun newLayoutAndLostSurfaceRestartTheHandoffCheck() {
+        val gate = PreviewSurfaceGate(fixedUhd = false)
+        assertFalse(gate.ready(1280, 720, 2, 0))
+        assertFalse(gate.ready(1280, 720, 3, 16))
+        assertFalse(gate.ready(1920, 1080, 4, 32))
+        assertFalse(gate.ready(1920, 1080, 5, 48))
+        assertFalse(gate.ready(0, 0, 6, 64))
+        assertFalse(gate.ready(1920, 1080, 7, 80))
+        assertFalse(gate.ready(1920, 1080, 8, 96))
+        assertTrue(gate.ready(1920, 1080, 9, 112))
+    }
+
+    @Test fun stuckCountersAndMissingCountersCannotStrandThePreview() {
+        val gate = PreviewSurfaceGate(fixedUhd = false)
+        repeat(5) { assertFalse(gate.ready(1920, 1080, 10, it * 16L)) }
+        assertFalse(gate.ready(0, 0, 10, 250))
+        assertTrue(gate.ready(1920, 1080, 10, 250))
+        val noCounter = PreviewSurfaceGate(fixedUhd = false)
+        assertFalse(noCounter.ready(1920, 1080, null, 0))
+        assertFalse(noCounter.ready(1920, 1080, null, 16))
+        assertTrue(noCounter.ready(1920, 1080, null, 32))
     }
 }
