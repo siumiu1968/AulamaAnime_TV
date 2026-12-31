@@ -37,16 +37,17 @@ private val QrBitmapCache = object : android.util.LruCache<String, ImageBitmap>(
         if (this.value != null) return@produceState
         val encoded = withContext(Dispatchers.Default) {
             runCatching {
-                val bits = QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, 256, 256)
+                val bits = QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, 0, 0)
                 val w = bits.width
-                val pixels = IntArray(w * w) { if (bits[it % w, it / w]) android.graphics.Color.BLACK else -1 }
+                val pixels = IntArray(w * w) { if (bits[it % w, it / w]) 0xff0a1426.toInt() else 0 }
                 Bitmap.createBitmap(pixels, w, w, Bitmap.Config.ARGB_8888).asImageBitmap()
             }.getOrNull()
         }
         if (encoded != null) QrBitmapCache.put(value, encoded)
         this.value = encoded
     }
-    Box(Modifier.size(size.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)) {
+    Box(Modifier.size(size.dp).clip(RoundedCornerShape(18.dp))
+        .background(Brush.linearGradient(listOf(Color(0xfff3f8ff), Color(0xffcdeafe))))) {
         bitmap?.let { Image(it, "QR Code", Modifier.fillMaxSize(), filterQuality = FilterQuality.None) }
     }
 }
