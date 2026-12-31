@@ -14,7 +14,6 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.res.ResourcesCompat
 import com.jing.sakura.R
-import com.jing.sakura.TvOptions
 import com.jing.sakura.compose.common.ChineseText
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvLanguagePreferences
@@ -106,7 +105,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         val density = resources.displayMetrics.density
         transport = primary && !speed
         label.visibility = if (transport) GONE else VISIBLE
-        val iconSize = ((if (transport) 24f else 20f) * density).toInt()
+        val iconSize = (22f * density).toInt()
         image?.takeIf { it.layoutParams.width != iconSize }?.let { icon ->
             icon.layoutParams = icon.layoutParams.apply {
                 width = iconSize
@@ -149,11 +148,8 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, rect: Rect?) {
         super.onFocusChanged(gainFocus, direction, rect)
+        // The focus fill changes, but the visible height stays identical across both docks.
         paintState()
-        val scale = if (gainFocus && !TvOptions.simpleMotion) 1.06f else 1f
-        animate().scaleX(scale).scaleY(scale)
-            .setInterpolator(android.view.animation.DecelerateInterpolator(1.7f))
-            .setDuration(if (TvOptions.simpleMotion) 0L else if (gainFocus) 155L else 110L).start()
     }
 
     private fun paintState() {
@@ -163,7 +159,13 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             null, QualityPill.OFF, QualityPill.MAC_IDLE -> false
             else -> true
         }
-        shape.setColor(if (focused) 0xffbdeaff.toInt() else 0x44232630)
+        val uhd = quality == QualityPill.LOCAL || quality == QualityPill.MAC_4K || quality == QualityPill.MAC_BOTH
+        if (uhd && !focused) {
+            shape.orientation = GradientDrawable.Orientation.LEFT_RIGHT
+            shape.colors = qualityFill
+        } else {
+            shape.setColor(if (focused) 0xffbdeaff.toInt() else 0x44232630)
+        }
         image?.setColorFilter(when {
             !isEnabled -> 0xff808692.toInt()
             focused -> ink
@@ -173,7 +175,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             setTextColor(if (focused) ink else Color.WHITE)
             // Bind to the glyphs, not the fixed-width pill. Leanback can reuse this view
             // for a shorter caption before the next layout pass.
-            paint.shader = if (enhanced && !focused && text.isNotEmpty()) {
+            paint.shader = if (enhanced && !uhd && !focused && text.isNotEmpty()) {
                 LinearGradient(0f, 0f, paint.measureText(text, 0, text.length), 0f,
                     qualityColors, null, Shader.TileMode.CLAMP)
             } else null
@@ -185,6 +187,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         }
     }
     private companion object {
+        val qualityFill = intArrayOf(0x44232630, 0x76334c78, 0xb04461b2.toInt(), 0xc119829c.toInt())
         val qualityColors = intArrayOf(
             0xff5ef5ef.toInt(), 0xff86caff.toInt(), 0xffccabff.toInt(),
             0xffff91cf.toInt(), 0xffffd88b.toInt()
