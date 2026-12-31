@@ -2,8 +2,11 @@ package com.jing.sakura.compose.screen
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import com.jing.sakura.TvOptions
 import androidx.compose.runtime.mutableStateOf
@@ -34,7 +37,86 @@ import org.junit.Test
 class SettingsPanelTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun onlyTheLastLanguageCommitsAfterThreeSecondsAndLeavingCancelsIt() {
+    @Test fun movingOffTheLanguageRowCancelsTheSwitchEvenWithReducedMotion() {
+        val reduced = TvOptions.simpleMotion
+        val focus = FocusRequester()
+        val saved = mutableListOf<TvLanguage>()
+        var reloads = 0
+        try {
+            TvOptions.simpleMotion = true
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.English) {
+                    Column {
+                        LanguageSetting(Modifier.width(300.dp).focusRequester(focus), { saved.add(it) }) { reloads++ }
+                        androidx.compose.material3.Text("Next", Modifier.focusable())
+                    }
+                }
+            }
+            compose.runOnIdle { focus.requestFocus() }
+            compose.mainClock.autoAdvance = false
+            val row = compose.onNodeWithText("Language")
+            row.performKeyInput { pressKey(Key.DirectionRight) }
+            compose.mainClock.advanceTimeBy(1700)
+            row.performKeyInput { pressKey(Key.DirectionDown) }
+            compose.mainClock.advanceTimeBy(3000)
+            compose.onNodeWithText("Next").assertIsFocused()
+            row.assertTextContains("English")
+            compose.runOnIdle {
+                assertTrue(saved.isEmpty())
+                assertEquals(0, reloads)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            compose.runOnIdle { TvOptions.simpleMotion = reduced }
+        }
+    }
+
+    @Test fun languagePillWaitsForReleaseThenFillsBeforeSwitchingToEnglish() {
+        val saved = mutableListOf<TvLanguage>()
+        var reloads = 0
+        val focus = FocusRequester()
+        val reduced = TvOptions.simpleMotion
+        try {
+            TvOptions.simpleMotion = false
+            compose.setContent {
+                CompositionLocalProvider(LocalTvLanguage provides TvLanguage.Simplified) {
+                    LanguageSetting(Modifier.width(300.dp).focusRequester(focus), { saved.add(it) }) { reloads++ }
+                }
+            }
+            compose.runOnIdle { focus.requestFocus() }
+            val row = compose.onNode(isFocused())
+            compose.mainClock.autoAdvance = false
+            fun colors(): Pair<Color, Color> {
+                val pixels = row.captureToImage().toPixelMap()
+                return pixels[pixels.width / 4, pixels.height / 6] to
+                    pixels[pixels.width * 3 / 4, pixels.height / 6]
+            }
+            row.performKeyInput { keyDown(Key.DirectionRight) }
+            compose.mainClock.advanceTimeBy(3100)
+            row.assertTextContains("English")
+            compose.runOnIdle { assertTrue(saved.isEmpty()) }
+            row.performKeyInput { keyUp(Key.DirectionRight) }
+            compose.mainClock.advanceTimeBy(420)
+            assertEquals(Color.White to Color.White, colors())
+            compose.mainClock.advanceTimeBy(1100)
+            val middle = colors()
+            assertTrue(middle.first.blue > middle.first.red)
+            assertEquals(Color.White, middle.second)
+            compose.mainClock.advanceTimeBy(860)
+            assertTrue(colors().second != Color.White)
+            compose.runOnIdle { assertTrue(saved.isEmpty()) }
+            compose.mainClock.advanceTimeBy(300)
+            compose.runOnIdle {
+                assertEquals(listOf(TvLanguage.English), saved)
+                assertEquals(1, reloads)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            compose.runOnIdle { TvOptions.simpleMotion = reduced }
+        }
+    }
+
+    @Test fun onlyTheLastLanguageCommitsAfterChargingAndLeavingCancelsIt() {
         val language = mutableStateOf(TvLanguage.English)
         val visible = mutableStateOf(true)
         val saved = mutableListOf<TvLanguage>()

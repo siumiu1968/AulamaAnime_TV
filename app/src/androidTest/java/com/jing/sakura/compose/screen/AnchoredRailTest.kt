@@ -26,6 +26,43 @@ import org.junit.Test
 class AnchoredRailTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun returnInsertMovesTheWholeCardAndKeepsTheSelectionAcrossTheLoopThreshold() {
+        fun titles(ids: String) = ids.map { AnimeData(it.toString(), "", it.toString(), sourceId = "fixture") }
+        val source = mutableStateOf(titles("ABCDE"))
+        var opened = ""
+        compose.setContent {
+            val entry = remember { FocusRequester() }
+            PosterRail(source.value, 149.dp, 212.dp, Modifier.focusRequester(entry), animateChanges = true,
+                playMove = {}, focus = {}, open = { opened = it.id })
+            TakeFocus(entry)
+        }
+        fun titleX() = compose.onAllNodesWithText("A", useUnmergedTree = true).onFirst()
+            .fetchSemanticsNode().boundsInRoot.center.x
+        val before = titleX()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle { source.value = titles("ZABCDE") }
+            compose.mainClock.advanceTimeBy(112)
+            val moving = titleX()
+            compose.mainClock.advanceTimeBy(600)
+            val after = titleX()
+            org.junit.Assert.assertTrue("title positions $before / $moving / $after", before < moving && moving < after)
+            compose.onNodeWithContentDescription("A").assertIsFocused()
+            compose.onAllNodesWithText("Z", useUnmergedTree = true).onFirst().assertIsDisplayed()
+            compose.runOnIdle { source.value = source.value.map { it.copy(currentEpisode = "02") } }
+            compose.mainClock.advanceTimeBy(80)
+            assertEquals(after, titleX(), 1f)
+            compose.runOnIdle { source.value = titles("ABCDE") }
+            compose.mainClock.advanceTimeBy(96)
+            compose.onRoot().performKeyInput { pressKey(Key.DirectionRight); pressKey(Key.DirectionCenter) }
+            compose.mainClock.advanceTimeBy(600)
+            compose.onNodeWithContentDescription("B").assertIsFocused()
+            compose.runOnIdle { assertEquals("B", opened) }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun previewHidesOnlyPeersAndKeepsTheRowNavigableUntilThePreviewIsDismissed() {
         val playing = mutableStateOf(false)
         val items = listOf("A", "B", "C").map { AnimeData(it, "", it, sourceId = "test") }

@@ -254,7 +254,7 @@ private fun ShelfPosition(
                     PosterRail(row.value, RailPosterWidth, RailPosterHeight,
                         Modifier.focusProperties { if (index == 0) this.up = up },
                         unfocused = if (home) .15f else .70f, preview = previewActive, entrance = entrance,
-                        focus = focus, open = open)
+                        animateChanges = !home, focus = focus, open = open)
                 }
             }
         }

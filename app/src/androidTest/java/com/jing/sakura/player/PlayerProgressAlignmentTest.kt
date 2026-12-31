@@ -204,8 +204,14 @@ class PlayerProgressAlignmentTest {
                                 if (android.os.Build.VERSION.SDK_INT >= 24) {
                                     val fill = chip.background as GradientDrawable
                                     if (chip === last && !chip.isFocused && quality.contains("4K")) {
-                                        assertTrue(Color.alpha(fill.colors!!.first()) < Color.alpha(fill.colors!!.last()))
+                                        assertEquals(2, fill.colors!!.size)
+                                        val cool = fill.colors!!.first()
                                         val warm = fill.colors!!.last()
+                                        assertTrue(Color.blue(cool) > Color.red(cool))
+                                        assertTrue(Color.alpha(cool) < Color.alpha(warm))
+                                        assertTrue(Color.alpha(warm) <= 96)
+                                        assertTrue(Color.blue(cool) - Color.red(cool) <= 60)
+                                        assertTrue(Color.red(warm) - Color.blue(warm) <= 60)
                                         assertTrue(Color.red(warm) > Color.green(warm) && Color.green(warm) > Color.blue(warm))
                                     } else assertEquals(if (chip.isFocused) Color.WHITE else 0x44232630,
                                         fill.color?.defaultColor)

@@ -58,12 +58,12 @@ import com.jing.sakura.detail.DetailPageViewModel
 import com.jing.sakura.detail.DetailWatchState
 import com.jing.sakura.detail.DetailSuggestionRow
 import com.jing.sakura.detail.detailMetadata
+import com.jing.sakura.detail.detailProgressNumber
 import com.jing.sakura.detail.detailPlayerArg
 import com.jing.sakura.detail.detailSuggestionRow
 import com.jing.sakura.detail.isUpcomingStatus
 import com.jing.sakura.detail.relatedAnimeKey
 import com.jing.sakura.extend.showShortToast
-import com.jing.sakura.auth.favoriteEpisodeNumber
 import com.jing.sakura.player.PlaybackActivity
 import com.jing.sakura.compose.common.LocalTvLanguage
 import com.jing.sakura.compose.common.TvLanguage
@@ -222,7 +222,7 @@ fun DetailScreen(
     }
     // Key only the drawing clocks: the rail cursors, focus and chosen source survive a return.
     val episodeEntrance = remember(entrance, episodes.isNotEmpty()) {
-        if (durationMs == 0 || episodes.isEmpty() || singleMovie) null else PosterEntrance(
+        if (durationMs == 0 || episodes.isEmpty()) null else PosterEntrance(
             minOf(10, episodes.size), delayMs = if (returning) 0 else 240, stepMs = 41, duration = 260
         )
     }
@@ -249,11 +249,7 @@ fun DetailScreen(
     val pick = related
     fun returnToEpisodes() {
         browsing = null
-        when {
-            singleMovie -> expansion.line.requestFocus()
-            episodes.isNotEmpty() -> rail.requestFocus()
-            else -> focus.requestFocus()
-        }
+        if (episodes.isNotEmpty()) rail.requestFocus() else focus.requestFocus()
     }
     LaunchedEffect(browsing != null && related == null) {
         if (browsing != null && related == null) returnToEpisodes()
@@ -308,10 +304,10 @@ fun DetailScreen(
                     Modifier.padding(start = Margin).arrive(1).belowExpansion(expansion))
             } else {
                 SlidingRow(Modifier.padding(start = Margin).arrive(1).belowExpansion(expansion)
-                    .then(if (singleMovie) revealRelated else Modifier).focusGroup(), verticalAlignment = Alignment.CenterVertically) {
+                    .focusGroup(), verticalAlignment = Alignment.CenterVertically) {
                     Action(lines[line].name, Modifier.focusRequester(expansion.line).focusProperties {
                         up = focus
-                        if (!singleMovie) down = rail
+                        down = rail
                     }, Icons.Rounded.ExpandMore, compact = true) { expansion.show(DetailPane.Lines) }
                     if (!singleMovie) {
                         Action(if (reverse) words("倒序", en = "Newest first") else words("正序", en = "Oldest first"), icon = Icons.Rounded.SwapVert, compact = true) { reverse = !reverse }
@@ -320,7 +316,7 @@ fun DetailScreen(
                 }
             }
             Spacer(Modifier.height(5.dp))
-            if (episodes.isNotEmpty() && !singleMovie) key(line) {
+            if (episodes.isNotEmpty()) key(line) {
                 val duration = motion(255)
                 AnimatedContent(reverse, modifier = Modifier.arrive(2).belowExpansion(expansion),
                     transitionSpec = {
@@ -339,7 +335,7 @@ fun DetailScreen(
                         val idx = index(i)
                         val ep = episodes[idx]
                         val current = focused && distance == 0
-                        val fraction = history.progress[favoriteEpisodeNumber(ep.episode)]?.coerceIn(0f,1f) ?: 0f
+                        val fraction = history.progress[detailProgressNumber(viewModel.sourceId, ep.episode)] ?: 0f
                         val opacity = animateFloatAsState(
                             if (distance < 3 || (focused && !idle)) 1f else (1f - (distance - 2) * .16f).coerceAtLeast(.26f),
                             tween(motion(if (idle) 430 else 115)), label = "episode light")
