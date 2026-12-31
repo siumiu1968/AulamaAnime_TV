@@ -280,19 +280,45 @@ class PreviewPlaybackHandoffTest {
         compose.waitUntil(timeoutMillis = 5_000) { releases.get() == 1 }
     }
 
+    @Test fun activePreviewRefillsEarlyWithoutIncreasingHiddenPreloadOrStartDelay() {
+        compose.runOnUiThread {
+            val control = PreviewHandoffLoadControl.create()
+            val playerId = PlayerId.UNSET
+            val period = MediaPeriodId(Any())
+            fun at(ms: Long, playing: Boolean = true, rebuffering: Boolean = false) =
+                LoadControl.Parameters(playerId, Timeline.EMPTY, period, 0L, ms * 1_000L,
+                    1f, playing, rebuffering, C.TIME_UNSET)
+            control.onPrepared(playerId)
+            try {
+                assertTrue(control.shouldContinueLoading(at(0, playing = false)))
+                assertFalse(control.shouldContinueLoading(at(5_000, playing = false)))
+                assertTrue(control.shouldStartPlayback(at(400)))
+                assertTrue(control.shouldContinueLoading(at(5_000)))
+                assertFalse(control.shouldContinueLoading(at(12_000)))
+                assertFalse(control.shouldContinueLoading(at(8_000)))
+                assertTrue(control.shouldContinueLoading(at(5_900)))
+                assertFalse(control.shouldStartPlayback(at(800, rebuffering = true)))
+                assertTrue(control.shouldStartPlayback(at(1_800, rebuffering = true)))
+                assertFalse(control.canPrefetch)
+            } finally {
+                control.onReleased(playerId)
+            }
+        }
+    }
+
     @Test fun promotionRestoresNormalBufferPolicyWithoutDiscardingAllocations() {
         compose.runOnUiThread {
             val control = PreviewHandoffLoadControl.create()
             val playerId = PlayerId.UNSET
             val parameters = LoadControl.Parameters(playerId, Timeline.EMPTY, MediaPeriodId(Any()),
-                60_000_000L, 6_000_000L, 1f, true, false, C.TIME_UNSET)
+                60_000_000L, 12_000_000L, 1f, true, false, C.TIME_UNSET)
             control.onPrepared(playerId)
             assertEquals(60_000_000L, control.getBackBufferDurationUs(playerId))
             assertTrue(control.retainBackBufferFromKeyframe(playerId))
             val allocator = control.allocator
             val allocation = allocator.allocate()
             val allocated = allocator.totalBytesAllocated
-            assertFalse(control.shouldContinueLoading(parameters)) // Preview stops above five seconds.
+            assertFalse(control.shouldContinueLoading(parameters))
             control.promote()
             assertSame(allocator, control.allocator)
             assertEquals(allocated, allocator.totalBytesAllocated)
