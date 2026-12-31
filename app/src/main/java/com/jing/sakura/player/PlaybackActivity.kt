@@ -5,7 +5,10 @@ import android.app.ActivityOptions
 import androidx.activity.result.ActivityResultLauncher
 import androidx.core.app.ActivityOptionsCompat
 import android.graphics.Bitmap
+import android.view.SurfaceView
 import android.view.ViewGroup
+import android.os.SystemClock
+import androidx.media3.exoplayer.ExoPlayer
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.content.Context
@@ -65,6 +68,7 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     internal var continuingPreview = false
         private set
     private var previewBitmap: Bitmap? = null
+    private var revealingPreview = false
     private var windowMotion = PlayerWindowMotion.None
     private var returning = false
     private var exitSave: Job? = null
@@ -132,7 +136,8 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
                 previewTransfer?.snapshot == null) cachedCover(arg.coverUrl)?.let(::showCachedCover)
             previewTransfer?.snapshot?.let { bitmap ->
                 previewBitmap = bitmap
-                previewSnapshot = showPlayerImage(bitmap, ImageView.ScaleType.FIT_CENTER).also { frame ->
+                previewSnapshot = showPlayerImage(bitmap, ImageView.ScaleType.CENTER_CROP).also { frame ->
+                    frame.setBackgroundColor(android.graphics.Color.BLACK)
                     frame.doOnPreDraw { frame.postOnAnimation { removeOutgoingPreview() } }
                     // A failed video renderer may never report a frame.
                     frame.postDelayed(previewTimeout, 6_000L)
@@ -250,11 +255,28 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
 
     internal fun takePreviewPlayer(): PreviewPlaybackTransfer? = previewTransfer.also { previewTransfer = null }
 
-    internal fun onPlaybackFirstFrame() {
+    internal fun onPlaybackFirstFrame(video: SurfaceView?, player: ExoPlayer?, fixedUhd: Boolean) {
         fadeLaunchCover()
         val image = previewSnapshot ?: return
-        if (windowMotion == PlayerWindowMotion.None) return clearPreviewSnapshot()
-        image.animate().alpha(0f).setDuration(160L).withEndAction { clearPreviewSnapshot() }.start()
+        if (revealingPreview) return
+        revealingPreview = true
+        val gate = PreviewSurfaceGate(fixedUhd)
+        val start = SystemClock.uptimeMillis()
+        // A codec's first submission can precede the new surface's final layout.
+        // Keep the preview opaque until the next frame on that same geometry.
+        fun checkFrame() {
+            if (previewSnapshot !== image) return
+            val holder = video?.holder
+            val bounds = holder?.surfaceFrame?.takeIf { holder.surface.isValid && !video.isLayoutRequested }
+            val count = player?.videoDecoderCounters?.run { ensureUpdated(); renderedOutputBufferCount }
+            if (!gate.ready(bounds?.width() ?: 0, bounds?.height() ?: 0, count, SystemClock.uptimeMillis() - start)) {
+                image.postOnAnimation { checkFrame() }
+                return
+            }
+            if (windowMotion == PlayerWindowMotion.None) clearPreviewSnapshot()
+            else image.animate().alpha(0f).setDuration(100L).withEndAction { clearPreviewSnapshot() }.start()
+        }
+        checkFrame()
     }
 
     private fun removeOutgoingPreview() {
@@ -270,6 +292,7 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
             it.removePreviewFrame()
         }
         previewSnapshot = null
+        revealingPreview = false
         previewBitmap?.recycle()
         previewBitmap = null
     }

@@ -416,7 +416,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
             }
             progressBarManager.initialDelay = 300L
-            (activity as? PlaybackActivity)?.onPlaybackFirstFrame()
+            (activity as? PlaybackActivity)?.onPlaybackFirstFrame(surfaceView, player, videoOutput.fixedUhd)
             if (previewQualityPromotionPending) {
                 previewQualityPromotionPending = false
                 // Lift preview's 720p cap after the new surface has displayed a frame. No seek,
@@ -1066,7 +1066,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         adoptedPreviewHandoffId = null
         val sourceOnly = payload.previewHandoffId != null && payload.previewHandoffId == macPreviewSource
         macPreviewSource = null
-        if (!retainsPreview) assisted?.release()
+        if (!retainsPreview && assisted != null) {
+            assisted.release()
+            syncVideoOutput()
+        }
         if (payload.previewHandoffId != null && !retainsPreview && !sourceOnly && assisted == null) {
             // The preview can fail after the activity claims it but before this listener binds.
             // Never strand a READY payload on an already-ended/error player or reuse that URL.
@@ -1624,6 +1627,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
             trackSelector = transfer.trackSelector
             adoptedPreviewHandoffId = viewModel.anime.previewHandoffId
             previewMac = transfer.mac
+            // Size the destination before Leanback attaches the already-running UHD decoder.
+            if (previewMac != null) syncVideoOutput()
             previewQualityPromotionPending = transfer.mac == null
             return transfer.player.apply {
                 volume = 1f
@@ -2145,7 +2150,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun supports4kOutput() = outputPlan().supported
 
-    private fun syncVideoOutput(activeMac: MacAssistConfig? = appliedMacConfig.takeIf { macActive && !macSpeedBypass }) {
+    private fun syncVideoOutput(activeMac: MacAssistConfig? =
+        previewMac?.config ?: appliedMacConfig.takeIf { macActive && !macSpeedBypass }) {
         if (!isAdded || view == null || streamer != null) return
         if (!requestsUhdOutput(current4kMode, activeMac)) {
             videoOutput.release()
