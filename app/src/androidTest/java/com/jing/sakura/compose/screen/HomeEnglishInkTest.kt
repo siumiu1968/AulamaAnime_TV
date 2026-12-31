@@ -55,10 +55,10 @@ class HomeEnglishInkTest {
         }
         val text = when {
             caption -> List(3) { "Jumping, playing, flying" }.joinToString("\n")
-            scrolling -> "$word $word"
+            scrolling -> "$word $word $word $word"
             else -> word
         }
-        val size = if (caption) 15 else if (scrolling) 29 else 35
+        val size = if (caption) 15 else if (scrolling) (if (language == TvLanguage.English) 27 else 29) else 35
         val lines = if (caption) 3 else 1
         val width = 320.dp
         val scale = mutableFloatStateOf(1f)

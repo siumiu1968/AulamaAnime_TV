@@ -59,9 +59,9 @@ fun AutoMarqueeText(
     var textWidth by remember(text) { mutableIntStateOf(0) }
     val measured = singlePass && viewport > 0 && (textWidth > 0 || text.isEmpty())
     val distance = if (measured) (textWidth - viewport).coerceAtLeast(0) else 0
-    val scrolls = if (singlePass) distance > 0 else enabled && overflows
+    val scrolls = if (singlePass) distance > 2 else enabled && overflows
     var marqueeStarted by remember(text, scrolls) { mutableStateOf(false) }
-    val edgeFade = 14.dp
+    val edgeFade = if (style.fontSize.value >= 20f) 20.dp else 14.dp
 
     // The English featured carousel reads once and rests on the last word. Other
     // titles still use the looping foundation marquee below.
