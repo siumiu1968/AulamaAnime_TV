@@ -122,6 +122,11 @@ internal fun SearchOverlay(
     val viewModel = remember(sourceId, accountKey) {
         GlobalContext.get().get<SearchViewModel> { parametersOf(sourceId) }
     }
+    SearchOverlayContent(viewModel, origin, onClose)
+}
+
+@Composable
+internal fun SearchOverlayContent(viewModel: SearchViewModel, origin: Rect?, onClose: () -> Unit) {
     val focusTrap = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val searchPainter = rememberVectorPainter(Icons.Rounded.Search)
@@ -236,8 +241,8 @@ internal fun SearchOverlay(
                     true
                 } else closing
             }
-            .focusGroup()
             .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup()
             .drawWithCache {
                 val rim = Stroke(1.25.dp.toPx())
                 val toolBorderWidth = 1.08.dp.toPx()
@@ -337,6 +342,13 @@ internal fun SearchOverlay(
     val input = remember { FocusRequester() }
     val search = remember { FocusRequester() }
     val history = viewModel.searchHistoryPager.collectAsLazyPagingItems()
+    val voiceAction = remember { FocusRequester() }
+    val clearAll = remember { FocusRequester() }
+    val firstHistory = remember { FocusRequester() }
+    fun Modifier.headerNavigation() = focusProperties {
+        up = input
+        down = if (history.itemCount > 0) clearAll else FocusRequester.Cancel
+    }
     var query by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf(false) }
     LaunchedEffect(editing) {
@@ -385,7 +397,7 @@ internal fun SearchOverlay(
             .then(if (paintBackground) Modifier.background(Ink) else Modifier)
             .then(contentModifier)
             .padding(horizontal = Margin, vertical = 40.dp),
-        horizontalArrangement = Arrangement.spacedBy(56.dp)
+        horizontalArrangement = Arrangement.spacedBy(24.dp)
     ) {
         Column(Modifier.weight(1f)) {
             PageTitle(words("搜尋","搵動漫", en = "Search"), 32, stage(0.00f, 0.34f, 18f, 0.96f))
@@ -410,6 +422,8 @@ internal fun SearchOverlay(
                                 Key.DirectionDown -> {
                                     editing = false
                                     keyboard?.hide()
+                                    search.requestFocus()
+                                    return@onPreviewKeyEvent true
                                 }
                                 else -> {
                                     if (!editing && event.utf16CodePoint >= 32) {
@@ -431,19 +445,21 @@ internal fun SearchOverlay(
                 keyboardActions = KeyboardActions(onSearch = { submit(query) })
             )
             Row(Modifier.padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Action(words("搜尋", en = "Search"), stage(0.24f, 0.34f, 18f, 0.94f).focusRequester(search), Icons.Rounded.Search) { submit(query) }
-                Action(words("語音搜尋", en = "Voice search"), stage(0.33f, 0.34f, 18f, 0.94f), icon = Icons.Rounded.Mic) {
+                Action(words("搜尋", en = "Search"), stage(0.24f, 0.34f, 18f, 0.94f).focusRequester(search).headerNavigation(), Icons.Rounded.Search) { submit(query) }
+                Action(words("語音搜尋", en = "Voice search"), stage(0.33f, 0.34f, 18f, 0.94f).focusRequester(voiceAction).headerNavigation(), icon = Icons.Rounded.Mic) {
                     runCatching { voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }
                         .onFailure { voiceMissing = true }
                 }
-                if (query.isNotEmpty()) Action(words("清除", en = "Clear"), stage(0.40f, 0.32f, 16f, 0.94f), icon = Icons.Rounded.Close) { query = ""; input.requestFocus() }
+                if (query.isNotEmpty()) Action(words("清除", en = "Clear"), stage(0.40f, 0.32f, 16f, 0.94f).headerNavigation(), icon = Icons.Rounded.Close) { query = ""; input.requestFocus() }
             }
             if (voiceMissing) Caption(words("這部電視未提供語音搜尋。","呢部電視未支援語音搜尋。", en = "Voice search is unavailable on this TV."))
             if (history.itemCount > 0) {
                 Row(stage(0.42f, 0.36f, 16f, 0.97f), verticalAlignment = Alignment.CenterVertically) {
                     Heading(words("最近搜尋", en = "Recent searches"),19, Modifier.weight(1f))
-                    Action(words("全部清除", en = "Clear all"), compact = true, destructive = true) { clear = "" }
+                    Action(words("全部清除", en = "Clear all"),
+                        Modifier.focusRequester(clearAll).focusProperties { up = voiceAction; down = firstHistory },
+                        compact = true, destructive = true) { clear = "" }
                 }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2), modifier = Modifier.fillMaxWidth().weight(1f),
@@ -458,23 +474,25 @@ internal fun SearchOverlay(
                                 stage(0.50f + rowIdx * 0.09f, 0.34f, 16f, 0.96f),
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                Action(text, Modifier.weight(1f), Icons.Rounded.History, compact = true,
+                                val navigation = if (i < 2) Modifier.focusProperties { up = clearAll } else Modifier
+                                val entry = if (i == 0) navigation.focusRequester(firstHistory) else navigation
+                                Action(text, Modifier.weight(1f).then(entry), Icons.Rounded.History, compact = true,
                                     idleColor = Color.White.copy(.07f)) { submit(text) }
-                                Action(words("刪除", en = "Delete"), compact = true, destructive = true) { clear = text }
+                                Action(words("刪除", en = "Delete"), navigation, compact = true, destructive = true) { clear = text }
                             }
                         }
                     }
                 }
             }
         }
-        if (server.isNotBlank()) Column(Modifier.width(211.dp).padding(top = 67.dp),horizontalAlignment = Alignment.CenterHorizontally) {
+        if (server.isNotBlank()) Column(Modifier.width(248.dp).padding(top = 52.dp),horizontalAlignment = Alignment.CenterHorizontally) {
             Box(stage(0.30f, 0.38f, 26f, 0.88f)) {
-                CodeImage(server, 204)
+                CodeImage(server, 248)
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(16.dp))
             Heading(words("用手機輸入", en = "Use your phone"), 19, stage(0.44f, 0.34f, 14f, 0.97f))
             Spacer(Modifier.height(9.dp))
-            Caption(words("連上相同 Wi-Fi 後掃碼","連同一個 Wi-Fi 再掃碼", en = "Connect your phone to the same Wi-Fi as your TV, then scan the QR code."),
+            Caption(words("連上相同 Wi-Fi 後掃碼","連同一個 Wi-Fi 再掃碼", en = "Scan on the same Wi-Fi as your TV."),
                 stage(0.52f, 0.34f, 12f, 0.98f), lines = 4)
         }
     }
