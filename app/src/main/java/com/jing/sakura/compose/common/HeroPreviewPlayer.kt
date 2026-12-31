@@ -35,7 +35,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.jing.sakura.player.englishSubtitles
+import com.jing.sakura.player.englishPlayback
 import com.jing.sakura.player.hasEnglishDialogue
 import com.jing.sakura.repo.EnglishEditions
 import com.jing.sakura.player.styleEnglishSubtitles
@@ -497,11 +497,13 @@ internal class HeroPreviewController(
         val current = ensurePlayer()
         val limit = Tv4kMode.OFF.trackConstraint
         val selector = checkNotNull(trackSelector)
-        val parameters = selector.buildUponParameters()
+        // The same preview player can switch languages. Start with the TV's viewport and ABR defaults.
+        val parameters = DefaultTrackSelector.Parameters.Builder(context)
+            .setExceedVideoConstraintsIfNecessary(true)
             .setMaxVideoSize(if (session == null) MAX_VIDEO_WIDTH else limit.maxWidth,
                 if (session == null) MAX_VIDEO_HEIGHT else limit.maxHeight)
             .setMaxVideoBitrate(if (session == null) MAX_VIDEO_BITRATE else limit.maxBitrate)
-        if (spec.englishCaptions != null) parameters.englishSubtitles()
+        if (spec.englishCaptions != null) parameters.englishPlayback()
         selector.setParameters(parameters)
         val source = episodeMediaSource(okHttpClient, activeUrl, spec.headers, checkNotNull(loadControl),
             spec.englishCaptions, englishStream = spec.navigateToPlayerArg.sourceId == com.jing.sakura.repo.EnglishSource.ID)

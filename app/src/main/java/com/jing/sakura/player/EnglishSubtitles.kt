@@ -13,9 +13,15 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import com.jing.sakura.repo.EnglishProvider
 
-/** A system caption preference or a previous player's language must not replace full dialogue. */
+/** Pin a single supported rendition up to Full HD, independent of preview size and bandwidth.
+ * A lower-only playlist can still play at its best available resolution. */
 @UnstableApi
-internal fun TrackSelectionParameters.Builder.englishSubtitles() = apply {
+internal fun TrackSelectionParameters.Builder.englishPlayback() = apply {
+    clearViewportSizeConstraints()
+    setMaxVideoSize(1920, 1080)
+    setMaxVideoBitrate(Int.MAX_VALUE)
+    setForceHighestSupportedBitrate(true)
+    // A system caption preference or a previous player's language must not replace full dialogue.
     clearOverridesOfType(C.TRACK_TYPE_TEXT)
     setPreferredAudioLanguage("ja")
     setPreferredTextLanguage("en")
