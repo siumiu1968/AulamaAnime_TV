@@ -25,6 +25,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -32,6 +35,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.jing.sakura.R
+import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
 import com.jing.sakura.TvSession
 import com.jing.sakura.compose.common.LocalTvLanguage
@@ -49,7 +53,67 @@ import com.jing.sakura.timeline.TimelineViewModel
 import com.jing.sakura.timeline.initialBrowseDay
 
 internal fun weekdayTabLabel(day: String, language: TvLanguage): String =
-    if (language == TvLanguage.English) day.take(3) else day
+    if (language == TvLanguage.English) day.take(3) else day.replace("星期", "週").replace("周", "週")
+
+private fun Int.wrapDay(count: Int) = ((this % count) + count) % count
+
+// Keep one focus target and move the strip behind it. The cursor crosses Sunday in
+// a single step, including when the next remote repeat interrupts a running slide.
+@Composable internal fun WeekdayWheel(
+    days: List<String>, cursor: Int, modifier: Modifier, move: (Int) -> Unit, enter: () -> Unit
+) {
+    val language = LocalTvLanguage.current
+    var focused by remember { mutableStateOf(false) }
+    val position by animateFloatAsState(cursor.toFloat(), tween(motion(190), easing = LinearOutSlowInEasing),
+        label = "weekday")
+    val centre by remember { derivedStateOf { position.roundToInt() } }
+    val label = days[cursor.wrapDay(days.size)]
+    fun shift(step: Int) {
+        if (days.size < 2) return
+        TvAudio.tick()
+        move(step)
+    }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        @Composable fun arrow(step: Int) = Modifier.size(36.dp).focusProperties { canFocus = false }
+            .clickable(remember { MutableInteractionSource() }, null) { shift(step) }.padding(6.dp)
+        Icon(Icons.Rounded.ChevronLeft, words("上一日", en = "Previous day"), arrow(-1), tint = Color.White)
+        BoxWithConstraints(Modifier.weight(1f).height(44.dp).clipToBounds()
+            .onFocusChanged { focused = it.isFocused }
+            .onPreviewKeyEvent {
+                val step = when (it.key) {
+                    Key.DirectionLeft -> -1
+                    Key.DirectionRight -> 1
+                    else -> return@onPreviewKeyEvent false
+                }
+                if (it.type == KeyEventType.KeyDown) shift(step)
+                true
+            }
+            .semantics { contentDescription = label }
+            .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = enter),
+            contentAlignment = Alignment.Center) {
+            val step = maxWidth / (if (maxWidth >= 255.dp) 5 else 3)
+            val pitch = with(LocalDensity.current) { step.toPx() }
+            Box(Modifier.width(step - 3.dp).height(36.dp).background(
+                if (focused) Color.White else Rose.copy(.25f), RoundedCornerShape(50)))
+            for (slot in centre - 3..centre + 3) key(slot) {
+                val distance = abs(slot - position)
+                val emphasis = (1f - distance).coerceIn(0f, 1f)
+                val edge = ((maxWidth.value / step.value + 1f) / 2f - distance).coerceIn(0f, 1f)
+                Box(Modifier.width(step).graphicsLayer {
+                    translationX = (slot - position) * pitch
+                    alpha = edge * (1f - .19f * distance).coerceIn(0f, 1f)
+                    scaleX = .91f + .09f * emphasis
+                    scaleY = scaleX
+                }.then(if (slot == cursor) Modifier else Modifier.clearAndSetSemantics { }),
+                    contentAlignment = Alignment.Center) {
+                    Caption(weekdayTabLabel(days[slot.wrapDay(days.size)], language), size = 15,
+                        color = androidx.compose.ui.graphics.lerp(Color.White, if (focused) Ink else Rose, emphasis))
+                }
+            }
+        }
+        Icon(Icons.Rounded.ChevronRight, words("下一日", en = "Next day"), arrow(1), tint = Color.White)
+    }
+}
 
 private val englishAiringTime = Regex("""((?:.+ · )?(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) )?)([01]\d|2[0-3]):([0-5]\d)""")
 
@@ -86,20 +150,21 @@ internal fun AnimeData.withLocalAiringLabel(use24HourClock: Boolean): AnimeData 
     val preview by viewModel.previewState.collectAsState()
     val initialDay = days.initialBrowseDay(viewModel.sourceId)
     val weekdays = days.timeline.map { it.first }
-    var day by remember(weekdays, initialDay) { mutableIntStateOf(initialDay) }
+    var cursor by remember(weekdays, initialDay) { mutableIntStateOf(initialDay) }
+    val day = cursor.wrapDay(weekdays.size)
     val use24HourClock = !english || android.text.format.DateFormat.is24HourFormat(context)
     val entries = days.timeline[day].second
     val list = remember(entries, english, use24HourClock) {
         if (!english) entries
         else entries.map { it.withLocalAiringLabel(use24HourClock) }
     }
-    val tabs = remember(weekdays, initialDay) { weekdays.map { FocusRequester() } }
+    val wheel = remember(weekdays, initialDay) { FocusRequester() }
     val first = remember { FocusRequester() }
     var selectedId by remember(day) { mutableStateOf<String?>(null) }
     val selected = list.firstOrNull { it.id == selectedId } ?: list.firstOrNull()
     var rail by remember { mutableStateOf(false) }
     LaunchedEffect(list.isEmpty()) {
-        if (rail && list.isEmpty()) tabs[day].requestFocus()
+        if (rail && list.isEmpty()) wheel.requestFocus()
     }
     LaunchedEffect(day,top) {
         if (top) { delay(175); viewModel.prepareDay(day) }
@@ -108,7 +173,7 @@ internal fun AnimeData.withLocalAiringLabel(use24HourClock: Boolean): AnimeData 
         if (top && selected != null) { delay(160); viewModel.loadSynopsis(selected) }
     }
     val armed = PreviewRequest(selected?.takeIf { rail }, viewModel::preparePreview, viewModel::cancelPreview)
-    BackHandler(rail) { tabs[day].requestFocus() }
+    BackHandler(rail) { wheel.requestFocus() }
     val headerHeight = 80.dp
     val coverModifier = remember(headerHeight) { Modifier.softHeaderFade(headerHeight) }
     Box(Modifier.fillMaxSize().background(Ink)) {
@@ -127,24 +192,13 @@ internal fun AnimeData.withLocalAiringLabel(use24HourClock: Boolean): AnimeData 
                     else timelineDisplayStatus(label, selected.year).substringAfter(" · "))
         } else Caption(if (days.fromCache) words("當日沒有離線資料","呢日冇離線資料", en = "No offline data for this day")
             else words("當日暫無更新","呢日暫時未有更新", en = "Nothing airing on this day"),Modifier.align(Alignment.Center),size = 19)
-        SlidingRow(Modifier.padding(horizontal = Margin).height(headerHeight), large = true,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PageTitle(words("時間表", en = "Schedule"), modifier = Modifier.padding(end = 12.dp))
-            days.timeline.forEachIndexed { i,pair ->
-                val fullDay = pair.first
-                val label = weekdayTabLabel(fullDay, LocalTvLanguage.current)
-                Action(label, Modifier.weight(1f).semantics {
-                    if (label != fullDay) contentDescription = fullDay
-                }.focusRequester(tabs[i]).focusProperties {
-                    if (tabs.size > 1) {
-                        if (i == 0) left = tabs.last()
-                        if (i == tabs.lastIndex) right = tabs.first()
-                    }
-                    if (list.isNotEmpty()) down = first
-                }, selected = rail && i == day, compact = true, onFocus = { day = i; rail = false }) {
-                    if (list.isNotEmpty()) first.requestFocus()
-                }
-            }
+        Row(Modifier.padding(start = Margin).width(copyWidth).height(headerHeight),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PageTitle(words("時間表", en = "Schedule"))
+            WeekdayWheel(weekdays, cursor, Modifier.weight(1f).focusRequester(wheel)
+                .onFocusChanged { if (it.hasFocus) rail = false }
+                .focusProperties { if (list.isNotEmpty()) down = first },
+                move = { cursor += it }, enter = { if (list.isNotEmpty()) first.requestFocus() })
         }
         if (list.isNotEmpty()) key(day) {
             Column(Modifier.padding(top = 271.dp)) {
@@ -156,11 +210,11 @@ internal fun AnimeData.withLocalAiringLabel(use24HourClock: Boolean): AnimeData 
                     else -> label
                 }
                 Heading(heading, 18, Modifier.padding(start = Margin))
-                PosterRail(list, RailPosterWidth, RailPosterHeight, Modifier.focusRequester(first).focusProperties { up = tabs[day] },
+                PosterRail(list, RailPosterWidth, RailPosterHeight, Modifier.focusRequester(first).focusProperties { up = wheel },
                     entrance = rememberPosterEntrance(minOf(list.size, 6)),
                     preview = playingPreview, focus = { rail = true; selectedId = it.id }) { DetailActivity.startActivity(context, it, viewModel.sourceId) }
             }
         }
-        TakeFocus(tabs[initialDay], tabs)
+        TakeFocus(wheel, wheel)
     }
 }

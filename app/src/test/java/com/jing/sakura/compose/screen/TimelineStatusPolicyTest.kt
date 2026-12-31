@@ -51,11 +51,11 @@ class TimelineStatusPolicyTest {
     }
 
     @Test
-    fun weekdayTabsAreShortOnlyInEnglish() {
+    fun weekdayWheelUsesCompactLabels() {
         val week = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
         assertEquals(listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
             week.map { weekdayTabLabel(it, TvLanguage.English) })
-        assertEquals("星期三", weekdayTabLabel("星期三", TvLanguage.Traditional))
+        assertEquals("週三", weekdayTabLabel("星期三", TvLanguage.Traditional))
     }
 
     @Test
