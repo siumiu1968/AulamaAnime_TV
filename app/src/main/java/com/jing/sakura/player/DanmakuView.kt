@@ -205,6 +205,7 @@ internal class DanmakuPainter {
 internal class DanmakuView(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     var position: () -> Long = { 0L }
     var playbackSpeed: () -> Float = { 1f }
+    var elapsedNanos: () -> Long = SystemClock::elapsedRealtimeNanos
     private val painter = DanmakuPainter()
     private val paint = painter.paint
     private val smoothClock = DanmakuSmoothClock()
@@ -216,6 +217,8 @@ internal class DanmakuView(context: Context, attrs: AttributeSet?) : View(contex
     }
     private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val badgeRect = RectF()
+    private var badgeEpisode: EnglishEpisode? = null
+    private var badgeStartedMs = -1L
     private var cursor = 0
     private var last = -1L
     private var running = false
@@ -256,16 +259,36 @@ internal class DanmakuView(context: Context, attrs: AttributeSet?) : View(contex
         invalidate()
     }
 
-    private fun drawAttribution(canvas: Canvas, unit: Float) {
+    fun beginCommentEpisode(episode: EnglishEpisode) {
+        // The backup line can number the same episode differently after a prologue.
+        val key = episode.subtitleOn(1) ?: episode
+        if (key == badgeEpisode) return
+        badgeEpisode = key
+        badgeStartedMs = -1L
+    }
+
+    private fun drawAttribution(canvas: Canvas, unit: Float, elapsedMs: Long) {
+        if (badgeStartedMs < 0L) {
+            if (live.none { it.cue.translated }) return
+            badgeStartedMs = elapsedMs
+        }
+        // Playback time can freeze, jump or run at 2×. The notice uses real elapsed time.
+        val fadeMs = elapsedMs - badgeStartedMs - 3_000L
+        if (fadeMs >= 400L) return
+        if (!running || live.isEmpty()) {
+            if (fadeMs < 0L) postInvalidateDelayed(-fadeMs) else postInvalidateOnAnimation()
+        }
+        val opacity = 1f - fadeMs.coerceAtLeast(0L) / 400f
         val h = 12f * unit
         val right = width - 18f * unit
         val top = 9f * unit
         val pad = 3f * unit
         badgeRect.set(right - h * attribution.width / attribution.height, top, right, top + h)
-        badgePaint.color = 0xb3000000.toInt()
+        badgePaint.color = Color.BLACK
+        badgePaint.alpha = (179 * opacity).roundToInt()
         canvas.drawRoundRect(badgeRect.left - pad * 2, top - pad, right + pad * 2, top + h + pad,
             pad, pad, badgePaint)
-        badgePaint.alpha = 255
+        badgePaint.alpha = (255 * opacity).roundToInt()
         canvas.drawBitmap(attribution, null, badgeRect, badgePaint)
     }
 
@@ -295,7 +318,8 @@ internal class DanmakuView(context: Context, attrs: AttributeSet?) : View(contex
 
     override fun onDraw(canvas: Canvas) {
         if (cues.isEmpty() || width <= 0) return
-        val now = smoothClock.sample(position(), SystemClock.elapsedRealtimeNanos(), running, playbackSpeed())
+        val elapsed = elapsedNanos()
+        val now = smoothClock.sample(position(), elapsed, running, playbackSpeed())
         val unit = width / 960f
         val speed = width.toFloat() / DANMAKU_SCROLL_MS
         if (last < 0 || now < last || now - last > 650) {
@@ -324,7 +348,7 @@ internal class DanmakuView(context: Context, attrs: AttributeSet?) : View(contex
             val x = if (line.fixed) (width - line.width) / 2 else width - (now - line.cue.ms) * speed
             painter.draw(canvas, line.cue.text, x, line.lane, line.cue.rgb, line.cue.type == "bottom")
         }
-        if (live.any { it.cue.translated }) drawAttribution(canvas, unit)
+        drawAttribution(canvas, unit, elapsed / 1_000_000L)
         if (!running) return
         removeCallbacks(wake)
         if (live.isNotEmpty()) {

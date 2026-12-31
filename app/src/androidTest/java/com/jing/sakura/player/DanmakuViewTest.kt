@@ -14,6 +14,59 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class DanmakuViewTest {
+    @Test fun translationBadgeFadesOncePerEpisodeEvenWhenPausedOrSwitchingLines() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        inst.runOnMainSync {
+            val view = DanmakuView(inst.targetContext, null)
+            val bitmap = Bitmap.createBitmap(960, 540, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            var elapsed = 0L
+            var position = 0L
+            view.elapsedNanos = { elapsed * 1_000_000L }
+            view.position = { position }
+            view.layout(0, 0, 960, 540)
+            fun badgeAt(ms: Long): Int {
+                elapsed = ms
+                bitmap.eraseColor(Color.TRANSPARENT)
+                view.draw(canvas)
+                return Color.alpha(bitmap.getPixel(940, 22))
+            }
+            try {
+                val first = EnglishEpisode(97767, 34281, 1)
+                val native = Cue(0L, "Hello", "top", 0xffffff)
+                val translated = native.copy(text = "Welcome", translated = true)
+                view.beginCommentEpisode(first)
+                view.submit(listOf(native))
+                assertEquals(0, badgeAt(0))
+                view.submit(listOf(translated))
+                val full = badgeAt(10_000)
+                assertTrue(full > 0)
+                view.setPlaying(false)
+                assertEquals(full, badgeAt(13_000))
+                assertTrue(badgeAt(13_200) in 1 until full)
+                assertEquals(0, badgeAt(13_400))
+                assertTrue((0..90).any { y ->
+                    (370..590).any { x -> Color.alpha(bitmap.getPixel(x, y)) > 0 }
+                })
+                view.setPlaying(true)
+                position = 20_000L
+                view.append(listOf(translated.copy(ms = position)))
+                assertEquals(0, badgeAt(14_000))
+                position = 0L
+                view.submit(emptyList())
+                view.beginCommentEpisode(first.copy(server = 2, number = 2))
+                view.submit(listOf(translated))
+                assertEquals(0, badgeAt(15_000))
+                view.beginCommentEpisode(first.copy(number = 2))
+                view.submit(listOf(translated))
+                assertEquals(full, badgeAt(16_000))
+            } finally {
+                view.setPlaying(false)
+                bitmap.recycle()
+            }
+        }
+    }
+
     @Test fun packagedDictionariesSupportBothTraditionalWritingSystems() {
         assertEquals("裏面的台詞", localizeDanmaku("里面的台词", TvLanguage.Cantonese))
         assertEquals("裡面的臺詞", localizeDanmaku("里面的台词", TvLanguage.Traditional))

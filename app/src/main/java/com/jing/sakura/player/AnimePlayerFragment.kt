@@ -1823,6 +1823,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val language = TvLanguagePreferences.get(requireContext()).language.value
         val episode = if (language == TvLanguage.English && Build.VERSION.SDK_INT >= 23)
             viewModel.commentEpisode(index) else null
+        if (episode != null) overlay?.beginCommentEpisode(episode)
         commentJob = viewLifecycleOwner.lifecycleScope.launch {
             com.jing.sakura.TvSession.awaitActive()
             fun current() = isActive && isAdded && index == viewModel.playIndex &&
