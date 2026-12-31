@@ -1117,7 +1117,7 @@ class AulamaAuthRepository(
 
     internal suspend fun episodeDanmaku(id: String, index: Int, simplified: Boolean,
                                         provider: String = "cycani", sectionId: String? = null,
-                                        danmakuTrack: String? = null): String? {
+                                        danmakuTrack: String? = null, durationMs: Long? = null): String? {
         val url = "$API_BASE/community/danmaku".toHttpUrl().newBuilder()
             .addQueryParameter("animeId", id).addQueryParameter("episodeIndex", index.toString())
             .addQueryParameter("provider", provider)
@@ -1125,11 +1125,19 @@ class AulamaAuthRepository(
             .apply {
                 if (sectionId != null) addQueryParameter("episodeId", sectionId)
                 if (danmakuTrack != null) addQueryParameter("danmakuTrack", danmakuTrack)
+                if (durationMs != null && durationMs >= 60_000L) {
+                    addQueryParameter("duration", String.format(java.util.Locale.US, "%.1f", durationMs / 1000.0))
+                }
             }.build()
         return requestEpisodeDanmaku(url)
     }
 
-    internal suspend fun chineseDanmakuForTranslation(id: String, index: Int, provider: String): String? {
+    internal suspend fun chineseDanmakuForTranslation(
+        id: String,
+        index: Int,
+        provider: String,
+        durationMs: Long? = null
+    ): String? {
         if (com.jing.sakura.repo.EnglishSource.pair(id) == null || index !in 0..9999 ||
             (provider != "en1" && provider != "en2")) return null
         val url = "$API_BASE/community/danmaku".toHttpUrl().newBuilder()
@@ -1137,6 +1145,11 @@ class AulamaAuthRepository(
             .addQueryParameter("episodeIndex", index.toString())
             .addQueryParameter("provider", provider)
             .addQueryParameter("translationSource", "zh")
+            .apply {
+                if (durationMs != null && durationMs >= 60_000L) {
+                    addQueryParameter("duration", String.format(java.util.Locale.US, "%.1f", durationMs / 1000.0))
+                }
+            }
             .build()
         return requestEpisodeDanmaku(url)
     }

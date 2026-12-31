@@ -67,7 +67,8 @@ class VideoPlayerViewModel(
     internal suspend fun translationCandidates(episode: EnglishEpisode): List<Cue>? {
         if (!allowComments || commentEpisode(playIndex) != episode) return null
         val index = episode.webIndex() ?: return null
-        val body = authRepository.chineseDanmakuForTranslation(episode.showId, index, "en${episode.server}") ?: return null
+        val knownDurationMs = videoDuration.takeIf { it >= 60_000L } ?: activeEnglishSegments?.episodeLengthMs
+        val body = authRepository.chineseDanmakuForTranslation(episode.showId, index, "en${episode.server}", knownDurationMs) ?: return null
         // Keep raw comments out of the renderer. The backend already applied this line's offset.
         return withContext(Dispatchers.Default) { parseTranslationCandidates(body) }
     }
@@ -88,8 +89,9 @@ class VideoPlayerViewModel(
         return withContext(Dispatchers.IO) {
             val source = repository.requireAnimationSource(repository.resolveAnimationSourceId(anime.sourceId))
             val route = (source as? com.jing.sakura.repo.CycaniSource)?.danmakuRoute(episode.episodeId)
+            val knownDurationMs = videoDuration.takeIf { it >= 60_000L } ?: _playbackSegments.value?.episodeLengthMs
             authRepository.episodeDanmaku(anime.animeId, index, language == TvLanguage.Simplified,
-                route?.first ?: "cycani", route?.second, track)?.let { parseDanmaku(it, language) }
+                route?.first ?: "cycani", route?.second, track, knownDurationMs)?.let { parseDanmaku(it, language) }
         }
     }
 
@@ -151,6 +153,29 @@ class VideoPlayerViewModel(
     private fun updateEnglishTiming(segments: PlaybackSegments?) {
         activeEnglishSegments = segments
         _playbackSegments.value = segments.takeIf { TvOptions.introPrompt || TvOptions.outroPrompt }
+    }
+
+    internal fun onActualVideoDuration(durationMs: Long) {
+        if (durationMs < 60_000L) return
+        videoDuration = durationMs
+        if (englishPlayback) {
+            val current = activeEnglishSegments ?: return
+            val aligned = EnglishSegments.alignByDurationDelta(current, durationMs)
+            if (aligned !== current) {
+                _playList.getOrNull(playIndex)?.episodeId?.let { id ->
+                    EnglishStream.decode(id)?.copy(dub = false)?.let { selected ->
+                        EnglishPlaybackTiming.remember(selected.id, aligned)
+                    }
+                }
+                updateEnglishTiming(aligned)
+            }
+            return
+        }
+        val current = _playbackSegments.value ?: return
+        val aligned = EnglishSegments.alignByDurationDelta(current, durationMs)
+        if (aligned !== current) {
+            _playbackSegments.value = aligned
+        }
     }
 
     // An uncached shared timeline can arrive after the video is ready. Retry once

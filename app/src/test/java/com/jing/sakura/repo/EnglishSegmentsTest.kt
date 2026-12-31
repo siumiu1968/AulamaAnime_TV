@@ -125,4 +125,42 @@ class EnglishSegmentsTest {
         assertNull(PlaybackSkipPolicy.activeSkip(result, 80_000L, true, 1_420_100L))
         assertNull(EnglishSegments.resolve(base, canonical.copy(blockedSegments = setOf("intro", "outro")), 1_420_100L)?.introStartMs)
     }
+
+    @Test fun niaListonEp12ShiftsFiveSecondBumperSkipArchiveBackToCleanStreamDuration() {
+        val anipmSkip = PlaybackSegments(
+            introStartMs = 117_040L,
+            introEndMs = 207_000L,
+            outroStartMs = 1_344_920L,
+            outroEndMs = 1_434_960L,
+            episodeLengthMs = 1_444_940L
+        )
+        val resolved = requireNotNull(EnglishSegments.resolve(anipmSkip, null, 1_439_980L))
+        assertEquals(-4_960L, resolved.offsetMs)
+        assertTrue(resolved.hasVerifiedOffset)
+        assertEquals(112_080L, resolved.introStartMs)
+        assertEquals(202_040L, resolved.introEndMs)
+        assertEquals(1_339_960L, resolved.outroStartMs)
+        assertEquals(1_430_000L, resolved.outroEndMs)
+        assertEquals(1_439_980L, resolved.episodeLengthMs)
+    }
+
+    @Test fun durationAutoAlignHandlesPositiveAndNegativeBumpersAndProtectsZeroIntro() {
+        // Playing stream has +5s logo bumper relative to clean 1420s base
+        val longer = requireNotNull(EnglishSegments.resolve(null, base, 1_425_000L))
+        assertEquals(5_000L, longer.offsetMs)
+        assertTrue(longer.hasVerifiedOffset)
+        assertEquals(71_000L, longer.introStartMs)
+        assertEquals(1_331_000L, longer.outroStartMs)
+
+        // Playing stream is 5s shorter than a 1445s source whose OP starts at 00:00 -> leading-edge guard keeps 00:00
+        val opAtZero = PlaybackSegments(0L, 90_000L, 1_340_000L, 1_430_000L, episodeLengthMs = 1_445_000L)
+        val unchanged = EnglishSegments.alignByDurationDelta(opAtZero, 1_440_000L)
+        assertEquals(0L, unchanged.introStartMs)
+        assertEquals(0L, unchanged.offsetMs)
+
+        // Small encoding drift <= 1.5s is ignored
+        val jitter = EnglishSegments.alignByDurationDelta(base, 1_421_200L)
+        assertEquals(0L, jitter.offsetMs)
+        assertEquals(66_000L, jitter.introStartMs)
+    }
 }

@@ -365,6 +365,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     val active = player
                     if (englishSubtitles?.visibility == View.VISIBLE && active != null &&
                         rejectInvalidEnglishSource(active)) return
+                    active?.contentDuration?.takeIf { it >= 60_000L }?.let(viewModel::onActualVideoDuration)
                     renderSkipSegment(player?.currentPosition?.coerceAtLeast(0L) ?: 0L)
                 }
                 Player.STATE_ENDED -> {

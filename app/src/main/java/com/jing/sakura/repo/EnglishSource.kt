@@ -113,8 +113,9 @@ internal class EnglishSource(
                 return@coroutineScope result
             }
             val video = result.data
-            val length = video.englishSegments?.episodeLengthMs
-                ?: if (selected.server == 1) EnglishSegments.duration(video) else null
+            // Measure the actual VOD playlist duration for both English lines so an upstream
+            // skip archive recorded on a +5s bumper cut never shifts a clean 24:00 stream.
+            val length = EnglishSegments.duration(video) ?: video.englishSegments?.episodeLengthMs
             val base = withTimeoutOrNull(650L) { shared.await() }
             shared.cancel()
             val resolved = EnglishSegments.resolve(video.englishSegments, base?.getOrNull(), length)
