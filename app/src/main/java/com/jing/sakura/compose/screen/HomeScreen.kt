@@ -545,7 +545,7 @@ internal fun rememberHeroRotation(
                             }
                             Spacer(Modifier.height(11.dp))
                             HomeArtworkSynopsis(synopsis, Modifier.width(width)
-                                .enterHome(arrival, HomeLayer.Synopsis).graphicsLayer { alpha = 1f - reveal.value })
+                                .enterHome(arrival, HomeLayer.Synopsis))
                         }
                     }
                 }

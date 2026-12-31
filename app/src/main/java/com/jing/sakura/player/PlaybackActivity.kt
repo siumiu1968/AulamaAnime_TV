@@ -275,7 +275,7 @@ class PlaybackActivity : com.jing.sakura.CinemaActivity() {
     }
 
     override fun onDestroy() {
-        previewTransfer?.player?.release()
+        previewTransfer?.release()
         previewTransfer = null
         clearLaunchCover()
         clearPreviewSnapshot()

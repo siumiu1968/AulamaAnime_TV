@@ -1,5 +1,6 @@
 package com.jing.sakura.home
 
+import com.jing.sakura.TvOptions
 import com.jing.sakura.data.AnimeData
 import com.jing.sakura.auth.SharedEpisodeRoute
 import com.jing.sakura.data.AnimeDetailPageData
@@ -20,6 +21,7 @@ data class HeroPreviewSpec(
     val fallbackUrls: List<String> = emptyList(),
     val englishCaptions: String? = null,
     val englishSegments: com.jing.sakura.auth.PlaybackSegments? = null,
+    val danmakuTrack: String? = null,
     val fallbackResolver: (suspend () -> HeroPreviewSpec?)? = null
 )
 
@@ -59,7 +61,7 @@ internal suspend fun WebPageRepository.previewSpec(
     generation: Long,
     sourceId: String = anime.sourceId
 ): HeroPreviewSpec {
-    val candidates = previewCandidates(detail, selection)
+    val candidates = previewCandidates(detail, selection, TvOptions.playbackLineFor(sourceId))
     return resolvePreviewCandidate(
         candidates = candidates,
         startIndex = 0,
@@ -150,6 +152,7 @@ private suspend fun WebPageRepository.resolvePreviewCandidate(
             fallbackUrls = video.fallbackUrls,
             englishCaptions = video.englishCaptions,
             englishSegments = video.englishSegments,
+            danmakuTrack = video.danmakuTrack,
             fallbackResolver = nextResolver
         )
     }
