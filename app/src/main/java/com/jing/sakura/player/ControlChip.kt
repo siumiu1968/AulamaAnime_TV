@@ -182,7 +182,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             // for a shorter caption before the next layout pass.
             paint.shader = if (enhanced && !focused && text.isNotEmpty()) {
                 LinearGradient(0f, 0f, paint.measureText(text, 0, text.length), 0f,
-                    if (uhd) uhdColors else qualityColors, null, Shader.TileMode.CLAMP)
+                    qualityColors, null, Shader.TileMode.CLAMP)
             } else null
             when {
                 focused || transport -> setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
@@ -194,7 +194,6 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
     }
     private companion object {
         val qualityFill = intArrayOf(0x4c829ab5, 0x5ab99b83)
-        val uhdColors = intArrayOf(0xffd6eaff.toInt(), 0xffffe5cb.toInt())
         val qualityColors = intArrayOf(
             0xff5ef5ef.toInt(), 0xff86caff.toInt(), 0xffccabff.toInt(),
             0xffff91cf.toInt(), 0xffffd88b.toInt()
