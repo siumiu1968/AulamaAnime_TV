@@ -31,7 +31,8 @@ internal class NextEpisodeBuffer(
         selector.init({}, meter)
         val capabilities = Array(player.rendererCount) { player.getRenderer(it).capabilities }
         val media = episodeMediaSource(client, episode.videoUrl, episode.headers, control,
-            episode.englishCaptions, englishStream = EnglishStream.decode(episode.episode.episodeId) != null) { promoted }
+            episode.englishCaptions, subtitleTracks = episode.subtitleTracks,
+            englishStream = EnglishStream.decode(episode.episode.episodeId) != null) { promoted }
         source = PreloadMediaSource.Factory(DefaultMediaSourceFactory(context.applicationContext), this,
             selector, meter, capabilities, control.allocator, player.playbackLooper).createMediaSource(media)
         source.preload(startUs)

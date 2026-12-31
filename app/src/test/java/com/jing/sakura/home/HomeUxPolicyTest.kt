@@ -366,4 +366,31 @@ class HomeUxPolicyTest {
         val nextSeason = listOf(week.first())
         assertTrue(welcomeBackdropAnime(nextSeason, 91).all { it in week.first() })
     }
+
+    @Test
+    fun featuredHomeItemsExcludesCompletedTitlesAndFallsBackOnlyWhenAllAreCompleted() {
+        fun item(id: String) = AnimeData(id, "", "Anime $id", imageUrl = "$id.jpg", sourceId = "cycani")
+        val rec = listOf(item("cw:1"), item("cw:2"), item("cw:3"), item("cw:4"))
+        val updates = listOf(item("cw:5"), item("cw:6"), item("cw:7"))
+        val movies = listOf(item("cw:8"), item("cw:9"))
+        val pool = rec + updates + movies
+        val featured = featuredHomeItems(
+            recommendations = rec,
+            updates = updates,
+            movies = movies,
+            pool = pool,
+            completedIds = setOf("cycani:cw:1", "cw:5", "cw:8")
+        )
+        assertTrue(featured.none { it.id in setOf("cw:1", "cw:5", "cw:8") })
+        assertEquals(listOf("cw:2", "cw:3", "cw:4", "cw:6", "cw:7", "cw:9").take(featured.size), featured.map { it.id })
+
+        val allCompleted = featuredHomeItems(
+            recommendations = listOf(item("cw:1")),
+            updates = emptyList(),
+            movies = emptyList(),
+            pool = listOf(item("cw:1")),
+            completedIds = setOf("cw:1")
+        )
+        assertEquals(listOf("cw:1"), allCompleted.map { it.id })
+    }
 }

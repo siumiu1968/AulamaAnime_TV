@@ -7,6 +7,8 @@ import com.jing.sakura.auth.PlaybackSegments
 import com.jing.sakura.data.Resource
 import com.jing.sakura.player.EnglishEpisode
 import com.jing.sakura.player.EnglishStream
+import com.jing.sakura.player.ExternalSubtitleTrack
+import com.jing.sakura.player.SubtitleLanguageCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -39,9 +41,13 @@ internal object EnglishProvider {
         """\b(?:forced|signs?\s+only|(?:signs?\s*(?:&|/|and|\+)\s*(?:songs?|lyrics)|songs?\s*(?:&|/|and|\+)\s*signs?)|dub(?:bed)?|commentary)\b""",
         RegexOption.IGNORE_CASE
     )
-    private val onlySigns = Regex("""^english\s*[-:(\[]?\s*(?:signs?|songs?|lyrics)\s*[)\]]?$""", RegexOption.IGNORE_CASE)
+    private val onlySigns = Regex("""^(?:[a-z\s]{2,20})\s*[-:(\[]?\s*(?:signs?|songs?|lyrics)\s*[)\]]?$""", RegexOption.IGNORE_CASE)
     internal fun dialogueTrack(language: String?, name: String?, forced: Boolean): Boolean =
         !forced && englishLanguage.matches(language.orEmpty().trim()) &&
+            !nonDialogueCaption.containsMatchIn(name.orEmpty()) && !onlySigns.matches(name.orEmpty().trim())
+
+    internal fun isDialogueSubtitleTrack(language: String?, name: String?, forced: Boolean): Boolean =
+        !forced && !language.isNullOrBlank() &&
             !nonDialogueCaption.containsMatchIn(name.orEmpty()) && !onlySigns.matches(name.orEmpty().trim())
 
     private val ipLiteral = Regex("""^(?:\d{1,3}\.){3}\d{1,3}$|^\[.*]$""")
@@ -62,6 +68,19 @@ internal object EnglishProvider {
             if (vttTiming.matches(lines.next()) && lines.hasNext() && lines.next().isNotBlank()) return true
         }
         return false
+    }
+
+    internal fun embeddedSubtitleLanguages(manifest: String): Set<String> {
+        if (!manifest.startsWith("#EXTM3U")) return emptySet()
+        return manifest.lineSequence().filter { it.startsWith("#EXT-X-MEDIA:") }.mapNotNull { line ->
+            val attributes = hlsAttribute.findAll(line.substringAfter(':')).associate {
+                it.groupValues[1] to it.groupValues[2].trim('"')
+            }
+            if (attributes["TYPE"] != "SUBTITLES" || attributes["URI"].isNullOrBlank()) return@mapNotNull null
+            val lang = SubtitleLanguageCatalog.inferLanguage(attributes["LANGUAGE"], attributes["NAME"])
+            if (!isDialogueSubtitleTrack(lang, attributes["NAME"], attributes["FORCED"] == "YES")) return@mapNotNull null
+            lang
+        }.toSet()
     }
 
     internal fun hasEnglishSubtitles(manifest: String): Boolean = manifest.startsWith("#EXTM3U") &&
@@ -128,47 +147,75 @@ internal object EnglishProvider {
         return PlaybackSegments(intro?.first, intro?.second, outro?.first, outro?.second, episodeLengthMs = duration)
     }
 
-    internal fun captions(source: JsonObject): String? {
-        if (source.text("language") != "sub") return null
-        val tracks = source.get("tracks")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
-        var bestUrl: String? = null
-        var bestScore = Int.MIN_VALUE
+    internal fun captions(source: JsonObject): String? =
+        allCaptions(source).firstOrNull { SubtitleLanguageCatalog.primaryCode(it.language) == "en" }?.url
+
+    internal fun allCaptions(source: JsonObject): List<ExternalSubtitleTrack> {
+        if (source.text("language") != "sub") return emptyList()
+        val tracks = source.get("tracks")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
+        data class Candidate(val track: ExternalSubtitleTrack, val score: Int, val dedupeKey: String)
+        val bestByKey = LinkedHashMap<String, Candidate>()
         for (element in tracks) {
             val track = element.takeIf { it.isJsonObject }?.asJsonObject ?: continue
             if (track.text("kind") !in setOf("captions", "subtitles")) continue
             val label = track.text("label")?.trim().orEmpty()
-            if (!englishCaptionLabel.containsMatchIn(label) || !dialogueTrack("en", label, track.flag("forced"))) continue
+            val lang = SubtitleLanguageCatalog.inferLanguage(track.text("srclang") ?: track.text("language"), label)
+            if (!isDialogueSubtitleTrack(lang, label, track.flag("forced"))) continue
             val url = track.text("file")?.toHttpUrlOrNull()?.takeIf(::isVipMediaUrl) ?: continue
             val innerPath = url.queryParameter("url")?.toHttpUrlOrNull()?.encodedPath?.lowercase().orEmpty()
             // vipstreams.pk/api/media returns HTTP 400 on .ass/.ssa tracks even when format=vtt is requested.
             if (innerPath.endsWith(".ass") || innerPath.endsWith(".ssa")) continue
             var score = 0
             if (innerPath.endsWith(".vtt")) score += 100
-            if (label.equals("English", ignoreCase = true)) score += 20
+            if (label.equals("English", ignoreCase = true) ||
+                label.equals(SubtitleLanguageCatalog.baseDisplayName(lang, label), ignoreCase = true)
+            ) score += 20
             if (label.contains("full", ignoreCase = true) ||
                 label.contains("dialogue", ignoreCase = true) ||
                 label.contains("cr english", ignoreCase = true)
             ) score += 10
             if (label.contains("honorifics", ignoreCase = true)) score -= 2
             if (track.flag("default")) score += 1
-            if (score > bestScore) {
-                bestScore = score
-                bestUrl = url.toString()
-            }
+            val variant = SubtitleLanguageCatalog.variantNote(label).orEmpty().lowercase()
+            val dedupeKey = "$lang|$variant"
+            val candidate = Candidate(
+                track = ExternalSubtitleTrack(
+                    url = url.toString(),
+                    language = lang,
+                    label = label.ifBlank { SubtitleLanguageCatalog.baseDisplayName(lang) },
+                    isDefault = SubtitleLanguageCatalog.primaryCode(lang) == "en" && track.flag("default")
+                ),
+                score = score,
+                dedupeKey = dedupeKey
+            )
+            val prev = bestByKey[dedupeKey]
+            if (prev == null || candidate.score > prev.score) bestByKey[dedupeKey] = candidate
         }
-        return bestUrl
+        val sorted = bestByKey.values.sortedWith(
+            compareBy<Candidate>(
+                { if (SubtitleLanguageCatalog.primaryCode(it.track.language) == "en") 0 else 1 },
+                { -it.score },
+                { it.track.label.lowercase() }
+            )
+        )
+        return sorted.mapIndexed { idx, entry ->
+            entry.track.copy(isDefault = idx == 0 && SubtitleLanguageCatalog.primaryCode(entry.track.language) == "en")
+        }
     }
 
-    internal fun settlarCaptions(session: JsonObject): String? {
-        val tracks = session.get("subtitles")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
-        var bestUrl: String? = null
-        var bestScore = Int.MIN_VALUE
+    internal fun settlarCaptions(session: JsonObject): String? =
+        allSettlarCaptions(session).firstOrNull { SubtitleLanguageCatalog.primaryCode(it.language) == "en" }?.url
+
+    internal fun allSettlarCaptions(session: JsonObject): List<ExternalSubtitleTrack> {
+        val tracks = session.get("subtitles")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
+        data class Candidate(val track: ExternalSubtitleTrack, val score: Int, val dedupeKey: String)
+        val bestByKey = LinkedHashMap<String, Candidate>()
         for (element in tracks) {
             val track = element.takeIf { it.isJsonObject }?.asJsonObject ?: continue
             val srclang = track.text("srclang")?.trim().orEmpty().lowercase()
             val label = track.text("label")?.trim().orEmpty()
-            val language = srclang.ifBlank { if (englishCaptionLabel.containsMatchIn(label)) "en" else "" }
-            if (!dialogueTrack(language, label, track.flag("forced"))) continue
+            val language = SubtitleLanguageCatalog.inferLanguage(srclang, label)
+            if (!isDialogueSubtitleTrack(language, label, track.flag("forced"))) continue
             val url = track.text("url")?.toHttpUrlOrNull()?.takeIf(::isSettlarMediaUrl) ?: continue
             val pick = track.text("pick")?.trim()?.lowercase().orEmpty()
             var score = 0
@@ -178,13 +225,34 @@ internal object EnglishProvider {
                 "ass" -> continue
             }
             if (track.flag("default")) score += 30
-            if (label.equals("English", ignoreCase = true)) score += 25
-            if (score > bestScore) {
-                bestScore = score
-                bestUrl = url.toString()
-            }
+            if (label.equals("English", ignoreCase = true) ||
+                label.equals(SubtitleLanguageCatalog.baseDisplayName(language, label), ignoreCase = true)
+            ) score += 25
+            val variant = SubtitleLanguageCatalog.variantNote(label).orEmpty().lowercase()
+            val dedupeKey = "$language|$variant"
+            val candidate = Candidate(
+                track = ExternalSubtitleTrack(
+                    url = url.toString(),
+                    language = language,
+                    label = label.ifBlank { SubtitleLanguageCatalog.baseDisplayName(language) },
+                    isDefault = SubtitleLanguageCatalog.primaryCode(language) == "en" && track.flag("default")
+                ),
+                score = score,
+                dedupeKey = dedupeKey
+            )
+            val prev = bestByKey[dedupeKey]
+            if (prev == null || candidate.score > prev.score) bestByKey[dedupeKey] = candidate
         }
-        return bestUrl
+        val sorted = bestByKey.values.sortedWith(
+            compareBy<Candidate>(
+                { if (SubtitleLanguageCatalog.primaryCode(it.track.language) == "en") 0 else 1 },
+                { -it.score },
+                { it.track.label.lowercase() }
+            )
+        )
+        return sorted.mapIndexed { idx, entry ->
+            entry.track.copy(isDefault = idx == 0 && SubtitleLanguageCatalog.primaryCode(entry.track.language) == "en")
+        }
     }
 
     internal fun verifySettlarBootstrap(
@@ -257,34 +325,50 @@ internal object EnglishProvider {
             "Referer" to "https://embed.settlar.io/",
             "Origin" to "https://embed.settlar.io"
         )
-        // Prefer Settlar's native embedded HLS English subtitle track for exact MPEG-TS sync.
-        val hasEmbeddedSubs = runCatching {
+        // Prefer Settlar's native embedded HLS subtitle tracks for exact MPEG-TS sync,
+        // and supplement with any extra non-duplicate JSON subtitle languages not in the manifest.
+        val manifestText = runCatching {
             val req = Request.Builder().url(mediaUrl).apply {
                 playbackHeaders.forEach { (k, v) -> header(k, v) }
             }.build()
             client.newCall(req).execute().use { res ->
-                res.isSuccessful && hasEnglishSubtitles(res.peekBody(64 * 1024L).string())
+                if (res.isSuccessful) res.peekBody(64 * 1024L).string() else ""
             }
-        }.getOrDefault(false)
+        }.getOrDefault("")
+        val hasEmbeddedSubs = hasEnglishSubtitles(manifestText)
+        val jsonTracks = allSettlarCaptions(embedData)
         val captionsUrl = when {
             hasEmbeddedSubs -> EnglishStream.EMBEDDED_CAPTIONS
-            else -> settlarCaptions(embedData)
+            else -> jsonTracks.firstOrNull { SubtitleLanguageCatalog.primaryCode(it.language) == "en" }?.url
         } ?: return null
+        val externalTracks = if (hasEmbeddedSubs) {
+            val embeddedLangs = embeddedSubtitleLanguages(manifestText)
+            jsonTracks.filter { track ->
+                track.language !in embeddedLangs &&
+                    SubtitleLanguageCatalog.primaryCode(track.language) !in embeddedLangs.mapTo(HashSet()) { SubtitleLanguageCatalog.primaryCode(it) }
+            }.map { it.copy(isDefault = false) }
+        } else jsonTracks
         return AnimationSource.VideoUrlResult(
             url = mediaUrl.toString(),
             headers = playbackHeaders,
             englishCaptions = captionsUrl,
-            englishSegments = segments(bootstrap)
+            englishSegments = segments(bootstrap),
+            subtitleTracks = externalTracks
         )
     }
 
     // Only use a track supplied alongside this exact video. A title-matched SRT may be
     // timed for another cut or be drawn on top of subtitles already burned into the image.
     internal fun subtitledStream(info: JsonObject): AnimationSource.VideoUrlResult? {
-        val text = captions(info) ?: return null
+        val all = allCaptions(info)
+        val text = all.firstOrNull { SubtitleLanguageCatalog.primaryCode(it.language) == "en" }?.url ?: return null
         val video = directStream(info) ?: return null
         return AnimationSource.VideoUrlResult(
-            url = video.url, headers = video.headers, englishCaptions = text, englishSegments = segments(info)
+            url = video.url,
+            headers = video.headers,
+            englishCaptions = text,
+            englishSegments = segments(info),
+            subtitleTracks = all
         )
     }
 

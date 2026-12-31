@@ -165,6 +165,19 @@ object TvOptions {
         get() = englishLineState.value
         set(v) { englishLineState.value = v; prefs.edit().putString("playback_line_en", v.key).apply() }
 
+    private val englishSubtitleLangState by lazy {
+        androidx.compose.runtime.mutableStateOf(
+            com.jing.sakura.player.SubtitleLanguageCatalog.normalizePreferenceKey(prefs.getString("english_subtitle_lang", "en"))
+        )
+    }
+    internal var englishSubtitleLanguage: String
+        get() = englishSubtitleLangState.value
+        set(v) {
+            val normalized = com.jing.sakura.player.SubtitleLanguageCatalog.normalizePreferenceKey(v)
+            englishSubtitleLangState.value = normalized
+            prefs.edit().putString("english_subtitle_lang", normalized).apply()
+        }
+
     internal fun playbackLineFor(sourceId: String) =
         if (sourceId == EnglishSource.ID) englishPlaybackLine else playbackLine
 

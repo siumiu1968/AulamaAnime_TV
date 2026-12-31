@@ -38,6 +38,7 @@ import androidx.media3.ui.PlayerView
 import com.jing.sakura.player.englishPlayback
 import com.jing.sakura.player.hasEnglishDialogue
 import com.jing.sakura.repo.EnglishEditions
+import com.jing.sakura.player.applyEnglishSubtitleStyle
 import com.jing.sakura.player.styleEnglishSubtitles
 import com.jing.sakura.player.placeEnglishSubtitles
 import coil.compose.AsyncImage
@@ -503,10 +504,14 @@ internal class HeroPreviewController(
             .setMaxVideoSize(if (session == null) MAX_VIDEO_WIDTH else limit.maxWidth,
                 if (session == null) MAX_VIDEO_HEIGHT else limit.maxHeight)
             .setMaxVideoBitrate(if (session == null) MAX_VIDEO_BITRATE else limit.maxBitrate)
-        if (spec.englishCaptions != null) parameters.englishPlayback()
+        if (spec.englishCaptions != null) {
+            parameters.englishPlayback()
+            playerView?.subtitleView?.applyEnglishSubtitleStyle()
+        }
         selector.setParameters(parameters)
         val source = episodeMediaSource(okHttpClient, activeUrl, spec.headers, checkNotNull(loadControl),
-            spec.englishCaptions, englishStream = spec.navigateToPlayerArg.sourceId == com.jing.sakura.repo.EnglishSource.ID)
+            spec.englishCaptions, subtitleTracks = spec.subtitleTracks,
+            englishStream = spec.navigateToPlayerArg.sourceId == com.jing.sakura.repo.EnglishSource.ID)
         current.setMediaSource(if (session == null) source else MacSource(source, session.ticket, session.config), position)
         current.prepare()
         current.playWhenReady = playbackEnabled
@@ -598,7 +603,8 @@ internal class HeroPreviewController(
         val continuationLoadControl = loadControl
         val arg = PreviewPlaybackHandoff.register(request, activeUrl.ifBlank { spec.url }, spec.headers,
             current, selector, snapshot, control = continuationLoadControl, englishCaptions = spec.englishCaptions,
-            englishSegments = spec.englishSegments, danmakuTrack = spec.danmakuTrack, mac = mac) { previewView?.player = null }
+            englishSegments = spec.englishSegments, subtitleTracks = spec.subtitleTracks,
+            danmakuTrack = spec.danmakuTrack, mac = mac) { previewView?.player = null }
         macGuard?.cancel()
         macGuard = null
         mac = null // The transfer now exclusively owns the active channel.

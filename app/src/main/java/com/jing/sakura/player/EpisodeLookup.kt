@@ -27,6 +27,7 @@ internal suspend fun WebPageRepository.resolveEpisode(
                 fallbackUrls = result.data.fallbackUrls,
                 englishCaptions = result.data.englishCaptions,
                 englishSegments = result.data.englishSegments,
+                subtitleTracks = result.data.subtitleTracks,
                 episode = episode
             ))
         }

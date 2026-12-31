@@ -33,6 +33,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     private val onPlayPauseAction: (PlayPauseAction) -> Boolean = { false },
     private val updateProgress: () -> Unit,
     private val openComments: (() -> Unit)?,
+    private val openSubtitles: (() -> Unit)? = null,
     private val chooseEpisode: () -> Unit,
     private val playPreviousEpisode: () -> Unit,
     private val playNextEpisode: () -> Unit,
@@ -57,9 +58,15 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     }
     private val episodeListAction = Action(
         ACTION_EPISODE_LIST,
-        if (movieSubtitles) "Subtitles" else context.getString(R.string.player_episode_list),
+        if (movieSubtitles) (if (openSubtitles != null) "Source" else "Subtitles") else context.getString(R.string.player_episode_list),
         null,
         ContextCompat.getDrawable(context, R.drawable.play_list)
+    )
+    private val subtitlesAction = Action(
+        ACTION_SUBTITLES,
+        "Subtitles · ${SubtitleLanguageCatalog.shortBadge(TvOptions.englishSubtitleLanguage)}",
+        null,
+        ContextCompat.getDrawable(context, R.drawable.ic_player_subtitles)
     )
     private val fast4kAction = Action(
         ACTION_FAST_4K,
@@ -115,8 +122,31 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
         super.onCreateSecondaryActions(secondaryActionsAdapter)
         this.secondaryActionsAdapter = secondaryActionsAdapter
         secondaryActionsAdapter.add(episodeListAction)
+        if (openSubtitles != null) secondaryActionsAdapter.add(subtitlesAction)
         if (openComments != null) secondaryActionsAdapter.add(commentsAction)
         secondaryActionsAdapter.add(fast4kAction)
+    }
+
+    fun secondaryActionSlot(name: String): Int {
+        val adapter = secondaryActionsAdapter ?: return -1
+        val target = when (name) {
+            "episode" -> episodeListAction
+            "subtitles" -> subtitlesAction
+            "comments" -> commentsAction
+            "quality" -> fast4kAction
+            else -> return -1
+        }
+        return adapter.indexOf(target)
+    }
+
+    fun updateSubtitleAction(languageCode: String) {
+        val label = "Subtitles · ${SubtitleLanguageCatalog.shortBadge(languageCode)}"
+        if (subtitlesAction.label1 == label) return
+        subtitlesAction.label1 = label
+        secondaryActionsAdapter?.let { adapter ->
+            val index = adapter.indexOf(subtitlesAction)
+            if (index >= 0) adapter.notifyArrayItemRangeChanged(index, 1)
+        }
     }
 
     private val smoothScrubber = PlaybackSmoothScrubber()
@@ -307,6 +337,7 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
             previousAction -> if (hasPreviousEpisode()) playPreviousEpisode()
             nextAction -> if (hasNextEpisode()) playNextEpisode()
             episodeListAction -> chooseEpisode()
+            subtitlesAction -> openSubtitles?.invoke()
             fast4kAction -> open4kModePicker()
             commentsAction -> openComments?.invoke()
             speedAction -> openSpeedPicker()
@@ -389,5 +420,6 @@ internal class ProgressTransportControlGlue<T : PlayerAdapter>(
     companion object {
         private const val ACTION_EPISODE_LIST = 10L
         private const val ACTION_FAST_4K = 11L
+        private const val ACTION_SUBTITLES = 12L
     }
 }

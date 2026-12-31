@@ -304,6 +304,7 @@ internal fun rememberHeroRotation(
     val rec by viewModel.recommendations.collectAsState()
     val movies by viewModel.theaterItems.collectAsState()
     val synced by viewModel.syncedRows.collectAsState()
+    val completedIds by viewModel.completedAnimeIds.collectAsState()
     val descriptions by viewModel.heroDescriptions.collectAsState()
     val preview by viewModel.heroPreviewState.collectAsState()
     val picks = words("為你推介","為你推介","为你推荐", en = "For you")
@@ -313,9 +314,8 @@ internal fun rememberHeroRotation(
         val daily = (0 until 4).flatMap { i -> sets.mapNotNull { it.getOrNull(i) } }
         (rec+updates+movies+daily).distinctBy { it.id }
     }
-    val featured = remember(pool, rec, updates, movies) {
-        val count = minOf(7, maxOf(1,pool.size/2))
-        (rec.take(3)+updates.take(2)+movies.take(2)+pool).distinctBy { it.id }.take(count)
+    val featured = remember(pool, rec, updates, movies, completedIds) {
+        featuredHomeItems(rec, updates, movies, pool, completedIds)
     }
     val englishSource = viewModel.currentSourceId == com.jing.sakura.repo.EnglishSource.ID
     val rows = remember(pool, synced, picks, rec, updates, movies, catalog, englishSource) {

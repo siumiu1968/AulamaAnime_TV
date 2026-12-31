@@ -21,7 +21,8 @@ internal data class PreparedPreviewSource(
     val durationMs: Long,
     val danmakuTrack: String? = null,
     val englishCaptions: String? = null,
-    val englishSegments: com.jing.sakura.auth.PlaybackSegments? = null
+    val englishSegments: com.jing.sakura.auth.PlaybackSegments? = null,
+    val subtitleTracks: List<ExternalSubtitleTrack> = emptyList()
 )
 
 @UnstableApi
@@ -71,6 +72,7 @@ internal object PreviewPlaybackHandoff {
         preparedEpisode: EpisodeUrlAndHistory? = null,
         englishCaptions: String? = null,
         englishSegments: com.jing.sakura.auth.PlaybackSegments? = null,
+        subtitleTracks: List<ExternalSubtitleTrack> = emptyList(),
         danmakuTrack: String? = null,
         mac: MacStandby.Preview? = null,
         detachPreview: () -> Unit
@@ -81,7 +83,8 @@ internal object PreviewPlaybackHandoff {
             preparedEpisode?.startMs ?: player.currentPosition.coerceAtLeast(0L),
             player.contentDuration.takeIf { it > 0 } ?: preparedEpisode?.videoDuration ?: 0L,
             preparedEpisode?.danmakuTrack ?: danmakuTrack, preparedEpisode?.englishCaptions ?: englishCaptions,
-            preparedEpisode?.englishSegments ?: englishSegments)
+            preparedEpisode?.englishSegments ?: englishSegments,
+            preparedEpisode?.subtitleTracks?.ifEmpty { subtitleTracks } ?: subtitleTracks)
         synchronized(entries) {
             entries[token] = Entry(arg.animeId, arg.sourceId, initialEpisodeId(arg), source,
                 PreviewPlaybackTransfer(player, trackSelector, source, snapshot, control, mac = mac), detachPreview)

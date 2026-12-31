@@ -89,8 +89,10 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         speed = full.startsWith("播放速度")
         val short = quality?.caption ?: when {
             speed -> full.substringAfterLast(" ")
+            full.startsWith("Subtitles · ") -> "Sub · ${full.substringAfter("Subtitles · ")}"
             language == TvLanguage.English && full in listOf("選擇集數", "Episodes") -> "Eps"
             full == "Subtitles" -> "Subs"
+            full == "Source" -> "Source"
             full == "選擇集數" -> "集數"
             full == "切換線路" -> "線路"
             else -> full
