@@ -101,7 +101,9 @@ internal object PreviewPlaybackHandoff {
             entry.sourceId != arg.sourceId || entry.episodeId != initialEpisodeId(arg)) return
         val frame = ImageView(activity).apply {
             setImageBitmap(snapshot)
-            scaleType = ImageView.ScaleType.FIT_CENTER
+            // Match the preview's RESIZE_MODE_ZOOM across both windows.
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(android.graphics.Color.BLACK)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         activity.addContentView(frame, ViewGroup.LayoutParams(

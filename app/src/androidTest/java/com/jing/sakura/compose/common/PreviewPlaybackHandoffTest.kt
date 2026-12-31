@@ -243,6 +243,10 @@ class PreviewPlaybackHandoffTest {
             val originalCount = root.childCount
             PreviewPlaybackHandoff.coverOutgoingWindow(compose.activity, ticket)
             assertEquals(originalCount + 1, root.childCount)
+            val frame = root.getChildAt(originalCount) as android.widget.ImageView
+            assertEquals(android.widget.ImageView.ScaleType.CENTER_CROP, frame.scaleType)
+            assertTrue(frame.background is android.graphics.drawable.ColorDrawable)
+            assertEquals(android.graphics.Color.BLACK, (frame.background as android.graphics.drawable.ColorDrawable).color)
             PreviewPlaybackHandoff.expire(ticket.previewHandoffId)
             PreviewPlaybackHandoff.expire(ticket.previewHandoffId)
             assertEquals(originalCount, root.childCount)
