@@ -1,4 +1,4 @@
-<p align="right"><a href="./README.md"><img src="./docs/assets/lang-zh.svg" height="36" alt="繁體中文"></a><a href="./README.yue-Hant.md"><img src="./docs/assets/lang-yue.svg" height="36" alt="廣東話"></a><a href="./README.zh-CN.md"><img src="./docs/assets/lang-cn-active.svg" height="36" alt="简体中文（当前语言）"></a></p>
+<p align="right"><a href="./README.md"><img src="./docs/assets/lang-zh.svg" height="32" alt="繁體中文"></a><a href="./README.yue-Hant.md"><img src="./docs/assets/lang-yue.svg" height="32" alt="廣東話"></a><a href="./README.zh-CN.md"><img src="./docs/assets/lang-cn-active.svg" height="32" alt="简体中文（当前语言）"></a><a href="./README.en.md"><img src="./docs/assets/lang-en.svg" height="32" alt="English"></a></p>
 
 <picture><source media="(prefers-reduced-motion: reduce)" srcset="./docs/assets/opening-cn.webp"><img src="./docs/assets/opening-cn.svg" width="100%" alt="Aulama Anime TV · Android TV / Google TV"></picture>
 
