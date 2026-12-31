@@ -757,7 +757,8 @@ class AulamaAuthRepository(
     internal suspend fun fetchPlaybackProviderSource(
         animeId: String,
         provider: String,
-        episodeIndex: Int
+        episodeIndex: Int,
+        forceRefresh: Boolean = false
     ): AulamaPlaybackSource? {
         val normalizedProvider = provider.trim().lowercase()
         if (
@@ -773,6 +774,9 @@ class AulamaAuthRepository(
             .addQueryParameter("animeId", animeId)
             .addQueryParameter("provider", normalizedProvider)
             .addQueryParameter("episodeIndex", episodeIndex.toString())
+            .apply {
+                if (forceRefresh) addQueryParameter("refresh", "1")
+            }
             .build()
         return viewingBody(url)?.let(PlaybackProviderParser::parseSource)
     }

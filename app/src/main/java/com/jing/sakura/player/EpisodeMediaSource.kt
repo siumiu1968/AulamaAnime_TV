@@ -33,7 +33,8 @@ import okhttp3.Response
 internal fun episodeMediaSource(
     client: OkHttpClient, url: String, headers: Map<String, String>,
     control: PreviewHandoffLoadControl, englishCaptions: String? = null,
-    englishStream: Boolean = false, enabled: () -> Boolean = { true }
+    englishStream: Boolean = false, directRetry: Boolean = false,
+    enabled: () -> Boolean = { true }
 ): MediaSource {
     fun allowAhead() = control.playingFullEpisode && enabled() && !TvOptions.constrained && hasPlaybackHeadroom()
     fun http(transport: OkHttpClient) = OkHttpDataSource.Factory(transport).setDefaultRequestProperties(headers)
@@ -73,6 +74,19 @@ internal fun episodeMediaSource(
             .createMediaSource(englishItem)
     }
     val item = MediaItem.fromUri(url)
+    if (directRetry) {
+        val directFactory = http(client)
+        val errorPolicy = androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(1)
+        return if (url.contains("m3u8", true)) {
+            HlsMediaSource.Factory(directFactory)
+                .setLoadErrorHandlingPolicy(errorPolicy)
+                .createMediaSource(item)
+        } else {
+            DefaultMediaSourceFactory(directFactory)
+                .setLoadErrorHandlingPolicy(errorPolicy)
+                .createMediaSource(item)
+        }
+    }
     val lookahead = if (url.contains("m3u8", true))
         HlsLookahead(client) { allowAhead() && control.bufferedMs < 12_000 } else null
     val preload = EpisodePreload(client, headers, control.cacheNamespace, lookahead,

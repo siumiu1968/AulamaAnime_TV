@@ -30,6 +30,53 @@ class OutroNavigationTest {
     @Test fun downFromContinue() = checkPrompt(true)
     @Test fun downFromNext() = checkPrompt(false)
 
+    @Test fun zeroSecondIntroAppearsImmediatelyOnEntry() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        val file = File.createTempFile("intro-zero-test-", ".mp4", context.cacheDir)
+        val caption = File.createTempFile("intro-zero-test-", ".vtt", context.cacheDir)
+        inst.context.assets.open("outro-silent.mp4").use { input ->
+            file.outputStream().use { output -> input.copyTo(output) }
+        }
+        caption.writeText("WEBVTT\n\n00:00:00.000 --> 00:01:25.000\nTest\n")
+        val intent = Intent(context, PlaybackActivity::class.java)
+        val prev = TvOptions.introPrompt
+        TvOptions.introPrompt = true
+        try {
+            inst.runOnMainSync {
+                val arg = NavigateToPlayerArg("Local test", "en:999999999:999999999", "", 0,
+                    (1..2).map { AnimePlayListEpisode("$it", "en1:999999999:999999999:$it") }, EnglishSource.ID)
+                val selector = DefaultTrackSelector(context)
+                val player = ExoPlayer.Builder(context).setTrackSelector(selector).build()
+                player.volume = 0f
+                val uri = Uri.fromFile(file)
+                val sub = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(caption)).setLanguage("en")
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).setMimeType(MimeTypes.TEXT_VTT).build()
+                player.setMediaItem(MediaItem.Builder().setUri(uri).setSubtitleConfigurations(listOf(sub)).build())
+                player.prepare()
+                intent.putExtra("video", PreviewPlaybackHandoff.register(arg, uri.toString(), emptyMap(),
+                    player, selector, null, englishCaptions = Uri.fromFile(caption).toString(),
+                    englishSegments = PlaybackSegments(introStartMs = 0L, introEndMs = 80_000L)) {})
+            }
+            ActivityScenario.launch<PlaybackActivity>(intent).use { scenario ->
+                val limit = SystemClock.uptimeMillis() + 10_000L
+                var shown = false
+                while (SystemClock.uptimeMillis() < limit && !shown) {
+                    scenario.onActivity { activity ->
+                        val button = activity.findViewById<View>(R.id.player_skip_segment)
+                        shown = button.isShown && button.hasFocus()
+                    }
+                    if (!shown) SystemClock.sleep(50)
+                }
+                assertTrue("00:00 intro skip button did not appear on entry", shown)
+            }
+        } finally {
+            TvOptions.introPrompt = prev
+            file.delete()
+            caption.delete()
+        }
+    }
+
     private fun checkPrompt(fromContinue: Boolean) {
         val inst = InstrumentationRegistry.getInstrumentation()
         val context = inst.targetContext
