@@ -311,7 +311,7 @@ object TvLibraryParser {
             .ifBlank { item.primitiveString("vod_id") }
         return SeriesCompletion(
             sourceStatus = if (EnglishSource.pair(id) != null)
-                EnglishRecommendationParser.nextAiringLabel(item, status) else status,
+                EnglishRecommendationParser.nextAiringLabel(item, status) else item.releasedStatus(id, status),
             finished = completion?.boolean("finished") == true,
             sourceUpdatedAtEpochMs = CloudTimestamp.parseEpochMs(completion?.primitiveString("sourceUpdatedAt").orEmpty()),
             expectedEpisodes = completion?.primitiveString("expectedEpisodes")?.toDoubleOrNull()

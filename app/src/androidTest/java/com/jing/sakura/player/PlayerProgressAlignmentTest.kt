@@ -202,8 +202,12 @@ class PlayerProgressAlignmentTest {
                                 assertEquals(requireNotNull(PlayerProgressStyler.restingTransportBounds(first, host)).top,
                                     bounds.top)
                                 if (android.os.Build.VERSION.SDK_INT >= 24) {
-                                    assertEquals(if (chip.isFocused) 0xffbdeaff.toInt() else 0x44232630,
-                                        (chip.background as GradientDrawable).color?.defaultColor)
+                                    val fill = chip.background as GradientDrawable
+                                    if (chip === last && !chip.isFocused && quality.contains("4K")) {
+                                        assertTrue(Color.alpha(fill.colors!!.first()) < Color.alpha(fill.colors!!.last()))
+                                    } else assertEquals(if (chip.isFocused) 0xffbdeaff.toInt() else 0x44232630,
+                                        fill.color?.defaultColor)
+                                    assertEquals(1f, chip.scaleY, 0f)
                                 }
                             }
                             for (i in 1 until secondary.childCount) {
@@ -225,7 +229,7 @@ class PlayerProgressAlignmentTest {
                         last.contentDescription = mode
                         fun checkCaption() {
                             assertEquals(mode, Color.WHITE, label.currentTextColor)
-                            if (enhanced) assertTrue(mode, label.paint.shader is LinearGradient)
+                            if (enhanced && !mode.contains("4K")) assertTrue(mode, label.paint.shader is LinearGradient)
                             else assertTrue(mode, label.paint.shader == null)
                         }
                         checkCaption()
@@ -237,7 +241,10 @@ class PlayerProgressAlignmentTest {
                         if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(0xffbdeaff.toInt(), neutral.color?.defaultColor)
                         assertTrue(first.requestFocus())
                         checkCaption()
-                        if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(0x44232630, neutral.color?.defaultColor)
+                        if (android.os.Build.VERSION.SDK_INT >= 24) {
+                            if (mode.contains("4K")) assertTrue(neutral.colors!!.size > 1)
+                            else assertEquals(0x44232630, neutral.color?.defaultColor)
+                        }
                     }
                     presenter.onUnbindViewHolder(holder)
                     glue.host = null

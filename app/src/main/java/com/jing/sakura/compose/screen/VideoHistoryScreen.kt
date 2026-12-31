@@ -211,8 +211,7 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                 val english = info.englishEntry()
                 ArtworkTitle(english?.title ?: info.title, copyWidth, accent, Modifier.width(copyWidth), large = 32)
                 val summary = english?.summary ?: info.description.ifBlank { listOf(info.year, info.tags).joinToString("  ") }
-                Caption(summary.replace('\n', ' '), Modifier.width(copyWidth).height(45.dp)
-                    .graphicsLayer { alpha = 1f - reveal.value }, lines = 2)
+                Caption(summary.replace('\n', ' '), Modifier.width(copyWidth).height(45.dp), lines = 2)
                 if (h != null && h.videoDuration > 0) {
                     Spacer(Modifier.height(6.dp))
                     LinearProgressIndicator(progress = { (h.lastPlayTime.toFloat()/h.videoDuration).coerceIn(0f,1f) },

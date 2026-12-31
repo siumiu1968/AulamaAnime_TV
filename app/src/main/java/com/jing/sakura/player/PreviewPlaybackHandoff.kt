@@ -11,6 +11,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import com.jing.sakura.player.mac.MacStandby
 import java.util.UUID
 
 internal data class PreparedPreviewSource(
@@ -30,8 +31,14 @@ internal data class PreviewPlaybackTransfer(
     val source: PreparedPreviewSource,
     val snapshot: Bitmap?,
     val control: PreviewHandoffLoadControl? = null,
-    val outgoingFrame: ImageView? = null
-)
+    val outgoingFrame: ImageView? = null,
+    val mac: MacStandby.Preview? = null
+) {
+    fun release() {
+        player.release()
+        mac?.release()
+    }
+}
 
 internal fun ImageView.removePreviewFrame() {
     setImageDrawable(null)
@@ -64,6 +71,8 @@ internal object PreviewPlaybackHandoff {
         preparedEpisode: EpisodeUrlAndHistory? = null,
         englishCaptions: String? = null,
         englishSegments: com.jing.sakura.auth.PlaybackSegments? = null,
+        danmakuTrack: String? = null,
+        mac: MacStandby.Preview? = null,
         detachPreview: () -> Unit
     ): NavigateToPlayerArg {
         check(Looper.myLooper() == Looper.getMainLooper())
@@ -71,11 +80,11 @@ internal object PreviewPlaybackHandoff {
         val source = PreparedPreviewSource(url, headers.toMap(),
             preparedEpisode?.startMs ?: player.currentPosition.coerceAtLeast(0L),
             player.contentDuration.takeIf { it > 0 } ?: preparedEpisode?.videoDuration ?: 0L,
-            preparedEpisode?.danmakuTrack, preparedEpisode?.englishCaptions ?: englishCaptions,
+            preparedEpisode?.danmakuTrack ?: danmakuTrack, preparedEpisode?.englishCaptions ?: englishCaptions,
             preparedEpisode?.englishSegments ?: englishSegments)
         synchronized(entries) {
             entries[token] = Entry(arg.animeId, arg.sourceId, initialEpisodeId(arg), source,
-                PreviewPlaybackTransfer(player, trackSelector, source, snapshot, control), detachPreview)
+                PreviewPlaybackTransfer(player, trackSelector, source, snapshot, control, mac = mac), detachPreview)
         }
         handler.postDelayed({ expire(token) }, TIMEOUT_MS)
         return arg.copy(resumePositionMs = source.positionMs, previewHandoffId = token)
@@ -151,7 +160,7 @@ internal object PreviewPlaybackHandoff {
     private fun dispose(entry: Entry) {
         entry.transfer?.let {
             entry.detachPreview()
-            it.player.release()
+            it.release()
             it.outgoingFrame?.removePreviewFrame()
             it.snapshot?.recycle()
         }

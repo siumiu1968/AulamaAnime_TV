@@ -121,7 +121,7 @@ class PreviewPlaybackHandoffTest {
         var transferred = false
         val episode = AnimePlayListEpisode("第 1 集", "fixture-episode")
         val arg = NavigateToPlayerArg("Preview", "fixture", "", 0, listOf(episode), "fixture")
-        val spec = HeroPreviewSpec("fixture-preview", server.url, emptyMap(), 0L, "", arg)
+        val spec = HeroPreviewSpec("fixture-preview", server.url, emptyMap(), 0L, "", arg, danmakuTrack = "fixture-line")
         try {
             compose.runOnUiThread {
                 controller = HeroPreviewController(compose.activity.applicationContext, OkHttpClient(), { previewFrameReady.set(true) },
@@ -185,6 +185,7 @@ class PreviewPlaybackHandoffTest {
                 controller.release()
                 transfer = checkNotNull(PreviewPlaybackHandoff.claim(handoffArg))
                 transferred = true
+                assertEquals("fixture-line", transfer.source.danmakuTrack)
                 assertSame(initialPlayer, transfer.player)
                 assertSame(counters, transfer.player.videoDecoderCounters)
                 counters.ensureUpdated()

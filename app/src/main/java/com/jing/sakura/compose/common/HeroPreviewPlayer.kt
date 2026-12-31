@@ -44,6 +44,8 @@ import coil.compose.AsyncImage
 import com.jing.sakura.R
 import com.jing.sakura.SakuraApplication
 import com.jing.sakura.TvOptions
+import com.jing.sakura.extend.showShortToast
+import com.jing.sakura.player.PlaybackLinePreference
 import com.jing.sakura.home.HeroPreviewSpec
 import com.jing.sakura.home.PreviewTimer
 import com.jing.sakura.home.shouldRetryPreviewLoad
@@ -52,6 +54,14 @@ import com.jing.sakura.player.PreviewContinuationClock
 import com.jing.sakura.player.PreviewPlaybackHandoff
 import com.jing.sakura.player.PreviewHandoffLoadControl
 import com.jing.sakura.player.tvPlayerBuilder
+import com.jing.sakura.player.Tv4kMode
+import com.jing.sakura.player.mac.MacSource
+import com.jing.sakura.player.mac.MacStandby
+import com.jing.sakura.player.mac.MacStreamGuard
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import com.jing.sakura.player.episodeMediaSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -147,6 +157,31 @@ fun HeroPreviewPlayer(
         controller.load(activeSpec)
     }
 
+    // Notify only for a visible, successfully decoded fallback. A hidden preload, an
+    // automatic choice, and another URL on the same line must all stay silent.
+    var notified by remember(spec.key) { mutableStateOf(false) }
+    val language = LocalTvLanguage.current
+    LaunchedEffect(activeSpec.key, playbackEnabled, showPoster, controller.playingKey) {
+        if (!playbackEnabled || showPoster || notified || displayedKey != activeSpec.key ||
+            controller.playingKey != activeSpec.key) return@LaunchedEffect
+        val arg = activeSpec.navigateToPlayerArg
+        val preference = TvOptions.playbackLineFor(arg.sourceId)
+        val actual = arg.playlists.getOrNull(arg.playlistIndex)?.name ?: return@LaunchedEffect
+        if (preference == PlaybackLinePreference.AUTO || preference.matches(actual) || arg.pinResumeLine ||
+            preference.pick(arg.playlists, arg.playlist.getOrNull(arg.playIndex), arg.animeId)?.playlistIndex == arg.playlistIndex)
+            return@LaunchedEffect
+        delay(180)
+        if (controller.playingKey != activeSpec.key || activeSpec.key != currentActiveSpec.key) return@LaunchedEffect
+        notified = true
+        val chosen = ChineseText.convert(preference.shortLabel, language)
+        val destination = ChineseText.convert(actual, language)
+        context.showShortToast(when (language) {
+            TvLanguage.English -> "$chosen is unavailable. Switched to $destination."
+            TvLanguage.Cantonese -> "${chosen} 暫時播唔到，已轉用 $destination"
+            else -> ChineseText.convert("${chosen} 暫時無法播放，已切換至 $destination", language)
+        })
+    }
+
     val autoEnterMs by TvPreviewPreferences.get(context).timing(PreviewTimer.AutoEnter).collectAsState()
     LaunchedEffect(controller, onContinuePlayback != null, autoEnterMs) {
         controller.setContinuationEnabled(onContinuePlayback != null, autoEnterMs)
@@ -190,6 +225,9 @@ internal class HeroPreviewController(
     private var loadControl: PreviewHandoffLoadControl? = null
     private var pendingSpec: HeroPreviewSpec? = null
     private var loadedKey: String? = null
+    private var mac: MacStandby.Preview? = null
+    private var macGuard: Job? = null
+    private var preparing: Job? = null
     private var started = false
     private var firstFrameRendered = false
     private var firstFrameDispatched = false
@@ -219,6 +257,7 @@ internal class HeroPreviewController(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            playingKey = loadedKey.takeIf { started && !handedOff && isPlaying }
             handler.removeCallbacks(continuationTicker)
             updateContinuation()
             if (isPlaying && continuationEnabled && !handedOff) handler.post(continuationTicker)
@@ -246,6 +285,7 @@ internal class HeroPreviewController(
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) dispatchPreparedFrame()
             if (playbackState == Player.STATE_ENDED) {
+                releaseMac()
                 continuationClock.reset()
                 handler.removeCallbacks(continuationTicker)
                 onEnded()
@@ -253,6 +293,11 @@ internal class HeroPreviewController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            // An incompatible input or lost Mac must retry this exact stream locally first.
+            if (mac != null) {
+                resumeLocally()
+                return
+            }
             continuationClock.reset()
             handler.removeCallbacks(continuationTicker)
             val failedKey = loadedKey
@@ -324,6 +369,9 @@ internal class HeroPreviewController(
         }
     }
 
+    var playingKey by mutableStateOf<String?>(null)
+        private set
+
     fun setVolume(value: Float) {
         volume = value
         player?.volume = value
@@ -358,6 +406,7 @@ internal class HeroPreviewController(
         handler.removeCallbacks(continuationTicker)
         continuationClock.reset()
         started = false
+        playingKey = null
         loadedKey = null
         firstFrameRendered = false
         firstFrameDispatched = false
@@ -370,6 +419,9 @@ internal class HeroPreviewController(
         playerView?.player = null
         trackSelector = null
         loadControl = null
+        preparing?.cancel()
+        preparing = null
+        releaseMac()
         if (currentPlayer == null) return
         currentPlayer.removeListener(playerListener)
         currentPlayer.stop()
@@ -411,6 +463,8 @@ internal class HeroPreviewController(
         resetUrlIndex: Boolean = true
     ) {
         if (loadedKey == spec.key) return
+        playingKey = null
+        player?.pause()
         loadedKey = spec.key
         handedOff = false
         continuationClock.reset()
@@ -424,15 +478,74 @@ internal class HeroPreviewController(
         }
         val url = if (activeUrlIndex == 0) spec.url else spec.fallbackUrls.getOrElse(activeUrlIndex - 1) { spec.url }
         activeUrl = url
-        ensurePlayer().apply {
-            if (spec.englishCaptions != null) {
-                trackSelectionParameters = trackSelectionParameters.buildUpon().englishSubtitles().build()
+        preparing?.cancel()
+        releaseMac()
+        val start = spec.startPositionMs.coerceAtLeast(0L)
+        preparing = CoroutineScope(Dispatchers.Main.immediate).launch {
+            // Discovery started on cover focus. Spend only hidden preparation time on it.
+            val until = SystemClock.elapsedRealtime() + 700L
+            while (!playbackEnabled && MacStandby.busy && SystemClock.elapsedRealtime() < until) delay(35)
+            if (!started || handedOff || loadedKey != spec.key) return@launch
+            val session = MacStandby.takePreview(context)
+            mac = session
+            prepareSource(spec, start, session)
+            if (session != null && mac === session) monitorMac(session)
+        }
+    }
+
+    private fun prepareSource(spec: HeroPreviewSpec, position: Long, session: MacStandby.Preview?) {
+        val current = ensurePlayer()
+        val limit = Tv4kMode.OFF.trackConstraint
+        val selector = checkNotNull(trackSelector)
+        val parameters = selector.buildUponParameters()
+            .setMaxVideoSize(if (session == null) MAX_VIDEO_WIDTH else limit.maxWidth,
+                if (session == null) MAX_VIDEO_HEIGHT else limit.maxHeight)
+            .setMaxVideoBitrate(if (session == null) MAX_VIDEO_BITRATE else limit.maxBitrate)
+        if (spec.englishCaptions != null) parameters.englishSubtitles()
+        selector.setParameters(parameters)
+        val source = episodeMediaSource(okHttpClient, activeUrl, spec.headers, checkNotNull(loadControl),
+            spec.englishCaptions, englishStream = spec.navigateToPlayerArg.sourceId == com.jing.sakura.repo.EnglishSource.ID)
+        current.setMediaSource(if (session == null) source else MacSource(source, session.ticket, session.config), position)
+        current.prepare()
+        current.playWhenReady = playbackEnabled
+    }
+
+    private fun releaseMac() {
+        macGuard?.cancel()
+        macGuard = null
+        mac?.release()
+        mac = null
+    }
+
+    private fun resumeLocally() {
+        val spec = pendingSpec ?: return
+        val position = if (firstFrameDispatched) player?.currentPosition ?: spec.startPositionMs else spec.startPositionMs
+        releaseMac()
+        firstFrameRendered = false
+        firstFrameDispatched = false
+        prepareSource(spec, position.coerceAtLeast(0L), null)
+    }
+
+    private fun monitorMac(session: MacStandby.Preview) {
+        macGuard = CoroutineScope(Dispatchers.Main.immediate).launch {
+            val guard = MacStreamGuard()
+            var buffering = false
+            while (isActive && mac === session) {
+                delay(500)
+                val now = SystemClock.elapsedRealtime()
+                val waiting = player?.playbackState == Player.STATE_BUFFERING
+                if (waiting != buffering) {
+                    buffering = waiting
+                    guard.playback(waiting, now)
+                }
+                if (!session.current(context) || guard.stalled(now, session.ticket.lastFrameMs) ||
+                    guard.lease(session.ticket.acceptedAtMs, now) == MacStreamGuard.Lease.EXPIRED) {
+                    resumeLocally()
+                    break
+                }
+                if (guard.lease(session.ticket.acceptedAtMs, now) == MacStreamGuard.Lease.RENEW &&
+                    !session.ticket.renew()) delay(2_500)
             }
-            setMediaSource(episodeMediaSource(okHttpClient, url, spec.headers,
-                checkNotNull(this@HeroPreviewController.loadControl), spec.englishCaptions,
-                englishStream = spec.navigateToPlayerArg.sourceId == com.jing.sakura.repo.EnglishSource.ID), spec.startPositionMs.coerceAtLeast(0L))
-            prepare()
-            playWhenReady = playbackEnabled
         }
     }
 
@@ -468,6 +581,7 @@ internal class HeroPreviewController(
         if (request.animeId != shown.animeId || request.sourceId != shown.sourceId || episode.isBlank() ||
             PreviewPlaybackHandoff.initialEpisodeId(request) != episode) return null
         handedOff = true
+        playingKey = null
         handler.removeCallbacks(continuationTicker)
         current.removeListener(playerListener)
         val previewView = playerView
@@ -482,7 +596,10 @@ internal class HeroPreviewController(
         val continuationLoadControl = loadControl
         val arg = PreviewPlaybackHandoff.register(request, activeUrl.ifBlank { spec.url }, spec.headers,
             current, selector, snapshot, control = continuationLoadControl, englishCaptions = spec.englishCaptions,
-            englishSegments = spec.englishSegments) { previewView?.player = null }
+            englishSegments = spec.englishSegments, danmakuTrack = spec.danmakuTrack, mac = mac) { previewView?.player = null }
+        macGuard?.cancel()
+        macGuard = null
+        mac = null // The transfer now exclusively owns the active channel.
         player = null
         trackSelector = null
         loadControl = null

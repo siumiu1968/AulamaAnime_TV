@@ -62,6 +62,11 @@ class TimelineWeekdayTest {
             tab(day).performKeyInput { pressKey(Key.DirectionLeft) }
             tab((day + 6) % 7).assertIsFocused()
         }
+        tab(week.current).performKeyInput {
+            repeat(14) { pressKey(Key.DirectionLeft) }
+            repeat(14) { pressKey(Key.DirectionRight) }
+        }
+        tab(week.current).assertIsFocused()
         compose.onNodeWithText("今日更新").assertExists()
         tab(week.current).performKeyInput { pressKey(Key.DirectionDown) }
         rail(week.current).assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }

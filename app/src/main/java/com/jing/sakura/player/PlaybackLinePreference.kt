@@ -22,6 +22,29 @@ internal enum class PlaybackLinePreference(val key: String, val label: String, v
         else -> label
     }
 
+    fun matches(name: String) = this != AUTO && (name == label || this == CYC && name.startsWith("cyc線路（"))
+
+    // Rank only same-episode candidates. Compare released regular numbers, never list length
+    // (a provider may also include PVs, OVAs, recaps or episode zero).
+    fun <T> order(candidates: List<T>, lines: List<AnimePlayList>, index: (T) -> Int): List<T> {
+        if (this == AUTO || subtitleServer != null || candidates.size < 2) return candidates
+        fun latest(provider: PlaybackLinePreference) = candidates.asSequence().map { lines[index(it)] }
+            .filter { provider.matches(it.name) }.flatMap { it.episodeList.asSequence() }
+            .filter { it.episodeId.isNotBlank() }
+            .mapNotNull { PlaybackSourceFallbackPolicy.episodeKey(it.episode).toIntOrNull()?.takeIf { n -> n in 1..9999 } }
+            .maxOrNull() ?: 0
+        val preferCyc = this == GG_TRADITIONAL && latest(CYC) > latest(GG_SIMPLIFIED)
+        return candidates.sortedBy {
+            val name = lines[index(it)].name
+            when {
+                matches(name) -> 0
+                this == GG_TRADITIONAL && GG_SIMPLIFIED.matches(name) -> if (preferCyc) 2 else 1
+                this == GG_TRADITIONAL && CYC.matches(name) -> if (preferCyc) 1 else 2
+                else -> 3
+            }
+        }
+    }
+
     /** For a resume, a matching episode is required. Never transfer a position by list index. */
     fun pick(
         lines: List<AnimePlayList>, episode: AnimePlayListEpisode? = null, animeId: String? = null
@@ -47,7 +70,7 @@ internal enum class PlaybackLinePreference(val key: String, val label: String, v
             return match
         }
         val preferred = lines.indexOfFirst {
-            it.episodeList.isNotEmpty() && (it.name == label || (this == CYC && it.name.startsWith("cyc線路（")))
+            it.episodeList.isNotEmpty() && matches(it.name)
         }
         if (preferred < 0) return null
         val line = lines[preferred]

@@ -158,6 +158,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var macEpisode: EpisodeUrlAndHistory? = null
     private var macOpening: kotlinx.coroutines.Job? = null
     private var macPreviewSource: String? = null
+    private var previewMac: MacStandby.Preview? = null
     private var macSearch: kotlinx.coroutines.Job? = null
     private var macSuppressed = false
     private var macDisconnectedByUser = false
@@ -1052,7 +1053,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
         trackFallbackEpisode(payload.episode.episode)
 
         nextAttempted = false
-        val retainsPreview = payload.previewHandoffId != null &&
+        val assisted = previewMac
+        previewMac = null
+        val previewOwner = if (assisted != null) pairing.current() else null
+        val reuseMac = previewOwner != null && assisted != null && assisted.current(requireContext()) && supports4kOutput() &&
+            !macDisconnectedByUser && supportsMacSpeed(localPlayer.playbackParameters.speed)
+        val retainsPreview = (assisted == null || reuseMac) && payload.previewHandoffId != null &&
             payload.previewHandoffId == adoptedPreviewHandoffId &&
             localPlayer.currentMediaItem?.localConfiguration?.uri?.toString() == payload.videoUrl &&
             localPlayer.playerError == null && localPlayer.playbackState != Player.STATE_IDLE &&
@@ -1060,7 +1066,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         adoptedPreviewHandoffId = null
         val sourceOnly = payload.previewHandoffId != null && payload.previewHandoffId == macPreviewSource
         macPreviewSource = null
-        if (payload.previewHandoffId != null && !retainsPreview && !sourceOnly) {
+        if (!retainsPreview) assisted?.release()
+        if (payload.previewHandoffId != null && !retainsPreview && !sourceOnly && assisted == null) {
             // The preview can fail after the activity claims it but before this listener binds.
             // Never strand a READY payload on an already-ended/error player or reuse that URL.
             (activity as? PlaybackActivity)?.clearPreviewSnapshot()
@@ -1076,7 +1083,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         macIssue = null
         macConfig = MacPairingStore.loadConfig(requireContext())
         restoreLocalMode = savedLocalMode()
-        val ready = if (macSuppressed || Build.VERSION.SDK_INT < 34 || !supports4kOutput() ||
+        val ready = if (retainsPreview || macSuppressed || Build.VERSION.SDK_INT < 34 || !supports4kOutput() ||
             !supportsMacSpeed(localPlayer.playbackParameters.speed)) null
             else previousTicket ?: MacStandby.take(requireContext(), pairing)
         ready?.route = null
@@ -1103,7 +1110,15 @@ class AnimePlayerFragment : VideoSupportFragment() {
         showPlayerHeader()
         glue?.title = ""
         glue?.subtitle = ""
-        if (retainsPreview && ready == null) {
+        if (retainsPreview) {
+            // MacSource and its decoder are already live. Do not clear the route, seek or prepare again.
+            if (assisted != null && previewOwner != null) {
+                firstMacPlayback = false
+                bindMac(localPlayer, payload, assisted.ticket, previewOwner, assisted.config)
+                macActive = true
+                macStream.playback(localPlayer.playbackState == Player.STATE_BUFFERING, SystemClock.elapsedRealtime())
+                glue?.update4kAction(Tv4kMode.OFF, mac = true, macConfig = assisted.config)
+            }
             if (wantsEnglishCaptions && localPlayer.playbackState == Player.STATE_READY &&
                 rejectInvalidEnglishSource(localPlayer)) return
             if (wantsEnglishCaptions) englishSubtitles?.showEnglishCues(localPlayer.currentCues.cues)
@@ -1596,19 +1611,20 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
     private fun buildPlayer(): ExoPlayer {
         val preview = (activity as? PlaybackActivity)?.takePreviewPlayer()
-        if (preview != null && MacStandby.expectsChannel &&
-            (viewModel.anime.detailWarm || !MacStandby.busy) && Build.VERSION.SDK_INT >= 34 && supports4kOutput() &&
+        if (preview != null && viewModel.anime.detailWarm && MacStandby.expectsChannel &&
+            Build.VERSION.SDK_INT >= 34 && supports4kOutput() &&
             !MacPairingStore.prefersLocal(requireContext()) && MacPairingStore.loadConfig(requireContext()).isEnabled) {
             // Reuse the resolved URL, position and comments, not the already
             // decoded SDR preview. Never attach it to the full-screen surface.
             macPreviewSource = viewModel.anime.previewHandoffId
-            preview.player.release()
+            preview.release()
         } else preview?.let { transfer ->
             bufferControl = transfer.control ?: PreviewHandoffLoadControl.create(previewing = false)
             openingWarmSource = true
             trackSelector = transfer.trackSelector
             adoptedPreviewHandoffId = viewModel.anime.previewHandoffId
-            previewQualityPromotionPending = true
+            previewMac = transfer.mac
+            previewQualityPromotionPending = transfer.mac == null
             return transfer.player.apply {
                 volume = 1f
                 setSeekParameters(SeekParameters.CLOSEST_SYNC)
@@ -1707,6 +1723,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         macOpening?.cancel()
         macOpening = null
         macPreviewSource = null
+        previewMac?.release()
+        previewMac = null
         val returning = macTicket?.takeIf { !parked && macConnected && !macSuppressed && !macDisconnectedByUser }
         val owner = macOwner
         sourceRefresh?.cancel()

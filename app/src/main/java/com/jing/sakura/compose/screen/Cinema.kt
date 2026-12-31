@@ -385,6 +385,7 @@ private fun LoadingArtwork(modifier: Modifier) {
     LaunchedEffect(item?.id, item?.sourceId, active, dwell) {
         if (!active || item == null) return@LaunchedEffect
         try {
+            com.jing.sakura.player.mac.MacStandby.preparePreview()
             runPreviewFocusDwell(prepare = { prepare(item) }, dim = {}, arm = { armed = true }, dwellMs = dwell)
             awaitCancellation()
         } finally { cancel() }

@@ -5,6 +5,34 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class RecommendationParserTest {
+    @Test fun releasedAlternativeLineSupersedesStaleAnnouncementOnCardsAndDetail() {
+        val card = com.google.gson.JsonParser.parseString("""
+            {"id":"3939","title":"拜託請穿上，鷹峯同學","currentEpisode":"即將放送",
+             "completion":{"sourceStatus":"即将放送","expectedEpisodes":12,"finished":false},
+             "cycaniAvailabilityPending":true,"providerEpisodeCounts":{"cycani":0,"girigiri_chs":12},
+             "providerEpisodeLabels":{"girigiri_chs":["01","02","03","04","05","06","07","08","09","10","11","12"]}}
+        """).asJsonObject
+        assertEquals("第12集", RecommendationParser.mapItem(card)?.currentEpisode)
+        assertEquals("第12集", TvLibraryParser.seriesCompletion(card, "").sourceStatus)
+        assertEquals(false, TvLibraryParser.seriesCompletion(card, "").finished)
+        assertEquals("第12集", chineseDetailPicks("""{"ok":true,"recommendations":[$card]}""", "1").single().currentEpisode)
+        card.remove("providerEpisodeLabels")
+        assertEquals("即將放送", RecommendationParser.mapItem(card)?.currentEpisode)
+    }
+
+    @Test fun pendingDatesDoNotChangeForTrailersUnsupportedLinesOrUnreleasedSlots() {
+        for (extra in listOf(
+            """"providerEpisodeLabels":{"girigiri_chs":["PV","OVA01","00","預告"]}""",
+            """"providerEpisodeLabels":{"other":["01"]}""",
+            """"providerEpisodeLabels":{"age":["01"]},"providerEpisodeCounts":{"age":0}""",
+            """"catalogOnly":true,"episodes":[{"label":"1","id":"slot"}]""",
+            """"catalogEpisodeCount":12"""
+        )) {
+            val json = """{"recommendations":[{"id":"42","title":"A","status":"即將放送",$extra}]}"""
+            assertEquals("即將放送", RecommendationParser.parse(json).single().currentEpisode)
+        }
+    }
+
     @Test
     fun mapsHomeRecommendationsToCycaniAnimeData() {
         val items = RecommendationParser.parse(
