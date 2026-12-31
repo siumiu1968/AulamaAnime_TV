@@ -186,6 +186,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             } else null
             when {
                 focused || transport -> setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                uhd -> setShadowLayer(1f, 0f, .5f, 0x9011192b.toInt())
                 enhanced -> setShadowLayer(2.5f, 0f, 1.5f, 0xe011192b.toInt())
                 else -> setShadowLayer(3f, 0f, 1f, 0xa0000000.toInt())
             }
