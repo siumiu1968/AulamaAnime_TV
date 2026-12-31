@@ -208,10 +208,22 @@ import com.jing.sakura.compose.common.boundedVirtualCarouselMove
                 verticalArrangement = Arrangement.Center) {
                 Caption(if (h != null) words("上次觀看","上次睇到", en = "Last watched") + "    " + h.lastEpisodeName else words("我的收藏","我嘅收藏", en = "My favorites"))
                 Spacer(Modifier.height(5.dp))
-                val english = info.englishEntry()
-                ArtworkTitle(english?.title ?: info.title, copyWidth, accent, Modifier.width(copyWidth), large = 32)
-                val summary = english?.summary ?: info.description.ifBlank { listOf(info.year, info.tags).joinToString("  ") }
-                Caption(summary.replace('\n', ' '), Modifier.width(copyWidth).height(45.dp), lines = 2)
+                // Directional navigation stays immediate. Only a replacement under
+                // the same selection (e.g. a new first title on return) transitions.
+                val duration = motion(240)
+                key(filter, selected?.sourceId, selected?.id) {
+                    AnimatedContent(info, contentKey = { it.sourceId to it.id }, transitionSpec = {
+                        (fadeIn(tween(duration)) + slideInVertically(tween(duration)) { it / 10 })
+                            .togetherWith(fadeOut(tween(duration / 2))).using(null)
+                    }, label = "library title") { show ->
+                        Column {
+                            val english = show.englishEntry()
+                            ArtworkTitle(english?.title ?: show.title, copyWidth, accent, Modifier.width(copyWidth), large = 32)
+                            val summary = english?.summary ?: show.description.ifBlank { listOf(show.year, show.tags).joinToString("  ") }
+                            Caption(summary.replace('\n', ' '), Modifier.width(copyWidth).height(45.dp), lines = 2)
+                        }
+                    }
+                }
                 if (h != null && h.videoDuration > 0) {
                     Spacer(Modifier.height(6.dp))
                     LinearProgressIndicator(progress = { (h.lastPlayTime.toFloat()/h.videoDuration).coerceIn(0f,1f) },

@@ -43,7 +43,8 @@ private val RevealCurve = CubicBezierEasing(.2f, .6f, .35f, 1f)
 internal class PosterEntrance(
     visibleCount: Int, private val columns: Int = visibleCount.coerceAtLeast(1),
     private val previousSlots: List<Int> = emptyList(),
-    private val delayMs: Int = 64, private val stepMs: Int = 82, private val duration: Int = 400
+    private val delayMs: Int = 64, private val stepMs: Int = 82, private val duration: Int = 400,
+    private val arrivalDelayMs: Int = 0
 ) {
     private val last = (visibleCount - 1).coerceAtLeast(0)
     private fun start(index: Int) = index % columns * stepMs + index / columns * 140
@@ -54,17 +55,18 @@ internal class PosterEntrance(
 
     suspend fun play() {
         // Let the page start fading in before the first cover moves.
-        val total = duration + maxOf(start(last), start(minOf(last, columns - 1)))
+        val total = duration + arrivalDelayMs + maxOf(start(last), start(minOf(last, columns - 1)))
         elapsed.animateTo(total.toFloat(), tween(total, delayMillis = delayMs, easing = LinearEasing))
     }
 
     fun finish() { finished = true }
 
     fun previousSlot(index: Int) = previousSlots.getOrNull(index) ?: -1
+    val reflow get() = arrivalDelayMs > 0
 
-    fun progress(index: Int): Float {
+    fun progress(index: Int, arriving: Boolean = false): Float {
         if (finished) return 1f
-        val delay = start(index.coerceIn(0, last))
+        val delay = start(index.coerceIn(0, last)) + if (arriving) arrivalDelayMs else 0
         return RevealCurve.transform(((elapsed.value - delay) / duration).coerceIn(0f, 1f))
     }
 }
@@ -96,8 +98,8 @@ internal fun Modifier.enterPoster(entrance: PosterEntrance?, index: Int, stride:
             // Existing covers move together, leaving space for arrivals without blinking.
             translationX = (previous - index) * stride.toPx() * (1f - entrance.progress(0))
         } else {
-            val progress = entrance.progress(index)
-            compositingStrategy = CompositingStrategy.ModulateAlpha
+            val progress = entrance.progress(index, arriving = true)
+            if (!entrance.reflow) compositingStrategy = CompositingStrategy.ModulateAlpha
             alpha = progress
             translationY = (1f - progress) * 16.dp.toPx()
         }
