@@ -33,7 +33,7 @@ import org.junit.Test
 class FeaturedTitleRotationTest {
     @get:Rule val compose = createComposeRule()
 
-    private val longTitle = "The Extraordinary Adventures of a Witch in a World of Magic     QQQ"
+    private val longTitle = "The Extraordinary Adventures of a Witch in a World of Magic Across Endless Forgotten Realms     QQQ"
     private var title by mutableStateOf(longTitle)
     private var width by mutableIntStateOf(320)
     private var manual by mutableStateOf(false)

@@ -65,6 +65,8 @@ import com.jing.sakura.compose.common.rememberPreviewReveal
 import com.jing.sakura.compose.common.TvPreviewPreferences
 import com.jing.sakura.home.HeroPreviewState
 import com.jing.sakura.home.PreviewTimer
+import com.jing.sakura.home.loopingMarqueeVelocityDp
+import com.jing.sakura.home.resolveArtworkTitleSizeSp
 import com.jing.sakura.home.runPreviewFocusDwell
 import com.jing.sakura.player.PlaybackActivity
 import kotlinx.coroutines.awaitCancellation
@@ -134,7 +136,8 @@ private val PageAurora = Brush.horizontalGradient(
 }
 
 @Composable internal fun EpisodeCaption(value: String, modifier: Modifier = Modifier, size: Int = 14, color: Color = Fog) {
-    val text = localizedText(value)
+    val language = LocalTvLanguage.current
+    val text = if (language == TvLanguage.English && value.trim() == "劇場版") "Movie" else localizedText(value)
     val completed = localizedText("已完結")
     val label = remember(text, completed) {
         buildAnnotatedString {
@@ -305,7 +308,8 @@ internal val InPanel = staticCompositionLocalOf { false }
         Box(Modifier.fillMaxSize().background(shade))
         PosterRatingBadge(anime.rating, Modifier.align(Alignment.TopStart).padding(8.dp))
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 9.dp, vertical = 9.dp)) {
-            Heading(anime.englishEntry()?.title ?: anime.title, 13, Modifier.fillMaxWidth(), focused || marquee)
+            val cardVelocity = if (LocalTvLanguage.current == TvLanguage.English) 38.dp else 24.dp
+            Heading(anime.englishEntry()?.title ?: anime.title, 13, Modifier.fillMaxWidth(), focused || marquee, velocity = cardVelocity)
             if (badge.isNotBlank()) {
                 NewEpisodeBadge(badge, Modifier.padding(top = 3.dp))
             } else if (status.isNotEmpty()) {
@@ -404,6 +408,13 @@ internal fun artworkBrush(accent: Color, length: Float = Float.POSITIVE_INFINITY
 )
 
 internal const val HomeTitleMinSp = 29
+internal const val EnglishHomeTitleMinSp = 21
+
+internal fun homeTitleMinSp(language: TvLanguage): Int =
+    if (language == TvLanguage.English) EnglishHomeTitleMinSp else HomeTitleMinSp
+
+internal fun artworkTitleLetterSpacing(language: TvLanguage): TextUnit =
+    if (language == TvLanguage.English) (-0.25).sp else TextUnit.Unspecified
 
 @Composable
 internal fun HomeArtworkSynopsis(value: String, modifier: Modifier = Modifier) {
@@ -417,40 +428,73 @@ internal fun HomeArtworkTitle(
     title: String, fitWidth: Dp, accent: Color, featured: Boolean,
     modifier: Modifier = Modifier, moving: Boolean = true, featuredReading: MutableState<Boolean>? = null
 ) {
+    val language = LocalTvLanguage.current
+    val isEnglish = language == TvLanguage.English
     // Keep the usual 44 dp slot. Let the marquee measure the full face (1.160 em ascent
     // and 0.288 em descent) with its extra space above the capitals, clear of the Q tail.
     val slotHeight = with(LocalDensity.current) { 44.sp.toDp() }
     Box(modifier.height(slotHeight), contentAlignment = Alignment.CenterStart) {
         ArtworkTitle(title, fitWidth, accent, Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true),
-            large = if (featured) 35 else 31, small = HomeTitleMinSp, lineHeightMultiplier = 1.5f,
+            large = if (featured) 35 else 31,
+            small = homeTitleMinSp(language),
+            scrollSize = if (isEnglish) (if (featured) 27 else 26) else HomeTitleMinSp,
+            lineHeightMultiplier = 1.5f,
             moving = moving,
-            velocity = if (featured) 30.dp else 24.dp, featuredReading = featuredReading)
+            velocity = when {
+                isEnglish && featured -> 46.dp
+                isEnglish -> 40.dp
+                featured -> 30.dp
+                else -> 24.dp
+            },
+            featuredReading = featuredReading)
     }
 }
 
 @Composable
 internal fun ArtworkTitle(
     value: String, width: Dp, accent: Color, modifier: Modifier = Modifier,
-    large: Int = 35, small: Int = 29, moving: Boolean = true, velocity: Dp = 24.dp,
+    large: Int = 35, small: Int = 29, scrollSize: Int = small, moving: Boolean = true, velocity: Dp = 24.dp,
     lineHeightMultiplier: Float = 1.25f, featuredReading: MutableState<Boolean>? = null
 ) {
+    val language = LocalTvLanguage.current
     val text = localizedText(value)
-    val layout = rememberTextMeasurer(cacheSize = 2)
+    val layout = rememberTextMeasurer(cacheSize = 4)
     val density = LocalDensity.current
-    val style = LocalTextStyle.current.copy(fontSize = large.sp, fontWeight = FontWeight.Black)
-    val measured = remember(text, style, layout) {
-        layout.measure(text, style, softWrap = false, maxLines = 1).size.width
+    val tracking = artworkTitleLetterSpacing(language)
+    val style = LocalTextStyle.current.copy(
+        fontSize = large.sp, fontWeight = FontWeight.Black,
+        letterSpacing = if (tracking != TextUnit.Unspecified) tracking else LocalTextStyle.current.letterSpacing
+    )
+    val widthPx = with(density) { width.toPx() }
+    val (size, renderedWidthPx) = remember(text, style, widthPx, large, small, scrollSize, layout) {
+        fun measureAt(sp: Int) = layout.measure(text, style.copy(fontSize = sp.sp), softWrap = false, maxLines = 1).size.width
+        val measuredLarge = measureAt(large)
+        var chosen = resolveArtworkTitleSizeSp(measuredLarge, widthPx, large, small, scrollSize)
+        var rendered = if (chosen == large) measuredLarge else measureAt(chosen)
+        // Guard against 1-2px non-linear font hinting overflow so borderline titles stay static.
+        if (rendered > widthPx && chosen > small && chosen != scrollSize) {
+            while (rendered > widthPx && chosen > small) {
+                chosen -= 1
+                rendered = measureAt(chosen)
+            }
+        }
+        // If even minFitSp still overflows, step up to the more readable scrollSize for marquee.
+        if (rendered > widthPx && scrollSize > chosen && small < scrollSize) {
+            chosen = scrollSize
+            rendered = measureAt(chosen)
+        }
+        chosen to rendered
     }
-    val fit = (large * with(density) { width.toPx() } / measured.coerceAtLeast(1)).toInt()
-    val size = fit.coerceIn(small, large)
-    val ink = remember(accent, measured, large, size) { artworkBrush(accent, measured.toFloat() * size / large) }
+    val ink = remember(accent, renderedWidthPx) { artworkBrush(accent, renderedWidthPx.toFloat()) }
     // Android applies the title shader to the inherited drop shadow as well.
     val titleStyle = style.copy(brush = ink, shadow = Shadow.None, fontSize = size.sp,
         lineHeight = (size * lineHeightMultiplier).sp)
+    val overflowDp = ((renderedWidthPx - widthPx) / density.density).coerceAtLeast(0f)
+    val effectiveVelocity = loopingMarqueeVelocityDp(velocity.value, overflowDp).dp
     val motionMs = motion()
     val isInteractive = interactive()
     if (moving && motionMs > 0 && isInteractive) {
-        AutoMarqueeText(text, modifier.fillMaxWidth(), Color.Unspecified, titleStyle, velocity = velocity,
+        AutoMarqueeText(text, modifier.fillMaxWidth(), Color.Unspecified, titleStyle, velocity = effectiveVelocity,
             featuredReading = featuredReading)
     } else Text(text, modifier.fillMaxWidth(), style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

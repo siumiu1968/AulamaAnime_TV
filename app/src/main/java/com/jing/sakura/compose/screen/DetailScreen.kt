@@ -288,7 +288,7 @@ fun DetailScreen(
                     val playing = (selection?.startPositionMs ?: 0L) > 0L
                     val label = if (singleMovie) {
                         if (playing) "Resume movie" else "Play movie"
-                    } else (if (playing) words("繼續觀看","繼續睇", en = "Resume") else words("播放", en = "Play")) + "  " + localizedText(episodes[resume].episode)
+                    } else (if (playing) words("繼續觀看","繼續睇", en = "Resume") else words("播放", en = "Play")) + (if (LocalTvLanguage.current == TvLanguage.English) " " else "  ") + localizedText(episodes[resume].episode)
                     Action(label, Modifier.widthIn(max = 215.dp).focusRequester(focus)
                         .onFocusChanged { playFocused = it.isFocused }, Icons.Rounded.PlayArrow) { play(resume) }
                 }
@@ -489,14 +489,20 @@ internal val DetailHeaderHeight = 300.dp
 internal fun DetailHeading(title: String, meta: String, description: String, accent: Color,
                           initialTop: Float, copyWidth: Dp, entrance: State<Float>? = null,
                           fromFeatured: Boolean = false, expansion: DetailExpansion? = null, homeWidth: Dp? = null) {
+    val language = LocalTvLanguage.current
     val text = localizedText(title)
     val profile = remember(text) { DetailTitleLayoutPolicy.forTitle(text) }
     val measure = rememberTextMeasurer(cacheSize = 6)
-    val style = LocalTextStyle.current.copy(fontWeight = FontWeight.Black)
+    val tracking = artworkTitleLetterSpacing(language)
+    val style = LocalTextStyle.current.copy(
+        fontWeight = FontWeight.Black,
+        letterSpacing = if (tracking != TextUnit.Unspecified) tracking else LocalTextStyle.current.letterSpacing
+    )
     val widthPx = with(LocalDensity.current) { copyWidth.roundToPx() }
     val homeSpan = homeWidth ?: copyWidth.takeIf { fromFeatured }
     val homePx = with(LocalDensity.current) { homeSpan?.roundToPx() }
-    val (font, lines) = remember(text, style, widthPx, homePx, measure) {
+    val minHomeSp = homeTitleMinSp(language)
+    val (font, lines) = remember(text, style, widthPx, homePx, minHomeSp, measure) {
         // Measure actual line breaks: punctuation and CJK word wrapping can move
         // a final character to an extra line even when a character count fits.
         fun lineCount(size: Int) = measure.measure(text,
@@ -504,10 +510,10 @@ internal fun DetailHeading(title: String, meta: String, description: String, acc
             constraints = Constraints(maxWidth = widthPx), maxLines = 5).lineCount
         // Only keep the single-line home treatment if the entire title fits without scrolling.
         val fitsHome = homePx != null && measure.measure(text,
-            style.copy(fontSize = HomeTitleMinSp.sp), softWrap = false).let {
+            style.copy(fontSize = minHomeSp.sp), softWrap = false).let {
                 it.lineCount == 1 && it.size.width <= homePx
             }
-        if (fitsHome) return@remember HomeTitleMinSp to 1
+        if (fitsHome) return@remember minHomeSp to 1
         var low = 22
         var high = if (homePx != null) minOf(profile.fontSizeSp, HomeTitleMinSp) else profile.fontSizeSp
         val targetLines = when {

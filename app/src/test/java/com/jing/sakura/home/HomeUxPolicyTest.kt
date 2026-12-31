@@ -14,21 +14,37 @@ class HomeUxPolicyTest {
         assertEquals(0, featuredTitleScrollMillis(396, 396, 1f))
         assertEquals(0, featuredTitleScrollMillis(575, 0, 1f))
         assertEquals(0, featuredTitleScrollMillis(575, 396, Float.NaN))
-        val duration = featuredTitleScrollMillis(900, 396, 1f)
-        assertEquals(duration, featuredTitleScrollMillis(1_200, 528, 4f / 3f))
-        assertEquals(duration, featuredTitleScrollMillis(1_800, 792, 2f))
-        assertEquals(duration, featuredTitleScrollMillis(792, 288, 1f))
+        val duration = featuredTitleScrollMillis(1_398, 396, 1f)
+        assertEquals(duration, featuredTitleScrollMillis(1_864, 528, 4f / 3f))
+        assertEquals(duration, featuredTitleScrollMillis(2_796, 792, 2f))
+        assertEquals(duration, featuredTitleScrollMillis(1_290, 288, 1f))
         assertTrue(duration > HERO_ROTATION_INTERVAL_MS)
-        assertTrue(featuredTitleScrollMillis(430, 396, 1f) < 1_500)
+        assertTrue(featuredTitleScrollMillis(430, 396, 1f) < 1_000)
     }
 
     @Test fun veryLongTitlesPickUpSpeedAndCannotStallTheCarousel() {
         val medium = featuredTitleScrollMillis(620, 320, 1f)
-        val long = featuredTitleScrollMillis(920, 320, 1f)
+        val long = featuredTitleScrollMillis(1_120, 320, 1f)
         assertTrue(long > medium)
-        assertTrue(long < medium * 2)
-        assertTrue(long >= 600_000 / 64)
+        assertTrue(long < medium * 2.5)
+        assertTrue(long in 6_500..7_500)
         assertEquals(HERO_TITLE_MAX_SCROLL_MS, featuredTitleScrollMillis(Int.MAX_VALUE, 320, 1f))
+    }
+
+    @Test fun englishHeroTitlesShrinkToAvoidMicroScrollAndUseReadableScrollSizeWhenVeryLong() {
+        // Short title keeps full 35sp display size
+        assertEquals(35, resolveArtworkTitleSizeSp(300, 410f, largeSp = 35, minFitSp = 21, scrollSp = 27))
+        // Medium English title shrinks cleanly between 21..34sp so it fits statically without micro-scrolling
+        assertEquals(26, resolveArtworkTitleSizeSp(540, 410f, largeSp = 35, minFitSp = 21, scrollSp = 27))
+        assertEquals(21, resolveArtworkTitleSizeSp(675, 410f, largeSp = 35, minFitSp = 21, scrollSp = 27))
+        // Very long light-novel title overflows even 21sp -> uses comfortable 27sp for brisk scrolling
+        assertEquals(27, resolveArtworkTitleSizeSp(1_100, 410f, largeSp = 35, minFitSp = 21, scrollSp = 27))
+        // Chinese keeps 29sp floor identically
+        assertEquals(29, resolveArtworkTitleSizeSp(700, 410f, largeSp = 35, minFitSp = 29, scrollSp = 29))
+        // Looping marquee accelerates for longer overflows
+        assertEquals(40f, loopingMarqueeVelocityDp(40f, 0f), 0.01f)
+        assertTrue(loopingMarqueeVelocityDp(40f, 320f) > 75f)
+        assertEquals(96f, loopingMarqueeVelocityDp(40f, 2_000f), 0.01f)
     }
 
     @Test fun focusedEnglishCardDoesNotTreatPlaceholderAsPlotOrMaskFetchedSynopsis() {

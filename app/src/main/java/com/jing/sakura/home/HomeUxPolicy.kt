@@ -11,12 +11,36 @@ internal const val HERO_MANUAL_RESUME_DELAY_MS = 12_000L
 internal const val HERO_TITLE_END_PAUSE_MS = 1_250L
 internal const val HERO_TITLE_MAX_SCROLL_MS = 30_000
 
-/** Only the distance still off screen needs to move. Keep the pace independent of the TV resolution. */
+/**
+ * Pick the largest readable single-line title size that avoids awkward tiny scrolls.
+ * When a title still overflows even at [minFitSp], fall back to [scrollSp] so a genuinely
+ * long scrolling title stays comfortable to read from TV distance.
+ */
+internal fun resolveArtworkTitleSizeSp(
+    measuredAtLargePx: Int,
+    availablePx: Float,
+    largeSp: Int,
+    minFitSp: Int,
+    scrollSp: Int = minFitSp
+): Int {
+    if (measuredAtLargePx <= 0 || !availablePx.isFinite() || availablePx <= 0f) return largeSp
+    if (measuredAtLargePx <= availablePx) return largeSp
+    val fit = kotlin.math.floor(largeSp * availablePx / measuredAtLargePx).toInt()
+    if (fit >= minFitSp) return fit.coerceIn(minFitSp, largeSp)
+    return scrollSp.coerceIn(minFitSp, largeSp)
+}
+
+/** Only the distance still off screen needs to move. Long titles accelerate smoothly so they never crawl. */
 internal fun featuredTitleScrollMillis(textPx: Int, viewportPx: Int, density: Float): Int {
     if (viewportPx <= 0 || textPx <= viewportPx || !density.isFinite() || density <= 0f) return 0
     val distanceDp = (textPx - viewportPx) / density
-    val speedDpPerSecond = (30f + distanceDp / 16f).coerceAtMost(64f)
+    val speedDpPerSecond = (46f + distanceDp / 6.5f).coerceAtMost(118f)
     return kotlin.math.ceil(distanceDp * 1_000f / speedDpPerSecond).toInt().coerceIn(1, HERO_TITLE_MAX_SCROLL_MS)
+}
+
+internal fun loopingMarqueeVelocityDp(baseVelocityDp: Float, overflowDp: Float): Float {
+    if (!overflowDp.isFinite() || overflowDp <= 0f) return baseVelocityDp
+    return (baseVelocityDp + overflowDp / 8f).coerceAtMost(96f)
 }
 internal const val HOME_ROW_LOOP_MIN_ITEMS = 6
 internal const val WELCOME_CONTENT_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1_000L

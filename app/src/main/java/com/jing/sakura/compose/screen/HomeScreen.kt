@@ -48,6 +48,8 @@ import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
 import com.jing.sakura.TvSession
 import com.jing.sakura.compose.common.AulamaAccountAvatar
+import com.jing.sakura.compose.common.LocalTvLanguage
+import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.localizedText
 import com.jing.sakura.compose.common.rememberPosterImageRequest
 import com.jing.sakura.compose.common.rememberReducedMotion
@@ -523,11 +525,20 @@ internal fun rememberHeroRotation(
                     val width = if (frame.compact) minOf(span.value, 288.dp) else span.value
                     HeroTextContrast(frame.featured) {
                         val tint = frameAccent.value
+                        val isEnglishUi = LocalTvLanguage.current == TvLanguage.English
                         Column(Modifier.width(516.dp)) {
                             Row(Modifier.height(25.dp).enterHome(arrival, HomeLayer.Feature).graphicsLayer { alpha = expansion }, verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(21.dp, 3.dp).background(tint, RoundedCornerShape(50)))
                                 Spacer(Modifier.width(9.dp))
-                                Caption(words("精選推介", cn = "精选推荐", en = "Featured"), color = tint, size = 15)
+                                Text(
+                                    words("精選推介", cn = "精选推荐", en = "Featured"),
+                                    color = tint,
+                                    fontSize = if (isEnglishUi) 14.sp else 15.sp,
+                                    lineHeight = if (isEnglishUi) 21.sp else 22.5.sp,
+                                    letterSpacing = if (isEnglishUi) 0.35.sp else 0.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             Spacer(Modifier.height(9.dp))
                             HomeArtworkTitle(english?.title ?: shown.title, width, tint, frame.featured,
@@ -539,9 +550,23 @@ internal fun rememberHeroRotation(
                                 }, moving = carouselReady && frame == current,
                                 featuredReading = reading.takeIf { frame == current && frame.featured })
                             Spacer(Modifier.height(10.dp))
-                            Row(Modifier.height(23.dp).enterHome(arrival, HomeLayer.Metadata), horizontalArrangement = Arrangement.spacedBy(17.dp)) {
-                                meta.forEachIndexed { i, value -> EpisodeCaption(value, color = if (i == 0) tint else Color.White) }
-                                if (shown.rating.isNotBlank()) Caption("★  " + shown.rating, color = Color(0xfff6cb65))
+                            Row(
+                                Modifier.height(23.dp).enterHome(arrival, HomeLayer.Metadata),
+                                horizontalArrangement = Arrangement.spacedBy(if (isEnglishUi) 9.dp else 17.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                meta.forEachIndexed { i, value ->
+                                    if (isEnglishUi && i > 0) {
+                                        Text("·", color = Color.White.copy(alpha = 0.42f), fontSize = 14.sp, maxLines = 1)
+                                    }
+                                    EpisodeCaption(value, color = if (i == 0) tint else Color.White)
+                                }
+                                if (shown.rating.isNotBlank()) {
+                                    if (isEnglishUi && meta.isNotEmpty()) {
+                                        Text("·", color = Color.White.copy(alpha = 0.42f), fontSize = 14.sp, maxLines = 1)
+                                    }
+                                    Caption((if (isEnglishUi) "★ " else "★  ") + shown.rating, color = Color(0xfff6cb65))
+                                }
                             }
                             Spacer(Modifier.height(11.dp))
                             HomeArtworkSynopsis(synopsis, Modifier.width(width)

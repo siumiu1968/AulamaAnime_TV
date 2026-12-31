@@ -27,6 +27,37 @@ class HomeDetailTitleTest {
     @Test fun featuredTitleKeepsItsFittedSizeEvenIfThePosterChanges() = checkHandoff(true)
     @Test fun reducedMotionKeepsTheHomeSize() = checkHandoff(true, reduced = true)
 
+    @Test fun mediumEnglishFeaturedTitleShrinksToFitWithoutMicroScrollAndHandsOffToDetail() {
+        val title = "Shangri-La Frontier Season 3"
+        val width = 396.dp
+        val stage = mutableIntStateOf(0)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f), LocalTvLanguage provides TvLanguage.English) {
+                val arrival = remember { mutableStateOf(1f) }
+                if (stage.intValue == 0) {
+                    Box(Modifier.width(width)) { HomeArtworkTitle(title, width, Color.Cyan, featured = true) }
+                } else {
+                    DetailHeading(title, "2026 · TV", "Synopsis", Color.Cyan, 80f, width,
+                        entrance = arrival, fromFeatured = true, homeWidth = width)
+                }
+            }
+        }
+        fun layout(): TextLayoutResult {
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(title).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            return results.single()
+        }
+        val home = layout()
+        assertTrue("Expected shrunk static size in 21..34sp, got ${home.layoutInput.style.fontSize}",
+            home.layoutInput.style.fontSize.value in 21f..34f)
+        assertEquals(1, home.lineCount)
+        assertTrue("Title must fit without micro-scroll: ${home.size.width} <= 396", home.size.width <= 396)
+        compose.runOnIdle { stage.intValue = 1 }
+        val detail = layout()
+        assertEquals(home.layoutInput.style.fontSize, detail.layoutInput.style.fontSize)
+        assertEquals(1, detail.lineCount)
+    }
+
     @Test fun sameCountCompletionUsesTheHomeGreenInEveryLanguageAndClearsForTheNextTitle() {
         val language = mutableStateOf(TvLanguage.Traditional)
         val title = mutableStateOf("A")
