@@ -90,7 +90,7 @@ object RecommendationParser {
             id = id,
             url = if (english) "" else "$CYCANI_API_BASE/video/info/$id",
             title = title,
-            currentEpisode = currentEpisode,
+            currentEpisode = item.releasedStatus(id, currentEpisode),
             imageUrl = imageUrl,
             posterAlternates = if (imageUrl == poster) alternatives.ifEmpty { null }
                 else posterBackups(imageUrl, listOf(poster) + alternatives),
