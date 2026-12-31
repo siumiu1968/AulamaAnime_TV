@@ -19,9 +19,15 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
@@ -34,6 +40,23 @@ import com.jing.sakura.compose.theme.TvDialog
 import com.jing.sakura.data.AnimePlayList
 import com.jing.sakura.player.PlaybackSourceFallbackPolicy
 import com.jing.sakura.player.PlaybackSourceFallback
+
+private val EpisodeEdge = 20.dp
+
+// Mask only the scrolling rows so the video and the pinned source button stay untouched.
+private fun Modifier.episodeEdges() = graphicsLayer {
+    compositingStrategy = CompositingStrategy.Offscreen
+}.drawWithCache {
+    val edge = (EpisodeEdge.toPx() / size.height.coerceAtLeast(1f)).coerceAtMost(.5f)
+    val mask = Brush.verticalGradient(
+        0f to Color.Transparent, edge to Color.Black,
+        1f - edge to Color.Black, 1f to Color.Transparent
+    )
+    onDrawWithContent {
+        drawContent()
+        drawRect(mask, blendMode = BlendMode.DstIn)
+    }
+}
 
 @Composable
 internal fun PlayerChoices(
@@ -101,7 +124,7 @@ internal fun PlayerChoices(
                             selectingSource = true
                         }
                     }
-                    Spacer(Modifier.height(7.dp))
+                    Spacer(Modifier.height(4.dp))
                 }
                 val rows = if (sourcePage) lines.map { line ->
                     val name = com.jing.sakura.compose.common.localizedText(line.value.name)
@@ -110,7 +133,10 @@ internal fun PlayerChoices(
                 val active = if (sourcePage) current else selectedEpisode
                 val focusIndex = active.coerceAtLeast(0)
                 val list = rememberLazyListState((focusIndex - 2).coerceAtLeast(0))
-                LazyColumn(state = list, contentPadding = PaddingValues(6.dp),
+                val episodes = !sourcePage && sources.isNotEmpty()
+                LazyColumn(state = list,
+                    modifier = if (episodes) Modifier.episodeEdges() else Modifier,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = if (episodes) EpisodeEdge else 6.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(rows.size) { i ->
                         val entry = if (i == focusIndex) Modifier.focusRequester(first) else Modifier

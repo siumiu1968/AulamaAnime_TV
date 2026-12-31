@@ -40,6 +40,40 @@ class PlayerMenuTest {
         compose.waitForIdle()
     }
 
+    @Test fun scrollingKeepsTheEpisodeFocusClearOfThePinnedSource() {
+        open()
+        val source = compose.onNodeWithText("cyc線路")
+        val sourceBounds = source.fetchSemanticsNode().boundsInRoot
+        val list = compose.onNode(hasScrollToIndexAction())
+        fun checkFocus(number: Int) {
+            val row = compose.onNodeWithText("第${number}集").assertIsFocused()
+            val bounds = row.fetchSemanticsNode().boundsInRoot
+            val viewport = list.fetchSemanticsNode().boundsInRoot
+            assertEquals(sourceBounds, source.fetchSemanticsNode().boundsInRoot)
+            assertTrue(viewport.top > sourceBounds.bottom)
+            // A focused 40 dp row grows slightly. Allow for that scale inside the 20 dp inset.
+            val clearance = bounds.height * .45f
+            assertTrue("Episode $number touches the top fade", bounds.top - viewport.top >= clearance)
+            assertTrue("Episode $number touches the bottom fade", viewport.bottom - bounds.bottom >= clearance)
+        }
+        checkFocus(12)
+        compose.onNode(isFocused()).performKeyInput { repeat(4) { pressKey(Key.DirectionDown) } }
+        checkFocus(16)
+        compose.onNode(isFocused()).performKeyInput { repeat(4) { pressKey(Key.DirectionUp) } }
+        checkFocus(12)
+        repeat(11) { compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionUp) } }
+        checkFocus(1)
+        compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionUp) }
+        source.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        checkFocus(1)
+        repeat(35) { compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionDown) } }
+        checkFocus(36)
+        compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionUp) }
+        checkFocus(35)
+        assertNull(switched)
+        assertEquals(-1, episode)
+    }
+
     @Test fun englishBackupFocusesTheSameEpisodeAfterAnInsertedExtra() {
         val primary = AnimePlayList("English Sub", listOf(AnimePlayListEpisode("Ep 1", "en1:111048:40269:1")))
         val backup = AnimePlayList("English Sub (Backup)", listOf(
