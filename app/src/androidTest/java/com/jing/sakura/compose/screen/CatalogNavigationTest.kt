@@ -101,6 +101,26 @@ class CatalogNavigationTest {
         compose.onNodeWithText("Filter").assertIsFocused()
     }
 
+    @Test fun searchScrollsUnderHeadingAndOnlyOpensDetails() {
+        val items = flowOf(PagingData.from((1..40).map { AnimeData("$it", "", "Cover $it", sourceId = "test") }))
+        var opened = ""
+        compose.setContent {
+            SearchResults("Example", items.collectAsLazyPagingItems(), setOf("1"), "") { opened = it.id }
+        }
+        compose.waitUntil(5000) { compose.onAllNodesWithText("Cover 1").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Cover 1").assertIsFocused().assert(
+            SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsActions.OnLongClick))
+        repeat(4) { compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }; compose.waitForIdle() }
+        compose.onNodeWithText("Cover 21").assertIsFocused()
+        val heading = compose.onNodeWithText("Example", substring = true).assertIsDisplayed()
+        assertTrue(compose.onNodeWithText("Cover 21").getUnclippedBoundsInRoot().top >=
+            heading.getUnclippedBoundsInRoot().bottom)
+        repeat(4) { compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }; compose.waitForIdle() }
+        compose.onNodeWithText("Cover 1").assertIsFocused()
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals("1", opened) }
+    }
+
     @Test fun fiveAcrossAndDownKeepsTheColumn() {
         val items = flowOf(PagingData.from(covers))
         compose.setContent {

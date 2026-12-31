@@ -6,6 +6,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,31 +54,31 @@ import androidx.paging.compose.*
     val context = LocalContext.current
     val results = viewModel.pager.collectAsLazyPagingItems()
     val saved by viewModel.favoriteIds.collectAsState()
-    val ready by viewModel.favoritesReady.collectAsState()
     val error by viewModel.favoriteError.collectAsState()
-    val busy by viewModel.busyIds.collectAsState()
-    var remove by remember { mutableStateOf<AnimeData?>(null) }
     val live = interactive()
     LaunchedEffect(live) { if (live) viewModel.refreshFavorites() }
-    Column(Modifier.fillMaxSize().background(Ink)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = Margin,vertical = 25.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-            Heading(searchResultTitle(viewModel.keyword, LocalTvLanguage.current),25,Modifier.weight(1f),true)
-            if (error.isNotEmpty()) Caption(localizedText(error), color = Rose)
-            else if (ready) Caption(words("長按 OK 收藏或移除","撳實 OK 收藏或移除", en = "Hold OK to save or remove"))
-        }
-        CatalogGrid(results,saved,hold = { a ->
-            if (ready && a.id !in busy) {
-                if (a.id in saved) remove = a else viewModel.toggleFavorite(a)
-            }
-        }) { DetailActivity.startActivity(context,it,viewModel.sourceId) }
+    SearchResults(viewModel.keyword, results, saved, error) {
+        DetailActivity.startActivity(context, it, viewModel.sourceId)
     }
-    remove?.let { a -> ConfirmChoice(words("移除收藏？", en = "Remove from favorites?"),{remove = null}) { viewModel.toggleFavorite(a); remove = null } }
+}
+
+@Composable internal fun SearchResults(keyword: String, results: LazyPagingItems<AnimeData>,
+    saved: Set<String>, error: String, open: (AnimeData) -> Unit) {
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides rememberDiscoverScroll()) {
+            CatalogGrid(results, saved, open = open)
+        }
+        Row(Modifier.fillMaxWidth().height(DiscoverHeaderHeight).padding(horizontal = Margin),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(15.dp)) {
+            Heading(searchResultTitle(keyword, LocalTvLanguage.current), 25, Modifier.weight(1f), true)
+            if (error.isNotEmpty()) Caption(localizedText(error), color = Rose)
+        }
+    }
 }
 
 @Composable internal fun CatalogGrid(data: LazyPagingItems<AnimeData>, saved: Set<String> = emptySet(),
     header: DiscoverFilter? = null,
-    hold: ((AnimeData)->Unit)? = null, open: (AnimeData)->Unit) {
+    open: (AnimeData)->Unit) {
     val refresh = data.loadState.refresh
     val first = remember { FocusRequester() }
     if (data.itemCount == 0) {
@@ -101,11 +102,10 @@ import androidx.paging.compose.*
         }
         val entrance = rememberPosterEntrance(minOf(2 * CatalogColumns, data.itemCount), firstVisible, CatalogColumns)
         val start = remember(state, entrance, firstVisible) { state.firstVisibleItemIndex }
-        val top = if (header != null) DiscoverHeaderHeight else 0.dp
-        val grid = if (header != null) Modifier.discoverHeaderFade(state, header) else Modifier
+        val grid = Modifier.discoverHeaderFade(state, header)
         LazyVerticalGrid(GridCells.Fixed(CatalogColumns), grid.fillMaxSize()
             .onFocusChanged { if (!it.hasFocus) focusedPoster = -1 }, state = state,
-            contentPadding = PaddingValues(start = Margin, end = Margin, top = top + 12.dp, bottom = 12.dp),
+            contentPadding = PaddingValues(start = Margin, end = Margin, top = DiscoverHeaderHeight + 12.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
             items(data.itemCount) { i ->
                 data[i]?.let { item ->
@@ -167,8 +167,7 @@ import androidx.paging.compose.*
                                 header.column = i % CatalogColumns
                         },
                         showYear = header == null && item.sourceId == com.jing.sakura.repo.EnglishSource.ID,
-                        badge = if (item.id in saved) words("已收藏", en = "Saved") else item.newEpisodeBadge,
-                        onLongClick = hold?.let { { it(item) } }) { open(item) }
+                        badge = if (item.id in saved) words("已收藏", en = "Saved") else item.newEpisodeBadge) { open(item) }
                 }
             }
             if (data.loadState.append is LoadState.Error) item {
