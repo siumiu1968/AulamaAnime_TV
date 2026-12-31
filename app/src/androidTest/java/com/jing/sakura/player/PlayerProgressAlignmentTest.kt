@@ -205,7 +205,9 @@ class PlayerProgressAlignmentTest {
                                     val fill = chip.background as GradientDrawable
                                     if (chip === last && !chip.isFocused && quality.contains("4K")) {
                                         assertTrue(Color.alpha(fill.colors!!.first()) < Color.alpha(fill.colors!!.last()))
-                                    } else assertEquals(if (chip.isFocused) 0xffbdeaff.toInt() else 0x44232630,
+                                        val warm = fill.colors!!.last()
+                                        assertTrue(Color.red(warm) > Color.green(warm) && Color.green(warm) > Color.blue(warm))
+                                    } else assertEquals(if (chip.isFocused) Color.WHITE else 0x44232630,
                                         fill.color?.defaultColor)
                                     assertEquals(1f, chip.scaleY, 0f)
                                 }
@@ -229,20 +231,27 @@ class PlayerProgressAlignmentTest {
                         last.contentDescription = mode
                         fun checkCaption() {
                             assertEquals(mode, Color.WHITE, label.currentTextColor)
-                            if (enhanced && !mode.contains("4K")) assertTrue(mode, label.paint.shader is LinearGradient)
+                            if (enhanced) assertTrue(mode, label.paint.shader is LinearGradient)
                             else assertTrue(mode, label.paint.shader == null)
                         }
                         checkCaption()
-                        assertTrue(last.background === neutral)
+                        val idle = last.background as GradientDrawable
+                        val surface = Bitmap.createBitmap(last.width, last.height, Bitmap.Config.ARGB_8888)
+                        last.draw(android.graphics.Canvas(surface))
                         assertTrue(last.requestFocus())
                         assertEquals(0xff11121a.toInt(), label.currentTextColor)
                         assertTrue(mode, label.paint.shader == null)
                         assertEquals(0f, label.shadowRadius, 0f)
-                        if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(0xffbdeaff.toInt(), neutral.color?.defaultColor)
+                        assertSame(neutral, last.background)
+                        surface.eraseColor(Color.TRANSPARENT)
+                        last.draw(android.graphics.Canvas(surface))
+                        assertEquals(mode, Color.WHITE, surface.getPixel(last.height / 5, last.height / 2))
+                        if (android.os.Build.VERSION.SDK_INT >= 24) assertEquals(Color.WHITE, neutral.color?.defaultColor)
                         assertTrue(first.requestFocus())
                         checkCaption()
                         if (android.os.Build.VERSION.SDK_INT >= 24) {
-                            if (mode.contains("4K")) assertTrue(neutral.colors!!.size > 1)
+                            assertSame(idle, last.background)
+                            if (mode.contains("4K")) assertTrue(idle.colors!!.size > 1)
                             else assertEquals(0x44232630, neutral.color?.defaultColor)
                         }
                     }
@@ -288,6 +297,7 @@ class PlayerProgressAlignmentTest {
                 fun disabled(chip: ControlChip) {
                     assertEquals(View.VISIBLE, chip.visibility)
                     assertFalse(chip.isEnabled)
+                    assertTrue(chip.alpha in 0.3f..0.5f)
                     assertFalse(chip.isClickable)
                     assertFalse(chip.isFocusable)
                     assertFalse(chip.requestFocus())
@@ -304,6 +314,7 @@ class PlayerProgressAlignmentTest {
                 index = 1
                 glue.refreshEpisodeActions()
                 assertTrue(previous.isEnabled && previous.isClickable && previous.isFocusable)
+                assertEquals(1f, previous.alpha, 0f)
                 assertTrue(next.hasFocus())
                 size = 2 // Same index, shorter replacement line. Guard even a pending click.
                 glue.onActionClicked(actions[2] as PlaybackControlsRow.SkipNextAction)

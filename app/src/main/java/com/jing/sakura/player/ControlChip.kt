@@ -24,6 +24,12 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
     private val shape = GradientDrawable().apply {
         cornerRadius = resources.getDimension(R.dimen.player_control_chip_height) / 2f
     }
+    // Keep the shader off the solid drawable even after a 4K frame has been drawn.
+    private val activeFill by lazy(LazyThreadSafetyMode.NONE) {
+        GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, qualityFill).apply {
+            cornerRadius = resources.getDimension(R.dimen.player_control_chip_height) / 2f
+        }
+    }
     private var caption: TextView? = null
     private var image: ImageView? = null
     private var transport = false
@@ -57,6 +63,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         isEnabled = available
         isFocusable = available
         isClickable = available
+        alpha = if (available) 1f else 0.42f
         paintState()
     }
 
@@ -160,11 +167,9 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             else -> true
         }
         val uhd = quality == QualityPill.LOCAL || quality == QualityPill.MAC_4K || quality == QualityPill.MAC_BOTH
-        if (uhd && !focused) {
-            shape.orientation = GradientDrawable.Orientation.LEFT_RIGHT
-            shape.colors = qualityFill
-        } else {
-            shape.setColor(if (focused) 0xffbdeaff.toInt() else 0x44232630)
+        background = if (uhd && !focused) activeFill else {
+            shape.setColor(if (focused) Color.WHITE else 0x44232630)
+            shape
         }
         image?.setColorFilter(when {
             !isEnabled -> 0xff808692.toInt()
@@ -175,7 +180,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
             setTextColor(if (focused) ink else Color.WHITE)
             // Bind to the glyphs, not the fixed-width pill. Leanback can reuse this view
             // for a shorter caption before the next layout pass.
-            paint.shader = if (enhanced && !uhd && !focused && text.isNotEmpty()) {
+            paint.shader = if (enhanced && !focused && text.isNotEmpty()) {
                 LinearGradient(0f, 0f, paint.measureText(text, 0, text.length), 0f,
                     qualityColors, null, Shader.TileMode.CLAMP)
             } else null
@@ -187,7 +192,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         }
     }
     private companion object {
-        val qualityFill = intArrayOf(0x44232630, 0x76334c78, 0xb04461b2.toInt(), 0xc119829c.toInt())
+        val qualityFill = intArrayOf(0x44232630, 0x96314874.toInt(), 0xa6533b73.toInt(), 0xb28e4832.toInt(), 0xc4ae591b.toInt())
         val qualityColors = intArrayOf(
             0xff5ef5ef.toInt(), 0xff86caff.toInt(), 0xffccabff.toInt(),
             0xffff91cf.toInt(), 0xffffd88b.toInt()
