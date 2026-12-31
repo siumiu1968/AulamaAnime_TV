@@ -1,6 +1,7 @@
 package com.jing.sakura.player
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Rect
@@ -17,6 +18,40 @@ import com.jing.sakura.R
 import com.jing.sakura.compose.common.ChineseText
 import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.compose.common.TvLanguagePreferences
+
+/** Keep the crisp black shadow independent of the 4K gradient, matching PlayerTitleView. */
+internal class ChipCaptionView(context: Context, attrs: AttributeSet) : TextView(context, attrs) {
+    private var gradientColors: IntArray? = null
+    private var gradient: Shader? = null
+    private var gradientWidth = 0f
+
+    fun setGradientColors(colors: IntArray?) {
+        if (gradientColors.contentEquals(colors)) return
+        gradientColors = colors
+        gradient = null
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val colors = gradientColors
+        val length = layout?.takeIf { it.lineCount > 0 }?.getLineWidth(0) ?: 0f
+        if (colors == null || length <= 0f) return super.onDraw(canvas)
+        if (gradient == null || length != gradientWidth) {
+            gradientWidth = length
+            gradient = LinearGradient(0f, 0f, length, 0f, colors, null, Shader.TileMode.CLAMP)
+        }
+        // First pass paints the crisp black drop shadow without being tinted by the gradient shader.
+        super.onDraw(canvas)
+        paint.clearShadowLayer()
+        paint.shader = gradient
+        try {
+            super.onDraw(canvas)
+        } finally {
+            paint.shader = null
+            paint.setShadowLayer(shadowRadius, shadowDx, shadowDy, shadowColor)
+        }
+    }
+}
 
 /** The transport presenter owns clicks, key events and action descriptions. */
 class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, attrs) {
@@ -87,16 +122,7 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         val previousQuality = quality
         quality = QualityPill.fromDescription(full)
         speed = full.startsWith("播放速度")
-        val short = quality?.caption ?: when {
-            speed -> full.substringAfterLast(" ")
-            full.startsWith("Subtitles · ") -> "Sub · ${full.substringAfter("Subtitles · ")}"
-            language == TvLanguage.English && full in listOf("選擇集數", "Episodes") -> "Eps"
-            full == "Subtitles" -> "Subs"
-            full == "Source" -> "Source"
-            full == "選擇集數" -> "集數"
-            full == "切換線路" -> "線路"
-            else -> full
-        }
+        val short = quality?.caption ?: compactChipLabel(full, language)
         caption?.text = ChineseText.convert(short, language)
         val wasTransport = transport
         sizeControl()
@@ -180,26 +206,39 @@ class ControlChip(context: Context, attrs: AttributeSet) : FrameLayout(context, 
         })
         caption?.apply {
             setTextColor(if (focused) ink else Color.WHITE)
-            // Bind to the glyphs, not the fixed-width pill. Leanback can reuse this view
-            // for a shorter caption before the next layout pass.
-            paint.shader = if (enhanced && !focused && text.isNotEmpty()) {
-                LinearGradient(0f, 0f, paint.measureText(text, 0, text.length), 0f,
-                    qualityColors, null, Shader.TileMode.CLAMP)
-            } else null
+            // Keep the black shadow independent of the gradient shader, matching PlayerTitleView and transport time labels.
+            val chipCaption = this as? ChipCaptionView
+            if (chipCaption != null) {
+                paint.shader = null
+                chipCaption.setGradientColors(if (enhanced && !focused && text.isNotEmpty()) qualityColors else null)
+            } else {
+                paint.shader = if (enhanced && !focused && text.isNotEmpty()) {
+                    LinearGradient(0f, 0f, paint.measureText(text, 0, text.length), 0f,
+                        qualityColors, null, Shader.TileMode.CLAMP)
+                } else null
+            }
             when {
                 focused || transport -> setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
-                uhd -> setShadowLayer(1f, 0f, .5f, 0x9011192b.toInt())
-                enhanced -> setShadowLayer(2.5f, 0f, 1.5f, 0xe011192b.toInt())
-                else -> setShadowLayer(3f, 0f, 1f, 0xa0000000.toInt())
+                else -> setShadowLayer(4f, 0f, 1.5f, 0xff000000.toInt())
             }
         }
     }
-    private companion object {
-        val qualityFill = intArrayOf(0x4c829ab5, 0x5ab99b83)
+    internal companion object {
+        val qualityFill = intArrayOf(0x4c1d3047, 0x52452b39)
         val qualityColors = intArrayOf(
             0xff5ef5ef.toInt(), 0xff86caff.toInt(), 0xffccabff.toInt(),
             0xffff91cf.toInt(), 0xffffd88b.toInt()
         )
+
+        fun compactChipLabel(full: String, language: TvLanguage): String = when {
+            full.startsWith("播放速度") -> full.substringAfterLast(" ")
+            full == "Subtitles" || full.startsWith("Subtitles · ") -> "Subs"
+            language == TvLanguage.English && full in listOf("選擇集數", "Episodes") -> "Eps"
+            full == "Source" -> "Source"
+            full == "選擇集數" -> "集數"
+            full == "切換線路" -> "線路"
+            else -> full
+        }
     }
 }
 

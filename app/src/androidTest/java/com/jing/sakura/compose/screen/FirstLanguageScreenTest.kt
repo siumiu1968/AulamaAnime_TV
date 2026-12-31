@@ -547,7 +547,7 @@ class FirstLanguageScreenTest {
                 compose.onNodeWithText(if (locale == TvLanguage.English) "previous speed" else "2×", substring = true).assertIsDisplayed()
                     .assertTextContains(if (locale == TvLanguage.English) "3 seconds" else "3 秒", substring = true)
                 compose.onNodeWithText(if (locale == TvLanguage.English) "If the timing is off" else if (cn) "显示弹幕" else "顯示彈幕", substring = true)
-                    .assertIsDisplayed().assertTextContains(if (locale == TvLanguage.English) "English Sub (Backup)" else "不透明度", substring = true)
+                    .assertIsDisplayed().assertTextContains(if (locale == TvLanguage.English) "Source B" else "不透明度", substring = true)
                 if (locale == TvLanguage.English) {
                     compose.onNodeWithText("Show comments in Chat", substring = true).assertIsDisplayed()
                     compose.onNodeWithText("half a second", substring = true).assertIsDisplayed()

@@ -1,6 +1,7 @@
 package com.jing.sakura.player
 
 import com.google.gson.JsonParser
+import com.jing.sakura.compose.common.TvLanguage
 import com.jing.sakura.repo.EnglishProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -98,5 +99,15 @@ class EnglishSubtitleSelectionTest {
         assertEquals(SubtitleLanguagePreference.PORTUGUESE, SubtitleLanguagePreference.fromKey("pt-br"))
         assertEquals(SubtitleLanguagePreference.VIETNAMESE, SubtitleLanguagePreference.fromKey("vi"))
         assertEquals(SubtitleLanguagePreference.OFF, SubtitleLanguagePreference.fromKey("off"))
+    }
+
+    @Test
+    fun controlChipUsesCompactSubsCaptionWithoutLanguageSuffix() {
+        assertEquals("Subs", ControlChip.compactChipLabel("Subtitles", TvLanguage.English))
+        assertEquals("Subs", ControlChip.compactChipLabel("Subtitles · EN", TvLanguage.English))
+        assertEquals("Subs", ControlChip.compactChipLabel("Subtitles · ES", TvLanguage.English))
+        assertEquals("Subs", ControlChip.compactChipLabel("Subtitles · Off", TvLanguage.English))
+        assertEquals("Eps", ControlChip.compactChipLabel("Episodes", TvLanguage.English))
+        assertEquals("1.25×", ControlChip.compactChipLabel("播放速度 1.25×", TvLanguage.English))
     }
 }

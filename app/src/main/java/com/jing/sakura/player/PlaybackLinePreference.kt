@@ -13,8 +13,8 @@ internal enum class PlaybackLinePreference(val key: String, val label: String, v
     XF("xifan", "xf線路"),
     BACKUP_A("sakura", "後備 A"),
     BACKUP_B("age", "後備 B"),
-    ENGLISH_SUB("en1", "English Sub", 1),
-    ENGLISH_BACKUP("en2", "Backup", 2);
+    ENGLISH_SUB("en1", "Source A", 1),
+    ENGLISH_BACKUP("en2", "Source B", 2);
 
     val shortLabel get() = when (this) {
         GG_TRADITIONAL -> "gg 繁中"
