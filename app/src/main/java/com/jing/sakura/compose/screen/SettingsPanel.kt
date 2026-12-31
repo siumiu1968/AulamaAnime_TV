@@ -55,6 +55,7 @@ import com.jing.sakura.R
 import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
 import com.jing.sakura.player.PlaybackLinePreference
+import com.jing.sakura.player.PlayerProgressStyleSpec
 import com.jing.sakura.TvSession
 import com.jing.sakura.auth.AulamaAccount
 import com.jing.sakura.compose.common.*
@@ -677,6 +678,9 @@ private fun SettingSwitch(
     }
 }
 
+private const val LANGUAGE_DWELL_MS = 500L
+private const val LANGUAGE_CHARGE_MS = 2_000L
+
 // A catalogue switch replaces the activity. Keep the selection local until the viewer
 // stops browsing. Leaving this settings page cancels the effect without saving a choice.
 @Composable
@@ -687,7 +691,9 @@ internal fun LanguageSetting(modifier: Modifier, save: (TvLanguage) -> Unit, rel
     val onSave by rememberUpdatedState(save)
     val onReload by rememberUpdatedState(reload)
     var held by remember { mutableStateOf(false) }
-    LaunchedEffect(language, choice, held, window.isWindowFocused) {
+    val reduced = motion() == 0
+    val charge = remember(language, choice, held, window.isWindowFocused, reduced) { mutableFloatStateOf(0f) }
+    LaunchedEffect(charge) {
         if (!window.isWindowFocused) {
             choice = language
             held = false
@@ -695,7 +701,18 @@ internal fun LanguageSetting(modifier: Modifier, save: (TvLanguage) -> Unit, rel
         }
         val target = choice
         if (held || (language == TvLanguage.English) == (target == TvLanguage.English)) return@LaunchedEffect
-        delay(3_000)
+        delay(LANGUAGE_DWELL_MS)
+        // Use elapsed frame time so the system animation scale cannot shorten the confirmation.
+        if (reduced) {
+            delay(LANGUAGE_CHARGE_MS)
+        } else {
+            val start = withFrameNanos { it }
+            do {
+                val elapsed = withFrameNanos { it - start }
+                charge.floatValue = (elapsed / (LANGUAGE_CHARGE_MS * 1_000_000f)).coerceIn(0f, 1f)
+            } while (charge.floatValue < 1f)
+            withFrameNanos { }
+        }
         if (choice == target && window.isWindowFocused && !held) {
             onSave(target)
             onReload()
@@ -716,6 +733,20 @@ internal fun LanguageSetting(modifier: Modifier, save: (TvLanguage) -> Unit, rel
             false
         },
         optionLabel = { it.nativeName },
+        fill = Modifier.drawWithCache {
+            val brush = Brush.horizontalGradient(PlayerProgressStyleSpec.gradientColors.map { Color(it) },
+                startX = 0f, endX = size.width)
+            val diameter = size.height
+            onDrawBehind {
+                val fraction = charge.floatValue
+                if (fraction > 0f) {
+                    // The outer pill clips the left cap. Keep the advancing edge round from frame one.
+                    drawRoundRect(brush, topLeft = Offset(-diameter, 0f),
+                        size = Size(diameter + size.width * fraction, diameter),
+                        cornerRadius = CornerRadius(diameter / 2), alpha = .72f)
+                }
+            }
+        },
         selection = { choice }
     ) { next ->
         TvAudio.effect()
@@ -731,6 +762,7 @@ private fun <T> ChoiceSetting(
     selected: T,
     modifier: Modifier,
     optionLabel: @Composable (T) -> String,
+    fill: Modifier = Modifier,
     selection: () -> T = { selected },
     onSelect: (T) -> Unit
 ) {
@@ -769,6 +801,7 @@ private fun <T> ChoiceSetting(
             .onFocusChanged { focused = it.isFocused }
             .clip(CircleShape)
             .background(bg)
+            .then(fill)
             .onPreviewKeyEvent { event ->
                 val delta = when (event.key) {
                     Key.DirectionLeft -> -1
