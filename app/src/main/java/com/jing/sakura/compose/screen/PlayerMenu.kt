@@ -171,6 +171,48 @@ internal fun PlayerChoices(
     }
 }
 
+@Composable
+internal fun SubtitleChoices(
+    labels: List<String>,
+    selectedIndex: Int,
+    close: () -> Unit,
+    showControls: () -> Unit = {},
+    onPanelWidth: (Int) -> Unit = {},
+    onSelect: (Int) -> Unit
+) {
+    val first = remember { FocusRequester() }
+    val active = selectedIndex.coerceIn(0, (labels.size - 1).coerceAtLeast(0))
+    val list = rememberLazyListState((active - 2).coerceAtLeast(0))
+    PlayerPanel(close, showControls, onPanelWidth = onPanelWidth, width = 310.dp) { finish ->
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp)) {
+            Heading("Subtitles", 21, Modifier.padding(start = 10.dp))
+            Spacer(Modifier.height(10.dp))
+            LazyColumn(
+                state = list,
+                modifier = if (labels.size > 6) Modifier.episodeEdges() else Modifier,
+                contentPadding = PaddingValues(
+                    horizontal = 6.dp,
+                    vertical = if (labels.size > 6) EpisodeEdge else 6.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(labels.size) { i ->
+                    val entry = if (i == active) Modifier.focusRequester(first) else Modifier
+                    Action(
+                        labels[i],
+                        Modifier.fillMaxWidth().then(entry),
+                        selected = i == active,
+                        showCheck = true
+                    ) {
+                        finish { onSelect(i) }
+                    }
+                }
+            }
+            TakeFocus(first)
+        }
+    }
+}
+
 @Composable internal fun CommentControls(
     allowComments: Boolean, close: () -> Unit, showControls: () -> Unit = {},
     episodeCommentsEmpty: Boolean, creditLabel: String? = null, openCredit: () -> Unit = {},

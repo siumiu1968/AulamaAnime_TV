@@ -197,6 +197,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var playerHeader: View? = null
     private var playerHeaderTitle: PlayerTitleView? = null
     private var englishSubtitles: androidx.media3.ui.SubtitleView? = null
+    private var availableSubtitleOptions by androidx.compose.runtime.mutableStateOf<List<PlayerSubtitleOption>>(emptyList())
+    private var activeSubtitleOption by androidx.compose.runtime.mutableStateOf<PlayerSubtitleOption?>(null)
+    private var activeSubtitleLanguage by androidx.compose.runtime.mutableStateOf(TvOptions.englishSubtitleLanguage)
+    private var subtitleSelectionLockedForEpisode = false
     private val englishMovie get() = viewModel.anime.sourceId == com.jing.sakura.repo.EnglishSource.ID &&
         viewModel.anime.playlist.singleOrNull()?.episode == "Movie"
     private fun loadingLabel() = if (englishMovie) "Loading movie…" else playerText(getString(R.string.player_loading_episode))
@@ -612,6 +616,9 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
             val local = player ?: return
+            if (englishSubtitles != null) {
+                refreshEnglishSubtitleTracks(local, tracks)
+            }
             if (local.srRoute()?.requested != true && streamer == null) return
             val video = local.videoFormat ?: return
             val audio = local.audioFormat
@@ -793,6 +800,34 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     }
                 }
                 when (menu) {
+                    "subtitles" -> {
+                        val options = availableSubtitleOptions
+                        val labels = listOf("Off") + options.map { it.displayLabel }
+                        val selectedIndex = if (activeSubtitleLanguage == SUBTITLE_OFF) 0 else {
+                            val matched = activeSubtitleOption?.let { active ->
+                                options.indexOfFirst { it.groupIndex == active.groupIndex && it.trackIndex == active.trackIndex }
+                            } ?: -1
+                            if (matched >= 0) matched + 1 else if (options.isNotEmpty()) 1 else 0
+                        }
+                        com.jing.sakura.compose.screen.SubtitleChoices(
+                            labels = labels,
+                            selectedIndex = selectedIndex,
+                            close = close,
+                            showControls = restoreControls,
+                            onPanelWidth = ::updateCaptionPanel
+                        ) { index ->
+                            val localPlayer = player ?: return@SubtitleChoices
+                            subtitleSelectionLockedForEpisode = true
+                            if (index == 0) {
+                                TvOptions.englishSubtitleLanguage = SUBTITLE_OFF
+                                applySubtitleSelection(localPlayer, null, SUBTITLE_OFF)
+                            } else {
+                                val chosen = options.getOrNull(index - 1) ?: return@SubtitleChoices
+                                TvOptions.englishSubtitleLanguage = chosen.preferenceKey
+                                applySubtitleSelection(localPlayer, chosen, chosen.language)
+                            }
+                        }
+                    }
                     "comments" -> com.jing.sakura.compose.screen.CommentControls(
                         viewModel.allowComments, close, restoreControls, episodeCommentsEmpty,
                         creditLabel = creditedSource?.label,
@@ -1272,16 +1307,24 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 payload.lastPlayPosition, payload.sourceSwitchPlaying ?: true)
             return
         }
+        if (wantsEnglishCaptions) {
+            availableSubtitleOptions = emptyList()
+            activeSubtitleOption = null
+            subtitleSelectionLockedForEpisode = false
+            activeSubtitleLanguage = TvOptions.englishSubtitleLanguage
+        }
         val trackParams = (trackSelector?.buildUponParameters() ?: localPlayer.trackSelectionParameters.buildUpon()).apply {
-            if (wantsEnglishCaptions) englishPlayback()
+            if (wantsEnglishCaptions) englishPlayback(TvOptions.englishSubtitleLanguage)
             else setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
         }
         val builtParams = trackParams.build()
         trackSelector?.setParameters(builtParams) ?: run { localPlayer.trackSelectionParameters = builtParams }
         englishSubtitles?.apply {
+            applyEnglishSubtitleStyle(TvOptions.englishSubtitleLanguage)
             setCues(emptyList())
-            visibility = if (wantsEnglishCaptions) View.VISIBLE else View.GONE
+            visibility = if (wantsEnglishCaptions && TvOptions.englishSubtitleLanguage != SUBTITLE_OFF) View.VISIBLE else View.GONE
         }
+        if (wantsEnglishCaptions) glue?.updateSubtitleAction(TvOptions.englishSubtitleLanguage)
         trackFallbackEpisode(payload.episode.episode)
 
         nextAttempted = false
@@ -1360,7 +1403,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
             if (wantsEnglishCaptions && localPlayer.playbackState == Player.STATE_READY &&
                 rejectInvalidEnglishSource(localPlayer)) return
-            if (wantsEnglishCaptions) englishSubtitles?.showEnglishCues(localPlayer.currentCues.cues)
+            if (wantsEnglishCaptions) {
+                refreshEnglishSubtitleTracks(localPlayer, localPlayer.currentTracks)
+                if (activeSubtitleLanguage != SUBTITLE_OFF) {
+                    englishSubtitles?.showEnglishCues(localPlayer.currentCues.cues)
+                }
+            }
             localPlayer.currentPosition.coerceAtLeast(0L).takeIf { it > 0L }?.let(skipUiState::onSeek)
             watchMac(localPlayer, payload)
             localPlayer.volume = 1f
@@ -1450,6 +1498,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             payload.headers,
             bufferControl,
             payload.englishCaptions,
+            subtitleTracks = payload.subtitleTracks,
             englishStream = EnglishStream.decode(payload.episode.episodeId) != null,
             directRetry = directRetry
         )
@@ -1935,6 +1984,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             chooseEpisode = { openMenu("episode") },
             movieSubtitles = englishMovie,
             openComments = { openMenu("comments") },
+            openSubtitles = if (englishSubtitles != null) ({ openMenu("subtitles") }) else null,
             playPreviousEpisode = viewModel::playPreviousEpisodeIfExists,
             playNextEpisode = ::advanceToNextEpisode,
             hasPreviousEpisode = viewModel::hasPreviousEpisode,
@@ -2039,10 +2089,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val dock = if (name == "speed") LeanbackR.id.controls_dock else LeanbackR.id.secondary_controls_dock
         val bar = view?.findViewById<ViewGroup>(dock)
             ?.findViewById<ViewGroup>(LeanbackR.id.control_bar)
-        val slot = when (name) {
-            "episode" -> 0
-            "comments" -> 1
-            else -> (bar?.childCount ?: 0) - 1
+        val slot = if (name == "speed") {
+            (bar?.childCount ?: 0) - 1
+        } else {
+            glue?.secondaryActionSlot(name)?.takeIf { it >= 0 } ?: when (name) {
+                "episode" -> 0
+                "comments" -> 1
+                else -> (bar?.childCount ?: 0) - 1
+            }
         }
         menuTrigger = bar?.getChildAt(slot) ?: activity?.currentFocus
         cancelAutoNextForRemoteInteraction()
@@ -2419,6 +2473,60 @@ class AnimePlayerFragment : VideoSupportFragment() {
     // when a native UHD or HDR source exceeds that preference.
     private fun allowNativeUhd() = supports4kOutput()
 
+    private fun refreshEnglishSubtitleTracks(localPlayer: ExoPlayer, tracks: androidx.media3.common.Tracks) {
+        val options = tracks.extractSubtitleOptions()
+        availableSubtitleOptions = options
+        if (subtitleSelectionLockedForEpisode) {
+            if (activeSubtitleLanguage != SUBTITLE_OFF) {
+                val active = activeSubtitleOption
+                if (active != null && options.none { it.groupIndex == active.groupIndex && it.trackIndex == active.trackIndex }) {
+                    val refreshed = selectBestSubtitleOption(options, activeSubtitleLanguage)
+                    if (refreshed != null) applySubtitleSelection(localPlayer, refreshed, refreshed.language)
+                }
+            }
+            return
+        }
+        val preferred = TvOptions.englishSubtitleLanguage
+        if (preferred == SUBTITLE_OFF) {
+            activeSubtitleOption = null
+            activeSubtitleLanguage = SUBTITLE_OFF
+            englishSubtitles?.apply { setCues(emptyList()); visibility = View.GONE }
+            glue?.updateSubtitleAction(SUBTITLE_OFF)
+            return
+        }
+        val best = selectBestSubtitleOption(options, preferred)
+        if (best != null) {
+            val current = activeSubtitleOption
+            if (current == null || current.groupIndex != best.groupIndex || current.trackIndex != best.trackIndex) {
+                applySubtitleSelection(localPlayer, best, best.language)
+            }
+        }
+    }
+
+    private fun applySubtitleSelection(
+        localPlayer: ExoPlayer,
+        option: PlayerSubtitleOption?,
+        languageCode: String
+    ) {
+        activeSubtitleOption = option
+        activeSubtitleLanguage = languageCode
+        val builder = (trackSelector?.buildUponParameters() ?: localPlayer.trackSelectionParameters.buildUpon())
+            .applySubtitleChoice(option, languageCode)
+        val built = builder.build()
+        trackSelector?.setParameters(built) ?: run { localPlayer.trackSelectionParameters = built }
+        englishSubtitles?.apply {
+            applyEnglishSubtitleStyle(languageCode)
+            if (option == null && languageCode == SUBTITLE_OFF) {
+                setCues(emptyList())
+                visibility = View.GONE
+            } else {
+                visibility = View.VISIBLE
+                showEnglishCues(localPlayer.currentCues.cues)
+            }
+        }
+        glue?.updateSubtitleAction(languageCode)
+    }
+
     // TrackSelector reselects adaptive streams in place. Seeking here also
     // resets the skip/next-episode state and can trigger a second decoder flush.
     private fun applyTrackConstraint(constraint: Tv4kTrackConstraint, tunnel: Boolean = false) {
@@ -2426,7 +2534,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
         selector.setParameters(
             selector.buildUponParameters().setTunnelingEnabled(tunnel).apply {
                 // Upscaling changes the output, not the resolution requested from an English stream.
-                if (englishSubtitles != null) englishPlayback()
+                if (englishSubtitles != null) applySubtitleChoice(activeSubtitleOption, activeSubtitleLanguage)
                 else {
                     setMaxVideoSize(constraint.maxWidth, constraint.maxHeight)
                     setMaxVideoBitrate(constraint.maxBitrate)

@@ -57,6 +57,7 @@ class HomeViewModel(
     private val _homePageData = MutableStateFlow<Resource<HomePageData>>(Resource.Loading)
     private val _recommendations = MutableStateFlow<List<AnimeData>>(emptyList())
     private val _syncedRows = MutableStateFlow<List<NamedValue<List<AnimeData>>>>(emptyList())
+    private val _completedAnimeIds = MutableStateFlow<Set<String>>(emptySet())
     private val _todayUpdates = MutableStateFlow<List<AnimeData>>(emptyList())
     private val _theaterItems = MutableStateFlow<List<AnimeData>>(emptyList())
     private val _heroDescriptions = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -96,6 +97,9 @@ class HomeViewModel(
 
     val syncedRows: StateFlow<List<NamedValue<List<AnimeData>>>>
         get() = _syncedRows
+
+    val completedAnimeIds: StateFlow<Set<String>>
+        get() = _completedAnimeIds
 
     val todayUpdates: StateFlow<List<AnimeData>>
         get() = _todayUpdates
@@ -521,6 +525,7 @@ class HomeViewModel(
         runCatching { authRepository.fetchTvLibrary(sourceId = source) }
             .onSuccess { payload ->
                 if (owner != authRepository.session.value.historyKey || source != currentSourceId) return
+                _completedAnimeIds.value = payload.completedWatching.mapTo(HashSet()) { animeIdentity(it.id) }
                 replaceRemoteHeroPreviewHistory(
                     payload.historyItems.mapIndexed { index, history ->
                         history.toPreviewHistory((payload.historyItems.size - index).toLong())
@@ -610,6 +615,7 @@ class HomeViewModel(
         replaceRemoteHeroPreviewHistory(emptyList())
         _recommendations.value = emptyList()
         _syncedRows.value = emptyList()
+        _completedAnimeIds.value = emptySet()
         _todayUpdates.value = emptyList()
         _theaterItems.value = emptyList()
     }

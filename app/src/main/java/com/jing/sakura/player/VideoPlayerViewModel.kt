@@ -233,7 +233,8 @@ class VideoPlayerViewModel(
         if (englishPlayback) applyEnglishTiming(current.episode.episodeId, fresh.englishSegments)
         return current.copy(videoUrl = fresh.url, headers = fresh.headers, previewHandoffId = null,
             fallbackUrls = fresh.fallbackUrls, danmakuTrack = fresh.danmakuTrack,
-            englishCaptions = fresh.englishCaptions, englishSegments = fresh.englishSegments)
+            englishCaptions = fresh.englishCaptions, englishSegments = fresh.englishSegments,
+            subtitleTracks = fresh.subtitleTracks)
     }
 
     @Volatile
@@ -389,7 +390,8 @@ class VideoPlayerViewModel(
                         previewHandoffId = anime.previewHandoffId,
                         danmakuTrack = preview.danmakuTrack,
                         englishCaptions = preview.englishCaptions,
-                        englishSegments = preview.englishSegments
+                        englishSegments = preview.englishSegments,
+                        subtitleTracks = preview.subtitleTracks
                     ))
                     next != null -> Resource.Success(next.data)
                     else -> {

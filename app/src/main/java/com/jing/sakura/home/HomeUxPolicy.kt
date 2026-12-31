@@ -242,6 +242,24 @@ internal fun welcomeContentSeed(nowMillis: Long): Int =
 private fun Int.floorMod(divisor: Int): Int = ((this % divisor) + divisor) % divisor
 
 // Rows are independent. An update can also be a pick or the featured title.
+internal fun featuredHomeItems(
+    recommendations: List<AnimeData>,
+    updates: List<AnimeData>,
+    movies: List<AnimeData>,
+    pool: List<AnimeData>,
+    completedIds: Set<String> = emptySet()
+): List<AnimeData> {
+    val count = minOf(7, maxOf(1, pool.size / 2))
+    val normalizedCompleted = if (completedIds.isEmpty()) emptySet()
+    else completedIds.mapTo(HashSet(completedIds.size), ::animeIdentity)
+    fun unwatched(list: List<AnimeData>) =
+        if (normalizedCompleted.isEmpty()) list else list.filterNot { animeIdentity(it.id) in normalizedCompleted }
+    val filtered = (unwatched(recommendations).take(3) + unwatched(updates).take(2) +
+        unwatched(movies).take(2) + unwatched(pool)).distinctBy { it.id }
+    if (filtered.isNotEmpty()) return filtered.take(count)
+    return (recommendations.take(3) + updates.take(2) + movies.take(2) + pool).distinctBy { it.id }.take(count)
+}
+
 internal fun homeShelves(
     picks: String, recommendations: List<AnimeData>, updates: List<AnimeData>, films: List<AnimeData>,
     personal: List<NamedValue<List<AnimeData>>>, catalog: List<NamedValue<List<AnimeData>>>, pool: List<AnimeData>,

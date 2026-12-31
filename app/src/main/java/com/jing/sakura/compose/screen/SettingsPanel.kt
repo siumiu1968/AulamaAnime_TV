@@ -55,6 +55,7 @@ import com.jing.sakura.R
 import com.jing.sakura.TvAudio
 import com.jing.sakura.TvOptions
 import com.jing.sakura.player.PlaybackLinePreference
+import com.jing.sakura.player.SubtitleLanguagePreference
 import com.jing.sakura.player.PlayerProgressStyleSpec
 import com.jing.sakura.TvSession
 import com.jing.sakura.auth.AulamaAccount
@@ -368,6 +369,7 @@ internal fun Preferences(
                                             Spacer(appearRow(6).padding(horizontal = 14.dp, vertical = 3.dp)
                                                 .height(1.dp).background(Color.White.copy(alpha = .18f)))
                                             val english = LocalTvLanguage.current == TvLanguage.English
+                                            val rowOffset = if (english) 1 else 0
                                             fun selectedLine() = if (english) TvOptions.englishPlaybackLine else TvOptions.playbackLine
                                             ChoiceSetting(
                                                 words("預設線路", cn = "默认线路", en = "Default source"),
@@ -378,11 +380,23 @@ internal fun Preferences(
                                                 TvAudio.effect()
                                                 if (english) TvOptions.englishPlaybackLine = it else TvOptions.playbackLine = it
                                             }
+                                            if (english) {
+                                                fun selectedSubtitle() = SubtitleLanguagePreference.fromKey(TvOptions.englishSubtitleLanguage)
+                                                ChoiceSetting(
+                                                    "Default subtitles",
+                                                    SubtitleLanguagePreference.settingsChoices,
+                                                    selectedSubtitle(), row(7),
+                                                    optionLabel = { it.label }, selection = ::selectedSubtitle
+                                                ) {
+                                                    TvAudio.effect()
+                                                    TvOptions.englishSubtitleLanguage = it.code
+                                                }
+                                            }
                                             SettingSwitch(words("跳過片頭提示", cn = "跳过片头提示", en = "Show \"Skip intro\""),
-                                                TvOptions.introPrompt, row(7)) { TvOptions.introPrompt = it }
+                                                TvOptions.introPrompt, row(7 + rowOffset)) { TvOptions.introPrompt = it }
                                             SettingSwitch(words("跳過片尾提示", cn = "跳过片尾提示", en = "Show \"Skip ending\""),
-                                                TvOptions.outroPrompt, row(8)) { TvOptions.outroPrompt = it }
-                                            if (source != null) Action(words("片源", en = "Source") + "    " + source, row(9)) { nextSource(); close() }
+                                                TvOptions.outroPrompt, row(8 + rowOffset)) { TvOptions.outroPrompt = it }
+                                            if (source != null) Action(words("片源", en = "Source") + "    " + source, row(9 + rowOffset)) { nextSource(); close() }
                                         }
                                         Section.Comments -> CommentChoices(first, row = { row(it) })
                                         Section.System -> {
@@ -408,7 +422,7 @@ internal fun Preferences(
                                         Section.Star, Section.Apps, Section.Guide, Section.Feedback -> Unit
                                     }
                                     if (page != null) Action(words("返回設定", cn = "返回设置", en = "Back to settings"), row(when (page) {
-                                        Section.Playback -> if (source != null) 10 else 9
+                                        Section.Playback -> (if (source != null) 10 else 9) + if (LocalTvLanguage.current == TvLanguage.English) 1 else 0
                                         Section.System -> 7
                                         Section.Comments -> if (offersCommentTranslation()) 6 else 5
                                         else -> 5
