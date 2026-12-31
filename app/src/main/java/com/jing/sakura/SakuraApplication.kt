@@ -223,6 +223,8 @@ class SakuraApplication : Application(), ImageLoaderFactory {
         single(qualifier(KoinOkHttpClient.DATA)) { provideOkHttpClient() }
         single(qualifier(KoinOkHttpClient.MEDIA)) {
             basicOkhttpClient()
+                .connectTimeout(5L, TimeUnit.SECONDS)
+                .readTimeout(15L, TimeUnit.SECONDS)
                 .addNetworkInterceptor(MislabelledHlsMediaInterceptor)
                 .apply {
                     if (BuildConfig.DEBUG) {

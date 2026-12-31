@@ -663,13 +663,13 @@ class CycaniSource(
     override suspend fun fetchVideoUrl(
         animeId: String,
         episodeId: String
-    ): Resource<AnimationSource.VideoUrlResult> = resolveVideoUrl(episodeId, webPlaybackResolver)
+    ): Resource<AnimationSource.VideoUrlResult> = resolveVideoUrl(episodeId, webPlaybackResolver, forceRefresh = false)
 
     internal suspend fun refreshVideoUrl(episodeId: String) =
-        resolveVideoUrl(episodeId, playbackResolver(forceRefresh = true))
+        resolveVideoUrl(episodeId, playbackResolver(forceRefresh = true), forceRefresh = true)
 
     private suspend fun resolveVideoUrl(
-        episodeId: String, resolver: CycaniWebPlaybackResolver
+        episodeId: String, resolver: CycaniWebPlaybackResolver, forceRefresh: Boolean = false
     ): Resource<AnimationSource.VideoUrlResult> {
         return try {
             val payload = decodeEpisodePayload(episodeId)
@@ -677,7 +677,8 @@ class CycaniSource(
                 val externalSource = authRepository?.fetchPlaybackProviderSource(
                     animeId = payload.externalAnimeId,
                     provider = payload.externalProvider,
-                    episodeIndex = payload.externalEpisodeIndex
+                    episodeIndex = payload.externalEpisodeIndex,
+                    forceRefresh = forceRefresh
                 ) ?: throw RuntimeException(trad("此線路暫時未能提供本集"))
                 return Resource.Success(
                     AnimationSource.VideoUrlResult(

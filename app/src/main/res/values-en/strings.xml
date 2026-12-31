@@ -36,6 +36,7 @@
     <string name="player_finished_restart">You finished this episode. Playing from the start.</string>
     <string name="player_resume_template">Resumed at %1$s</string>
     <string name="player_load_error_template">Could not load video: %1$s</string>
+    <string name="player_load_timeout_error">Connection timed out</string>
     <string name="player_exit_confirm">Press Back again to exit</string>
     <string name="player_episode_list">Episodes</string>
     <string name="player_loading_episode">Loading episode…</string>

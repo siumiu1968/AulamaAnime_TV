@@ -36,6 +36,7 @@
     <string name="player_finished_restart">上次已播放完成，這次會從頭開始</string>
     <string name="player_resume_template">已定位到上次播放位置：%1$s</string>
     <string name="player_load_error_template">載入影片連結錯誤：%1$s</string>
+    <string name="player_load_timeout_error">連線逾時</string>
     <string name="player_exit_confirm">再按一次返回以退出播放</string>
     <string name="player_episode_list">選擇集數</string>
     <string name="player_loading_episode">正在載入集數…</string>

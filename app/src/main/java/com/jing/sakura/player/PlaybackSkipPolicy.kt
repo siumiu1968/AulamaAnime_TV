@@ -11,6 +11,12 @@ data class ActivePlaybackSkip(
 }
 
 object PlaybackSkipPolicy {
+    fun shouldDeferInitialPrompt(
+        hasRenderedFirstFrame: Boolean,
+        isPlaying: Boolean,
+        wake: Boolean
+    ): Boolean = !wake && !hasRenderedFirstFrame && !isPlaying
+
     fun shouldAutoAdvanceAtEnd(
         positionMs: Long,
         durationMs: Long,

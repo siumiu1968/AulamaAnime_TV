@@ -135,6 +135,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
     private var openingWarmSource = false
     private var remainingFallbackUrls: List<String> = emptyList()
     private var recovery = PlaybackRecovery()
+    private var silentReload = PlaybackSilentReloadPolicy()
+    private var silentReloadJob: Job? = null
+    private var loadWatchdogJob: Job? = null
+    private var lookupRetryJob: Job? = null
+    private var lookupRetryEpisodeId: String? = null
+    private var lookupRetryCount = 0
+    private var episodeHasRenderedFirstFrame = false
+    private var episodeTargetStartMs = 0L
     private var macReconnect = MacReconnect()
     // Once per player visit, not per seek, autoplay or network retry.
     private var firstMacPlayback = true
@@ -337,8 +345,18 @@ class AnimePlayerFragment : VideoSupportFragment() {
             macStream.playback(macActive && playbackState == Player.STATE_BUFFERING, SystemClock.elapsedRealtime())
             Log.d(TAG, "playbackState=${playbackStateName(playbackState)}")
             when (playbackState) {
-                Player.STATE_BUFFERING -> if (!scrubbing) progressBarManager.show()
+                Player.STATE_BUFFERING -> {
+                    if (!scrubbing) progressBarManager.show()
+                    val active = player
+                    val episode = macEpisode
+                    if (active != null && episode != null && active.playWhenReady &&
+                        !scrubbing && !macActive && silentReloadJob?.isActive != true
+                    ) {
+                        armLoadWatchdog(active, episode)
+                    }
+                }
                 Player.STATE_READY -> {
+                    cancelLoadWatchdog()
                     progressBarManager.hide()
                     val active = player
                     if (englishSubtitles?.visibility == View.VISIBLE && active != null &&
@@ -346,13 +364,26 @@ class AnimePlayerFragment : VideoSupportFragment() {
                     renderSkipSegment(player?.currentPosition?.coerceAtLeast(0L) ?: 0L)
                 }
                 Player.STATE_ENDED -> {
+                    cancelLoadWatchdog()
                     progressBarManager.hide()
                     if (!scrubbing) advanceToNextEpisode()
                 }
+                Player.STATE_IDLE -> cancelLoadWatchdog()
             }
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady) {
+                cancelLoadWatchdog()
+            } else {
+                val active = player
+                val episode = macEpisode
+                if (active != null && episode != null && active.playbackState == Player.STATE_BUFFERING &&
+                    !scrubbing && !macActive && silentReloadJob?.isActive != true
+                ) {
+                    armLoadWatchdog(active, episode)
+                }
+            }
             // Pausing during a rebuffer does not fire a second onIsPlayingChanged(false).
             if (!playWhenReady && player?.playbackState == Player.STATE_BUFFERING) {
                 snapshotPlaybackPosition()
@@ -362,7 +393,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (!isPlaying && ::bufferControl.isInitialized) bufferControl.suspendPrefetch()
-            recovery.playing(isPlaying, SystemClock.elapsedRealtime())
+            val now = SystemClock.elapsedRealtime()
+            recovery.playing(isPlaying, now)
+            silentReload.onPlayingChanged(isPlaying, now)
+            if (isPlaying) cancelLoadWatchdog()
             overlay?.setPlaying(isPlaying)
             if (isResumed) com.jing.sakura.TvSession.playback(isPlaying)
             val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -372,18 +406,27 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 restoreLocalPreference()
                 viewModel.startSaveHistory()
                 skipSegmentButton?.resumeCountdown()
+                if (skipUiState.promptState() == PlaybackSkipPromptState.VISIBLE) {
+                    scheduleTransientSkipAutoHide()
+                }
                 scheduleControlsAutoHide()
+                if (player?.playbackState == Player.STATE_READY) {
+                    renderSkipSegment(player?.currentPosition?.coerceAtLeast(0L) ?: 0L)
+                }
             } else {
                 // Keep the periodic writer during a rebuffer. Repeatedly flushing the queue
                 // and replacing the sync worker here can starve playback on slower TVs.
                 val buffering = player?.let { it.playWhenReady && it.playbackState == Player.STATE_BUFFERING }
                 if (buffering != true) viewModel.stopSaveHistory()
                 skipSegmentButton?.pauseCountdown()
+                cancelTransientSkipAutoHide()
                 cancelControlsAutoHide()
             }
         }
 
         override fun onRenderedFirstFrame() {
+            episodeHasRenderedFirstFrame = true
+            cancelLoadWatchdog()
             macStream.resetRate()
             val video = player?.videoFormat
             // A replacement surface or a new episode with the same dimensions may
@@ -429,9 +472,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
                         .setExceedVideoConstraintsIfNecessary(allowNativeUhd()))
                 }
             }
+            if (player?.playbackState == Player.STATE_READY) {
+                renderSkipSegment(player?.currentPosition?.coerceAtLeast(0L) ?: 0L)
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            cancelLoadWatchdog()
             // A parked decoder in error will be rebuilt from its checkpoint in onStart.
             if (heldMacRelease != null) return
             (activity as? PlaybackActivity)?.clearPreviewSnapshot()
@@ -482,9 +529,17 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
             }
             if (local != null && openingWarmSource && !macActive) {
-                // A speculative URL may have expired or failed before the handoff. Resolve once afresh.
+                // A speculative URL or warmed socket may have stalled/expired before handoff.
+                // Prefer an in-place silent reload so the player UI stays completely still.
                 openingWarmSource = false
                 releaseNextBuffer()
+                if (episode != null && PlaybackSilentReloadPolicy.isRetryablePlayerError(error.errorCode, cause)) {
+                    val attempt = silentReload.takeRetry(SystemClock.elapsedRealtime(), fromStall = false)
+                    if (attempt != null) {
+                        silentReloadCurrentSource(local, episode, error.errorCodeName, attempt)
+                        return
+                    }
+                }
                 viewModel.retryLoadEpisode()
                 return
             }
@@ -517,12 +572,26 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 remainingFallbackUrls = remainingFallbackUrls.drop(1)
                 val updated = current.copy(videoUrl = nextUrl, fallbackUrls = remainingFallbackUrls)
                 macEpisode = updated
-                val position = local.currentPosition.coerceAtLeast(0L)
+                val position = if (episodeHasRenderedFirstFrame) {
+                    local.currentPosition.coerceAtLeast(0L)
+                } else {
+                    maxOf(local.currentPosition.coerceAtLeast(0L), episodeTargetStartMs)
+                }
                 val resume = local.playWhenReady
-                local.setMediaSource(episodeSource(updated), position)
+                local.setMediaSource(episodeSource(updated, directRetry = true), position)
                 local.prepare()
                 local.playWhenReady = resume
+                if (resume && !scrubbing) armLoadWatchdog(local, updated)
                 return
+            }
+            if (local != null && !macActive && current != null &&
+                PlaybackSilentReloadPolicy.isRetryablePlayerError(error.errorCode, cause)
+            ) {
+                val attempt = silentReload.takeRetry(SystemClock.elapsedRealtime(), fromStall = false)
+                if (attempt != null) {
+                    silentReloadCurrentSource(local, current, error.errorCodeName, attempt)
+                    return
+                }
             }
             progressBarManager.hide()
             viewModel.stopSaveHistory()
@@ -809,9 +878,16 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 }
                 // Leanback can stop progress callbacks while the controls are hidden.
                 launch {
+                    var tick = 0
                     while (isActive) {
-                        kotlinx.coroutines.delay(1_000)
-                        maybePrepareNext()
+                        kotlinx.coroutines.delay(500)
+                        tick += 1
+                        if (isResumed) {
+                            player?.takeIf { it.playbackState == Player.STATE_READY }?.let { active ->
+                                renderSkipSegment(active.currentPosition.coerceAtLeast(0L))
+                            }
+                        }
+                        if (tick % 2 == 0) maybePrepareNext()
                     }
                 }
                 launch {
@@ -842,6 +918,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     override fun onPause() {
+        cancelLoadWatchdog()
         cancelCenterKeyHold()
         flushAndHideQuickSeek()
         skipUiState.onRemoteInteraction()
@@ -863,8 +940,14 @@ class AnimePlayerFragment : VideoSupportFragment() {
         if (macActive) macStream.playback(player?.playbackState == Player.STATE_BUFFERING, SystemClock.elapsedRealtime())
         if (resumeAfterPause && !scrubbing) player?.play()
         resumeAfterPause = false
-        player?.takeIf { it.playbackState == Player.STATE_READY }?.let {
-            renderSkipSegment(it.currentPosition.coerceAtLeast(0L))
+        player?.let { active ->
+            if (active.playbackState == Player.STATE_READY) {
+                renderSkipSegment(active.currentPosition.coerceAtLeast(0L))
+            } else if (active.playbackState == Player.STATE_BUFFERING && active.playWhenReady &&
+                !scrubbing && !macActive && silentReloadJob?.isActive != true
+            ) {
+                macEpisode?.let { armLoadWatchdog(active, it) }
+            }
         }
         com.jing.sakura.TvSession.playback(player?.isPlaying == true)
     }
@@ -906,6 +989,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     override fun onStop() {
+        cancelSilentRecovery()
         (activity as? PlaybackActivity)?.clearPreviewSnapshot()
         quietPreviewEntry = false
         flushAndHideQuickSeek()
@@ -946,6 +1030,116 @@ class AnimePlayerFragment : VideoSupportFragment() {
         super.onStop()
     }
 
+    private fun cancelSilentRecovery() {
+        loadWatchdogJob?.cancel()
+        loadWatchdogJob = null
+        silentReloadJob?.cancel()
+        silentReloadJob = null
+        lookupRetryJob?.cancel()
+        lookupRetryJob = null
+    }
+
+    private fun cancelLoadWatchdog() {
+        loadWatchdogJob?.cancel()
+        loadWatchdogJob = null
+    }
+
+    private fun currentPlaylistName(): String =
+        viewModel.anime.playlists.getOrNull(viewModel.currentPlaylistIndex())?.name.orEmpty()
+
+    private fun armLoadWatchdog(local: ExoPlayer, episode: EpisodeUrlAndHistory) {
+        if (macActive || scrubbing || !local.playWhenReady || silentReloadJob?.isActive == true) return
+        loadWatchdogJob?.cancel()
+        loadWatchdogJob = viewLifecycleOwner.lifecycleScope.launch {
+            val initialLoad = !episodeHasRenderedFirstFrame
+            val timeoutMs = silentReload.stallTimeoutMs(initialLoad)
+            val startBufferedPos = local.bufferedPosition.coerceAtLeast(0L)
+            kotlinx.coroutines.delay(timeoutMs)
+            if (!isActive || player !== local || macEpisode !== episode || macActive || scrubbing ||
+                !local.playWhenReady || local.playbackState != Player.STATE_BUFFERING || local.playerError != null
+            ) {
+                return@launch
+            }
+            val progressed = PlaybackSilentReloadPolicy.hasBufferedProgress(
+                initialBufferedPosMs = startBufferedPos,
+                currentBufferedPosMs = local.bufferedPosition.coerceAtLeast(0L),
+                totalBufferedDurationMs = local.totalBufferedDuration.coerceAtLeast(0L)
+            )
+            if (progressed) {
+                val graceStartPos = local.bufferedPosition.coerceAtLeast(0L)
+                kotlinx.coroutines.delay(silentReload.stallGraceMs())
+                if (!isActive || player !== local || macEpisode !== episode || macActive || scrubbing ||
+                    !local.playWhenReady || local.playbackState != Player.STATE_BUFFERING || local.playerError != null
+                ) {
+                    return@launch
+                }
+                val graceAdvance = (local.bufferedPosition.coerceAtLeast(0L) - graceStartPos).coerceAtLeast(0L)
+                if (graceAdvance >= 3_000L && local.totalBufferedDuration >= 3_000L) {
+                    armLoadWatchdog(local, episode)
+                    return@launch
+                }
+            }
+            val attempt = silentReload.takeRetry(SystemClock.elapsedRealtime(), fromStall = true)
+            if (attempt != null) {
+                silentReloadCurrentSource(local, episode, "LOAD_STALL", attempt)
+            } else {
+                Log.w(TAG, "Silent reload attempts exhausted after stall; switching playback source")
+                local.stop()
+                progressBarManager.hide()
+                viewModel.stopSaveHistory()
+                showPlaybackFailure(getString(R.string.player_load_timeout_error))
+            }
+        }
+    }
+
+    private fun silentReloadCurrentSource(
+        local: ExoPlayer,
+        episode: EpisodeUrlAndHistory,
+        reason: String,
+        attempt: PlaybackSilentReloadAttempt
+    ) {
+        cancelLoadWatchdog()
+        openingWarmSource = false
+        releaseNextBuffer()
+        val resumePositionMs = if (episodeHasRenderedFirstFrame) {
+            local.currentPosition.coerceAtLeast(0L)
+        } else {
+            maxOf(local.currentPosition.coerceAtLeast(0L), episodeTargetStartMs)
+        }
+        Log.i(
+            TAG,
+            "Silent reload #${attempt.attemptNumber}/${attempt.maxAttempts} reason=$reason pos=${resumePositionMs}ms"
+        )
+        // Keep the loading ring steadily visible without moving controls, header or activity.
+        if (!scrubbing) progressBarManager.show()
+        local.stop()
+        sourceRefresh?.cancel()
+        sourceRefresh = null
+        silentReloadJob?.cancel()
+        silentReloadJob = viewLifecycleOwner.lifecycleScope.launch {
+            if (attempt.delayMs > 0L) kotlinx.coroutines.delay(attempt.delayMs)
+            if (!isActive || player !== local || macEpisode !== episode || macActive) return@launch
+            withContext(Dispatchers.IO) {
+                runCatching { okHttpClient.connectionPool.evictAll() }
+            }
+            val refreshed = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                runCatching { viewModel.refreshExpiredSource(episode) }.getOrNull()
+            }
+            if (!isActive || player !== local || macEpisode !== episode || macActive) return@launch
+            val target = (refreshed ?: episode).copy(previewHandoffId = null)
+            macEpisode = target
+            remainingFallbackUrls = target.fallbackUrls
+            episodeTargetStartMs = resumePositionMs
+            val shouldPlay = local.playWhenReady
+            local.setMediaSource(episodeSource(target, directRetry = true), resumePositionMs)
+            local.playWhenReady = shouldPlay
+            local.prepare()
+            if (shouldPlay && !scrubbing) {
+                armLoadWatchdog(local, target)
+            }
+        }
+    }
+
     private fun refreshExpiredSource(local: ExoPlayer, episode: EpisodeUrlAndHistory, error: String) {
         Log.i("Mac4K", "Media URL or byte range expired, requesting fresh playback URL")
         openingWarmSource = false
@@ -984,6 +1178,12 @@ class AnimePlayerFragment : VideoSupportFragment() {
         macOpening = null
         sourceRefresh?.cancel()
         sourceRefresh = null
+        cancelSilentRecovery()
+        val activeEpisodeId = viewModel.playList.getOrNull(viewModel.playIndex)?.episodeId
+        if (activeEpisodeId != lookupRetryEpisodeId) {
+            lookupRetryEpisodeId = activeEpisodeId
+            lookupRetryCount = 0
+        }
         when (resource) {
             is Resource.Loading -> {
                 clearSkipState()
@@ -992,14 +1192,31 @@ class AnimePlayerFragment : VideoSupportFragment() {
                 remainingFallbackUrls = emptyList()
                 clearComments()
                 progressBarManager.show()
-                playerHeaderEpisode?.text = loadingLabel()
-                showPlayerHeader()
+                if (lookupRetryCount == 0) {
+                    playerHeaderEpisode?.text = loadingLabel()
+                    showPlayerHeader()
+                }
             }
             is Resource.Error -> {
                 clearSkipState()
                 remainingFallbackUrls = emptyList()
                 releaseNextBuffer()
                 (activity as? PlaybackActivity)?.clearPreviewSnapshot()
+                if (PlaybackSilentReloadPolicy.isRetryableLookupError(resource.message) &&
+                    lookupRetryCount < PlaybackSilentReloadPolicy.MAX_TRANSIENT_LOOKUP_RETRIES
+                ) {
+                    lookupRetryCount += 1
+                    progressBarManager.show()
+                    lookupRetryJob = viewLifecycleOwner.lifecycleScope.launch {
+                        kotlinx.coroutines.delay(PlaybackSilentReloadPolicy.LOOKUP_RETRY_DELAY_MS)
+                        if (!isActive || viewModel.playList.getOrNull(viewModel.playIndex)?.episodeId != activeEpisodeId) {
+                            return@launch
+                        }
+                        viewModel.retryLoadEpisode()
+                    }
+                    return
+                }
+                lookupRetryCount = 0
                 progressBarManager.hide()
                 showPlaybackFailure(resource.message)
             }
@@ -1023,8 +1240,23 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     private fun loadEpisode(payload: EpisodeUrlAndHistory) {
+        cancelSilentRecovery()
         cancelCenterKeyHold()
         recovery = PlaybackRecovery()
+        val routeProvider = com.jing.sakura.auth.historyRoute(
+            viewModel.anime.animeId,
+            payload.episode.episodeId,
+            viewModel.playIndex
+        )?.provider
+        silentReload.reset(
+            PlaybackSilentReloadPolicy.profileFor(
+                provider = routeProvider,
+                videoUrl = payload.videoUrl,
+                playlistName = currentPlaylistName(),
+                englishStream = EnglishStream.decode(payload.episode.episodeId) != null
+            )
+        )
+        lookupRetryCount = 0
         macReconnect = MacReconnect()
         remainingFallbackUrls = payload.fallbackUrls
         glue?.resetProgressSeek()
@@ -1114,6 +1346,10 @@ class AnimePlayerFragment : VideoSupportFragment() {
         glue?.title = ""
         glue?.subtitle = ""
         if (retainsPreview) {
+            episodeHasRenderedFirstFrame = episodeHasRenderedFirstFrame ||
+                localPlayer.isPlaying ||
+                (!viewModel.anime.detailWarm && localPlayer.playbackState == Player.STATE_READY)
+            episodeTargetStartMs = localPlayer.currentPosition.coerceAtLeast(0L)
             // MacSource and its decoder are already live. Do not clear the route, seek or prepare again.
             if (assisted != null && previewOwner != null) {
                 firstMacPlayback = false
@@ -1132,7 +1368,13 @@ class AnimePlayerFragment : VideoSupportFragment() {
             localPlayer.playWhenReady = true
             snapshotPlaybackPosition()
             viewModel.startSaveHistory()
-            progressBarManager.hide()
+            if (localPlayer.playbackState == Player.STATE_READY) {
+                progressBarManager.hide()
+                renderSkipSegment(localPlayer.currentPosition.coerceAtLeast(0L))
+            } else {
+                progressBarManager.show()
+                if (!macActive && !scrubbing) armLoadWatchdog(localPlayer, payload)
+            }
             scheduleControlsAutoHide()
             return
         }
@@ -1190,20 +1432,26 @@ class AnimePlayerFragment : VideoSupportFragment() {
             Log.i("Mac4K", "Preparing first frame 4k=${target.upscale} hdr=${target.hdr}")
             MacSource(mediaSource, ready, target)
         } else mediaSource
+        episodeHasRenderedFirstFrame = false
+        episodeTargetStartMs = startPositionMs
         localPlayer.setMediaSource(source, startPositionMs)
         localPlayer.playWhenReady = payload.sourceSwitchPlaying ?: true
         localPlayer.prepare()
+        if (localPlayer.playWhenReady && !macActive && !scrubbing) {
+            armLoadWatchdog(localPlayer, payload)
+        }
         watchMac(localPlayer, payload)
     }
 
-    private fun episodeSource(payload: EpisodeUrlAndHistory) =
+    private fun episodeSource(payload: EpisodeUrlAndHistory, directRetry: Boolean = false) =
         episodeMediaSource(
             okHttpClient,
             payload.videoUrl,
             payload.headers,
             bufferControl,
             payload.englishCaptions,
-            englishStream = EnglishStream.decode(payload.episode.episodeId) != null
+            englishStream = EnglishStream.decode(payload.episode.episodeId) != null,
+            directRetry = directRetry
         )
 
     private fun releaseNextBuffer() {
@@ -1734,6 +1982,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val owner = macOwner
         sourceRefresh?.cancel()
         sourceRefresh = null
+        cancelSilentRecovery()
+        episodeHasRenderedFirstFrame = false
         flushAndHideQuickSeek()
         pendingWakeDirectionKey = null
         releaseNextBuffer()
@@ -2245,6 +2495,8 @@ class AnimePlayerFragment : VideoSupportFragment() {
         val position = if (sameEpisode) current?.currentPosition?.coerceAtLeast(0L) ?: 0L else null
         val resumePlaying = !manual || !sameEpisode || current?.playWhenReady != false || current.playerError != null
         if (manual) failedPlaylistIndexes.clear()
+        cancelSilentRecovery()
+        lookupRetryCount = 0
         snapshotPlaybackPosition()
         current?.pause()
         clearSkipState()
@@ -2927,6 +3179,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
     }
 
     override fun onDestroyView() {
+        cancelSilentRecovery()
         if (heldMacSource != null) destroyPlayer()
         view?.viewTreeObserver?.removeOnGlobalFocusChangeListener(progressFocusListener)
         view?.viewTreeObserver?.removeOnPreDrawListener(subtitlePosition)
@@ -3012,9 +3265,15 @@ class AnimePlayerFragment : VideoSupportFragment() {
             return
         }
         cancelScheduledSkipUiExit()
-        // Do not consume a new segment's first visible frame behind a menu or
-        // during a hold. Opening a menu already cancels any visible countdown.
+        // Do not consume a new segment's first visible frame behind a menu,
+        // during a hold, or before the episode has actually started showing video.
         if (menu != null || centerKeyController.defersSkipPrompt) return
+        if (PlaybackSkipPolicy.shouldDeferInitialPrompt(
+                hasRenderedFirstFrame = episodeHasRenderedFirstFrame,
+                isPlaying = player?.isPlaying == true,
+                wake = wake
+            )
+        ) return
         val appearing = !areSkipActionsShown()
         val decision = skipUiState.update(active, wake, appearing)
         activePlaybackSkip = decision.active
@@ -3058,7 +3317,7 @@ class AnimePlayerFragment : VideoSupportFragment() {
             }
             if (player?.isPlaying != true) button.pauseCountdown()
         }
-        if (decision.shouldScheduleAutoHide) scheduleTransientSkipAutoHide()
+        if (decision.shouldScheduleAutoHide && player?.isPlaying == true) scheduleTransientSkipAutoHide()
     }
 
     private fun hideSkipUi(allowPlayerControlsRestore: Boolean = true) {
