@@ -379,13 +379,13 @@ class SettingsPanelTest {
             group.performTouchInput { click() }
             compose.onNodeWithText("Autoplay previews").assertIsOff().performKeyInput { pressKey(Key.DirectionDown) }
             picker.assertIsFocused().assertTextContains("Auto").performKeyInput { pressKey(Key.DirectionRight) }
-            picker.assertTextContains("English Sub").performKeyInput { pressKey(Key.DirectionRight) }
-            picker.assertTextContains("Backup").performKeyInput { pressKey(Key.DirectionRight) }
+            picker.assertTextContains("Source A").performKeyInput { pressKey(Key.DirectionRight) }
+            picker.assertTextContains("Source B").performKeyInput { pressKey(Key.DirectionRight) }
             picker.assertTextContains("Auto").performKeyInput { repeat(2) { pressKey(Key.DirectionRight) } }
-            picker.assertIsFocused().assertTextContains("Backup")
+            picker.assertIsFocused().assertTextContains("Source B")
             compose.onNodeWithText("Back to settings").performTouchInput { click() }
             group.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
-            picker.assertTextContains("Backup")
+            picker.assertTextContains("Source B")
             compose.runOnIdle {
                 assertEquals("en2", storage.getString("playback_line_en", null))
                 assertEquals("cycani", storage.getString("playback_line", null))
@@ -398,7 +398,7 @@ class SettingsPanelTest {
                 .performKeyInput { pressKey(Key.DirectionLeft) }
             compose.onNodeWithText("預設線路").assertTextContains("自動")
             compose.runOnIdle { language.value = TvLanguage.English }
-            picker.assertTextContains("Backup")
+            picker.assertTextContains("Source B")
             compose.runOnIdle {
                 assertEquals("auto", storage.getString("playback_line", null))
                 assertEquals("en2", storage.getString("playback_line_en", null))

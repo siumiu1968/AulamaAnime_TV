@@ -424,7 +424,7 @@ class EnglishWebCatalogTest {
             {"episodeIndex":2,"id":"en1:219548:65323:3","alternateId":"en2:219548:65324:3"}]"""
         val catalog = EnglishWebCatalog { detail(item(count = 3, second = 3, episodes = records)) }
         val only = catalog.detail(spirit)!!.playLists.single()
-        assertEquals("English Sub", only.name)
+        assertEquals("Source A", only.name)
         assertEquals(3, only.episodeList.size)
         val partial = EnglishWebCatalog { detail(item(count = 7, episodes = records)) }
         assertTrue(runCatching { partial.detail(spirit) }.exceptionOrNull() is IOException)

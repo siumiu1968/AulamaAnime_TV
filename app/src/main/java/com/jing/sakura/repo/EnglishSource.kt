@@ -338,14 +338,14 @@ internal class EnglishSource(
             val lines = if (count == 0) emptyList() else if (count == 5 && EnglishEditions.fullSpecial(EnglishEpisode(ani, mal, 1))) {
                 // Completing the whole film must not autoplay part two.
                 listOf(
-                    line("Full special", 1, range = 1..1),
-                    line("Full special (Backup)", 2, range = 1..1),
-                    line("Parts 2–5", 1, range = 2..5),
-                    line("Parts 2–5 (Backup)", 2, range = 2..5)
+                    line("Full special · A", 1, range = 1..1),
+                    line("Full special · B", 2, range = 1..1),
+                    line("Parts 2–5 · A", 1, range = 2..5),
+                    line("Parts 2–5 · B", 2, range = 2..5)
                 )
             } else listOf(
-                line("English Sub", server = 1),
-                line("English Sub (Backup)", server = 2)
+                line("Source A", server = 1),
+                line("Source B", server = 2)
             )
             val visible = lines.filter { it.episodeList.isNotEmpty() }
             if (count > 0 && visible.isEmpty()) throw IOException("No verified English episodes")

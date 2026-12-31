@@ -220,8 +220,8 @@ private fun GuidePreview(pairing: Boolean, playing: Boolean) {
                 color = Fog, textAlign = TextAlign.Center, fontSize = 15.sp, lineHeight = 23.sp)
         } else if (LocalTvLanguage.current == TvLanguage.English) {
             GuideStep("Subtitles and comments",
-                "If the timing is off, switch to\nEnglish Sub (Backup) in Details.\nTurn on Show comments in Chat.",
-                "English Sub (Backup)", "Chat", "Show comments")
+                "If the timing is off, switch to\nSource B in Details.\nTurn on Show comments in Chat.",
+                "Source B", "Chat", "Show comments")
         } else {
             GuideStep(words("開啟彈幕", "開彈幕", "开启弹幕", en = "On-screen comments"),
                 words("在控制列選「彈幕」，開啟「顯示彈幕」，\n就能看到其他觀眾的留言。\n可調整字體大小、不透明度和行數。",
