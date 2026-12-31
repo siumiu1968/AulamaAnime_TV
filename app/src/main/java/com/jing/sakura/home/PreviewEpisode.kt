@@ -113,6 +113,13 @@ internal fun previewEpisode(
         val choice = if (chosenLine == null && !resumeLine) {
             preference.pick(lines, episodes[target].takeIf { current != null }, detail.animeId)
         } else null
+        // Details and previews must agree when GG Traditional lacks this episode.
+        if (chosenLine == null && choice == null && !resumeLine && preference == PlaybackLinePreference.GG_TRADITIONAL) {
+            val fallback = previewCandidates(detail, base, preference).firstOrNull() ?: return base
+            if (!completed || next != null || fallback.playlistIndex == line) return fallback
+            val successor = fallback.playlist.successor(fallback.playIndex) ?: return fallback
+            return fallback.copy(playIndex = successor)
+        }
         val preferred = chosenLine ?: choice?.playlistIndex ?: return base
         if (preferred == line) return base
         val other = lines.getOrNull(preferred)?.takeIf { it.episodeList.isNotEmpty() } ?: return base
@@ -246,7 +253,8 @@ private fun verifiedSelection(detail: AnimeDetailPageData, route: SharedEpisodeR
  */
 internal fun previewCandidates(
     detail: AnimeDetailPageData,
-    primary: PreviewEpisodeSelection
+    primary: PreviewEpisodeSelection,
+    preference: PlaybackLinePreference = PlaybackLinePreference.AUTO
 ): List<PreviewEpisodeSelection> {
     val lines = detail.playLists
     if (primary.pinned) return listOf(primary)
@@ -267,9 +275,9 @@ internal fun previewCandidates(
         if (i == primary.playlistIndex) continue
         val episodes = lines[i].episodeList
         val matchIndex = PlaybackSourceFallbackPolicy.matchingEpisode(lines[i], primary.episode)
-        if (matchIndex != null) {
+        if (matchIndex != null && episodes[matchIndex].episodeId.isNotBlank()) {
             result.add(PreviewEpisodeSelection(i, episodes, matchIndex, primary.startPositionMs))
         }
     }
-    return result
+    return preference.order(result, lines) { it.playlistIndex }
 }

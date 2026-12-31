@@ -88,6 +88,41 @@ class PreviewEpisodeTest {
         }
     }
 
+    @Test fun explicitPreviewPreferenceRanksOnlyTheSameEpisodeAndIgnoresExtras() {
+        val cht = PlaybackLinePreference.GG_TRADITIONAL
+        val chs = PlaybackLinePreference.GG_SIMPLIFIED
+        val cyc = PlaybackLinePreference.CYC
+        fun line(choice: PlaybackLinePreference, vararg labels: String) = AnimePlayList(choice.label,
+            labels.map { AnimePlayListEpisode(it, choice.key + it) })
+        fun order(choice: PlaybackLinePreference, vararg lines: AnimePlayList): List<String> {
+            val show = detail.copy(playLists = lines.toList())
+            val saved = PreviewEpisodeSelection(0, lines[0].episodeList, 0, 12345L)
+            return previewCandidates(show, saved, choice).map {
+                assertEquals(12345L, it.startPositionMs)
+                assertEquals("02", it.episode.episode)
+                lines[it.playlistIndex].name
+            }
+        }
+        val a = line(cyc, "02", "03", "OVA1", "PV")
+        val b = line(chs, "02", "03")
+        val lag = line(chs, "02", "OVA1", "SP2", "00", "02.5")
+        val preferred = line(cht, "01", "02")
+        assertEquals(listOf(cht.label, chs.label, cyc.label), order(cht, a, preferred, b))
+        assertEquals(listOf(cht.label, cyc.label, chs.label), order(cht, lag, preferred, a))
+        assertEquals(listOf(chs.label, cyc.label), order(cht, a, b))
+        assertEquals(listOf(cyc.label, chs.label), order(cht, lag, line(cht, "01"), a))
+        assertEquals(listOf(chs.label), order(cht, b, line(cyc, "03", "04")))
+        assertEquals(listOf(cyc.label, chs.label), order(cyc, b, a))
+        assertEquals(listOf(chs.label, cyc.label), order(PlaybackLinePreference.AUTO, b, a))
+        val tied = detail.copy(playLists = listOf(a, b), defaultPlayListIndex = 0)
+        assertEquals(1, previewEpisode(tied, null, null, cht)!!.playlistIndex)
+        assertEquals(0, previewEpisode(tied, null, null, cht, chosenLine = 0)!!.playlistIndex)
+        val newer = tied.copy(playLists = listOf(lag, a))
+        assertEquals(1, previewEpisode(newer, null, null, cht)!!.playlistIndex)
+        val watched = remote.copy(episodeId = lag.episodeList.first().episodeId, episodeLabel = "02", completed = true)
+        assertEquals("03", previewEpisode(newer, watched, null, cht)!!.episode.episode)
+    }
+
     @Test fun preferredLineUsesTheSameEpisodeDespiteExtraSpecialsAndPreservesProgress() {
         val main = detail.playLists.first().copy(name = "cyc線路")
         val backup = AnimePlayList("後備 B", listOf(AnimePlayListEpisode("02", "backup2")))

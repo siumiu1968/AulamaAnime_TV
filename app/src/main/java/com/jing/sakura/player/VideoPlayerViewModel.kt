@@ -659,12 +659,13 @@ class VideoPlayerViewModel(
     ): List<PlaybackSourceFallback> {
         val index = _playIndex.value
         val episode = _playList.getOrNull(index) ?: return emptyList()
-        return PlaybackSourceFallbackPolicy.candidates(
+        val candidates = PlaybackSourceFallbackPolicy.candidates(
             playlists = playbackPlaylists,
             currentPlaylistIndex = currentPlaylistIndex,
             currentEpisode = episode,
             excludedPlaylistIndexes = excludedPlaylistIndexes
         ).filter { anime.allowsLineTransfer(currentPlaylistIndex, index, it) }
+        return TvOptions.playbackLineFor(anime.sourceId).order(candidates, playbackPlaylists) { it.playlistIndex }
     }
 
     internal fun switchToSourceFallback(
